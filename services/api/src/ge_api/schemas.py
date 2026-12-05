@@ -2815,7 +2815,8 @@ class CustomBenchmarkTaskCountsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    task_ids: list[UUID] = Field(min_length=1)
+    # Matches ApiSettings.max_page_size (500, 2026-08-26) and UI BENCHMARK_PAGE_SIZES.
+    task_ids: list[UUID] = Field(min_length=1, max_length=500)
     include_unrunnable: bool = False
 
 

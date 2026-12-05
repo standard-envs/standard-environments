@@ -33,16 +33,28 @@ export function openCountedKeysetPage<MemberRow extends { ordinal: number }>(
   countView: FileView,
   rowsView: FileView,
   limit: number,
+  consistency?: { firstPage: boolean },
 ): FileView {
   let total: number | undefined;
   let rows: MemberRow[] | undefined;
   return {
-    /** Publish only once both the count and the keyset window are complete. */
+    /** Publish only when the count and keyset window are both complete and mutually consistent. */
     addListener(listener) {
-      const emit = /** Share the composed keyset page. */ () => {
+      const emit = /** Share the composed keyset page once count and rows agree. */ () => {
         if (total === undefined || rows === undefined) { listener([], "unknown"); return; }
         const items = rows.slice(0, limit);
-        const next = items.length > 0 && rows.length > limit ? items[items.length - 1].ordinal : null;
+        const hasMore = items.length > 0 && rows.length > limit;
+        // Hold back mixed replica revisions until count and window boundaries agree.
+        if (
+          consistency !== undefined &&
+          (total < items.length ||
+            (hasMore && total <= items.length) ||
+            (consistency.firstPage && !hasMore && total !== items.length))
+        ) {
+          listener([], "unknown");
+          return;
+        }
+        const next = hasMore ? items[items.length - 1].ordinal : null;
         listener([{ items, total, next }], "complete");
       };
       const stopCount = countView.addListener(/** Take the scalar visible count. */ (value, resultType) => {
@@ -65,7 +77,12 @@ export function openCustomMemberPage(zero: Zero<Schema>, key: string): FileView 
   const query = JSON.parse(key) as ZeroCustomMemberQuery;
   const countView = zero.materialize(queries.customBenchmarks.memberCount(query), { ttl: 60 }) as FileView;
   const rowsView = zero.materialize(queries.customBenchmarks.members(query), { ttl: 60 }) as FileView;
-  return openCountedKeysetPage<ZeroCustomMember>(countView, rowsView, query.limit);
+  return openCountedKeysetPage<ZeroCustomMember>(
+    countView,
+    rowsView,
+    query.limit,
+    { firstPage: query.after === undefined },
+  );
 }
 
 /** Copy custom member page arrays into plain arrays before the view updates. */

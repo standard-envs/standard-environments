@@ -1,18 +1,18 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isZeroRevoked, useZeroCustomMemberList, type ZeroCustomMember } from "@/lib/zero-reads";
 
+import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarkTaskCounts,
   type CustomBenchmarkMember,
   type CustomBenchmarkTaskCounts,
 } from "./custom-benchmarks-client";
-import { customBenchmarkKeys } from "./custom-benchmarks-hooks";
 
 /** Stale threshold matching QueryClient default so stale refetches revalidate unrunnable ids. */
 const UNRUNNABLE_STALE_MS = 30_000;
@@ -38,7 +38,7 @@ function isLatestUnrunnableOrder(client: object, keyHash: string, order: number)
 }
 
 /** Map one replicated custom member row into the `CustomBenchmarkMember` UI shape. */
-export function customMemberFromZero(row: ZeroCustomMember): CustomBenchmarkMember {
+function customMemberFromZero(row: ZeroCustomMember): CustomBenchmarkMember {
   return {
     ordinal: row.ordinal,
     runCount: 0,
@@ -84,10 +84,36 @@ export function useCustomBenchmarkMembers(
       ? zero
       : undefined;
   const zeroPending = !forceRest && zero === ZERO_PENDING;
+  const zeroMembers = useMemo(
+    /** Map replicated Zero member rows into `CustomBenchmarkMember` objects. */
+    () => (zeroList === undefined ? undefined : zeroList.items.map(customMemberFromZero)),
+    [zeroList],
+  );
+  const zeroKey =
+    zeroList === undefined
+      ? undefined
+      : `${devUserId}|${benchmarkId}|${zeroList.total}|${zeroList.items.map(/** Fingerprint one member row for stable retention. */ (r) => `${r.ordinal}:${r.taskId}:${r.digest}:${r.title}:${r.state}`).join(",")}`;
+  // Retain settled Zero rows across tab hides and non-access REST fallback until fresh REST settles.
+  const [retainedZero, setRetainedZero] = useState<{
+    key: string;
+    devUserId: string;
+    benchmarkId: string;
+    members: CustomBenchmarkMember[];
+    restDataUpdateCount: number;
+    restErrorUpdateCount: number;
+  } | null>(null);
+  const sameRetainedEntry =
+    retainedZero?.devUserId === devUserId && retainedZero.benchmarkId === benchmarkId
+      ? retainedZero
+      : undefined;
+  const queryClient = useQueryClient();
+  const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
   const restEnabled = enabled && (forceRest || zero === undefined || zeroRevoked);
   const rest = useQuery({
-    queryKey: customBenchmarkKeys.members(devUserId, benchmarkId),
+    queryKey: membersKey,
     enabled: restEnabled,
+    // Force a fresh REST read when falling back from Zero so earlier cached REST rows cannot mask it.
+    staleTime: sameRetainedEntry !== undefined ? 0 : undefined,
     queryFn: /** Walk REST member pages in order when Zero cannot answer. */ async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {
@@ -101,40 +127,41 @@ export function useCustomBenchmarkMembers(
       }
     },
   });
-  const zeroMembers = useMemo(
-    /** Map replicated Zero member rows into `CustomBenchmarkMember` objects. */
-    () => (zeroList === undefined ? undefined : zeroList.items.map(customMemberFromZero)),
-    [zeroList],
-  );
-  const zeroKey =
-    zeroList === undefined
-      ? undefined
-      : `${devUserId}|${benchmarkId}|${zeroList.total}|${zeroList.items.map(/** Fingerprint one member row for stable retention. */ (r) => `${r.ordinal}:${r.taskId}:${r.digest}:${r.title}:${r.state}`).join(",")}`;
-  // Retain settled Zero rows while the Tasks tab is hidden so MemberTable keeps unsaved drafts.
-  const [retainedZero, setRetainedZero] = useState<{
-    key: string;
-    devUserId: string;
-    benchmarkId: string;
-    members: CustomBenchmarkMember[];
-  } | null>(null);
+  const restDataUpdateCount = queryClient.getQueryState(membersKey)?.dataUpdateCount ?? 0;
   const restFallbackActive = forceRest || (enabled && zero === undefined);
+  const restFreshSinceZero =
+    sameRetainedEntry === undefined
+      ? rest.data !== undefined
+      : rest.data !== undefined && restDataUpdateCount > sameRetainedEntry.restDataUpdateCount;
+  const restErroredSinceZero =
+    sameRetainedEntry === undefined
+      ? rest.error !== null
+      : rest.error !== null && rest.errorUpdateCount > sameRetainedEntry.restErrorUpdateCount;
   if (zeroMembers !== undefined && zeroKey !== undefined) {
-    if (retainedZero?.key !== zeroKey) {
-      setRetainedZero({ key: zeroKey, devUserId, benchmarkId, members: zeroMembers });
+    if (
+      retainedZero?.key !== zeroKey ||
+      retainedZero.restDataUpdateCount !== restDataUpdateCount ||
+      retainedZero.restErrorUpdateCount !== rest.errorUpdateCount
+    ) {
+      setRetainedZero({
+        key: zeroKey,
+        devUserId,
+        benchmarkId,
+        members: zeroMembers,
+        restDataUpdateCount,
+        restErrorUpdateCount: rest.errorUpdateCount,
+      });
     }
   } else if (
     retainedZero !== null &&
     (zeroRevoked ||
-      (restFallbackActive && (rest.data !== undefined || rest.error !== null)) ||
+      (restFallbackActive && (restFreshSinceZero || restErroredSinceZero)) ||
       retainedZero.devUserId !== devUserId ||
       retainedZero.benchmarkId !== benchmarkId)
   ) {
     setRetainedZero(null);
   }
-  const sameRetained =
-    retainedZero?.devUserId === devUserId && retainedZero.benchmarkId === benchmarkId
-      ? retainedZero.members
-      : undefined;
+  const sameRetained = sameRetainedEntry?.members;
   const activeZeroMembers =
     zeroMembers ?? (!enabled && !forceRest && !zeroRevoked ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
@@ -149,17 +176,18 @@ export function useCustomBenchmarkMembers(
     };
   }
   // Keep settled Zero rows mounted during a non-access REST fallback (counts error or disconnect)
-  // until REST answers or fails, while signalling `restFallbackPending` so selection stays gated.
+  // until fresh REST answers or fails, while signalling `restFallbackPending` to gate selection.
   if (
     restFallbackActive &&
     !zeroRevoked &&
-    rest.data === undefined &&
-    !rest.error &&
+    !restFreshSinceZero &&
+    !restErroredSinceZero &&
     sameRetained !== undefined
   ) {
     return {
       ...rest,
       data: sameRetained,
+      error: null,
       isPending: false,
       fromZero: false as const,
       restFallbackPending: true as const,
@@ -191,7 +219,12 @@ export function useCustomBenchmarkMemberCounts(
   const queryClient = useQueryClient();
   const unrunnableKey = customBenchmarkKeys.memberUnrunnable(devUserId, benchmarkId, membershipKey);
   const unrunnableHash = JSON.stringify(unrunnableKey);
-  return useQuery<CustomBenchmarkTaskCounts>({
+  // Subscribe passively to the shared unrunnable cache so returning to a cached page sees updates.
+  const sharedUnrunnable = useQuery<readonly string[]>({
+    queryKey: unrunnableKey,
+    queryFn: skipToken,
+  });
+  const pageQuery = useQuery<CustomBenchmarkTaskCounts>({
     queryKey: customBenchmarkKeys.memberCountsForPage(devUserId, benchmarkId, taskIds, membershipKey),
     enabled: enabled && taskIds.length > 0,
     placeholderData: /** Keep same-benchmark unrunnable ids across page flips. */ (previousData, previousQuery) =>
@@ -233,4 +266,15 @@ export function useCustomBenchmarkMemberCounts(
       return { ...result, unrunnableTaskIds: nextUnrunnable };
     },
   });
+  const data = useMemo<CustomBenchmarkTaskCounts | undefined>(
+    /** Overlay the live shared unrunnable cache onto cached page counts. */
+    () =>
+      pageQuery.data === undefined
+        ? undefined
+        : sharedUnrunnable.data !== undefined && !pageQuery.isPlaceholderData
+          ? { ...pageQuery.data, unrunnableTaskIds: [...sharedUnrunnable.data] }
+          : pageQuery.data,
+    [pageQuery.data, pageQuery.isPlaceholderData, sharedUnrunnable.data],
+  );
+  return { ...pageQuery, data };
 }

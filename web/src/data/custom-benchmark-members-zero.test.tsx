@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CustomBenchmarkDetail } from "@/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail";
 import { Refinement } from "@/components/task-qa/refinement";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { useCustomBenchmarkMemberCounts } from "@/data/custom-benchmark-members-hooks";
 import { customBenchmarkKeys, useMembersRefreshOnSettle } from "@/data/custom-benchmarks-hooks";
 import * as personNamesApi from "@/data/person-names-client";
 import * as pluginSettingsApi from "@/data/plugin-settings-client";
@@ -681,7 +682,7 @@ it("refreshes benchmark-wide unrunnableTaskIds when memberCounts is invalidated"
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).not.toBeDisabled());
 });
 
-it("excludes visible rows absent from a partial 200 counts response from both row and bulk selection", async () => {
+it("omits stale visible Zero rows absent from a partial 200 counts response and excludes them from selection", async () => {
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
     items: new Map([
       [TASK_A, { taskId: TASK_A, runCount: 1, gradedTrialCount: 2, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
@@ -695,10 +696,240 @@ it("excludes visible rows absent from a partial 200 counts response from both ro
 
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
   await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
-  expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
+  expect(screen.queryByText("Beta Task")).toBeNull();
   fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
   expect(JSON.parse(screen.getByTestId("launch").textContent ?? "{}")).toMatchObject({
     selection: { mode: "subset", taskIds: [TASK_A] },
     count: "1/2",
   });
+});
+
+it("keeps newer unrunnableTaskIds when overlapping counts responses finish out of order", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  let resolveOlder!: (value: customBenchmarksApi.CustomBenchmarkTaskCounts) => void;
+  let resolveNewer!: (value: customBenchmarksApi.CustomBenchmarkTaskCounts) => void;
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveOlder = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveNewer = resolve; }));
+
+  /** Render one counts consumer so we can overlap two page fetches on the same benchmark. */
+  function Probe({ id, taskIds }: { id: string; taskIds: readonly string[] }) {
+    const query = useCustomBenchmarkMemberCounts("alice", BENCH_ID, taskIds, true, "m1");
+    return <span data-testid={id}>{JSON.stringify(query.data?.unrunnableTaskIds ?? null)}</span>;
+  }
+
+  const { rerender } = renderWithQuery(<Probe id="older" taskIds={[TASK_A]} />, client);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+
+  // Mount a second page consumer before the first resolves so both requests overlap without abort.
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe id="older" taskIds={[TASK_A]} />
+      <Probe id="newer" taskIds={[TASK_B]} />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+
+  // Newer response resolves first, then older response resolves second and must not clobber cache.
+  resolveNewer({
+    items: new Map([
+      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [TASK_C],
+  });
+  await waitFor(() => expect(screen.getByTestId("newer")).toHaveTextContent(JSON.stringify([TASK_C])));
+
+  resolveOlder({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [TASK_A, TASK_B],
+  });
+  await waitFor(() =>
+    expect(
+      client.getQueryData(customBenchmarkKeys.memberCountsForPage("alice", BENCH_ID, [TASK_A], "m1")),
+    ).toBeDefined(),
+  );
+  expect(client.getQueryData(customBenchmarkKeys.memberUnrunnable("alice", BENCH_ID, "m1"))).toEqual([TASK_C]);
+  expect(screen.getByTestId("older")).toHaveTextContent(JSON.stringify([TASK_C]));
+  expect(screen.getByTestId("newer")).toHaveTextContent(JSON.stringify([TASK_C]));
+});
+
+it("reflects updated shared unrunnableTaskIds when returning to a cached page within staleTime", async () => {
+  const members = Array.from({ length: 105 }, (_, i) =>
+    zeroMember(i, `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`, `task-${i}`, `Task ${i}`),
+  );
+  const offPageTaskId = members[102].taskId;
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(105));
+  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
+    .mockResolvedValueOnce({
+      items: new Map(
+        members.slice(0, 100).map((m) => [
+          m.taskId,
+          { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null },
+        ]),
+      ),
+      unrunnableTaskIds: [offPageTaskId],
+    })
+    .mockResolvedValueOnce({
+      items: new Map(
+        members.slice(100).map((m) => [
+          m.taskId,
+          // Task 102 is now runnable when page 2 is fetched.
+          { taskId: m.taskId, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null },
+        ]),
+      ),
+      unrunnableTaskIds: null,
+    });
+  zeroMocks.memberList.mockReturnValue({ items: members, total: 105 });
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(1));
+
+  // Flip to page 2 -> reconciles offPageTaskId out of shared unrunnable cache.
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(countsSpy).toHaveBeenCalledTimes(2));
+
+  // Return to cached page 1 within staleTime -> no 3rd counts call, yet Select every task includes all 105!
+  fireEvent.click(screen.getByRole("button", { name: "Previous page" }));
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
+  expect(countsSpy).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
+  const launch = JSON.parse(screen.getByTestId("launch").textContent ?? "{}") as { selection: { mode: string }; count: string };
+  expect(launch.count).toBe("105/105");
+  expect(launch.selection.mode).toBe("all");
+});
+
+it("refetches REST and gates selection during disconnect fallback even with fresh cached REST rows", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  const staleRestMember: customBenchmarksApi.CustomBenchmarkMember = {
+    ordinal: 0, runCount: 0, gradedTrialCount: 0, canRun: true,
+    task: {
+      id: TASK_A, org: "acme", name: "alpha", title: "Stale Cached Alpha",
+      domain: null, category: null, difficulty: null, state: "accepted",
+      version: 1, digest: "sha256:alpha", tags: [], appSlugs: [],
+      createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private",
+      contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null,
+      runReadiness: { runnable: true, admission: "accepted", reason: null },
+    },
+  };
+  // Seed a fresh REST entry from an earlier fallback within staleTime.
+  client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), [staleRestMember]);
+
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
+    items: new Map([
+      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
+    ]),
+    unrunnableTaskIds: [],
+  });
+  let resolveFreshRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
+    () => new Promise((resolve) => { resolveFreshRest = resolve; }),
+  );
+  zeroMocks.memberList.mockReturnValue({
+    items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")],
+    total: 1,
+  });
+
+  const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Select Zero Alpha" })).not.toBeDisabled());
+  expect(membersSpy).not.toHaveBeenCalled();
+
+  // Zero disconnects: fresh pre-Zero REST cache must not bypass restFallbackPending or skip refetch.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerender(
+    <QueryClientProvider client={client}>
+      <CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(membersSpy).toHaveBeenCalledTimes(1));
+  expect(screen.getByText("Zero Alpha")).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select Zero Alpha" })).toBeDisabled();
+
+  // Fresh REST settles with TASK_A now unrunnable.
+  resolveFreshRest({
+    items: [
+      {
+        ...staleRestMember,
+        task: {
+          ...staleRestMember.task,
+          title: "Fresh Rest Alpha",
+          runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" },
+        },
+      },
+    ],
+    total: 1, limit: 500, offset: 0,
+  });
+  await waitFor(() => expect(screen.getByText("Fresh Rest Alpha")).toBeTruthy());
+  expect(screen.getByRole("checkbox", { name: "Select Fresh Rest Alpha" })).toBeDisabled();
+});
+
+it("resets Refinement evaluation picker to REST page 1 when Zero revokes mid-pagination", async () => {
+  vi.spyOn(pluginSettingsApi, "fetchPluginSettings").mockResolvedValue([]);
+  vi.spyOn(pluginSettingsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([benchmarkHeader(102)]);
+  vi.spyOn(taskQaApi, "qaRequest").mockImplementation(async (path) => {
+    if (path.endsWith("refinement-targets")) return [];
+    if (path.includes("/refinements?")) {
+      return [{
+        refinement_id: "rev-11111111",
+        objective: "Tighten checks",
+        target: { key: "plugin:run-analysis", paths: ["SKILL.md"], request: {} },
+        status: "proposed",
+        execution_status: "ready",
+        error: null,
+        active_refinement_id: null,
+        candidate: {},
+        feedback: [],
+        proposal_id: null,
+        experiment: null,
+        evaluation: {},
+      }];
+    }
+    return [];
+  });
+  const restPageOne: customBenchmarksApi.CustomBenchmarkMember = {
+    ordinal: 0, runCount: 0, gradedTrialCount: 0, canRun: true,
+    task: {
+      id: TASK_A, org: "acme", name: "rest-page1-alpha", title: "REST Page 1 Alpha",
+      domain: null, category: null, difficulty: null, state: "accepted",
+      version: 1, digest: "sha256:alpha", tags: [], appSlugs: [],
+      createdAt: "2026-12-01T00:00:00Z", provenance: "contributed", visibility: "private",
+      contributorId: "alice", isFork: false, sourceBenchmark: null, forkOrigin: null,
+    },
+  };
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: [restPageOne], total: 1, limit: 100, offset: 0,
+  });
+  zeroMocks.memberPage.mockImplementation((query) => {
+    if (!query) return undefined;
+    if (query.after === undefined) {
+      return { items: [zeroMember(0, TASK_A, "page1-alpha", "Page 1 Alpha")], total: 102, next: 99 };
+    }
+    return { items: [zeroMember(100, TASK_B, "page2-beta", "Page 2 Beta")], total: 102, next: null };
+  });
+
+  /** Build a fresh Refinement element so rerender re-executes hooks after mock changes. */
+  const renderRefinement = () => (
+    <Refinement
+      row={{ session_id: "session-1", context_revision: 1, turns: [] } as never}
+      benchmarkId={BENCH_ID}
+      onObjectiveChange={() => {}}
+    />
+  );
+  const { rerender, client } = renderWithQuery(renderRefinement());
+  fireEvent.click(screen.getByText("Refine a skill"));
+  await waitFor(() => expect(screen.getByText("page1-alpha")).toBeTruthy());
+  fireEvent.click(screen.getByRole("button", { name: "Next tasks" }));
+  await waitFor(() => expect(screen.getByText("page2-beta")).toBeTruthy());
+
+  // Zero revokes while on page 2: fallback resets to REST offset 0 without requesting offset 100.
+  zeroMocks.memberPage.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+  rerender(<QueryClientProvider client={client}>{renderRefinement()}</QueryClientProvider>);
+
+  await waitFor(() => expect(screen.getByText("rest-page1-alpha")).toBeTruthy());
+  expect(membersSpy).toHaveBeenCalledTimes(1);
+  expect(membersSpy).toHaveBeenCalledWith(BENCH_ID, { offset: 0, limit: 100 }, expect.any(AbortSignal));
+  expect(screen.getByRole("button", { name: "Previous tasks" })).toBeDisabled();
 });

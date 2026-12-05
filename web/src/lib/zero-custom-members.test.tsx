@@ -42,6 +42,32 @@ it("composes a custom benchmark member page from the count and keyset window", a
   expect(screen.getByTestId("custom-members")).not.toHaveTextContent('"taskId":"c"');
 });
 
+it("holds page emission when count and keyset window momentarily disagree across replica revisions", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  /** Render the current page status or total/next pair. */
+  function Probe() {
+    const page = useZeroCustomMemberPage({ benchmarkId: BENCH_ID, limit: 2 }, true);
+    const label = page === ZERO_PENDING ? "pending" : page === undefined ? "rest" : "items" in page ? `${page.total}:${page.items.length}:${String(page.next)}` : "revoked";
+    return <span data-testid="custom-page-sync">{label}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => sync.listeners[0](2, "complete"));
+  // Rows still have 3 entries (hasMore=true) while count already dropped to 2 -> hold until both agree.
+  act(() => sync.listeners[1]([
+    { ordinal: 0, taskId: "a", name: "alpha" },
+    { ordinal: 1, taskId: "b", name: "beta" },
+    { ordinal: 2, taskId: "c", name: "gamma" },
+  ], "complete"));
+  expect(screen.getByTestId("custom-page-sync")).toHaveTextContent("pending");
+  act(() => sync.listeners[1]([
+    { ordinal: 0, taskId: "a", name: "alpha" },
+    { ordinal: 1, taskId: "b", name: "beta" },
+  ], "complete"));
+  await waitFor(() => expect(screen.getByTestId("custom-page-sync")).toHaveTextContent("2:2:null"));
+});
+
 it("chains 500-row custom member keyset windows without capping large benchmarks", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));

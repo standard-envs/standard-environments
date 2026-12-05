@@ -5,14 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -524,10 +525,54 @@ async def confirm_delete_benchmark(
     )
 
 
-@router.post(
+# 500 UUIDs in JSON take ~20 KiB; 64 KiB matches blog_comments' JSON cap and stops
+# oversized payloads before FastAPI buffers or parses JSON.
+_TASK_COUNTS_MAX_BYTES = 64 * 1024
+
+
+class _BoundedTaskCountsRoute(APIRoute):
+    """Reject oversized task-counts JSON bodies before FastAPI buffers or parses."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        """Enforce `_TASK_COUNTS_MAX_BYTES` on streamed request bytes."""
+        handler = super().get_route_handler()
+
+        async def bounded(request: Request) -> Response:
+            """Count streamed bytes even if Content-Length is missing or wrong."""
+            declared = request.headers.get("content-length", "")
+            significant = declared.lstrip("0") if declared.isdecimal() else ""
+            maximum = str(_TASK_COUNTS_MAX_BYTES)
+            if len(significant) > len(maximum) or (
+                len(significant) == len(maximum) and significant > maximum
+            ):
+                raise HTTPException(
+                    status.HTTP_413_CONTENT_TOO_LARGE,
+                    "task counts request body exceeds 64 KiB",
+                )
+            chunks: list[bytes] = []
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > _TASK_COUNTS_MAX_BYTES:
+                    raise HTTPException(
+                        status.HTTP_413_CONTENT_TOO_LARGE,
+                        "task counts request body exceeds 64 KiB",
+                    )
+                chunks.append(chunk)
+            request._body = b"".join(chunks)
+            return await handler(request)
+
+        return bounded
+
+
+_task_counts_router = APIRouter(route_class=_BoundedTaskCountsRoute)
+
+
+@_task_counts_router.post(
     "/{benchmark_id}/tasks/counts",
     response_model=CustomBenchmarkTaskCountsResponse,
-    responses=_ERRORS,
+    responses=_ERRORS
+    | {413: {"description": "Task counts request body exceeds 64 KiB"}},
     summary="Viewer-scoped counts and readiness for named members",
 )
 async def list_benchmark_task_counts(
@@ -565,6 +610,9 @@ async def list_benchmark_task_counts(
         ],
         unrunnable_task_ids=unrunnable,
     )
+
+
+router.include_router(_task_counts_router)
 
 
 @router.get(

@@ -14,8 +14,9 @@ import {
   type ZeroCustomBenchmark,
 } from "@/lib/zero-reads";
 
-import { behindForksKeys, useBehindForksSummary } from "./behind-forks-hooks";
+import { useBehindForksSummary } from "./behind-forks-hooks";
 import { communitySearchTooLongError, normalizeCommunitySearch } from "./community-search";
+import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
@@ -24,43 +25,14 @@ import {
   type CommunityFilters,
   type CustomBenchmark,
 } from "./custom-benchmarks-client";
-import {
-  customMemberFromZero,
-  useCustomBenchmarkMemberCounts,
-  useCustomBenchmarkMembers,
-} from "./custom-benchmark-members-hooks";
+import { useCustomBenchmarkMembers } from "./custom-benchmark-members-hooks";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
 import { usePersonNames } from "./person-names-hooks";
 import { fetchRunGroup, type BenchmarkSource } from "./run-groups-client";
 import { groupActive, useRunGroups } from "./run-groups-hooks";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
-export const customBenchmarkKeys = {
-  all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
-  shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
-  community: (userId: string, filters: CommunityFilters = {}) =>
-    ["custom-benchmarks", userId, "community", filters.q ?? "", filters.domain ?? "", filters.capability ?? ""] as const,
-  list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
-  detail: (devUserId: string, benchmarkId: string) => ["custom-benchmarks", devUserId, benchmarkId] as const,
-  members: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
-  memberCounts: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "member-counts"] as const,
-  memberUnrunnable: (devUserId: string, benchmarkId: string, membershipKey = "") =>
-    ["custom-benchmarks", devUserId, benchmarkId, "member-counts", "unrunnable", membershipKey] as const,
-  memberCountsForPage: (
-    devUserId: string,
-    benchmarkId: string,
-    taskIds: readonly string[],
-    membershipKey = "",
-  ) => ["custom-benchmarks", devUserId, benchmarkId, "member-counts", membershipKey, ...taskIds] as const,
-  behindForks: behindForksKeys.list,
-  behindForksSummary: behindForksKeys.summary,
-  rounds: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "rounds"] as const,
-  leaderboard: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "leaderboard"] as const,
-};
+export { customBenchmarkKeys };
 
 /** Return the bundled taxonomy registry shipped with the app without a REST request. */
 export function useTaxonomyRegistry() {
@@ -866,12 +838,7 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
   };
 }
 
-export {
-  customMemberFromZero,
-  useBehindForksSummary,
-  useCustomBenchmarkMemberCounts,
-  useCustomBenchmarkMembers,
-};
+export { useBehindForksSummary, useCustomBenchmarkMembers };
 
 /** Refresh members and scores for groups seen settling after the first read, and follow
  * active groups that leave the page until they settle. */

@@ -46,6 +46,7 @@ function resolveEvalMembers(
 export function useRefinementEvalMembers(base: string, benchmarkId: string, enabled: boolean) {
   const [taskOffset, setTaskOffset] = useState(0);
   const [taskCursors, setTaskCursors] = useState<readonly (number | undefined)[]>([undefined]);
+  const [zeroActive, setZeroActive] = useState(false);
   const pageIndex = Math.floor(taskOffset / EVAL_TASK_PAGE_SIZE);
   const pageCursor = taskCursors[pageIndex];
   const hasZeroCursor = pageIndex === 0 || pageCursor !== undefined;
@@ -59,28 +60,49 @@ export function useRefinementEvalMembers(base: string, benchmarkId: string, enab
     zeroMembers !== undefined && zeroMembers !== ZERO_PENDING && !isZeroRevoked(zeroMembers)
       ? zeroMembers
       : undefined;
+  const fallingBackToRest =
+    enabled && (zeroMembers === undefined || isZeroRevoked(zeroMembers));
+  // Reset to REST page 1 when Zero disconnects or revokes mid-pagination so offsets never mix
+  // with Zero ordinal cursors across a changed member list.
+  const needsRestReset =
+    zeroActive && fallingBackToRest && (taskOffset > 0 || taskCursors.length > 1);
+  if (zeroMemberPage !== undefined && !zeroActive) {
+    setZeroActive(true);
+  } else if (zeroActive && fallingBackToRest) {
+    setZeroActive(false);
+    if (taskOffset > 0 || taskCursors.length > 1) {
+      setTaskOffset(0);
+      setTaskCursors([undefined]);
+    }
+  }
+  const effectiveOffset = needsRestReset ? 0 : taskOffset;
+  const effectivePageIndex = Math.floor(effectiveOffset / EVAL_TASK_PAGE_SIZE);
   const restMembers = useQuery({
-    queryKey: ["refinement-eval-tasks", base, benchmarkId, taskOffset],
-    enabled: enabled && (zeroMembers === undefined || isZeroRevoked(zeroMembers)),
-    queryFn: ({ signal }) => fetchCustomBenchmarkMembers(
-      benchmarkId, { offset: taskOffset, limit: EVAL_TASK_PAGE_SIZE }, signal,
-    ),
+    queryKey: ["refinement-eval-tasks", base, benchmarkId, effectiveOffset],
+    enabled: fallingBackToRest,
+    queryFn: /** Read one REST fallback page of custom benchmark members. */ ({ signal }) =>
+      fetchCustomBenchmarkMembers(
+        benchmarkId,
+        { offset: effectiveOffset, limit: EVAL_TASK_PAGE_SIZE },
+        signal,
+      ),
   });
   const members = resolveEvalMembers(zeroMemberPage, zeroMembers === ZERO_PENDING, restMembers);
   const hasNext = members.data !== undefined && (
     zeroMemberPage !== undefined
       ? zeroMemberPage.next !== null
-      : taskOffset + EVAL_TASK_PAGE_SIZE < members.data.total
+      : effectiveOffset + EVAL_TASK_PAGE_SIZE < members.data.total
   );
   return {
     members,
-    page: pageIndex + 1,
-    hasPrevious: taskOffset > 0,
+    page: effectivePageIndex + 1,
+    hasPrevious: effectiveOffset > 0,
     hasNext,
     /** Reset pagination back to page 1 when the chosen evaluation benchmark changes. */
     reset() {
       setTaskOffset(0);
       setTaskCursors([undefined]);
+      setZeroActive(false);
     },
     /** Step back one page using the already-recorded keyset cursor stack. */
     previous() {
@@ -90,8 +112,8 @@ export function useRefinementEvalMembers(base: string, benchmarkId: string, enab
     next() {
       const nextCursor = members.data?.next ?? undefined;
       setTaskCursors((current) => {
-        const updated = [...current.slice(0, pageIndex + 1)];
-        updated[pageIndex + 1] = nextCursor;
+        const updated = [...current.slice(0, effectivePageIndex + 1)];
+        updated[effectivePageIndex + 1] = nextCursor;
         return updated;
       });
       setTaskOffset((offset) => offset + EVAL_TASK_PAGE_SIZE);

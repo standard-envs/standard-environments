@@ -52,6 +52,7 @@ covers:
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail.tsx"
+  - "web/src/data/custom-benchmark-keys.ts"
   - "web/src/data/custom-benchmark-member-counts.ts"
   - "web/src/data/custom-benchmark-members-hooks.ts"
   - "web/src/data/custom-benchmarks-client.ts"

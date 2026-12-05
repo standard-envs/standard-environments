@@ -84,6 +84,8 @@ export function useMemberTableCounts({
     /** Join each visible task id with its member row and viewer-count facts. */ (id, offset) => {
       const member = byId.get(id);
       if (!member) return [];
+      // Omit stale Zero rows absent from a settled counts 200 response rather than showing placeholders.
+      if (fromZero && countsReady && !countsById?.has(id)) return [];
       const fact = countsById?.get(id);
       const task: CorpusTask = fact
         ? {

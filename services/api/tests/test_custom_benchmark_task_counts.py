@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from ge_api.routers import custom_benchmarks as router_mod
 from ge_api.schemas import (
@@ -24,13 +26,12 @@ def _principal(user_id: str = "user-1", role: Role = Role.CONTRIBUTOR) -> Princi
     """Return a minimal authenticated principal for unit tests."""
     return Principal(
         user_id=user_id,
-        email=f"{user_id}@example.test",
         role=role,
         display_name=user_id,
     )
 
 
-def _fake_task(name: str, *, org: str = "acme") -> SimpleNamespace:
+def _fake_task(name: str, *, org: str = "acme") -> Any:
     """Return a lightweight task stand-in with id, org, and name."""
     return SimpleNamespace(task_id=uuid4(), org=org, name=name, digest=f"sha256:{name}")
 
@@ -103,9 +104,11 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
 @pytest.mark.asyncio
 async def test_member_counts_page_only_filters_sql_and_skips_unrunnable_scan() -> None:
     """include_unrunnable=False filters member_rows_query to requested task_ids and
-    returns unrunnable=None; empty task_ids is refused at schema validation."""
+    returns unrunnable=None; empty or over-500 task_ids fail schema validation."""
     with pytest.raises(ValueError):
         CustomBenchmarkTaskCountsRequest(task_ids=[])
+    with pytest.raises(ValueError):
+        CustomBenchmarkTaskCountsRequest(task_ids=[uuid4() for _ in range(501)])
 
     benchmark_id = uuid4()
     principal = _principal()
@@ -302,3 +305,28 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
             body=CustomBenchmarkTaskCountsRequest(task_ids=[task.task_id]),
         )
     assert exc_info.value.status_code == 404
+
+
+def test_list_benchmark_task_counts_rejects_oversized_body_before_parsing() -> None:
+    """Oversized JSON bodies (>64 KiB) return 413 before JSON or model parsing runs."""
+    app = FastAPI()
+    app.include_router(router_mod.router)
+    client = TestClient(app)
+    benchmark_id = uuid4()
+    oversized = b" " * (router_mod._TASK_COUNTS_MAX_BYTES + 1)
+
+    with patch.object(router_mod, "member_counts", AsyncMock()) as mock_counts:
+        declared_resp = client.post(
+            f"/custom-benchmarks/{benchmark_id}/tasks/counts",
+            content=oversized,
+            headers={"content-type": "application/json"},
+        )
+        streamed_resp = client.post(
+            f"/custom-benchmarks/{benchmark_id}/tasks/counts",
+            content=iter([oversized]),
+            headers={"content-type": "application/json"},
+        )
+
+    assert declared_resp.status_code == 413
+    assert streamed_resp.status_code == 413
+    mock_counts.assert_not_called()
