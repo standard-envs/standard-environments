@@ -969,3 +969,76 @@ async def test_finish_retires_create_only_checkpoint_digests_without_result_json
     assert remember_roots.await_args.args[1] == {MANIFEST_DIGEST, NATIVE_1, ATIF_1}
     assert named.deleted == [result_prefix(GROUP_ID)]
     assert named.files == {}
+
+
+async def test_launch_cancel_during_persist_raises_started_cancelled() -> None:
+    """Cancellation while saving `row.execution` raises `STARTED_CANCELLED`."""
+    import asyncio
+
+    from temporalio.exceptions import ApplicationError
+
+    from ge_worker.plugin_runs import STARTED_CANCELLED
+
+    group = _group(status=TraceGroupStatus.CONVERTING.value)
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id="owner-1", name="Demo", created_at=NOW
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.side_effect = [group, folder, asyncio.CancelledError()]
+    jobs = AsyncMock()
+    jobs.run.return_value = EXECUTION
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with pytest.raises(ApplicationError) as exc_info:
+        await activities.launch(str(GROUP_ID))
+    assert exc_info.value.type == STARTED_CANCELLED
+    assert exc_info.value.non_retryable is True
+    assert exc_info.value.details == (EXECUTION,)
+    jobs.cancel.assert_awaited_once_with(EXECUTION)
+
+
+async def test_launch_db_error_with_cancelled_cleanup_raises_started_cancelled() -> (
+    None
+):
+    """Plain DB failure whose `jobs.cancel` raises `CancelledError` becomes cancel."""
+    import asyncio
+
+    from temporalio.exceptions import ApplicationError
+
+    from ge_worker.plugin_runs import STARTED_CANCELLED
+
+    group = _group(status=TraceGroupStatus.CONVERTING.value)
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id="owner-1", name="Demo", created_at=NOW
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.side_effect = [group, folder, RuntimeError("db down")]
+    jobs = AsyncMock()
+    jobs.run.return_value = EXECUTION
+    jobs.cancel.side_effect = asyncio.CancelledError("stop")
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with pytest.raises(ApplicationError, match="cancellation failed") as exc_info:
+        await activities.launch(str(GROUP_ID))
+    assert exc_info.value.type == STARTED_CANCELLED
+    assert exc_info.value.non_retryable is True
+    assert exc_info.value.details == (EXECUTION,)
+    jobs.cancel.assert_awaited_once_with(EXECUTION)
