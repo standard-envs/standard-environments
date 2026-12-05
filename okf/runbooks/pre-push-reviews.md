@@ -95,7 +95,8 @@ copy of the script gets the one beside the hook.
 A completed review still covers its rebased head when each head's changes against its
 own merge base with the push's remote main have the same handwritten paths, modes and
 whitespace-sensitive edits and three lines of surrounding context. Offsets can move;
-changed context requires a new review. Generated files from the selector's
+changed context requires a new review. An edit moved between identical three-line
+contexts can still match the receipt. Generated files from the selector's
 generator-owned trees may differ only when that tree's generator test is selected for
 the pushed head. A missing commit or failed comparison requires a new review. The
 existing rule also accepts a reviewed commit still in the push and ahead of its base.

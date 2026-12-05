@@ -692,6 +692,8 @@ def _rebased_review_matches(
                 first, second = before[3], after[3]
                 if first == second:
                     continue
+                # Review (#3562): conflict resolution can move an edit between identical
+                # three-line contexts without changing its patch ID or being noticed.
                 if b"GIT binary patch\n" not in first + second and _patch_id(
                     first
                 ) == _patch_id(second):

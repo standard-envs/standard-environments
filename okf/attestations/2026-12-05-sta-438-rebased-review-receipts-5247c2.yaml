@@ -12,3 +12,10 @@
   status: pass
   method: "Read the changed receipt coverage against review_receipt.py and verified both offset-only and moved-context behavior."
   details: "Require three context lines for rebased receipt comparisons."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-438-rebased-review-receipts"
+  at: "2026-12-05T20:40:05.071164Z"
+  kind: reread
+  status: pass
+  method: "Read the receipt coverage against the patch-ID comparison and the review finding."
+  details: "State the limit for an edit moved between identical three-line contexts."
