@@ -401,11 +401,10 @@ def _convert_one_lane(
             "ended_at": ended_at,
         }
     except Exception as exc:
-        logger.warning(
-            "lane %s ATIF conversion skipped: %s", agent_id, type(exc).__name__
-        )
+        err_kind = type(exc).__name__
+        logger.warning("lane %s ATIF conversion skipped: %s", scrub(agent_id), err_kind)
         atif_out.unlink(missing_ok=True)
-        return {"has_atif": False, "event_count": 0}
+        return {"has_atif": False, "event_count": 0, "atif_error": err_kind}
     finally:
         if converted_dir is not None:
             shutil.rmtree(converted_dir, ignore_errors=True)
@@ -748,11 +747,20 @@ async def run_conversion(
                 )
                 published.append(atif_obj.digest)
                 atif_digest = atif_obj.digest
+            if info.get("atif_error"):
+                logger.warning(
+                    "trace conversion %s lane %s skipped ATIF: %s",
+                    order.group_id,
+                    lane.index,
+                    scrub(str(info["atif_error"])),
+                )
             converted_lanes.append(
                 ConvertedLane(
                     lane_id=lane.lane_id,
                     parent_lane_id=lane.parent_lane_id,
-                    agent_id=lane.agent_id,
+                    agent_id=scrub(lane.agent_id)
+                    if lane.agent_id is not None
+                    else None,
                     harness=lane.harness,
                     native_digest=native_obj.digest,
                     atif_digest=atif_digest,

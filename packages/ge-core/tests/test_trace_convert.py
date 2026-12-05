@@ -991,3 +991,59 @@ async def test_oversized_cursor_transcript_and_oversized_manifest_are_bounded(
     assert result.ok is False
     assert result.error is not None
     assert "64 byte limit" in result.error
+
+
+async def test_agent_id_is_scrubbed_and_atif_skip_reason_is_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Credential-shaped Codex `agent_id` is scrubbed and ATIF skip reason is logged."""
+    rollout = (
+        json.dumps({"type": "session_meta", "payload": {"id": f"sess-{RAW_SECRET}"}})
+        + "\n"
+    ).encode()
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(
+        cas, {"sessions/2026/12/04/rollout-1.jsonl": rollout}
+    )
+    named = _MemoryNamedStore()
+
+    def broken_harbor(*_args: Any, **_kwargs: Any) -> Any:
+        """Force ATIF conversion failure so parent logs the child skip reason."""
+        raise KeyError("bad_schema")
+
+    async def run_local(
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress, timeout
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert.harbor_conversion", broken_harbor)
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="codex",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    with caplog.at_level("WARNING", logger="ge_core.trace_convert"):
+        result = await run_conversion(
+            order,
+            storage=cast(ObjectStorage, cas),
+            named=named,
+            work=tmp_path / "work",
+            launcher=Path("/bin/true"),
+        )
+    assert result.ok is True
+    assert len(result.lanes) == 1
+    assert result.lanes[0].agent_id is not None
+    assert RAW_SECRET not in result.lanes[0].agent_id
+    assert any("skipped ATIF: KeyError" in rec.message for rec in caplog.records)

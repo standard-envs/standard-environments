@@ -349,7 +349,9 @@ class TraceConversionActivities:
                                     lane_id=lane.lane_id,
                                     group_id=gid,
                                     parent_lane_id=lane.parent_lane_id,
-                                    agent_id=lane.agent_id,
+                                    agent_id=scrub(lane.agent_id)
+                                    if lane.agent_id is not None
+                                    else None,
                                     harness=lane.harness,
                                     native_digest=lane.native_digest,
                                     atif_digest=lane.atif_digest,
