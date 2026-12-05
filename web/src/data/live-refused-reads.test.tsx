@@ -10,7 +10,7 @@ import { fetchHarborChecks } from "./harbor-checks";
 import { harnessRequest, harnessText, harnessVersionsSchema } from "./harness-client";
 import { fetchPersonNames } from "./person-names-client";
 import { fetchPluginSettings } from "./plugin-settings-client";
-import { fetchSources } from "./plugin-sources-client";
+import { fetchSources, fetchSourceSuggestions } from "./plugin-sources-client";
 import { preparedDisplayQuery } from "./prepared-display";
 import { fetchTrialRecord } from "./real";
 import { fetchTrialSetObservability } from "./run-observability";
@@ -45,6 +45,7 @@ const reads: [string, number, () => Promise<unknown>][] = [
   ["person names", 403, () => fetchPersonNames(["user-1"])],
   ["plugin settings", 403, () => fetchPluginSettings()],
   ["plugin sources", 403, () => fetchSources("plugin-1")],
+  ["plugin source suggestions", 403, () => fetchSourceSuggestions("plugin-1")],
   ["bench trial record", 403, () => fetchTrialRecord("trial-1")],
   ["trial set observability", 403, () => fetchTrialSetObservability("group-1", ["trial-1"], new AbortController().signal)],
   ["Task QA", 403, () => qaRequest("/sessions")],

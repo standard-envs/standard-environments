@@ -108,6 +108,11 @@ def _checked_rows(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return cleaned
 
 
+def _display_check(name: str, ok: bool, detail: str) -> SourceCheck:
+    """Share provider-approved text with legacy clients and the replicated display."""
+    return SourceCheck(name, ok, detail, display_detail=detail)
+
+
 def _view(gmail: GmailClient, rows: Sequence[Mapping[str, Any]], *, needs_sign_in: bool) -> SourcesView:
     """Each row with whether its label and filter exist, and its newest email's subject."""
     labels = {label.name: label.id for label in gmail.labels()}
@@ -115,12 +120,12 @@ def _view(gmail: GmailClient, rows: Sequence[Mapping[str, Any]], *, needs_sign_i
     shown = []
     for row in rows:
         label_id = labels.get(row["label"])
-        checks = [SourceCheck("label", label_id is not None, "" if label_id else "missing in Gmail")]
+        checks = [_display_check("label", label_id is not None, "" if label_id else "missing in Gmail")]
         labelled = any(_covers(f, row["address"], label_id) for f in filters)
-        checks.append(SourceCheck("filter", labelled, "" if labelled else "no filter labels this sender"))
+        checks.append(_display_check("filter", labelled, "" if labelled else "no filter labels this sender"))
         latest = gmail.latest_from(row["address"])
         subject = gmail.metadata(latest)[0].get("subject", "") if latest else ""
-        checks.append(SourceCheck("mail", latest is not None, subject or "no email from this sender yet"))
+        checks.append(_display_check("mail", latest is not None, subject or "no email from this sender yet"))
         shown.append(SourceRow({name: row.get(name) for name in FIELDS if name in row}, tuple(checks)))
     return SourcesView(tuple(shown), needs_sign_in)
 
@@ -150,7 +155,7 @@ def read_sources(context: TriggerContext) -> SourcesView:
             with gmail_client(secrets) as gmail:
                 return _view(gmail, rows, needs_sign_in=missing)
         except ConsentError as error:
-            refused = (SourceCheck("sign-in", False, str(error)),)
+            refused = (SourceCheck("sign-in", False, str(error), display_detail="Sign in again to check this source."),)
             shown = tuple(SourceRow({name: row.get(name) for name in FIELDS if name in row}, refused) for row in rows)
             return SourcesView(shown, needs_sign_in=True)
 

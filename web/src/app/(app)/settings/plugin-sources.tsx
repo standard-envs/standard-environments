@@ -1,20 +1,25 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import {
-  fetchSourceSuggestions,
   fetchSources,
+  fetchSourceSuggestions,
+  recheckSources,
   saveSources,
   SourceRefusal,
   type SourceValues,
-  type SourcesView,
+  type SourcesSaved,
+  type SourceSuggestion,
 } from "@/data/plugin-sources-client";
 import type { PluginSourceField, PluginSources } from "@/data/plugin-settings-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { refusedAccess } from "@/lib/query-client";
+import { useIdentity } from "@/lib/identity";
+import { useZeroPluginSources, type ZeroPluginSources } from "@/lib/zero-reads";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 
 /** The form's text for one value: a list is comma-separated. */
 function shown(field: PluginSourceField, value: unknown): string {
@@ -40,80 +45,198 @@ function blank(fields: readonly PluginSourceField[], values: SourceValues = {}):
   );
 }
 
-/** A triggered plugin's sources: each with its checks, an editor for one at a time, and
- *  senders found in the provider that may be added. Saving sends the whole list. */
+/** Mount editor state only for the current viewer's authorized source snapshot. */
 export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: PluginSources }) {
-  const queryClient = useQueryClient();
-  const key = ["settings", "plugins", plugin, "sources"] as const;
-  const suggestionsKey = [...key, "suggestions"] as const;
-  const [draft, setDraft] = useState<{ index: number | null; values: SourceValues } | null>(null);
-  // Both reads pass the same admin check, so a 403 on either closes the editor and resets the other
-  // read, which came through that access; resetting the list also reads it again.
-  /** Rethrow a failed read, first dropping what the section holds when it was refused with 403. */
-  const dropOnRefusal = (other: readonly unknown[]) => (error: unknown): never => {
-    if (refusedAccess(error)) {
-      setDraft(null);
-      void queryClient.resetQueries({ queryKey: other, exact: true });
-    }
-    throw error;
-  };
-  const view = useQuery({
-    queryKey: key,
-    queryFn: /** The saved list. */ ({ signal }) => fetchSources(plugin, signal).catch(dropOnRefusal(suggestionsKey)),
-  });
-  const suggestions = useQuery({
-    queryKey: suggestionsKey,
-    queryFn: /** Senders found in the provider. */ ({ signal }) => fetchSourceSuggestions(plugin, signal).catch(dropOnRefusal(key)),
-    enabled: false,
-  });
-  const save = useMutation({
-    mutationFn: (rows: SourceValues[]) => saveSources(plugin, rows),
-    onSuccess: (saved: SourcesView) => {
-      queryClient.setQueryData(key, saved);
-      setDraft(null);
-    },
-  });
-  // Every save sends the whole list, so nothing may change until the saved one has loaded,
-  // and no new draft starts while a save is in flight (its success clears the draft).
-  const loaded = view.data !== undefined;
-  const busy = !loaded || save.isPending;
-  const rows = view.data?.rows.map((row) => row.values) ?? [];
-  const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
-  const offered = suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
-  const refusal = save.error instanceof SourceRefusal ? save.error : null;
+  const { identity, capabilities } = useIdentity();
+  const snapshot = useZeroPluginSources(plugin, capabilities.isAdmin);
+  if (!capabilities.isAdmin) return null;
+  const scope = JSON.stringify([identity.userId, identity.role, plugin]);
+  if (snapshot !== undefined && snapshot !== ZERO_PENDING && !("view" in snapshot)) {
+    return <SourcesPending spec={spec} withdrawn />;
+  }
+  return <AuthorizedSources key={scope} plugin={plugin} spec={spec} scope={scope} snapshot={snapshot} />;
+}
 
-  /** Save the list with the draft put in place, or with one row removed. */
-  const commit = (index: number | null, values: SourceValues | null) => {
-    if (!loaded) return;
-    const next = rows.filter((_, at) => at !== index || values !== null).map((row, at) => (at === index && values ? values : row));
-    save.mutate(index === null && values ? [...next, values] : next);
+/** Explain a read in progress or an explicitly withdrawn authorized view. */
+function SourcesPending({ spec, withdrawn = false }: { spec: PluginSources; withdrawn?: boolean }) {
+  return (
+    <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
+        <Button type="button" variant="ghost" disabled>Add a source</Button>
+        <Button type="button" variant="ghost" disabled>Find senders</Button>
+        <Button type="button" variant="ghost" disabled>Recheck</Button>
+      </div>
+      <p role={withdrawn ? "alert" : "status"} className="text-[12px] text-muted">
+        {withdrawn ? "Access to the saved sources was withdrawn." : "Reading the sources…"}
+      </p>
+    </section>
+  );
+}
+
+/** Retain committed revisions and requests across reader changes within one authorized scope. */
+function AuthorizedSources({ plugin, spec, scope, snapshot }: {
+  plugin: string; spec: PluginSources; scope: string;
+  snapshot: ZeroPluginSources | typeof ZERO_PENDING | undefined;
+}) {
+  const client = useQueryClient();
+  const queryKey = ["settings", "plugin-sources", scope] as const;
+  const [committed, setCommitted] = useState<SourcesSaved>();
+  const [denied, setDenied] = useState<Error>();
+  /** A refusal closes this authorized scope across every reader transition. */
+  const refuse = (failure: Error) => {
+    setDenied(failure);
+    setCommitted(undefined);
+    client.removeQueries({ queryKey, exact: true });
   };
+  const rest = useQuery({
+    queryKey,
+    queryFn: /** A fallback read cannot supersede a write confirmed after it started. */ async ({ signal }) => {
+      const revision = committed?.revision ?? 0;
+      try { return { revision, view: await fetchSources(plugin, signal) }; }
+      catch (cause) {
+        if (!signal.aborted && refusedAccess(cause)) refuse(cause instanceof Error ? cause : new Error(String(cause)));
+        throw cause;
+      }
+    },
+    enabled: snapshot === undefined && !denied,
+    retry: false,
+    staleTime: Infinity,
+    refetchOnMount: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    refetchInterval: false,
+  });
+  useEffect(/** Cancel fallback reads and discard private cache when the live reader takes over. */ () => {
+    if (snapshot !== undefined) client.removeQueries({ queryKey: ["settings", "plugin-sources", scope], exact: true });
+  }, [client, scope, snapshot]);
+  useEffect(/** Forget private answers and cancel the scoped read when authorization leaves. */ () => {
+    return () => client.removeQueries({ queryKey: ["settings", "plugin-sources", scope], exact: true });
+  }, [client, scope]);
+  if (denied) return <p role="alert" className="text-[12px] text-err">{denied.message}</p>;
+  const fallback = rest.data && rest.data.revision >= (committed?.revision ?? 0) ? rest.data.view : committed;
+  const reading = snapshot === ZERO_PENDING || (snapshot === undefined && !rest.data);
+  const current = snapshot !== undefined && snapshot !== ZERO_PENDING ? snapshot
+    : { plugin, revision: committed?.revision ?? 0, view: reading ? null : fallback ?? null };
+  return <SourcesEditor plugin={plugin} spec={spec} snapshot={current} reading={reading}
+    readError={snapshot === undefined ? rest.error ?? undefined : undefined}
+    committedRevision={committed?.revision} onCommitted={setCommitted} onRefused={refuse} />;
+}
+
+/** Edit one list, using committed REST answers or waiting for their live replica revision. */
+function SourcesEditor({ plugin, spec, snapshot, reading, readError, committedRevision, onCommitted, onRefused }: {
+  plugin: string; spec: PluginSources; snapshot: ZeroPluginSources;
+  reading: boolean; readError?: Error; committedRevision?: number;
+  onCommitted: (saved: SourcesSaved) => void; onRefused: (failure: Error) => void;
+}) {
+  const scope = useRef<AbortController>(undefined);
+  useEffect(/** Stop outstanding requests when the viewer or authorized list leaves. */ () => {
+    const controller = new AbortController();
+    scope.current = controller;
+    return () => controller.abort();
+  }, []);
+  const [draft, setDraft] = useState<{ index: number | null; values: SourceValues; original?: string } | null>(null);
+  const [suggestions, setSuggestions] = useState<SourceSuggestion[]>();
+  const [finding, setFinding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [error, setError] = useState<Error>();
+  const [suggestionError, setSuggestionError] = useState<Error>();
+  const loaded = snapshot.view !== null;
+  const view = snapshot.view ?? { rows: [], needs_sign_in: false, sign_in: false };
+  const rows = view.rows.map((row) => row.values);
+  const observing = saving || rechecking || (committedRevision !== undefined && snapshot.revision < committedRevision);
+  const busy = !loaded || observing;
+  const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
+  const offered = suggestions?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
+  const refusal = error instanceof SourceRefusal ? error : null;
+  if (loaded && draft?.index !== null && draft?.index !== undefined && draft.original !== JSON.stringify(rows[draft.index])) setDraft(null);
+
+  /** A 403 withdraws every private answer and stops late requests from restoring it. */
+  const failed = (cause: unknown, controller: AbortController, suggestion = false) => {
+    if (controller.signal.aborted) return;
+    const failure = cause instanceof Error ? cause : new Error(String(cause));
+    if (refusedAccess(cause)) {
+      controller.abort();
+      setDraft(null);
+      setSuggestions(undefined);
+      onRefused(failure);
+    }
+    if (suggestion) setSuggestionError(failure);
+    else setError(failure);
+  };
+  /** Find senders only for this explicit click and this still-authorized editor. */
+  const find = async () => {
+    const controller = scope.current;
+    if (!controller || !loaded || finding || controller.signal.aborted) return;
+    setFinding(true);
+    setSuggestionError(undefined);
+    try {
+      const found = await fetchSourceSuggestions(plugin, controller.signal);
+      if (!controller.signal.aborted) setSuggestions(found);
+    } catch (cause) { failed(cause, controller, true); }
+    finally { if (!controller.signal.aborted) setFinding(false); }
+  };
+  /** Save the list with the draft put in place, or with one row removed. */
+  const commit = async (index: number | null, values: SourceValues | null) => {
+    const controller = scope.current;
+    if (!controller || busy || controller.signal.aborted) return;
+    // Keep whole-list PUTs so concurrent admins retain last-commit-wins behavior.
+    // This editor waits for its confirmed revision before another live PUT.
+    const next = rows.filter((_, at) => at !== index || values !== null).map((row, at) => (at === index && values ? values : row));
+    setSaving(true);
+    setError(undefined);
+    try {
+      const saved = await saveSources(plugin, index === null && values ? [...next, values] : next, controller.signal);
+      if (!controller.signal.aborted) {
+        onCommitted(saved);
+        setDraft(null);
+      }
+    } catch (cause) { failed(cause, controller); }
+    finally { if (!controller.signal.aborted) setSaving(false); }
+  };
+  /** Observe current provider checks once and apply the committed answer in the active reader. */
+  const recheck = async () => {
+    const controller = scope.current;
+    if (!controller || observing || controller.signal.aborted) return;
+    setRechecking(true);
+    setError(undefined);
+    try {
+      const checked = await recheckSources(plugin, controller.signal);
+      if (!controller.signal.aborted) {
+        onCommitted(checked);
+      }
+    } catch (cause) { failed(cause, controller); }
+    finally { if (!controller.signal.aborted) setRechecking(false); }
+  };
+  if (readError) return <p role="alert" className="text-[12px] text-err">{readError.message}</p>;
+  if (reading) return <SourcesPending spec={spec} />;
 
   return (
     <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
         <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index: null, values: blank(spec.fields) })}>
           Add a source
         </Button>
-        <Button type="button" variant="ghost" disabled={suggestions.isFetching} onClick={() => void suggestions.refetch()}>
-          {suggestions.isFetching ? "Reading recent mail…" : "Find senders"}
+        <Button type="button" variant="ghost" disabled={!loaded || finding} onClick={() => void find()}>
+          {finding ? "Reading recent mail…" : "Find senders"}
         </Button>
+        <Button type="button" variant="ghost" disabled={observing} onClick={() => void recheck()}>Recheck</Button>
       </div>
-      {view.data?.needs_sign_in ? (
+      {!loaded ? <p role="status" className="text-[12px] text-muted">Saved source checks are unavailable.</p> : null}
+      {view.needs_sign_in ? (
         <p role="status" className="font-mono text-[11px] text-warn">
           Saving needs a permission the stored sign-in does not grant.{" "}
-          {view.data.sign_in ? (
+          {view.sign_in ? (
             <a className="underline" href={`${API_BASE_URL}/plugin-events/${encodeURIComponent(plugin)}/sign-in`}>
               Sign in again
             </a>
           ) : null}
         </p>
       ) : null}
-      {view.isError ? <p role="alert" className="text-[12px] text-err">Could not read the sources: {view.error.message}</p> : null}
-      {view.isPending ? <p className="text-[12px] text-muted">Reading the sources…</p> : null}
       <ul className="flex flex-col gap-1">
-        {view.data?.rows.map((row, index) => (
+        {view.rows.map((row, index) => (
           <li key={String(row.values[spec.key])} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-border px-2 py-1 text-[12px]">
             <span className="font-mono">{String(row.values[spec.key])}</span>
             {row.checks.map((check) => (
@@ -123,17 +246,17 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
               </span>
             ))}
             <span className="ml-auto flex gap-2">
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index, values: blank(spec.fields, row.values) })}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index, values: blank(spec.fields, row.values), original: JSON.stringify(row.values) })}>
                 Edit
               </Button>
-              <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => commit(index, null)}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => commit(index, null)}>
                 Remove
               </Button>
             </span>
           </li>
         ))}
       </ul>
-      {suggestions.isError ? <p role="alert" className="text-[12px] text-err">Could not read recent mail: {suggestions.error.message}</p> : null}
+      {suggestionError ? <p role="alert" className="text-[12px] text-err">Could not read recent mail: {suggestionError.message}</p> : null}
       {offered?.length === 0 ? <p className="text-[12px] text-muted">No new senders in recent mail.</p> : null}
       {offered?.length ? (
         <ul aria-label="Suggested senders" className="flex flex-col gap-1">
@@ -182,9 +305,9 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
               </label>
             ),
           )}
-          <div className="flex items-center gap-3">
-            <Button type="submit" variant="primary" disabled={save.isPending || !loaded}>
-              {save.isPending ? "Saving…" : "Save source"}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" variant="primary" disabled={busy}>
+              {saving ? "Saving…" : "Save source"}
             </Button>
             <Button type="button" variant="ghost" onClick={() => setDraft(null)}>
               Cancel
@@ -192,7 +315,7 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
           </div>
         </form>
       ) : null}
-      {save.error ? <p role="alert" className="font-mono text-[11px] text-err">{save.error.message}</p> : null}
+      {error ? <p role="alert" className="font-mono text-[11px] text-err">{error.message}</p> : null}
     </section>
   );
 }

@@ -27,7 +27,13 @@ from ge_api.services.run_group_retries import owner_principal
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.plugin_trigger import IssueRecord, StateEntry, TriggerEvent
+from ge_core.plugin_trigger import (
+    IssueRecord,
+    StateEntry,
+    TriggerContext,
+    TriggerEvent,
+    lazy_worker_token,
+)
 from ge_core.ports.identity import Principal
 
 
@@ -87,6 +93,21 @@ async def load_trigger_state(session: AsyncSession, name: str) -> dict[str, Stat
         ).where(PluginTriggerState.plugin == name)
     )
     return {key: StateEntry(value, at) for key, value, at in rows.all()}
+
+
+async def plugin_context(
+    session: AsyncSession, services: Services, name: str
+) -> TriggerContext:
+    """Read the plugin's state and release the connection before provider I/O."""
+    batch = services.settings.gcpbatch
+    state = await load_trigger_state(session, name)
+    await session.commit()
+    return TriggerContext(
+        name,
+        batch.project or "",
+        state,
+        lazy_worker_token(batch.worker_service_account or ""),
+    )
 
 
 async def load_issue_records(

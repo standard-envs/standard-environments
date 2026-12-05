@@ -1,4 +1,4 @@
-"""Zero snapshots (credential options, plugin cards) are written at start only."""
+"""Zero snapshot publishers are started only when Zero is enabled."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -23,7 +23,7 @@ def _isolate_startup_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     zero_enabled: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The API lifespan writes the Zero options row and the plugin cards."""
+    """Startup writes options and cards and schedules the source checks."""
 
     class StopAfterSnapshot(Exception):
         """Stop startup immediately after the options persistence branch."""
@@ -39,6 +39,8 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     )
     persist_options = AsyncMock()
     publish_cards = AsyncMock()
+    publish_sources = AsyncMock()
+    start_background = Mock()
 
     def stop_after_snapshot(_settings):
         """Skip the rest of API initialization after checking startup wiring."""
@@ -56,6 +58,8 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
         main_module, "persist_deployment_credential_options", persist_options
     )
     monkeypatch.setattr(main_module, "publish_plugin_cards", publish_cards)
+    monkeypatch.setattr(main_module, "publish_plugin_sources", publish_sources)
+    monkeypatch.setattr(main_module, "run_beside", start_background)
     monkeypatch.setattr(main_module, "build_object_storage", stop_after_snapshot)
     monkeypatch.setattr(main_module, "start_cpu_line", Mock())
     monkeypatch.setattr(main_module.studio_control_router, "stop_loads", AsyncMock())
@@ -80,8 +84,15 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     if zero_enabled:
         persist_options.assert_awaited_once_with(sessionmaker, services)
         publish_cards.assert_awaited_once_with(sessionmaker)
+        start_background.assert_called_once()
+        bootstrap, _ = start_background.call_args.args
+        publish_sources.assert_not_awaited()
+        await bootstrap()
+        publish_sources.assert_awaited_once_with(sessionmaker, services)
     else:
         persist_options.assert_not_awaited()
         publish_cards.assert_not_awaited()
+        start_background.assert_not_called()
+        publish_sources.assert_not_awaited()
     assert app.state.sessionmaker is sessionmaker
     assert app.state.services is services

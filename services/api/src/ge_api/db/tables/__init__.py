@@ -32,6 +32,7 @@ from ge_api.db.tables.analyses import (
     PluginCard,
     PluginRoleSettings,
     PluginSettings,
+    PluginSourceDisplay,
     PluginTriggerState,
     UserPluginPick,
 )
@@ -627,6 +628,7 @@ __all__ = [
     "PluginCard",
     "PluginRoleSettings",
     "PluginSettings",
+    "PluginSourceDisplay",
     "PluginTriggerState",
     "Org",
     "OrgMember",

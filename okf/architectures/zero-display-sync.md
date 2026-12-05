@@ -31,6 +31,7 @@ sources:
   - resource: "scripts/zero_runtime_inputs.py"
 covers:
   - "services/api/src/ge_api/db/zero_publication.py"
+  - "services/api/migrations/versions/20261203_plugin_source_displays.py"
   - "services/api/src/ge_api/db/tables/zero_publication.py"
   - "services/api/src/ge_api/db/tables/vault_endpoint_rows.py"
   - "services/api/migrations/versions/20261202_vault_endpoint_rows.py"
@@ -207,6 +208,17 @@ replica shows them or no longer lists the card, a later change supersedes them, 
 the one-shot deadline asks REST, with the saved answer cached meanwhile.
 Settings > Plugins starts the vault and agent verdict reads with the list; both
 stay REST.
+
+`plugins.sources` (STA-232) serves one plugin's saved source list, provider
+checks and revision through `plugin_source_displays`. The verified user's
+stored admin or dev role authorizes the query. The published row carries a
+display snapshot. Trigger state, sign-in state and provider tokens remain
+private. Settings waits for a pending Zero read. It makes one source GET when
+Zero is disabled, unavailable or completes without an initial display. A pending
+replacement read keeps the current draft. A changed source row discards its draft.
+A save commits the list and checks together. **Recheck** makes one explicit POST
+and writes its observation only if the saved revision still matches. **Find senders**
+makes its provider GET only on click. Withdrawal clears the rows, draft and suggestions.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing
