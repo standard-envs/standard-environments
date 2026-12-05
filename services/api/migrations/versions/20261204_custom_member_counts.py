@@ -269,8 +269,11 @@ ON CONFLICT (benchmark_id, ordinal) DO UPDATE SET
 END;
 $$;
 """
-#: Its filled rows of the targets' families, read before the prune deletes a moved row:
-#: counts are carried by family and readiness by task, from either member table.
+#: Filled rows of the families of targets a custom benchmark holds, read before the
+#: prune deletes a moved row: counts carry by family, readiness by task, either table.
+# Review (a carry racing a family refresh keeps old counts) does not hold past the
+# write: a public or shared benchmark's member change queues the family for the drain
+# (20261202 trigger), and a private benchmark's family is recounted each start.
 _CARRY = """
     SELECT jsonb_agg(to_jsonb(f)) INTO carried FROM (
         SELECT m.task_id, m.org, m.name, m.signed_in_run_count,
@@ -278,14 +281,18 @@ _CARRY = """
             m.public_graded_trial_count, m.run_readiness
         FROM custom_benchmark_task_members m
         WHERE m.run_readiness IS NOT NULL AND (m.org, m.name) IN (
-            SELECT t.org, t.name FROM tasks t WHERE t.task_id = ANY(targets))
+            SELECT t.org, t.name FROM tasks t
+            JOIN custom_benchmark_tasks b ON b.task_id = t.task_id
+            WHERE t.task_id = ANY(targets))
         UNION ALL
         SELECT c.task_id, c.org, c.name, c.signed_in_run_count,
             c.signed_in_graded_trial_count, c.public_run_count,
             c.public_graded_trial_count, c.run_readiness
         FROM canonical_dataset_task_members c
         WHERE c.run_readiness IS NOT NULL AND (c.org, c.name) IN (
-            SELECT t.org, t.name FROM tasks t WHERE t.task_id = ANY(targets))
+            SELECT t.org, t.name FROM tasks t
+            JOIN custom_benchmark_tasks b ON b.task_id = t.task_id
+            WHERE t.task_id = ANY(targets))
     ) f;"""
 #: A row the upsert left pending takes the carried facts; one still pending, with no
 #: family or task to carry from, queues its family for the score drain to fill.

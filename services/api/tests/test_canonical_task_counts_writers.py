@@ -882,7 +882,7 @@ async def test_role_change_refreshes_shared_only_families(
     )
     assert changed == 1
     assert captured["user_ids"] == ["demoted-admin"]
-    sql = str(session.execute.await_args_list[0].args[0])
+    sql = str(session.execute.await_args.args[0])
     assert "task_shares" in sql
     assert "custom_benchmark_shares" in sql
     assert "custom_benchmarks" in sql

@@ -11,6 +11,7 @@ from unittest.mock import ANY, AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmarkTaskMember
@@ -191,13 +192,16 @@ async def test_refresh_writes_counts_and_readiness_onto_custom_member_rows(
 async def test_readiness_refresh_writes_custom_member_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A task change refreshes the readiness its custom member rows store."""
+    """A task change refreshes the readiness its filled custom member rows store, and
+    leaves a pending row for the refresh that fills its counts with it."""
     tid = uuid4()
     member = _member(tid)
+    member.run_readiness = {"runnable": False, "admission": "pending", "reason": None}
+    pending = _member(tid)
     session = AsyncMock()
     session.scalars.side_effect = [
         _result([]),
-        _result([member]),
+        _result([member, pending]),
         _result([SimpleNamespace(task_id=tid)]),
     ]
     session.execute.return_value = _result([])
@@ -222,6 +226,7 @@ async def test_readiness_refresh_writes_custom_member_rows(
         "admission": "accepted",
         "reason": None,
     }
+    assert pending.run_readiness is None
 
 
 class _StartupSession:
@@ -326,6 +331,38 @@ async def test_startup_repairs_private_custom_families_as_private_datasets(
 
 
 @pytest.mark.asyncio
+async def test_startup_runs_the_custom_pass_after_the_canonical_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing custom chunk raises only after the canonical passes and the orphan
+    sweep have run, so the new pass cannot stop the work main already did."""
+    seen: list[str] = []
+
+    async def passes(*_args: object, lock_name: str, **_kwargs: object) -> int:
+        """Record which startup pass ran, in line with the statements."""
+        seen.append(f"pass {lock_name}")
+        return 0
+
+    monkeypatch.setattr(canonical_task_counts, "run_startup_reconcile_pass", passes)
+    await canonical_task_counts.refresh_all_canonical_task_counts(
+        lambda: _StartupSession(seen)
+    )
+    order = [
+        "pass"
+        if sql.startswith("pass ge.canonical")
+        else "custom"
+        if sql.startswith("pass ge.custom")
+        else "private"
+        if "canonical_dataset_task_members.dataset_id" in sql.split("\n")[0]
+        else "sweep"
+        if sql.startswith("DELETE FROM canonical_task_viewer_counts")
+        else sql
+        for sql in seen
+    ]
+    assert order == ["pass", "private", "sweep", "custom"]
+
+
+@pytest.mark.asyncio
 async def test_startup_keeps_viewer_counts_of_custom_only_families(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -348,41 +385,43 @@ async def test_startup_keeps_viewer_counts_of_custom_only_families(
 async def test_role_change_leaves_custom_only_families_to_the_drain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A role change counts families canonical members hold in its request, as before,
-    and queues the families only custom members hold for the drain."""
+    """An account's refresh counts families canonical members hold in its request, as
+    before, and queues for the drain those only custom members hold, forks included."""
     monkeypatch.setattr(
         canonical_task_counts,
         "_resolve_target_families",
-        AsyncMock(return_value=[("o", "custom"), ("o", "kept")]),
+        AsyncMock(return_value=[("o", "fork"), ("o", "kept")]),
     )
-    refresh = AsyncMock(return_value=1)
-    monkeypatch.setattr(canonical_task_counts, "refresh_canonical_task_counts", refresh)
+    locks = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "_lock_member_rows", locks)
     seen: list[str] = []
-    results: Iterator[list[object]] = iter(
-        [[("o", "custom"), ("o", "kept")], [("o", "kept")], []]  # union, held, queue
-    )
+    results: Iterator[list[object]] = iter([[("o", "kept")], []])  # held, queue
 
     async def run(statement: Any) -> MagicMock:
         """Record *statement* and answer with the next result."""
         seen.append(_sql(statement))
         return _result(next(results))
 
-    changed = await canonical_task_counts.refresh_user_canonical_task_counts(
+    await canonical_task_counts.refresh_canonical_task_counts(
         SimpleNamespace(execute=run),
-        "u",
+        families=[("o", "kept")],
+        include_readiness=False,
+        user_ids=["u"],
     )
-    assert changed == 1
-    refresh.assert_awaited_once_with(
-        ANY, families={("o", "kept")}, include_readiness=False, user_ids=["u"]
-    )
-    held, queue = seen[1:]
+    held, queue = seen
     assert held.startswith("SELECT DISTINCT canonical_dataset_task_members.org")
     assert queue.startswith(
         "INSERT INTO score_refresh_queue (task_org, task_name, queued_by_insert, "
         "drain_only) SELECT custom_only_families.org, custom_only_families.name, "
         "true AS anon_1, true AS anon_2 \nFROM (SELECT unnest(ARRAY['o']) AS org, "
-        "unnest(ARRAY['custom']) AS name) AS custom_only_families"
+        "unnest(ARRAY['fork']) AS name) AS custom_only_families"
     )
+    pick = locks.await_args_list[0].args[1]
+    locked = _sql(
+        sa.select(CustomBenchmarkTaskMember).where(pick(CustomBenchmarkTaskMember))
+    )
+    assert "ARRAY['kept']" in locked
+    assert "'fork'" not in locked
 
 
 def test_run_keys_follow_runnable_to_rather_than_visible_to() -> None:
@@ -500,6 +539,13 @@ def test_member_projection_carries_facts_read_before_the_prune() -> None:
     carry = refresh.index("SELECT jsonb_agg(to_jsonb(f)) INTO carried")
     assert carry < refresh.index("DELETE FROM custom_benchmark_task_members m")
     assert "FROM canonical_dataset_task_members c" in refresh
+    # Only targets a custom benchmark holds carry; a canonical-only update skips it.
+    families = (
+        "SELECT t.org, t.name FROM tasks t\n"
+        "            JOIN custom_benchmark_tasks b ON b.task_id = t.task_id\n"
+        "            WHERE t.task_id = ANY(targets))"
+    )
+    assert migration["_CARRY"].count(families) == 2
     upsert = refresh.index("created_at = EXCLUDED.created_at;")
     fill = refresh.index("UPDATE custom_benchmark_task_members m SET")
     queue = refresh.index("INSERT INTO score_refresh_queue")
