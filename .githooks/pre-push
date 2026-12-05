@@ -101,15 +101,26 @@ test_paths_file=$(mktemp "$git_common_dir/ge-prepush-paths.XXXXXX")
 cat >"$updates_file"
 has_updates=false
 [ -s "$updates_file" ] && has_updates=true
+scope_known=false
 # A branch's first push carries its review receipt (CLAUDE.md Git rule 6).
 zero_sha=0000000000000000000000000000000000000000
 while read -r _local_ref local_sha remote_ref remote_sha; do
   case $remote_ref in refs/heads/*) ;; *) continue ;; esac
   [ "$remote_sha" = "$zero_sha" ] && [ "$local_sha" != "$zero_sha" ] || continue
-  base=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
-  if ! "$python" "$review_checker" .review "$local_sha" "$base"; then
-    echo "pre-push: run the review command for your session in CLAUDE.md Git rule 6 once on this branch" >&2
-    exit 1
+  main_sha=$(git rev-parse --verify "refs/remotes/$remote_name/main" 2>/dev/null || true)
+  base=$(git merge-base "$local_sha" "$main_sha" 2>/dev/null || true)
+  if ! GE_REVIEW_MAIN="$main_sha" \
+    "$python" "$review_checker" .review "$local_sha" "$base" >/dev/null 2>&1; then
+    if [ "$scope_known" = false ] && "$python" "$classifier" \
+      --collect "$remote_name" "$updates_file" "$test_paths_file"; then
+      scope_known=true
+    fi
+    if ! GE_REVIEW_MAIN="$main_sha" \
+      GE_REVIEW_MANIFEST="$test_paths_file" GE_REVIEW_CLASSIFIER="$classifier" \
+      "$python" "$review_checker" .review "$local_sha" "$base"; then
+      echo "pre-push: run the review command for your session in CLAUDE.md Git rule 6 once on this branch" >&2
+      exit 1
+    fi
   fi
 done <"$updates_file"
 # A pushed commit may not add unmarked polling (CLAUDE.md Code rules 10-11).
@@ -126,15 +137,12 @@ if [ -f "$polling_policy" ]; then
       python "$polling_policy" --check-diff "$base" "$local_sha" || exit 1
   done <"$updates_file"
 fi
-scope_known=false
-if "$python" "$classifier" \
+if [ "$scope_known" = false ] && "$python" "$classifier" \
   --collect "$remote_name" "$updates_file" "$test_paths_file"; then
   scope_known=true
 fi
 rm -f "$updates_file"
 if [ "$scope_known" = false ] && [ "$has_updates" = false ]; then
-  # No lines: nothing new to push, or git already rejected the ref (stale lease).
-  rm -f "$test_paths_file"
   exit 0
 fi
 if [ "$scope_known" = false ]; then

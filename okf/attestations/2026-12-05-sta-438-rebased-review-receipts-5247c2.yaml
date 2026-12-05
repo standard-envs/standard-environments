@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-438-rebased-review-receipts"
+  at: "2026-12-05T18:31:49.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the receipt and generated-owner sections against review_receipt.py, the hook, and run_touched_tests.py; unrelated gate and watcher behavior was not reverified."
+  details: "Document rebased receipt coverage and require the generator owner test in the pushed head selection."

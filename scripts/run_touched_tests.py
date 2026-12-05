@@ -13,6 +13,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -1458,13 +1459,16 @@ def _run_shared_contracts(completion: Path | None = None) -> None:
 
 # Trees of files no test imports and the test that runs them: a generator's output,
 # rebuilt and compared, or migrations, applied and reversed. The next is a row.
-OWNED_TREES = {
+GENERATED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
     ),
     "packages/plugins/alert-triage/evals/tasks/": (
         "packages/plugins/alert-triage/tests/test_eval_generate.py"
     ),
+}
+OWNED_TREES = {
+    **GENERATED_TREES,
     "services/api/migrations/": "services/api/tests/test_migrations.py",
 }
 
@@ -2193,6 +2197,24 @@ def execute_groups(
             execute_current(group.paths, recorded, group.base)
 
 
+def selected_tests_for_head(groups: list[PushedGroup], sha: str) -> list[str]:
+    """Select the same Python targets the gate will use for one pushed tree."""
+    group = next((group for group in groups if group.sha == sha), None)
+    if group is None or group.base is None:
+        raise ValueError("push has no matching change provenance")
+    with _pushed_tree(sha) as tree, _working_directory(tree), project_environment(tree):
+        recorded = tuple(
+            change for change in group.changes if change[0].startswith(("R", "D"))
+        )
+        roots, _, _ = touched_surfaces(group.paths, changes=recorded, base=group.base)
+        changed_tests = [
+            path
+            for path in group.paths
+            if test_kind(path) == "python" and Path(path).is_file()
+        ]
+    return list(dict.fromkeys([*roots, *changed_tests]))
+
+
 def main() -> int:
     """What the hook asked for: a classification, a collection, or the gate's run of
     the selected surfaces, each on the tree the push names."""
@@ -2205,12 +2227,18 @@ def main() -> int:
     parser.add_argument("--label", action="store_true")
     parser.add_argument("--production", action="store_true")
     parser.add_argument("--run-gate", action="store_true")
+    parser.add_argument("--selected-tests", metavar="SHA")
     parser.add_argument("paths_file", type=Path)
     args = parser.parse_args()
     if args.collect:
         remote_name, updates_file = args.collect
         return collect_paths(remote_name, Path(updates_file), args.paths_file)
     paths, groups = read_manifest(args.paths_file)
+    if args.selected_tests:
+        with contextlib.redirect_stdout(sys.stderr):
+            selected = selected_tests_for_head(groups, args.selected_tests)
+        print(json.dumps(selected))
+        return 0
     if args.has_paths:
         return 0 if paths else 1
     if args.label:

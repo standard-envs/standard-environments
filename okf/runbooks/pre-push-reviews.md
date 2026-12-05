@@ -34,6 +34,7 @@ sources:
   - "cli/tests/test_bounded_suite_skip_report.py"
   - "cli/tests/test_surface_map.py"
   - "cli/tests/test_prepush_scope.py"
+  - "cli/tests/test_review_rebase.py"
   - "cli/tests/test_web_gate_selection.py"
   - "cli/tests/test_compile_graph.py"
   - "cli/tests/test_script_package_selector.py"
@@ -90,6 +91,13 @@ same Sonnet or Opus 5.5 models, for a full head SHA that is not the merge base.
 The hook judges a receipt with `scripts/review_receipt.py` from the pushing checkout,
 because that checkout's `CLAUDE.md` decides what its session writes. A branch with no
 copy of the script gets the one beside the hook.
+
+A completed review still covers its rebased head when each head's changes against its
+own merge base with the push's remote main have the same handwritten paths, modes and
+whitespace-sensitive edits. Offsets can move. Generated files from the selector's
+generator-owned trees may differ only when that tree's generator test is selected for
+the pushed head. A missing commit or failed comparison requires a new review. The
+existing rule also accepts a reviewed commit still in the push and ahead of its base.
 
 The hook hands every push to the `pre-push` task in the `mise.toml` beside it
 (`mise run pre-push`), which finds the interpreter uv gives that checkout's
@@ -204,8 +212,9 @@ run folder the session's own tool calls name, taken only when its `scope.head_sh
 commit the receipt file is named for: a report leaf run in the background returns off the
 stream.
 
-The pre-push hook accepts either receipt format for a commit contained in the push
-and ahead of the merge base. A review with findings still counts: validate and fix
+The pre-push hook accepts each receipt format for a commit contained in the push
+and ahead of the merge base, or for equivalent rebased changes as described above.
+A review with findings still counts: validate and fix
 the findings in subsequent commits without another review pass. A receipt for an
 older merge base remains valid after main is merged into the branch. Markdown-only
 first pushes and subsequent pushes retain their existing review exemptions.
