@@ -60,6 +60,8 @@ Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, 
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+The CLI guide explains trace group discovery, local masking, named-folder upload,
+and the trace folder listing (STA-174).
 The Custom benchmarks guide's See more entry says that under a picked term a tile hides only when none of its measures has figures, and otherwise the tile says so in one line (2026-12-04, STA-334).
 The Read a trial guide's failure table explains when provider rejections and exhausted
 budgets count as zero and names the current one-machine Harbor grading gap (STA-345).

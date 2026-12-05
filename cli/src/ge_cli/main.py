@@ -86,6 +86,11 @@ skills_app = typer.Typer(
 )
 app.add_typer(skills_app, name="skills")
 
+traces_app = typer.Typer(
+    help="Upload and list your trace groups.", no_args_is_help=True
+)
+app.add_typer(traces_app, name="traces")
+
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
 )
@@ -840,6 +845,55 @@ def skills_push(
         f"overlay {overlay['overlay_id']}: {', '.join(overlay['folders'])} "
         f"({overlay['file_count']} files)"
     )
+
+
+@traces_app.command("push")
+def traces_push(
+    paths: list[Path] = typer.Argument(..., help="Trace files or session directories."),
+    folder: str = typer.Option(..., "--folder", help="Your destination folder name."),
+    label: str | None = typer.Option(None, "--label", help="Label for each group."),
+) -> None:
+    """Mask and upload complete trace groups to an owned folder."""
+    from ge_cli import _traces
+
+    try:
+        login = _push.load_login()
+        with _push.client() as http:
+            groups = _traces.push(login, http, paths, folder=folder, label=label)
+    except (_push.PushRefused, httpx.HTTPError, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+    for group in groups:
+        link = login.page_link(f"/tasks/traces/{group['group_id']}")
+        typer.echo(
+            f"{group['label']}: {group['status']} ({group['lane_count']} lanes) {link}"
+        )
+
+
+@traces_app.command("ls")
+def traces_ls(
+    folder: str | None = typer.Option(None, "--folder", help="Filter by folder name."),
+) -> None:
+    """List visible folders and their trace groups."""
+    from ge_cli import _traces
+
+    try:
+        login = _push.load_login()
+        with _push.client() as http:
+            folders = _traces.list_traces(login, http, folder)
+    except (_push.PushRefused, httpx.HTTPError, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+    if not folders:
+        typer.echo("No trace folders found.")
+    for item in folders:
+        typer.echo(item["name"])
+        for group in item["groups"]:
+            link = login.page_link(f"/tasks/traces/{group['group_id']}")
+            typer.echo(
+                f"  {group['label']}: {group['status']} "
+                f"({group['lane_count']} lanes) {link}"
+            )
 
 
 @models_app.command("refresh")

@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/agent4"
+  at: "2026-12-05T09:38:15.146602Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data against CLI discovery, layout validation, masked staging, uploads and trace folder routes."
+  details: "Documented CLI group discovery, mask-before-upload, filename refusal, links and authorized listing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-05T09:38:16.798223Z"
+  kind: reread
+  status: pass
+  method: "Read documentation authoring Initial guides and CLI seed against traces commands."
+  details: "CLI guide now describes tracing commands, accepted inputs, rules and options."
