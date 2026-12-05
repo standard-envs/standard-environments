@@ -443,3 +443,60 @@ it("ignores a second upload triggered in the same tick while one is already star
   await act(async () => { finish(group("uploaded", { group_id: "g-once", label: "lead" })); });
   expect(await within(dropZone).findByRole("status")).toHaveTextContent("Uploaded lead.");
 });
+
+it("keeps both directory entries and plain file items on a mixed drop instead of discarding directories", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const lead = new File(['{"lead":true}\n'], "sess-2.jsonl");
+  const lane = new File(['{"sub":true}\n'], "lane-2.jsonl");
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-mix", label: "sess-2" }));
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+
+  const subDir = {
+    isFile: false,
+    isDirectory: true,
+    fullPath: "/sess-2",
+    createReader: () => {
+      let done = false;
+      return {
+        readEntries: (cb: (entries: unknown[]) => void) => {
+          cb(done ? [] : [{
+            isFile: false,
+            isDirectory: true,
+            fullPath: "/sess-2/subagents",
+            createReader: () => {
+              let subDone = false;
+              return {
+                readEntries: (subCb: (entries: unknown[]) => void) => {
+                  subCb(subDone ? [] : [{ isFile: true, isDirectory: false, fullPath: "/sess-2/subagents/lane-2.jsonl", file: (fCb: (f: File) => void) => fCb(lane) }]);
+                  subDone = true;
+                },
+              };
+            },
+          }]);
+          done = true;
+        },
+      };
+    },
+  };
+
+  fireEvent.drop(dropZone, {
+    dataTransfer: {
+      items: [
+        { kind: "file", webkitGetAsEntry: () => null, getAsFile: () => lead },
+        { kind: "file", webkitGetAsEntry: () => subDir, getAsFile: () => null },
+      ],
+      files: [lead],
+    },
+  });
+
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    files: [
+      { path: "sess-2.jsonl", file: lead },
+      { path: "sess-2/subagents/lane-2.jsonl", file: lane },
+    ],
+  })));
+});

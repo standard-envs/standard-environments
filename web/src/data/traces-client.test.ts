@@ -86,7 +86,6 @@ it("uploads a trace group through POST /uploads, paginated signed-put targets wi
     status: "uploaded", failure: null, uploaded_at: "2026-12-05T10:00:00Z", byte_count: lead.size + lane.size, lane_count: 2,
   };
   let createBody: unknown = null;
-  let signedAttempt = 0;
 
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -112,8 +111,7 @@ it("uploads a trace group through POST /uploads, paginated signed-put targets wi
       }), { status: 200 });
     }
     if (method === "PUT" && url === "https://storage.googleapis.com/cas/s-1-0") {
-      signedAttempt += 1;
-      return new Response(null, { status: signedAttempt === 1 ? 503 : 200 });
+      return new Response(null, { status: 200 });
     }
     if (method === "PUT" && url === "https://storage.googleapis.com/cas/s-1-1") {
       return new Response(null, { status: 200 });
@@ -146,13 +144,13 @@ it("uploads a trace group through POST /uploads, paginated signed-put targets wi
     ],
   });
   const puts = calls.filter((call) => call.method === "PUT");
-  expect(puts).toHaveLength(3);
+  expect(puts).toHaveLength(2);
   expect(puts[0]).toMatchObject({
     url: "https://storage.googleapis.com/cas/s-1-0",
     credentials: "omit",
     headers: { "x-goog-content-length-range": `${lead.size},${lead.size}` },
   });
-  expect(puts[2]).toMatchObject({
+  expect(puts[1]).toMatchObject({
     url: "https://storage.googleapis.com/cas/s-1-1",
     credentials: "omit",
     headers: { "x-goog-content-length-range": `${lane.size},${lane.size}` },
@@ -259,4 +257,89 @@ it("turns malformed upload responses into a concise error instead of dumping raw
 
   await expect(uploadTraceGroup({ folder: "Refactors", files: [{ path: "lead.jsonl", file: lead }] }))
     .rejects.toThrow("The upload server returned an unexpected response.");
+});
+
+it("refuses bare Codex, Antigravity, Cursor, and Harbor files instead of uploading them as Claude Code", async () => {
+  const fetchSpy = vi.fn();
+  vi.stubGlobal("fetch", fetchSpy);
+
+  await expect(uploadTraceGroup({
+    folder: "Refactors",
+    files: [{ path: "rollout-2026-12-04.jsonl", file: new Blob(['{"type":"session_meta","payload":{"id":"t1"}}\n']) }],
+  })).rejects.toThrow("Codex sessions folder");
+
+  await expect(uploadTraceGroup({
+    folder: "Refactors",
+    files: [{ path: "transcript_full.jsonl", file: new Blob(['{"event":"start"}\n']) }],
+  })).rejects.toThrow("Antigravity brain folder");
+
+  await expect(uploadTraceGroup({
+    folder: "Refactors",
+    files: [{ path: "cursor-session.jsonl", file: new Blob(['{"role":"user","content":"hi"}\n']) }],
+  })).rejects.toThrow("Cursor projects folder");
+
+  await expect(uploadTraceGroup({
+    folder: "Refactors",
+    files: [{ path: "trajectory.json", file: new Blob(['{"steps":[]}']) }],
+  })).rejects.toThrow("trial folder containing trajectory.json");
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("refreshes an aging signed-put target URL before uploading a later file in the same page", async () => {
+  const lead = new Blob(['{"lead":1}\n']);
+  const lane = new Blob(['{"lane":2}\n']);
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const putUrls: string[] = [];
+
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/uploads")) {
+      return new Response(JSON.stringify({
+        session_id: "s-fresh", expires_at: "2026-12-06T10:00:00Z", file_count: 2, needed_count: 2, needed_bytes: lead.size + lane.size,
+      }), { status: 201 });
+    }
+    if (method === "GET" && url.endsWith("/uploads/s-fresh/targets?start=0")) {
+      return new Response(JSON.stringify({
+        items: [
+          { ordinal: 0, path: "abc.jsonl", size: lead.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/old-0" },
+          { ordinal: 1, path: "abc/subagents/sub.jsonl", size: lane.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/old-1" },
+        ],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "GET" && url.endsWith("/uploads/s-fresh/targets?start=1&limit=1")) {
+      return new Response(JSON.stringify({
+        items: [{ ordinal: 1, path: "abc/subagents/sub.jsonl", size: lane.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/fresh-1" }],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "PUT") {
+      putUrls.push(url);
+      if (url.endsWith("/old-0")) now += 601_000;
+      return new Response(null, { status: 200 });
+    }
+    if (method === "POST" && url.endsWith("/uploads/s-fresh/finalize")) {
+      return new Response(JSON.stringify({
+        group_id: "g-fresh", folder_id: "f-1", label: "abc", source: "claude-code",
+        status: "uploaded", failure: null, uploaded_at: "2026-12-05T10:00:00Z", byte_count: lead.size + lane.size, lane_count: 2,
+      }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  }));
+
+  await uploadTraceGroup({
+    folder: "Refactors",
+    files: [
+      { path: "abc.jsonl", file: lead },
+      { path: "abc/subagents/sub.jsonl", file: lane },
+    ],
+  });
+
+  expect(putUrls).toEqual([
+    "https://storage.googleapis.com/cas/old-0",
+    "https://storage.googleapis.com/cas/fresh-1",
+  ]);
 });

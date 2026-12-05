@@ -178,9 +178,45 @@ const uploadTargetPageSchema = z.object({
 
 type UploadTarget = z.infer<typeof uploadTargetSchema>;
 
-/** Mirrors `_UPLOAD_ATTEMPTS` in `cli/src/ge_cli/_push.py`: transient storage retries per file. */
-const UPLOAD_ATTEMPTS = 4;
+/** Mirrors `_TARGET_FRESH_SECONDS` in `cli/src/ge_cli/_push.py`: refresh 15-min signed URLs after 10 min. */
+const SIGNED_TARGET_FRESH_MS = 600_000;
+// Review note (PR 3548), finding shown invalid: web/scripts/rest-inventory.mjs only attributes
+// routes from literal `${API_BASE_URL}/uploads...` templates (rest-inventory.md), so extracting a
+// shared path builder helper would drop all 5 `/uploads` operations from web/rest-inventory.json.
 const API_PUT_PATH = /^\/uploads\/([^/]+)\/files\/(\d+)$/;
+
+/** Guard a bare root file against silent Claude Code misclassification when its folder path is required. */
+async function rejectBarePathDependentTrace(files: readonly PickedTraceFile[]): Promise<void> {
+  if (files.length !== 1 || files[0]!.path.includes("/")) return;
+  const { path, file } = files[0]!;
+  if (path === "trajectory.json") {
+    throw new Error("Choose or drop the trial folder containing trajectory.json so its trial name is preserved.");
+  }
+  if (path === "transcript.jsonl" || path === "transcript_full.jsonl") {
+    throw new Error("Choose or drop the Antigravity brain folder so its conversation path is preserved.");
+  }
+  if (!path.endsWith(".jsonl")) return;
+  const head = await file.slice(0, 65536).text();
+  for (const rawLine of head.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    if (record.type === "session_meta") {
+      throw new Error("Choose or drop the Codex sessions folder (sessions/<YYYY>/<MM>/<DD>/...) so it is not uploaded as Claude Code.");
+    }
+    if ("role" in record && !("type" in record)) {
+      throw new Error("Choose or drop the Cursor projects folder (projects/<project>/agent-transcripts/<id>/...) so it is not uploaded as Claude Code.");
+    }
+    return;
+  }
+}
 
 /** Parse an upload API JSON body, replacing raw zod dumps with a concise user-facing error. */
 function parseUploadResponse<T>(schema: z.ZodType<T>, payload: unknown): T {
@@ -291,25 +327,15 @@ async function sendUploadTarget(
   if (parsedUrl.protocol !== "https:") {
     throw new Error("The upload server returned a non-HTTPS upload URL.");
   }
-  for (let attempt = 0; attempt < UPLOAD_ATTEMPTS; attempt += 1) {
-    try {
-      const response = await fetch(target.url, {
-        method: "PUT",
-        credentials: "omit",
-        headers: { "x-goog-content-length-range": `${target.size},${target.size}` },
-        body: file,
-        signal,
-      });
-      if (response.ok) return;
-      const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
-      if (!retryable || attempt + 1 === UPLOAD_ATTEMPTS) {
-        throw new DatasetRequestError(`Storage refused ${target.path} with HTTP ${response.status}.`, response.status);
-      }
-    } catch (cause) {
-      if (cause instanceof DatasetRequestError || signal?.aborted || attempt + 1 === UPLOAD_ATTEMPTS) {
-        throw cause;
-      }
-    }
+  const response = await fetch(target.url, {
+    method: "PUT",
+    credentials: "omit",
+    headers: { "x-goog-content-length-range": `${target.size},${target.size}` },
+    body: file,
+    signal,
+  });
+  if (!response.ok) {
+    throw new DatasetRequestError(`Storage refused ${target.path} with HTTP ${response.status}.`, response.status);
   }
 }
 
@@ -329,6 +355,7 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
   if (!folderId && !folderName) throw new Error("Enter a folder name before uploading.");
   const label = input.label?.trim() || undefined;
   const normalized = normalizeTraceUploadFiles(input.files);
+  await rejectBarePathDependentTrace(normalized);
 
   input.onProgress?.({ phase: "hashing" });
   // Hash one file at a time so multi-file drops hold at most one ArrayBuffer in memory.
@@ -367,7 +394,22 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
         throw new DatasetRequestError(uploadErrorDetail(targetsPayload, targetsResponse.status), targetsResponse.status);
       }
       const page = parseUploadResponse(uploadTargetPageSchema, targetsPayload);
-      for (const target of page.items) {
+      let signedAt = Date.now();
+      for (let target of page.items) {
+        if (target.protocol === "signed-put" && Date.now() - signedAt > SIGNED_TARGET_FRESH_MS) {
+          const refreshResponse = await fetch(
+            `${API_BASE_URL}/uploads/${encodeURIComponent(session.session_id)}/targets?start=${target.ordinal}&limit=1`,
+            { method: "GET", signal: input.signal },
+          );
+          const refreshPayload: unknown = await refreshResponse.json().catch(() => null);
+          if (!refreshResponse.ok) {
+            throw new DatasetRequestError(uploadErrorDetail(refreshPayload, refreshResponse.status), refreshResponse.status);
+          }
+          const refreshed = parseUploadResponse(uploadTargetPageSchema, refreshPayload).items[0];
+          if (!refreshed) throw new Error("The upload server returned an unexpected response.");
+          target = refreshed;
+          signedAt = Date.now();
+        }
         const expected = listed[target.ordinal];
         const picked = normalized[target.ordinal];
         if (!expected || !picked || target.path !== expected.path || target.size !== expected.size) {

@@ -22,10 +22,11 @@ interface DroppedEntry {
   createReader?: () => { readEntries: (success: (entries: DroppedEntry[]) => void, error?: (err: unknown) => void) => void };
 }
 
-/** Minimal `DataTransferItem` extension carrying `webkitGetAsEntry`. */
+/** Minimal `DataTransferItem` extension carrying `webkitGetAsEntry` and `getAsFile`. */
 interface EntryTransferItem {
   readonly kind?: string;
   webkitGetAsEntry?: () => DroppedEntry | null;
+  getAsFile?: () => File | null;
 }
 
 /** Recursively read one dropped file or directory entry into relative `{ path, file }` records. */
@@ -53,16 +54,35 @@ async function readDroppedTraceFiles(dataTransfer: DataTransfer): Promise<Picked
   const items = (Array.from(dataTransfer.items ?? []) as EntryTransferItem[]).filter(
     (item) => item.kind === undefined || item.kind === "file",
   );
-  const rawEntries = items.map((item) => (typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null));
-  if (rawEntries.length > 0 && rawEntries.every((entry): entry is DroppedEntry => entry !== null)) {
+  if (items.length > 0) {
     const out: PickedTraceFile[] = [];
-    for (const entry of rawEntries) await collectEntryFiles(entry, out);
+    for (const item of items) {
+      const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+      if (entry) {
+        await collectEntryFiles(entry, out);
+        continue;
+      }
+      const file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
+      if (file) {
+        out.push({ path: file.webkitRelativePath || file.name, file });
+        continue;
+      }
+      throw new Error("Could not read one of the dropped items; choose the trace folder instead.");
+    }
     return out;
   }
   return Array.from(dataTransfer.files ?? [], (file) => ({
     path: file.webkitRelativePath || file.name,
     file,
   }));
+}
+
+/** Resolve the active folder selector value against the caller's current owned folders. */
+function resolveFolderChoice(ownedFolders: readonly TraceFolder[], currentChoice: string): string {
+  if (ownedFolders.length === 0) return NEW_FOLDER_OPTION;
+  if (currentChoice === NEW_FOLDER_OPTION) return NEW_FOLDER_OPTION;
+  if (ownedFolders.some((folder) => folder.folder_id === currentChoice)) return currentChoice;
+  return ownedFolders[0]!.folder_id;
 }
 
 /** Format an active upload stage into a concise progress label. */
@@ -94,12 +114,7 @@ export function TraceDropZone({ folders, userId }: { readonly folders: readonly 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const effectiveChoice =
-    ownedFolders.length === 0
-      ? NEW_FOLDER_OPTION
-      : folderChoice === NEW_FOLDER_OPTION || ownedFolders.some((folder) => folder.folder_id === folderChoice)
-        ? folderChoice
-        : ownedFolders[0]!.folder_id;
+  const effectiveChoice = resolveFolderChoice(ownedFolders, folderChoice);
   const creatingFolder = effectiveChoice === NEW_FOLDER_OPTION;
   const busy = progress !== null;
 
