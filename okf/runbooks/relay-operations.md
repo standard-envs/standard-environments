@@ -107,7 +107,9 @@ but registers nothing and the run surface offers none.
   but imports `fastapi.dependencies.utils.get_flat_dependant`, which newer
   FastAPI releases removed: `0.141.1` fails at import, `0.136.3` runs
   (observed 2026-09-02). Whatever environment runs the proxy must pin a
-  FastAPI that still ships that symbol.
+  FastAPI that still ships that symbol. `infra/litellm/uv.lock` locks 0.163.2
+  (GHSA-f56c-v883-vx8r), and the production proxy image installs that same wheel over
+  upstream's 0.136.3 (`images/litellm-proxy/`, STA-382).
 - Each registered model is a deployment named by its alias with
   `model_info.ge_user_id` and `ge_endpoint_id`; `GET /model/info` with the
   master key lists them for an audit.

@@ -250,7 +250,23 @@ gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/lit
   --format="value(image_summary.digest)"                   # this digest goes in variables.tf
 ```
 
-Before moving `litellm_image`, start the mirrored image against a Postgres that
+`litellm_image` is not the mirror itself but `litellm-proxy`, the mirror with FastAPI
+replaced by `infra/litellm/uv.lock`'s (GHSA-f56c-v883-vx8r, STA-382: upstream's lock
+holds 0.136.3, the fix is 0.163.2). After mirroring, point `images/litellm-proxy/Dockerfile`'s
+`FROM` at the mirrored digest, then build on beast from a clean checkout and record the
+printed digest and source sha256 in `variables.tf` (`cli/tests/test_litellm_proxy_pin.py`
+fails until you do):
+
+```bash
+uv run python scripts/build_litellm_proxy_image.py --registry us-east1-docker.pkg.dev/<project>/ge
+```
+
+The build refuses a base whose LiteLLM is not the pin, or whose FastAPI is already the
+lock's or newer; in that case delete `images/litellm-proxy/` and point `litellm_image`
+at the mirror again. Read upstream's FastAPI at the new tag first:
+`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
+
+Before moving `litellm_image`, start the built image against a Postgres that
 listens only on a unix socket, with a `?host=` URL like the service's: 1.109.0
 passed review and CI and still could not start on Cloud Run (2026-11-30). Start it
 once without `USE_V2_MIGRATION_RESOLVER=false` too, and drop that env from `main.tf`
@@ -317,7 +333,14 @@ curl -s -H "X-Serverless-Authorization: Bearer $IDENTITY" \
   -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/model/info" \
   | jq '[.data[] | select(.model_name | startswith("cheaperinference/"))] | length'
 curl -s -o /dev/null -w '%{http_code}\n' "$RUNTIME/model/info"        # 404: facade rejects management
+gcloud run services describe ge-litellm-<env> --region <region> \
+  --format='value(spec.template.spec.containers[0].image)'            # the litellm_image digest, 100% traffic
 ```
+
+An unauthenticated `GET $RUNTIME/v1/models` and a `POST $RUNTIME/v1/chat/completions` with
+`Authorization: Bearer sk-invalid` both answer LiteLLM's 401 before and after an image
+change; they prove the proxy starts and routes, not which FastAPI it runs. The image's
+build asserts that (`images/litellm-proxy/check_overlay.py`).
 
 Then launch one gateway-routed run on each lane. On `gcpbatch` the trial's
 agent phase must show non-zero usage counters; a `failed` attempt with

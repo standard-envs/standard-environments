@@ -2292,6 +2292,27 @@ def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(
 
 
 @pytest.mark.parametrize(
+    "path",
+    [
+        "images/litellm-proxy/Dockerfile",
+        "images/litellm-proxy/check_overlay.py",
+        "infra/litellm/uv.lock",
+        "infra/litellm/gcp/variables.tf",
+        "scripts/build_litellm_proxy_image.py",
+    ],
+)
+def test_the_proxy_pin_test_runs_when_an_input_of_its_image_changes(
+    path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A change to what the LiteLLM proxy image is built from selects its pin test."""
+    monkeypatch.chdir(ROOT)
+    _no_pick(monkeypatch)
+    _quiet(monkeypatch, naming=False)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert "cli/tests/test_litellm_proxy_pin.py" in roots
+
+
+@pytest.mark.parametrize(
     ("path", "guard"),
     [
         (

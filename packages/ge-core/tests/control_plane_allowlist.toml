@@ -516,6 +516,12 @@ uses = 1
 reason = "an image build on the build box: its build context, removed when the build returns"
 
 [[outside]]
+path = "scripts/build_litellm_proxy_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
 path = "scripts/build_hosted_image.py"
 names = ["tempfile"]
 uses = 1

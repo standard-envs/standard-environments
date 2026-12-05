@@ -390,6 +390,8 @@ A generic guard that scans many files runs for the input patterns listed beside 
 `cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
+Since 2026-12-05 `cli/tests/test_litellm_proxy_pin.py` does the same for the production LiteLLM proxy image,
+running for a change to `images/litellm-proxy/` or `infra/litellm/uv.lock` and failing when `litellm_image` was not built from them.
 Since 2026-11-11 a `uv.lock` change also selects tests that compare the installed
 Harbor with what GE records or reads from it; `HARBOR_READERS` now names fifteen (`test_error_policy.py` since
 issue 1863, `test_harbor_pin_criteria.py` since `STA-142`, and `test_harbor_pin_cpus.py` since `STA-353`): a Harbor pin move changes the

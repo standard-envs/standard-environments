@@ -185,6 +185,11 @@ SHARED_GUARD_INPUTS = {
         "images/gateway-runtime/*",
         "uv.lock",
     ),
+    # Hashes the LiteLLM proxy image's inputs: its files and the locked FastAPI.
+    "cli/tests/test_litellm_proxy_pin.py": (
+        "images/litellm-proxy/*",
+        "infra/litellm/uv.lock",
+    ),
     "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
         "services/api/src/ge_api/*",
         "services/worker/src/ge_worker/*",

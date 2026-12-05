@@ -27,6 +27,8 @@ ROOT = Path(__file__).resolve().parents[2]
         ("infra/litellm/uv.lock", "huggingface-hub", "1.32.0"),
         ("uv.lock", "pypdf", "6.19.0"),
         ("infra/litellm/uv.lock", "starlette", "1.3.1"),
+        # GHSA-f56c-v883-vx8r: quadratic parameter parsing, fixed in 0.163.2.
+        ("infra/litellm/uv.lock", "fastapi", "0.163.2"),
         ("infra/litellm/uv.lock", "oauthlib", "4.0.0"),
         ("uv.lock", "certifi", "2026.10.19"),
         ("infra/litellm/uv.lock", "certifi", "2026.10.19"),
