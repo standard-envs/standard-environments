@@ -1,5 +1,6 @@
 """A task version with no stored archive is refused before any launch work starts."""
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -7,13 +8,11 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 
+from ge_api import cli
 from ge_api.db.tables import Task
 from ge_api.routers import jobs as jobs_router
-from ge_api.services.jobs import (
-    DraftRunSubject,
-    JobSubmissionRefused,
-    submit_task_job,
-)
+from ge_api.routers import run_groups as groups_router
+from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 
 DIGEST = "sha256:" + "ab" * 32
 REFUSAL = "This task version has no stored archive, so it cannot be launched."
@@ -52,30 +51,6 @@ async def test_submit_refuses_a_version_with_no_archive_before_any_read() -> Non
         await submit_task_job(
             session,
             _no_archive_task(),
-            meter=Mock(),
-            model_catalogs=[],
-            agents=["claude-code"],
-            may_spend_owner_keys=False,
-        )
-    assert str(refused.value) == REFUSAL
-    assert session.mock_calls == []
-
-
-async def test_submit_refuses_a_draft_revision_with_an_empty_archive() -> None:
-    """A pinned draft revision with an empty archive digest is refused the same way."""
-    draft = DraftRunSubject(
-        task_id=None,
-        draft_id=uuid4(),
-        draft_revision_id=uuid4(),
-        archive_digest="",
-        digest=DIGEST,
-        org="acme",
-    )
-    session = AsyncMock()
-    with pytest.raises(JobSubmissionRefused) as refused:
-        await submit_task_job(
-            session,
-            draft,
             meter=Mock(),
             model_catalogs=[],
             agents=["claude-code"],
@@ -136,3 +111,72 @@ async def test_create_job_returns_409_before_resolve_sandbox_starts_a_publish(
     assert refused.value.status_code == 409
     assert refused.value.detail == REFUSAL
     resolve.assert_not_awaited()
+
+
+async def test_a_run_group_refuses_before_any_sandbox_is_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run group that holds an archive-less version is refused before a publish."""
+
+    async def reached(*args: object, **kwargs: object) -> None:
+        """Fail the test: the group resolved sandboxes before the archive refusal."""
+        raise AssertionError("resolve_run_group_sandboxes ran before the refusal")
+
+    resolve = AsyncMock(side_effect=reached)
+    monkeypatch.setattr(groups_router, "resolve_run_group_sandboxes", resolve)
+    prepared = SimpleNamespace(tasks=[SimpleNamespace(ran=_no_archive_task())])
+    with pytest.raises(JobSubmissionRefused) as refused:
+        await groups_router._resolve_sandboxes(
+            session=AsyncMock(),
+            principal=Mock(is_admin=False),
+            services=Mock(),
+            image_publisher=None,
+            image_liveness=None,
+            run=Mock(sandbox=None, gateway="platform"),
+            prepared=prepared,
+        )
+    assert str(refused.value) == REFUSAL
+    resolve.assert_not_awaited()
+
+
+async def test_cli_job_submit_refuses_before_resolve_sandbox_starts_a_publish(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`job submit` prints the refusal and exits 2 before an image publish can start."""
+
+    async def reached(*args: object, **kwargs: object) -> None:
+        """Fail the test: the CLI resolved a sandbox before the archive refusal."""
+        raise AssertionError("resolve_sandbox ran before the archive refusal")
+
+    session = AsyncMock()
+    session.get = AsyncMock(return_value=_no_archive_task())
+
+    @asynccontextmanager
+    async def scope():
+        """Hand the test's session to the command, as the real scope does."""
+        yield session
+
+    resolve = AsyncMock(side_effect=reached)
+    monkeypatch.setattr(cli, "get_settings", Mock())
+    monkeypatch.setattr(cli, "get_api_settings", Mock())
+    monkeypatch.setattr(cli, "build_secret_store", Mock())
+    monkeypatch.setattr(cli, "build_object_storage", Mock())
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(
+        cli, "_ensure_user", AsyncMock(return_value=Mock(user_id="user-1"))
+    )
+    monkeypatch.setattr(cli, "resolve_sandbox", resolve)
+    args = SimpleNamespace(
+        targets=None,
+        agents=None,
+        models=None,
+        as_user=None,
+        task_id=str(uuid4()),
+        sandbox="docker",
+        project=None,
+        region=None,
+        machine_type=None,
+    )
+    assert await cli._run_job_submit(args) == 2
+    resolve.assert_not_awaited()
+    session.rollback.assert_awaited()
