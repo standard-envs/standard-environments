@@ -550,9 +550,9 @@ Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Ma
 
 Each lock helper carries its own pipe. The waiter watches that pipe close in
 `kqueue` on macOS or in the Linux descriptor wait, then reaps the helper.
-A helper shares its slot's open file description, so a scan that took slots and found too few
-stops the helpers on those slots before it unlocks them; unlocking first let a late helper relock a
-slot that nothing then held (STA-412, 2026-12-05).
+A helper shares its slot's open file description. A scan that took fewer slots than it needs
+therefore stops the helpers on those slots before it unlocks them. Unlocking first let a late helper
+relock a slot that nothing then held (STA-412, 2026-12-05).
 This preserves the caller's `SIGCHLD` handler, including Temporal's child reaper
 when the suite lock is exercised inside pytest.
 
