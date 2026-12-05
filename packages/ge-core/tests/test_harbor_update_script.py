@@ -1129,6 +1129,26 @@ def test_the_pin_refuses_a_commit_on_no_patched_branch(
     assert old in manifest.read_text()
 
 
+def test_the_pin_refuses_a_patched_branch_base(
+    world: World,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A branch's base carries none of our patches, so pinning it is refused instead
+    of moving GE onto bare upstream."""
+    mod = _load()
+    old = _git(world.clone, "rev-parse", "patched/v1.0.0")
+    manifest, locked = _pinned_at(mod, world, tmp_path, monkeypatch, old)
+
+    assert mod.main(["pin", "--fork", str(world.clone), world.v100]) == 1
+
+    refused = f"{world.v100} is on no patched/ branch above its base"
+    assert refused in capsys.readouterr().err
+    assert locked == []
+    assert old in manifest.read_text()
+
+
 def test_the_pin_names_the_branches_that_give_a_commit_two_bases(
     world: World,
     tmp_path: Path,

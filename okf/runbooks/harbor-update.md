@@ -191,7 +191,9 @@ The new commit must sit on a `patched/*` branch, above the base that branch's na
 gives. A commit below the tip, as this repo's pin often is, is read against that
 branch's base. A commit on no `patched/*` branch is refused before any file
 changes, and the refusal names the commit. Its base could only be guessed. Pin a
-commit from a `patched/*` branch instead. A commit that two `patched/*` branches
+commit from a `patched/*` branch instead. A branch's base itself is refused the
+same way, since it carries none of our patches and pinning it would drop the
+whole stack. A commit that two `patched/*` branches
 hold above different bases is refused too, and the refusal names both branches. A commit that shares no history with the
 current pin is also refused before any file changes. So is a stack holding a commit with neither
 trailers nor a registry row, and the refusal names that commit. The rest is "Changing the pin" in the

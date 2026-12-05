@@ -136,11 +136,12 @@ def pinned_base(repo: Path, remote: str, commit: str) -> str:
         base = declared_base(repo, name, ref)
         held = _run(repo, "merge-base", "--is-ancestor", commit, ref).returncode == 0
         above = _run(repo, "merge-base", "--is-ancestor", base, commit).returncode == 0
-        if held and above:
+        if held and above and commit != base:
             holders[f"patched/{name}"] = base
     if not holders:
         raise UpdateError(
-            f"{commit} is on no patched/ branch; pin a commit from a patched/ branch"
+            f"{commit} is on no patched/ branch above its base; "
+            "pin a commit from a patched/ branch's patches"
         )
     if len(set(holders.values())) > 1:
         raise UpdateError(
