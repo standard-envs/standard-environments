@@ -27,6 +27,18 @@ for (const [slot, other] of [['blue', 'green'], ['green', 'blue']]) {
   });
 }
 
+/** `ge-zero-release.sh` deletes the old single container's replica only once it has stopped that container. */
+test('a slot leaves the parent alone until the old single container is retired', /** One first swap. */ async t => {
+  const data = await tree(t, 'operators-single', 'green/operators-crashed');
+  await writeFile(join(data, 'replica.db'), 'x');
+  const serving = await makeOperatorDirectory(join(data, 'green'));
+  assert.deepEqual((await readdir(data)).sort(), ['green', 'operators-single', 'replica.db']);
+  assert.deepEqual(await readdir(join(data, 'green')), [basename(serving)]);
+  await rm(join(data, 'replica.db'));
+  await makeOperatorDirectory(join(data, 'green'));
+  assert.deepEqual(await readdir(data), ['green']);
+});
+
 /** Local development keeps one folder per checkout side by side, so only a slot looks upward. */
 test('a replica folder that is not a slot leaves its parent alone', /** One checkout layout. */ async t => {
   const root = await tree(t, 'operators-neighbour', 'checkout/operators-crashed');

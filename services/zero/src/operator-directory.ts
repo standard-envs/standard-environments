@@ -1,3 +1,4 @@
+import {existsSync} from 'node:fs';
 import {mkdtemp, readdir, rm} from 'node:fs/promises';
 import {basename, dirname, join} from 'node:path';
 
@@ -22,11 +23,14 @@ async function removeOperatorDirectories(folder: string): Promise<void> {
 }
 
 /** Make this launch's operator folder, first removing those no running zero-cache owns: one container serves a
- * replica folder, and beside the blue and green slots only the old single container, now gone, wrote. */
+ * replica folder, and beside the blue and green slots only the old single container ever wrote. */
 export async function makeOperatorDirectory(dataDirectory: string): Promise<string> {
   // Review note (2026-12-04): no lock guards a running launch's folder from a second start on one replica
   // folder, which was already unsupported: both would share `replica.db`.
   await removeOperatorDirectories(dataDirectory);
-  if (['blue', 'green'].includes(basename(dataDirectory))) await removeOperatorDirectories(dirname(dataDirectory));
+  const parent = dirname(dataDirectory);
+  // The old single container may still serve until `ge-zero-release.sh` has stopped it and deleted its replica.
+  const retired = ['blue', 'green'].includes(basename(dataDirectory)) && !existsSync(join(parent, 'replica.db'));
+  if (retired) await removeOperatorDirectories(parent);
   return mkdtemp(join(dataDirectory, PREFIX));
 }
