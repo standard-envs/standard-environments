@@ -374,3 +374,17 @@ async def test_read_task_forks_grants_admin_full_lineage() -> None:
     assert "tasks.contributor_id =" not in admin_parent_sql
     assert "task_drafts.contributor_id =" not in admin_draft_sql
     assert "tasks.contributor_id =" not in admin_task_sql
+
+
+@pytest.mark.anyio
+async def test_read_task_forks_lists_drafts_and_tasks_oldest_first() -> None:
+    """Drafts and fork tasks are each read by creation time, then by id."""
+    parent = _task_row(contributor_id="contrib-1", digest="sha256:p1")
+    fake = _FakeSession(parent=parent, scalar_batches=[[], []])
+    admin = Principal(user_id="admin-1", role=Role.ADMIN)
+    await fork_lineage.read_task_forks(cast(AsyncSession, fake), admin, parent.task_id)
+
+    draft_sql, _ = _compile_sql_with_params(fake.scalars_statements[0])
+    task_sql, _ = _compile_sql_with_params(fake.scalars_statements[1])
+    assert draft_sql.endswith("ORDER BY task_drafts.created_at, task_drafts.draft_id")
+    assert task_sql.endswith("ORDER BY tasks.created_at, tasks.task_id")
