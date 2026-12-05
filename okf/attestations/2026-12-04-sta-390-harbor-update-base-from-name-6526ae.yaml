@@ -1,0 +1,70 @@
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:13:11.491040Z"
+  kind: reread
+  status: pass
+  method: "Read the whole runbook against scripts/harbor_update.py on this branch: declared_base, pinned_base, patched_branches, newest_patched, begin, status, checkout, _pin, ensure_upstream and the commands that call ensure_upstream; did not re-read the fork's own code"
+  details: "The base is the commit the branch name gives (upstream's vX.Y.Z tag or the at-<sha> commit), no upstream branch is read, a name with neither or a base the branch does not hold is refused, the replay queue takes every commit after that base, only status, pin, checkout and an update that starts a run check the upstream remote, and pin refuses a commit on no patched/ branch"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:18:53.935229Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule paragraph, Moving this repo's pin and Moving an editable checkout against scripts/harbor_update.py after the local review: ensure_upstream, declared_base, pinned_base, begin's --at check, checkout; did not re-read the rest of the runbook"
+  details: "Commands fetch upstream's branches and tags, update --at checks its commit against those branches, and pin refuses a commit two patched/ branches hold above different bases, naming both"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:39:00.401871Z"
+  kind: reread
+  status: pass
+  method: "Re-read the replay-queue paragraph and the new update <tag> paragraph against begin and read_stack in scripts/harbor_update.py after Codex round 1; did not re-read the rest of the runbook"
+  details: "The replay queue leaves out commits the target holds, and update <tag> refuses a tag that is not vX.Y.Z before any branch, pointing to --at"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T22:55:12.753312Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule paragraph, the update <tag> paragraph, the update table row and the sources list against scripts/harbor_branches.py (declared_base, _AT_COMMIT) and begin in scripts/harbor_update.py after review round 2; did not re-read the rest of the runbook"
+  details: "The base rule now requires an upstream branch to hold the base, at- names carry the full commit, update <tag> is release-only in the table, and scripts/harbor_branches.py is a source"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:06:25.097457Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule and fetch paragraph against ensure_upstream and declared_base in scripts/harbor_branches.py after the withdrawn-tag fix; did not re-read the rest of the runbook"
+  details: "The fetch now drops branches upstream deleted, and the runbook says a withdrawn tag stays in the checkout and its base is trusted only while an upstream branch holds it"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:16:24.653691Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule paragraph against _AT_COMMIT and declared_base's refusal in scripts/harbor_branches.py after review round 3; did not re-read the rest of the runbook"
+  details: "A patched/at- name with only part of its commit is refused and must be renamed with the full commit; the fork has no such branch"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:31:28.636084Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule and fetch paragraph against begin in scripts/harbor_update.py and upstream_holds in scripts/harbor_branches.py after review round 4; did not re-read the rest of the runbook"
+  details: "update now refuses a release tag's commit, as well as an --at commit, that no upstream branch holds, before it makes any branch"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-04T23:49:43.448239Z"
+  kind: reread
+  status: pass
+  method: "Re-read the checkout ordering paragraph against patched_branches in scripts/harbor_branches.py, and the base-rule sentence on update's target check against begin in scripts/harbor_update.py, after the review workflows' round 4; did not re-read the rest of the runbook"
+  details: "Two patched/ branches on upstream commits neither of which holds the other are refused by name and stop every command that reads the branches; the target-check sentence was reworded with no change in meaning"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-05T00:13:35.117506Z"
+  kind: reread
+  status: pass
+  method: "Re-read the base-rule paragraph against declared_base and ordered_bases in scripts/harbor_branches.py and begin in scripts/harbor_update.py after review round 5; did not re-read the rest of the runbook"
+  details: "A patched/vX.Y.Z branch is refused when upstream does not publish its tag, and update refuses a target that neither holds nor is held by each patched/ base before making any branch"
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-390-harbor-update-base-from-name"
+  at: "2026-12-05T00:24:01.364503Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pin paragraph against pinned_base in scripts/harbor_branches.py and _pin in scripts/harbor_update.py after the pin-base finding; did not re-read the rest of the runbook"
+  details: "pin refuses a patched/ branch's base commit itself, since it carries none of our patches"
