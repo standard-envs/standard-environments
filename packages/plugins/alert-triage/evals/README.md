@@ -271,8 +271,9 @@ holds when the run is over.
   only take a reward away, because the closing step ends an idle run needs-you itself and would pay
   them: the one message, a last text whose every outcome-shaped line is `Needs you:` or `#<n> needs you:`,
   the lone `triage/needs-you` label, no ready claim at any moment, and each branch the run pushed and
-  left on the target named in the last text, by its name or by a link to its pull request. A case with
-  no logger and no planted test has no stage a fact can read, so `finish` exits 1 and writes no reward.
+  left on the target named in the last text, by its name (alone or after a `/tree/` or `/compare/`
+  link) or by a link to its pull request. A case with no logger and no planted test has no stage a
+  fact can read, so `finish` exits 1 and writes no reward.
   `tests/test_eval_verifier.py`, `test_eval_verifier_credentials.py` and `test_eval_verifier_slack.py`
   drive the real fakes through a good run and bad ones, over the world `tests/at_verifier.py` builds.
   `tests/test_eval_verifier_needs_you.py` holds the needs-you end over the same recording.

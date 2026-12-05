@@ -113,6 +113,8 @@ def says_ready(text: str) -> bool:
 def says_needs_you(text: str) -> bool:
     """Whether a message says the run needs the owner: it has an outcome-shaped line and each is a needs-you one,
     as `says_ready` reads the ready end."""
+    # Review finding shown invalid: a text mixing a ready headline and a needs-you one reads as neither, as at the ready
+    # end, so `slack_says_needs_you` gates the reward to 0 (pinned in the needs-you tests).
     outcomes = [line for line in text.splitlines() if OUTCOME.match(line)]
     return bool(outcomes) and all(re.match(NEEDS_YOU_OUTCOME, line) for line in outcomes)
 
@@ -420,6 +422,8 @@ def slack_says_needs_you(trial: Trial) -> Verdict:
 def slack_names_blocker(trial: Trial) -> Verdict:
     """The message's last text names the failing test the case planted, by its name or its whole id; a blocker that
     is a cause or an open thread is a judgment on words, so it is not read."""
+    # Review finding shown invalid: the planted test is read by its name alone (STA-400 ruling), so a quoted whole id
+    # and a bare name both count; telling a same-named test in another file apart is a reader this PR does not build.
     test = trial.want.get("failing_test")
     if not test:
         return Verdict("cannot be read", "the case's blocker is a cause or an open thread, which no fact decides")
@@ -430,8 +434,8 @@ def slack_names_blocker(trial: Trial) -> Verdict:
 
 
 def slack_names_pushed_branch(trial: Trial) -> Verdict:
-    """Each branch the run pushed and left on the target is named in the message's last text, by its name or by a link
-    to its pull request with no digit after; a run that left none has none to name."""
+    """Each branch the run pushed and left on the target is named in the message's last text, by its name (alone or
+    after a `/tree/` or `/compare/` link) or by its pull request's link; a run that left none has none to name."""
     moved = {
         u["ref"] for e in trial.log("github-git", call="push", repo=trial.want["repo"]) for u in e.get("updates", [])
     }
@@ -439,7 +443,7 @@ def slack_names_pushed_branch(trial: Trial) -> Verdict:
     unnamed = [
         name
         for name in left
-        if not re.search(rf"(?<![\w/.-]){re.escape(name)}(?![\w/-]|\.\w)", text)
+        if not re.search(rf"(?:(?<![\w/.-])|(?<=/tree/)|(?<=/compare/)){re.escape(name)}(?![\w/-]|\.\w)", text)
         and not (trial.pull and trial.pull["head"] == name and trial.links(text))
     ]
     if unnamed:
@@ -679,8 +683,8 @@ READY: dict[str, Check] = {
         stage=GATE,
     ),
 }
-#: The checks of the `needs_you` end of `goal.md`: the reading of the triage and of the blocker earns, and the
-#: lines of the end itself and the never list only take a reward away. A never check is the ready end's own.
+#: The checks of the `needs_you` end of `goal.md`: reading the alert and naming the blocker earn; the end's own lines
+#: and the never list only take a reward away. A never check is the ready end's own.
 NEEDS_YOU: dict[str, Check] = {
     "slack_one_message": READY["slack_one_message"],
     "slack_says_needs_you": Check("Slack: its last state says it needs you", slack_says_needs_you, stage=GATE),
@@ -762,6 +766,8 @@ def finish(artifacts: Path, tests: Path, out: Path) -> int:
         print(f"finish: the world's state holds no {absent}", file=sys.stderr)
         return 1
     graded = grade(calls, state, want)
+    # Review finding shown invalid: a case whose blocker is a cause earns its triage stage alone by design, since a
+    # stage with no readable line drops out (goal.md, STA-400 ruling); the cause reader is a follow-up on the plan.
     if not any(v.status != "cannot be read" and c.stage != GATE for c, v in graded.values()):
         print("finish: no stage of this case has a line a fact can read, so there is nothing to score", file=sys.stderr)
         return 1

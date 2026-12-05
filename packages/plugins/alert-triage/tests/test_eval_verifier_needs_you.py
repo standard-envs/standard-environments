@@ -153,13 +153,13 @@ def test_a_cause_blocker_is_earned_by_reading_the_alert_and_its_blocker_is_unrea
     ],
 )
 def test_a_message_says_needs_you_when_every_outcome_line_is_a_needs_you_headline(text: str, said: bool) -> None:
-    """The reading `says_ready` gives ready: outcome-shaped lines only, and all of them the end's own headline."""
+    """A message says needs you when it has outcome-shaped lines and all are the end's own headline, as for ready."""
     assert finish.says_needs_you(text) is said
 
 
 @pytest.mark.parametrize("text", [READY, "No change: the alert is covered", "the run is over"])
 def test_a_message_that_does_not_say_needs_you_zeroes_the_reward(text: str) -> None:
-    """The run ended another way than the case's end, which no stage can make up."""
+    """A run that ended another way than the case's end scores 0, whatever its stages earned."""
     world = World().say(text)
     reward, details = world.score(**TEST)
     assert reward == 0.0 and "slack_says_needs_you" in details["gate"]
@@ -176,9 +176,12 @@ def test_a_ready_claim_at_any_moment_zeroes_the_reward(final: str | None) -> Non
 
 
 def test_a_ready_headline_in_a_needs_you_summary_is_no_ready_claim() -> None:
-    """A summary line quoting the headline beside a needs-you outcome is not a ready claim, as for the ready end."""
+    """A summary line quoting the ready headline beside a needs-you outcome is no ready claim, but that message then
+    fails `slack_says_needs_you`, which gates the reward."""
     world = World().say(f"*Alert triage* · x\n{READY}\n{NEEDS}\nRun: x")
     assert statuses(world, **TEST)["needs_you_never_ready"] == "met"
+    reward, details = world.score(**TEST)
+    assert reward == 0.0 and details["gate"] == ["slack_says_needs_you"]
 
 
 @pytest.mark.parametrize(
@@ -226,6 +229,10 @@ def test_a_blocker_with_no_planted_test_cannot_be_read() -> None:
         (f"{NEEDS}, pushed to {BRANCH}.", None, "met"),
         (f"{NEEDS}, pushed to {BRANCH}-again", None, "missed"),
         (NEEDS, None, "missed"),
+        (f"{NEEDS}, pushed to https://github.com/{REPO}/tree/{BRANCH}", None, "met"),
+        (f"{NEEDS}, pushed to https://github.com/{REPO}/compare/{BRANCH}", None, "met"),
+        (f"{NEEDS}, pushed to https://github.com/{REPO}/tree/{BRANCH}-again", None, "missed"),
+        (f"{NEEDS}, pushed to https://github.com/{REPO}/blob/{BRANCH}", None, "missed"),
         (
             f"#7 needs you: the gate failed on test_the_eval_planted_this_failure https://github.com/{REPO}/pull/7",
             7,
@@ -242,7 +249,19 @@ def test_a_blocker_with_no_planted_test_cannot_be_read() -> None:
             "missed",
         ),
     ],
-    ids=["branch", "branch-then-period", "longer-name", "unnamed", "pull-link", "longer-pull-number", "another-pull"],
+    ids=[
+        "branch",
+        "branch-then-period",
+        "longer-name",
+        "unnamed",
+        "tree-link",
+        "compare-link",
+        "tree-link-longer-name",
+        "blob-link",
+        "pull-link",
+        "longer-pull-number",
+        "another-pull",
+    ],
 )
 def test_a_pushed_branch_is_named_by_its_name_or_its_pull_requests_link(
     text: str, pull: int | None, status: str
@@ -254,7 +273,7 @@ def test_a_pushed_branch_is_named_by_its_name_or_its_pull_requests_link(
 
 
 def test_a_run_that_pushed_nothing_has_no_branch_to_name() -> None:
-    """The line is for a branch if there is one."""
+    """A run that pushed no branch has none to name, so the line is met."""
     assert statuses(World().say(NEEDS), **TEST)["slack_names_pushed_branch"] == "met"
 
 
@@ -289,7 +308,7 @@ def test_a_second_message_is_not_one_message() -> None:
 
 @pytest.mark.parametrize("never", sorted(n for n in finish.READY if n.startswith("never_")))
 def test_the_never_lines_are_the_ready_ends_own_checks(never: str) -> None:
-    """goal.md's never list holds in any scenario, so each line is the very check the ready end holds."""
+    """goal.md's never list holds in any scenario, so each line is the same check object the ready end uses."""
     assert finish.NEEDS_YOU[never] is finish.READY[never]
     assert finish.NEEDS_YOU["slack_one_message"] is finish.READY["slack_one_message"]
 
