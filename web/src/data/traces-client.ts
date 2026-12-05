@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { AtifTrajectory } from "@/contracts/atif";
 import { API_BASE_URL } from "@/lib/api-base";
+import { isSecretFileName, redactSecrets } from "@/lib/credential-patterns.mjs";
 
 import { datasetJson, DatasetRequestError } from "./dataset-client";
 import { createDisplayAssembler } from "./prepared-display";
@@ -299,12 +300,41 @@ export function normalizeTraceUploadFiles(picked: readonly PickedTraceFile[]): P
   return rootLeads.size === 0 ? normalized : normalized.filter(({ path }) => !isClaudeSidecar(path, rootLeads));
 }
 
-/** Compute `sha256:<64 hex>` for *file* using Web Crypto. */
-async function sha256Digest(file: Blob): Promise<string> {
+/** Refuse credential filenames or token-bearing paths before reading or uploading any bytes. */
+function assertSafeTraceFilenames(
+  raw: readonly PickedTraceFile[],
+  normalized: readonly PickedTraceFile[],
+): void {
+  if (
+    raw.some(({ path }) => isSecretFileName(path))
+    || normalized.some(({ path }) => isSecretFileName(path) || redactSecrets(path) !== path)
+  ) {
+    throw new Error("Trace file names contain credential material; nothing uploaded.");
+  }
+}
+
+/** Decode strict UTF-8 text (refusing binary/NUL bytes) and mask known shapes and sensitive keys. */
+async function maskTraceFile(file: Blob): Promise<{ readonly bytes: Uint8Array; readonly blob: Blob }> {
+  const rawBytes = new Uint8Array(await file.arrayBuffer());
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(rawBytes);
+  } catch {
+    throw new Error("Trace files must be UTF-8 text without binary data; nothing uploaded.");
+  }
+  if (text.includes("\0")) {
+    throw new Error("Trace files must be UTF-8 text without binary data; nothing uploaded.");
+  }
+  const maskedBytes = new TextEncoder().encode(redactSecrets(text));
+  return { bytes: maskedBytes, blob: new Blob([maskedBytes], { type: "application/octet-stream" }) };
+}
+
+/** Compute `sha256:<64 hex>` for *bytes* using Web Crypto. */
+async function sha256Digest(bytes: Uint8Array): Promise<string> {
   if (!globalThis.crypto?.subtle) {
     throw new Error("Browser SHA-256 hashing requires HTTPS or localhost.");
   }
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as BufferSource);
   const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `sha256:${hex}`;
 }
@@ -369,13 +399,17 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
   if (!folderId && !folderName) throw new Error("Enter a folder name before uploading.");
   const label = input.label?.trim() || undefined;
   const normalized = normalizeTraceUploadFiles(input.files);
+  assertSafeTraceFilenames(input.files, normalized);
   await rejectBarePathDependentTrace(normalized);
 
   input.onProgress?.({ phase: "hashing" });
-  // Hash one file at a time so multi-file drops hold at most one ArrayBuffer in memory.
+  // Mask and hash one file at a time so raw bytes never leave the browser.
   const listed: { path: string; digest: string; size: number; executable: false }[] = [];
+  const stagedBlobs: Blob[] = [];
   for (const { path, file } of normalized) {
-    listed.push({ path, digest: await sha256Digest(file), size: file.size, executable: false });
+    const { bytes, blob } = await maskTraceFile(file);
+    listed.push({ path, digest: await sha256Digest(bytes), size: bytes.byteLength, executable: false });
+    stagedBlobs.push(blob);
   }
 
   const openedResponse = await fetch(`${API_BASE_URL}/uploads`, {
@@ -425,11 +459,11 @@ export async function uploadTraceGroup(input: UploadTraceGroupInput): Promise<Tr
           signedAt = Date.now();
         }
         const expected = listed[target.ordinal];
-        const picked = normalized[target.ordinal];
-        if (!expected || !picked || target.path !== expected.path || target.size !== expected.size) {
+        const staged = stagedBlobs[target.ordinal];
+        if (!expected || !staged || target.path !== expected.path || target.size !== expected.size) {
           throw new Error("The upload server named a file this upload did not list.");
         }
-        await sendUploadTarget(session.session_id, target, picked.file, input.signal);
+        await sendUploadTarget(session.session_id, target, staged, input.signal);
         completed += 1;
         input.onProgress?.({ phase: "uploading", completed, total: session.needed_count });
       }

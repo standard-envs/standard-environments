@@ -12,6 +12,7 @@ related:
 depends_on: []
 sources:
   - resource: "packages/ge-core/src/ge_core/trace_convert.py"
+  - resource: "packages/ge-core/src/ge_core/secret-filename-policy.json"
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
   - resource: "packages/ge-core/src/ge_core/trace_layout.py"
@@ -217,8 +218,16 @@ wrapper folder when the inner paths begin at a canonical harness root (preservin
 drops recognized Claude session sidecars (`<session>/tool-results/**` and
 `<session>/subagents/*.meta.json` when `<session>.jsonl` is present),
 refuses bare root Codex, Antigravity, Cursor, or Harbor files so directory-dependent
-formats are never uploaded as Claude Code, hashes each file sequentially with Web Crypto
-SHA-256, opens a `kind: "trace_group"` upload session, pages `GET /uploads/{id}/targets`,
+formats are never uploaded as Claude Code, refuses credential filenames (`isSecretFileName`
+from `packages/ge-core/src/ge_core/secret-filename-policy.json`, shared with
+`ge_core.secret_scan.secret_name`, and token-bearing paths under `redactSecrets`) and
+binary or non-UTF-8 files before reading or sending bytes, masks each file sequentially
+using `redactSecrets` (`web/src/lib/credential-patterns.mjs`, reading the same
+`packages/ge-core/src/ge_core/sensitive-key-policy.json` registry as Python and the CLI)
+before hashing the masked UTF-8 bytes with Web Crypto SHA-256 and staging those masked
+bytes for upload (browser masking covers known secret shapes and sensitive JSON keys
+only, never local environment-variable secrets or CLI login keys, and the server re-masks
+at conversion), opens a `kind: "trace_group"` upload session, pages `GET /uploads/{id}/targets`,
 refreshes aging `signed-put` targets older than 10 minutes via `start=<ordinal>&limit=1`,
 sends each verified target (`signed-put` directly to HTTPS storage with `credentials: "omit"`
 and `x-goog-content-length-range: <size>,<size>`, or local `put` to

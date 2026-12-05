@@ -6,6 +6,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import io
+import json
 import lzma
 import re
 import struct
@@ -16,20 +17,20 @@ import zipfile
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 from ge_core.bounded_tar import BoundedTarInfo, TarHeadersTooLarge
 from ge_core.scrubber import SHAPES, is_sensitive_key
 
-#: File names that only ever hold credentials.
-_SECRET_NAMES = re.compile(
-    r"(^|/)(\.env(\.[^/]+)?|[^/]+\.env|\.netrc|auth\.json|credentials(\.json)?|"
-    r"application_default_credentials\.json|"
-    r"antigravity-oauth-token|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx))$"
+#: File names that only ever hold credentials, shared with the web drop zone.
+_FILENAME_POLICY = json.loads(
+    files("ge_core").joinpath("secret-filename-policy.json").read_text(encoding="utf-8")
 )
+_SECRET_NAMES = re.compile(_FILENAME_POLICY["secret_name_pattern"])
 #: Committed dotenv templates carry placeholders, so they ship.
-_TEMPLATE_SUFFIXES = (".example", ".sample", ".template", ".dist")
+_TEMPLATE_SUFFIXES: tuple[str, ...] = tuple(_FILENAME_POLICY["template_suffixes"])
 
 
 def _template_name(path: str) -> bool:

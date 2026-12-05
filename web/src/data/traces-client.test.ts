@@ -372,3 +372,97 @@ it("refuses uploading when neither folder nor folderId is given without calling 
   await expect(uploadTraceGroup({ folder: "   ", files })).rejects.toThrow("Enter a folder name before uploading.");
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it("masks known secret shapes and sensitive JSON keys before hashing and uploading", async () => {
+  const token = "sk-ant-api03-aaaa1111bbbb2222cccc3333";
+  const opaque = "opaque-secret-value-12345";
+  const raw = new Blob([JSON.stringify({ msg: `used ${token} ok`, api_key: opaque, note: "ordinary-trace-text" }) + "\n"]);
+  let createFile: { path: string; digest: string; size: number } | undefined;
+  let putBytes: Uint8Array | undefined;
+  let putRange: string | null = null;
+
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (method === "POST" && url.endsWith("/uploads")) {
+      const body = JSON.parse(String(init?.body)) as { files: { path: string; digest: string; size: number }[] };
+      createFile = body.files[0];
+      return new Response(JSON.stringify({
+        session_id: "s-mask", expires_at: "2026-12-06T10:00:00Z", file_count: 1, needed_count: 1, needed_bytes: createFile!.size,
+      }), { status: 201 });
+    }
+    if (method === "GET" && url.includes("/uploads/s-mask/targets")) {
+      return new Response(JSON.stringify({
+        items: [{ ordinal: 0, path: "abc.jsonl", size: createFile!.size, protocol: "signed-put", url: "https://storage.googleapis.com/cas/s-mask-0" }],
+        next_start: null,
+      }), { status: 200 });
+    }
+    if (method === "PUT") {
+      putRange = new Headers(init?.headers).get("x-goog-content-length-range");
+      const body = init?.body;
+      putBytes = body instanceof Blob
+        ? new Uint8Array(await body.arrayBuffer())
+        : new Uint8Array(await new Response(body as BodyInit).arrayBuffer());
+      return new Response(null, { status: 200 });
+    }
+    if (method === "POST" && url.endsWith("/uploads/s-mask/finalize")) {
+      return new Response(JSON.stringify({
+        group_id: "g-mask", folder_id: "f-1", label: "abc", source: "claude-code",
+        status: "uploaded", failure: null, uploaded_at: "2026-12-05T10:00:00Z", byte_count: createFile!.size, lane_count: 1,
+      }), { status: 201 });
+    }
+    throw new Error(`Unexpected fetch ${method} ${url}`);
+  }));
+
+  await uploadTraceGroup({ folderId: "f-1", files: [{ path: "abc.jsonl", file: raw }] });
+
+  expect(putBytes).toBeDefined();
+  const sentText = new TextDecoder().decode(putBytes);
+  expect(sentText).toContain("«redacted:anthropic-api-key»");
+  expect(sentText).toContain("«redacted:keyed-secret»");
+  expect(sentText).toContain("ordinary-trace-text");
+  expect(sentText).not.toContain(token);
+  expect(sentText).not.toContain(opaque);
+  const digestBuf = await globalThis.crypto.subtle.digest("SHA-256", putBytes as unknown as BufferSource);
+  const expectedDigest = `sha256:${Array.from(new Uint8Array(digestBuf), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  expect(createFile?.size).toBe(putBytes!.byteLength);
+  expect(createFile?.digest).toBe(expectedDigest);
+  expect(putRange).toBe(`${putBytes!.byteLength},${putBytes!.byteLength}`);
+});
+
+it("refuses credential filenames and token-bearing paths before calling fetch", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+  const file = new Blob(['{"lead":1}\n']);
+
+  for (const path of [
+    ".env",
+    ".env.jsonl",
+    "wrap/auth.json",
+    "wrap/credentials.json",
+    "wrap/id_rsa",
+    "wrap/cert.pem",
+    "sk-ant-api03-aaaa1111bbbb2222.jsonl",
+  ]) {
+    await expect(uploadTraceGroup({ folderId: "f-1", files: [{ path, file }] }))
+      .rejects.toThrow("Trace file names contain credential material; nothing uploaded.");
+  }
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it("refuses binary NUL bytes and invalid UTF-8 trace files before calling fetch", async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal("fetch", fetchMock);
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{ path: "abc.jsonl", file: new Blob([new Uint8Array([0xff, 0xfe])]) }],
+  })).rejects.toThrow("Trace files must be UTF-8 text without binary data; nothing uploaded.");
+
+  await expect(uploadTraceGroup({
+    folderId: "f-1",
+    files: [{ path: "abc.jsonl", file: new Blob(["hello\0world"]) }],
+  })).rejects.toThrow("Trace files must be UTF-8 text without binary data; nothing uploaded.");
+
+  expect(fetchMock).not.toHaveBeenCalled();
+});

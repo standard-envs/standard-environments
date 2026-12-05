@@ -183,6 +183,7 @@ _WEB_INPUTS = (
     "web",
     "services/zero/src",
     "packages/ge-core/src/ge_core/sensitive-key-policy.json",
+    "packages/ge-core/src/ge_core/secret-filename-policy.json",
     "packages/plugins/run-analysis/tests/fixtures",
     ".nvmrc",
     "images/web/fetch_node.py",

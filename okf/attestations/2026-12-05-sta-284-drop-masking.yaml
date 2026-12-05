@@ -1,0 +1,28 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent9/sta-284-drop"
+  at: "2026-12-05T18:04:30Z"
+  kind: reread
+  status: pass
+  method: "Read lines 335-345 of oidc-byok-vaulting.md against web/src/lib/credential-patterns.mjs and ran credential-patterns-linear.test.ts and credential-patterns-types.test.ts; other sections not re-read."
+  details: "credential-patterns.mjs keeps all existing CREDENTIAL_PATTERNS, replaceShape, and redactSecrets behavior from sensitive-key-policy.json unchanged, and only adds isSecretFileName backed by secret-filename-policy.json for browser trace upload filename refusal."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "agent9/sta-284-drop"
+  at: "2026-12-05T18:04:30Z"
+  kind: reread
+  status: pass
+  method: "Checked build_hosted_image.py diff against ADR-0012's control-plane model-list staging; other sections not re-read."
+  details: "Only _WEB_INPUTS in scripts/build_hosted_image.py added packages/ge-core/src/ge_core/secret-filename-policy.json; control-plane staging and model-list decisions are unchanged."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent9/sta-284-drop"
+  at: "2026-12-05T18:04:30Z"
+  kind: reread
+  status: pass
+  method: "Checked build_hosted_image.py diff against harbor-fork-chain.md's Harbor pin and runner staging; other sections not re-read."
+  details: "Only _WEB_INPUTS in scripts/build_hosted_image.py added packages/ge-core/src/ge_core/secret-filename-policy.json; Harbor pins and runner images are unchanged."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "agent9/sta-284-drop"
+  at: "2026-12-05T18:04:30Z"
+  kind: reread
+  status: pass
+  method: "Checked build_hosted_image.py diff against nightly-database-dumps.md's db-dump image staging; other sections not re-read."
+  details: "Only _WEB_INPUTS in scripts/build_hosted_image.py added packages/ge-core/src/ge_core/secret-filename-policy.json; the db-dump image and backup scripts are unchanged."

@@ -517,7 +517,8 @@ to name the image by digest, and cleanup uses the release tags and recorded hold
 
 The web build type-checks test files. Its committed archive and Docker build stage
 both include `packages/plugins/run-analysis/tests/fixtures/`, shared with the web
-observability tests, and `packages/ge-core/src/ge_core/sensitive-key-policy.json`.
+observability tests, `packages/ge-core/src/ge_core/sensitive-key-policy.json`, and
+`packages/ge-core/src/ge_core/secret-filename-policy.json`.
 An import outside `web/` must be present in both `_stage_web` and the Dockerfile;
 `test_staged_paths_exist_and_the_web_dockerfile_copies_only_them` refuses a staged path
 that no longer exists, a relative import from `web/src` outside every staged path, or a
