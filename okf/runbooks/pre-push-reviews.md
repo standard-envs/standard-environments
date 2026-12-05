@@ -39,6 +39,8 @@ sources:
   - "cli/tests/test_script_package_selector.py"
   - ".githooks/pre-push"
   - "scripts/suite_lock.py"
+  - "scripts/gate_temp.py"
+  - "cli/tests/test_gate_temp_group_probe.py"
   - "cli/tests/test_prepush_queue.py"
   - "CLAUDE.md"
   - "AGENTS.md"
@@ -758,8 +760,12 @@ records its gate root so a scope opened after stepping into the pushed tree stil
 lands under it, and the bounded suite takes that root too; a folder still being built
 is no leftover, and a killed owner's folder and its worktree stay while a lane or a
 command it started still records a live pid under `lanes/` or `children/`, and a ps
-state starting with Z or X has already exited. `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess inherits the caller's environment, including
-`PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
+state starting with Z or X has already exited. A signal-zero probe avoids a process-table
+scan when the kernel says a group is absent or its ID cannot fit a PID; a possible group
+or any other OS error still gets the scan, including the zombie check.
+`run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess
+inherits the caller's environment,
+including `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
 scratch before importing or executing the merged gate. The one value it does not inherit is
 `UV_PROJECT_ENVIRONMENT`: the check binds it to the merge tree's own `.venv` for tier 1 and
 for the gate subprocess, whatever the caller exported, and a `.venv` symlink in the merge

@@ -481,6 +481,13 @@ def _group_alive(group_text: str, identity_text: str | None) -> bool:
         return False
     if group <= 0:
         return False
+    try:
+        os.killpg(group, 0)
+    except (ProcessLookupError, OverflowError):
+        return False
+    except OSError:
+        # EPERM can mean a zombie-only group on macOS; inspect its members.
+        pass
     members = _group_members(group)
     if not members:
         return False
