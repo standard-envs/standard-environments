@@ -6,7 +6,7 @@ import asyncio
 import io
 from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import IO, NamedTuple
 from uuid import UUID, uuid4
 
@@ -71,15 +71,21 @@ async def lock_trace_folder_for_finalize(
     raise trace_service.TraceNotFound("Trace folder not found")
 
 
-async def touch_session_activity(session: AsyncSession, session_id: UUID) -> None:
-    """Refresh `last_active_at` and commit so idle eviction skips an active upload."""
+async def touch_session_activity(
+    session: AsyncSession, session_id: UUID, *, lease_extension: timedelta
+) -> None:
+    """Refresh `last_active_at` and extend `expires_at` while unlocked I/O runs."""
+    floor = datetime.now(UTC) + lease_extension
     await session.execute(
         sa.update(UploadSession)
         .where(
             UploadSession.session_id == session_id,
             UploadSession.finalized_at.is_(None),
         )
-        .values(last_active_at=sa.func.now())
+        .values(
+            last_active_at=sa.func.now(),
+            expires_at=sa.func.greatest(UploadSession.expires_at, floor),
+        )
     )
     await session.commit()
 
@@ -91,8 +97,9 @@ async def with_activity_keepalive[T](
     coro: Coroutine[object, object, T],
     *,
     interval_seconds: float,
+    lease_extension: timedelta,
 ) -> T:
-    """Run *coro* while refreshing `last_active_at` every *interval_seconds*."""
+    """Run *coro* while refreshing `last_active_at` and `expires_at` on each tick."""
     task: asyncio.Task[T] = asyncio.create_task(coro)
     try:
         # Activity keepalive (CLAUDE.md Code rule 11): waits on *task* and only
@@ -101,7 +108,9 @@ async def with_activity_keepalive[T](
             done, _ = await asyncio.wait({task}, timeout=interval_seconds)
             if done:
                 return task.result()
-            await touch_session_activity(session, session_id)
+            await touch_session_activity(
+                session, session_id, lease_extension=lease_extension
+            )
         return task.result()
     except BaseException:
         task.cancel()
@@ -165,6 +174,7 @@ async def finalize_trace_group(
     *,
     published_digests: set[str] | None = None,
     interval_seconds: float,
+    lease_extension: timedelta,
     staged_name: Callable[[UUID, int], str],
     gone: Callable[[UploadSessionFile], Exception],
     read_and_publish: Callable[
@@ -203,9 +213,11 @@ async def finalize_trace_group(
             .order_by(UploadSessionFile.ordinal)
         )
     )
-    # Refresh activity and close the read transaction before unlocked storage I/O
-    # so `open_session`'s idle eviction does not reap a finalizing trace upload.
-    await touch_session_activity(session, peek.session_id)
+    # Refresh activity and extend expiry before unlocked storage I/O so neither
+    # idle nor expiry eviction in `open_session` can reap a finalizing trace upload.
+    await touch_session_activity(
+        session, peek.session_id, lease_extension=lease_extension
+    )
 
     async def _publish_trace_objects() -> tuple[
         TraceGroupLayout, dict[str, str], StoredObject
@@ -285,6 +297,7 @@ async def finalize_trace_group(
         peek.session_id,
         _publish_trace_objects(),
         interval_seconds=interval_seconds,
+        lease_extension=lease_extension,
     )
     # Lock trace_folders before upload_sessions only for the short commit step,
     # keeping storage I/O outside the folder lock and matching delete_trace_folder.

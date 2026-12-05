@@ -581,10 +581,14 @@ async def test_finalize_trace_group_refreshes_activity_during_single_slow_file()
     session.scalars.return_value = files
 
     async def count_touches(stmt: sa.ClauseElement) -> object:
-        """Count `UPDATE upload_sessions` activity touches and release storage."""
+        """Count `UPDATE upload_sessions` lease refreshes and release storage."""
         nonlocal touches
         sql = _sql(stmt)
-        if "UPDATE upload_sessions" in sql and "last_active_at" in sql:
+        if (
+            "UPDATE upload_sessions" in sql
+            and "last_active_at" in sql
+            and "expires_at=greatest(" in sql
+        ):
             touches += 1
             if touches >= 3:
                 enough_touches.set()

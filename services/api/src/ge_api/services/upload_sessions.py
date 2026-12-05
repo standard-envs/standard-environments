@@ -517,6 +517,7 @@ async def finalize(
                 peek,
                 published_digests=published_for_cleanup,
                 interval_seconds=ACTIVITY_REFRESH.total_seconds(),
+                lease_extension=IDLE_AFTER,
                 staged_name=staged_name,
                 gone=_gone,
                 read_and_publish=lambda store, srow, flist, scans, digs: (
