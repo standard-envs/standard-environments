@@ -2281,15 +2281,9 @@ def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(
     path: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A change to what the gateway facade image is built from selects the pin test."""
-    _write(
-        tmp_path,
-        {
-            "cli/tests/test_gateway_runtime_pin.py": (
-                'VARIABLES = ROOT / "infra/litellm/gcp/variables.tf"\n'
-                'SCRIPT = ROOT / "scripts/build_gateway_runtime_image.py"\n'
-            )
-        },
-    )
+    # The real reader's own text, so a refactor that stops naming an input shows up.
+    pin = (ROOT / "cli/tests/test_gateway_runtime_pin.py").read_text()
+    _write(tmp_path, {"cli/tests/test_gateway_runtime_pin.py": pin})
     monkeypatch.chdir(tmp_path)
     _no_pick(monkeypatch)
     _quiet(monkeypatch, naming=False)
