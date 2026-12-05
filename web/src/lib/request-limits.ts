@@ -1,9 +1,12 @@
 /** The most an unauthenticated route buffers before it can authenticate a body (OWASP's denial-of-service guidance). */
 export const MAX_BODY_BYTES = 256 * 1024;
 
-/** A request's bytes, or null once they pass MAX_BODY_BYTES (a declared length is refused unread); no body reads as empty. */
-export async function readBoundedBody(request: Request): Promise<Uint8Array | null> {
-  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return null;
+/** 2026-12-05 #3470 review: GitHub caps a delivery at 25 MB and pushes can carry 2,048 commits, so the repo relay takes the platform cap, not the shared 256 KiB. */
+export const MAX_GITHUB_WEBHOOK_BYTES = 25 * 1024 * 1024;
+
+/** A request's bytes, or null once they pass *limit* (a declared length is refused unread); no body reads as empty. */
+export async function readBoundedBody(request: Request, limit = MAX_BODY_BYTES): Promise<Uint8Array | null> {
+  if (Number(request.headers.get("content-length")) > limit) return null;
   const reader = request.body?.getReader();
   if (!reader) return new Uint8Array();
   const parts: Uint8Array[] = [];
@@ -13,7 +16,7 @@ export async function readBoundedBody(request: Request): Promise<Uint8Array | nu
       const part = await reader.read();
       if (part.done) break;
       bytes += part.value.byteLength;
-      if (bytes > MAX_BODY_BYTES) {
+      if (bytes > limit) {
         await reader.cancel();
         return null;
       }

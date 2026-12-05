@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 from pydantic import SecretStr
 
 from ge_api.db.tables.repo_sources import RepoSource
 from ge_api.services.repo_sources import (
+    _invalidate_moved_snapshot,
     _manifests_listed,
     connect_github,
     eval_sets,
@@ -51,6 +53,51 @@ def test_the_newest_manifest_name_in_a_folder_wins() -> None:
 def test_a_manifest_path_an_import_cannot_name_is_skipped() -> None:
     """A path with `..` is not a set an import can store."""
     assert _manifests_listed([_blob("../se.toml")]) == []
+
+
+def test_a_re_add_that_moves_the_manifest_path_clears_the_old_snapshot() -> None:
+    """The previous path's sets must not stay stored as a clean snapshot."""
+    row = SimpleNamespace(
+        manifest_path="new/se.toml",
+        default_branch="main",
+        snapshot={"status": "found", "sets": []},
+        snapshot_stale_at=None,
+    )
+
+    _invalidate_moved_snapshot(row, "old/se.toml", "main")
+
+    assert row.snapshot is None
+    assert row.snapshot_stale_at is not None
+
+
+def test_a_re_add_with_the_same_manifest_path_keeps_the_snapshot() -> None:
+    """Nothing changed, so the stored snapshot stays valid."""
+    row = SimpleNamespace(
+        manifest_path="se.toml",
+        default_branch="main",
+        snapshot={"status": "found", "sets": []},
+        snapshot_stale_at=None,
+    )
+
+    _invalidate_moved_snapshot(row, "se.toml", "main")
+
+    assert row.snapshot is not None
+    assert row.snapshot_stale_at is None
+
+
+def test_a_re_add_that_moves_the_default_branch_clears_the_old_snapshot() -> None:
+    """A branch move is a new set of sets even when the path is unchanged."""
+    row = SimpleNamespace(
+        manifest_path="se.toml",
+        default_branch="next",
+        snapshot={"status": "found", "sets": []},
+        snapshot_stale_at=None,
+    )
+
+    _invalidate_moved_snapshot(row, "se.toml", "main")
+
+    assert row.snapshot is None
+    assert row.snapshot_stale_at is not None
 
 
 def test_a_missing_app_setting_is_no_config() -> None:

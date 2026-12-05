@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+from contextlib import nullcontext
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Any, Literal, NamedTuple, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
 from ge_api.settings import ApiSettings
@@ -185,12 +190,15 @@ async def add_repo_source(
     refreshed = ["installation_id", "full_name", "default_branch", "github_user_id"]
     if manifest_path is not None:
         refreshed.append("manifest_path")
-    earlier = await session.scalar(
-        sa.select(RepoSource.manifest_path).where(
-            RepoSource.owner_id == principal.user_id,
-            RepoSource.github_repo_id == github_repo_id,
+    earlier = (
+        await session.execute(
+            sa.select(RepoSource.manifest_path, RepoSource.default_branch).where(
+                RepoSource.owner_id == principal.user_id,
+                RepoSource.github_repo_id == github_repo_id,
+            )
         )
-    )
+    ).first()
+    earlier_path, earlier_branch = earlier if earlier else (None, None)
     statement = insert(RepoSource).values(values)
     source_id = await session.scalar(
         statement.on_conflict_do_update(
@@ -200,9 +208,21 @@ async def add_repo_source(
     )
     row = await session.get(RepoSource, source_id, populate_existing=True)
     assert row is not None
-    if earlier is not None and earlier != row.manifest_path:
-        await _move_link(session, row.source_id, earlier, row.manifest_path)
+    _invalidate_moved_snapshot(row, earlier_path, earlier_branch)
+    if earlier_path is not None and earlier_path != row.manifest_path:
+        await _move_link(session, row.source_id, earlier_path, row.manifest_path)
     return row
+
+
+def _invalidate_moved_snapshot(
+    row: RepoSource, earlier_path: str | None, earlier_branch: str | None
+) -> None:
+    """A re-add that moved the path or branch leaves no snapshot for the old read."""
+    if (earlier_path is not None and earlier_path != row.manifest_path) or (
+        earlier_branch is not None and earlier_branch != row.default_branch
+    ):
+        row.snapshot = None
+        row.snapshot_stale_at = datetime.now(UTC)
 
 
 async def _move_link(
@@ -230,7 +250,11 @@ async def load_repo_source(
     session: AsyncSession, principal: Principal, source_id: UUID
 ) -> RepoSource:
     """The source if the caller owns it or is an admin; anyone else gets not found."""
-    query = sa.select(RepoSource).where(RepoSource.source_id == source_id)
+    query = (
+        sa.select(RepoSource)
+        .where(RepoSource.source_id == source_id)
+        .options(undefer(RepoSource.snapshot))
+    )
     if not principal.is_admin:
         query = query.where(RepoSource.owner_id == principal.user_id)
     row = await session.scalar(query)
@@ -287,6 +311,13 @@ class ManifestReport:
     def tasks_root(self) -> str:
         """The folder this set's tasks are read under: `generate.output`, or `evals`."""
         return self.manifest.generate.output if self.manifest else DEFAULT_TASKS_ROOT
+
+
+class Headline(NamedTuple):
+    """The report that headlines a read, and the reason the read repeats."""
+
+    report: ManifestReport
+    reason: str | None
 
 
 class SourceUnavailable(RuntimeError):
@@ -356,6 +387,8 @@ async def _read_set(
     commit: str,
     path: str,
     tree: list[TreeEntry] | None,
+    *,
+    keep_manifest: bool = True,
 ) -> ManifestReport:
     """The eval set keyed by *path* at *commit*, read from the newest-named manifest
     there, among the files *tree* lists when one is given: found, missing, invalid."""
@@ -373,21 +406,32 @@ async def _read_set(
         # Review note (PR 797): the one ValueError expected here is read_file's size
         # cap. head_commit reads GitHub's commits API, which never answers non-JSON.
         except ValueError as exc:
-            return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+            return ManifestReport(
+                "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+            )
     if raw is None:
         reason = str(missing) if missing else f"no {path} at {commit}"
-        return ManifestReport("missing", commit, reason, path=path, tree=tree)
+        return ManifestReport(
+            "missing", commit, _bounded_reason(reason), path=path, tree=tree
+        )
     try:
         manifest = parse_manifest(raw)
     except ManifestInvalid as exc:
-        return ManifestReport("invalid", commit, str(exc), path=path, tree=tree)
+        return ManifestReport(
+            "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
+        )
+    digest = "sha256:" + sha256(raw).hexdigest()
+    if not keep_manifest:
+        return ManifestReport(
+            "found", commit, path=path, tree=tree, manifest_digest=digest
+        )
     return ManifestReport(
         "found",
         commit,
         manifest=manifest,
         path=path,
         tree=tree,
-        manifest_digest="sha256:" + sha256(raw).hexdigest(),
+        manifest_digest=digest,
     )
 
 
@@ -398,7 +442,7 @@ async def manifest_at(
     try:
         commit = await github.head_commit(token, source.full_name, ref)
     except GithubFileMissing as exc:
-        return ManifestReport("missing", reason=str(exc), path=path)
+        return ManifestReport("missing", reason=_bounded_reason(str(exc)), path=path)
     return await _read_set(source, github, token, commit, path, None)
 
 
@@ -418,17 +462,34 @@ def _manifests_listed(tree: list[TreeEntry]) -> list[str]:
 
 
 async def eval_sets(
-    source: RepoSource, github: GithubApp, token: str, ref: str
+    source: RepoSource,
+    github: GithubApp,
+    token: str,
+    ref: str,
+    *,
+    keep_manifests: bool = True,
 ) -> list[ManifestReport]:
     """Each eval set at *ref*: every `se.toml` (or older-named manifest) in the tree for
     a source left at the default path, else its own file; with none, `evals/`."""
     try:
         commit = await github.head_commit(token, source.full_name, ref)
     except GithubFileMissing as exc:
-        return [ManifestReport("missing", reason=str(exc), path=source.manifest_path)]
+        return [
+            ManifestReport(
+                "missing", reason=_bounded_reason(str(exc)), path=source.manifest_path
+            )
+        ]
     if canonical_manifest_path(source.manifest_path) != DEFAULT_MANIFEST_PATH:
         return [
-            await _read_set(source, github, token, commit, source.manifest_path, None)
+            await _read_set(
+                source,
+                github,
+                token,
+                commit,
+                source.manifest_path,
+                None,
+                keep_manifest=keep_manifests,
+            )
         ]
     tree = await _tree_or_none(github, token, source.full_name, commit)
     # Review note (eval sets): every set is read, one at a time, with no cap or pool.
@@ -443,7 +504,12 @@ async def eval_sets(
                 "missing", commit, reason, path=DEFAULT_MANIFEST_PATH, tree=tree
             )
         ]
-    return [await _read_set(source, github, token, commit, p, tree) for p in paths]
+    return [
+        await _read_set(
+            source, github, token, commit, p, tree, keep_manifest=keep_manifests
+        )
+        for p in paths
+    ]
 
 
 async def commit_tree(
@@ -457,20 +523,179 @@ async def commit_tree(
     return await github.tree(token, full_name, report.commit)
 
 
+def snapshot_event_ids(
+    event: str, payload: dict[str, Any]
+) -> tuple[list[int], list[int]]:
+    """Repository ids and installation ids one GitHub delivery makes stale."""
+    repository = payload.get("repository") or {}
+    repo_id = repository.get("id")
+    if event == "push":
+        branch = repository.get("default_branch")
+        return (
+            [repo_id]
+            if isinstance(repo_id, int) and payload.get("ref") == f"refs/heads/{branch}"
+            else [],
+            [],
+        )
+    if event == "repository":
+        action = payload.get("action")
+        if action in {"edited", "renamed", "transferred", "privatized", "deleted"}:
+            return ([repo_id] if isinstance(repo_id, int) else []), []
+        return [], []
+    if event == "installation_repositories":
+        changed = [
+            repository["id"]
+            for key in ("repositories_added", "repositories_removed")
+            for repository in payload.get(key) or []
+            if isinstance(repository, dict) and isinstance(repository.get("id"), int)
+        ]
+        return changed, []
+    if event == "installation":
+        installation = payload.get("installation") or {}
+        installation_id = installation.get("id")
+        return ([], [installation_id] if isinstance(installation_id, int) else [])
+    return [], []
+
+
+async def mark_snapshot_stale(
+    session: AsyncSession, event: str, payload: dict[str, Any]
+) -> list[UUID]:
+    """Stamp the matching rows stale and return their ids for a refresh start."""
+    repo_ids, installation_ids = snapshot_event_ids(event, payload)
+    if not repo_ids and not installation_ids:
+        return []
+    statement = (
+        sa.update(RepoSource)
+        .where(
+            sa.or_(
+                RepoSource.github_repo_id.in_(repo_ids) if repo_ids else sa.false(),
+                RepoSource.installation_id.in_(installation_ids)
+                if installation_ids
+                else sa.false(),
+            )
+        )
+        .values(snapshot_stale_at=sa.func.now())
+        .returning(RepoSource.source_id)
+    )
+    return list((await session.scalars(statement)).all())
+
+
+def headline_of(reports: list[ManifestReport]) -> Headline:
+    """The report and reason that headline a read: one set always shows its reason,
+    several the first found set's, else the first set's."""
+    only = reports[0] if len(reports) == 1 else None
+    found = next((report for report in reports if report.status == "found"), None)
+    report = only or found or reports[0]
+    return Headline(report, report.reason if only or found is None else None)
+
+
+#: Storage review 2026-12-04 (STA-216): a 64 KiB manifest with 32,700 bad arms made a
+#: 2.18 MB validation reason; store at most this prefix, never the whole.
+SNAPSHOT_REASON_LIMIT = 2_000
+#: Storage review 2026-12-04 (STA-216): 5,000 capped reasons serialized to 10.3 MB;
+#: a payload over this budget stays out of the row and its marker stays for later.
+SNAPSHOT_MAX_BYTES = 1_048_576
+
+
+def _bounded_reason(reason: str | None) -> str | None:
+    """A read or stored reason, cut to the storage review's bound."""
+    if reason is None or len(reason) <= SNAPSHOT_REASON_LIMIT:
+        return reason
+    return reason[: SNAPSHOT_REASON_LIMIT - 1] + "…"
+
+
+def snapshot_of(reports: list[ManifestReport]) -> dict[str, Any] | None:
+    """The stored snapshot's sets: each set's path, status and reason, never the parsed
+    manifest; an aggregate over budget is not stored."""
+    sets = [
+        {
+            "path": report.path,
+            "status": report.status,
+            "reason": _bounded_reason(report.reason),
+        }
+        for report in reports
+        if report.path is not None
+    ]
+    headline = headline_of(reports)
+    payload = {
+        "status": headline.report.status,
+        "commit": reports[0].commit,
+        "reason": _bounded_reason(headline.reason),
+        "sets": sets,
+    }
+    if len(json.dumps(payload, separators=(",", ":")).encode()) > SNAPSHOT_MAX_BYTES:
+        return None
+    return payload
+
+
+async def load_repo_source_by_id(session: AsyncSession, source_id: UUID) -> RepoSource:
+    """Load a source by id for the worker's event-driven refresh."""
+    source = await session.get(
+        RepoSource, source_id, options=[undefer(RepoSource.snapshot)]
+    )
+    if source is None:
+        raise RepoSourceNotFound("no such repository source")
+    return source
+
+
 async def read_sets(
     session: AsyncSession,
     source: RepoSource,
     github: GithubApp,
     *,
     ref: str | None = None,
+    reads: asyncio.Semaphore | None = None,
+    keep_manifests: bool = True,
 ) -> list[ManifestReport]:
     """The source's eval sets at *ref* (its default branch when None); a repository
     renamed or given a new default branch on GitHub is refreshed first."""
+    stale_at = source.snapshot_stale_at if ref is None else None
+    # The snapshot seen, so a read begun before another store cannot publish over it.
+    seen_snapshot = source.snapshot if ref is None else None
     try:
-        token = await authorize_source(session, source, github)
+        async with reads or nullcontext():
+            token = await authorize_source(session, source, github)
+            reports = await eval_sets(
+                source,
+                github,
+                token,
+                ref or source.default_branch,
+                keep_manifests=keep_manifests,
+            )
     except SourceUnavailable as exc:
-        return [ManifestReport(exc.status, reason=str(exc))]
-    return await eval_sets(source, github, token, ref or source.default_branch)
+        reports = [ManifestReport(exc.status, reason=_bounded_reason(str(exc)))]
+    if ref is None:
+        payload = snapshot_of(reports)
+        matches = (
+            RepoSource.source_id == source.source_id,
+            RepoSource.snapshot_stale_at.is_not_distinct_from(stale_at),
+            RepoSource.snapshot.is_not_distinct_from(seen_snapshot),
+            RepoSource.manifest_path == source.manifest_path,
+        )
+        if payload is not None:
+            cleared = cast(
+                CursorResult[Any],
+                await session.execute(
+                    sa.update(RepoSource)
+                    .where(*matches)
+                    .values(snapshot=payload, snapshot_stale_at=None)
+                ),
+            )
+            if cleared.rowcount:
+                source.snapshot = payload
+                source.snapshot_stale_at = None
+            await session.flush()
+        else:
+            now = datetime.now(UTC)
+            marked = cast(
+                CursorResult[Any],
+                await session.execute(
+                    sa.update(RepoSource).where(*matches).values(snapshot_stale_at=now)
+                ),
+            )
+            if marked.rowcount:
+                source.snapshot_stale_at = now
+    return reports
 
 
 def github_app_config(settings: ApiSettings) -> GithubAppConfig | None:

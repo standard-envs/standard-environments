@@ -67,6 +67,10 @@ def attempts_to_ceiling(policy: RetryPolicy) -> int:
 
 #: Activities on a capped policy, each with why losing an attempt to a restart is safe.
 RESTART_EXEMPT: dict[str, str] = {
+    "repo_snapshot_refresh": (
+        "a refresh only rereads and stores the same snapshot; a restart's next "
+        "webhook or read refreshes it again"
+    ),
     "plugin_run_launch": (
         "a blind retry could start a second paid execution; a launch that started "
         "is recovered from its STARTED_FAILURE details"

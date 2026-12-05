@@ -58,6 +58,7 @@ from ge_api.services.repo_sources import (
     add_repo_source,
     connect_github,
     delete_repo_source,
+    headline_of,
     list_repo_sources,
     load_repo_source,
     read_sets,
@@ -318,12 +319,11 @@ async def read_source_manifest(
     ]
     only = reports[0] if len(reports) == 1 else None
     # Several sets read as found when one is, else as the first one's status and reason.
-    found = next((r for r in reports if r.status == "found"), None)
-    headline = only or (found if found is not None else reports[0])
+    headline = headline_of(reports)
     return RepoManifestRead(
-        status=headline.status,
+        status=headline.report.status,
         commit=reports[0].commit,
-        reason=headline.reason if only or found is None else None,
+        reason=headline.reason,
         manifest=_dumped(only.manifest) if only else None,
         path=only.path if only else None,
         sets=sets,

@@ -3,8 +3,6 @@ The route (`routers/review_runners.py`) verifies the delivery; no state is kept.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
 import re
@@ -60,15 +58,6 @@ CONTAINER_OPTIONS = (
     "--security-opt systempaths=unconfined "
     "--security-opt no-new-privileges"
 )
-
-
-def signature_matches(secret: str, header: str, body: bytes) -> bool:
-    """Whether `header` (`sha256=<hex>`) is the HMAC-SHA256 of `body` under `secret`."""
-    scheme, _, claimed = header.partition("=")
-    if scheme != "sha256" or not claimed.isascii():
-        return False
-    expected = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, claimed)
 
 
 @dataclass(frozen=True, slots=True)

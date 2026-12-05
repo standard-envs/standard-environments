@@ -62,6 +62,8 @@ class RepoSource(Base):
         ),
         sa.CheckConstraint(MANIFEST_PATH_RELATIVE, name="manifest_path_relative"),
         sa.Index("ix_repo_sources_owner_created", "owner_id", "created_at"),
+        sa.Index("ix_repo_sources_github_repo", "github_repo_id"),
+        sa.Index("ix_repo_sources_installation", "installation_id"),
     )
 
     source_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
@@ -79,6 +81,14 @@ class RepoSource(Base):
         nullable=False,
         default=DEFAULT_MANIFEST_PATH,
         server_default=DEFAULT_MANIFEST_PATH,
+    )
+    #: The default branch's eval sets, written by its next read; None until then.
+    snapshot: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True, deferred=True
+    )
+    #: The time an event made the snapshot stale; a read clears it only if unchanged.
+    snapshot_stale_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True, server_default=sa.text("now()")
     )
     created_at: Mapped[datetime] = created_at()
 

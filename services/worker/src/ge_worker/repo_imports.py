@@ -1,5 +1,5 @@
-"""Activities of `RepoImportWorkflow`: an import's blobs copied once, then each task
-folder read in short transactions of its own, so one refusal keeps the others."""
+"""Activities of `RepoImportWorkflow` and `RepoSnapshotWorkflow`: an import's blobs
+and task folders, and one source's stored snapshot refresh."""
 
 from __future__ import annotations
 
@@ -23,6 +23,11 @@ from ge_api.services.repo_imports import (
     import_task,
     pending_paths,
     prefetch_blobs,
+)
+from ge_api.services.repo_sources import (
+    RepoSourceNotFound,
+    load_repo_source_by_id,
+    read_sets,
 )
 from ge_core.github_app import GithubApp, GithubAppConfig
 from ge_core.ports.storage import ObjectStorage
@@ -111,6 +116,23 @@ class RepoImportActivities:
                 raise
             raise ApplicationError(str(exc), next_retry_delay=wait) from exc
 
+    @activity.defn(name="repo_snapshot_refresh")
+    async def snapshot(self, source_id: str) -> None:
+        """Read and store one source's default-branch eval sets, then commit."""
+        if self._github is None:
+            return
+        async with self._github_app() as github, self._sessionmaker() as session:
+            try:
+                source = await load_repo_source_by_id(session, UUID(source_id))
+            except RepoSourceNotFound:
+                return  # disconnected since the event; nothing to refresh
+            # Release the pooled connection before the GitHub reads; commit after them.
+            await session.commit()
+            await read_sets(
+                session, source, github, reads=self._github_reads, keep_manifests=False
+            )
+            await session.commit()
+
     @activity.defn(name="repo_import_finish")
     async def finish(self, import_id: str) -> None:
         """Close the import and move the repository's benchmark when it is whole."""
@@ -119,7 +141,7 @@ class RepoImportActivities:
 
     def all(self) -> list[Callable[..., Any]]:
         """Every activity, for the control queue's worker."""
-        return [self.pending, self.blobs, self.task, self.finish]
+        return [self.pending, self.blobs, self.task, self.finish, self.snapshot]
 
 
 def _github_wait(headers: Mapping[str, str]) -> timedelta | None:

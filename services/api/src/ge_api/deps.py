@@ -648,6 +648,24 @@ def get_repo_import_starter(request: Request) -> RepoImportStarter:
 
 ImportStarter = Annotated[RepoImportStarter, Depends(get_repo_import_starter)]
 
+#: Starts `RepoSnapshotWorkflow` for one source (a webhook refresh).
+RepoSnapshotStarter = Callable[[UUID], Awaitable[None]]
+
+
+def get_repo_snapshot_starter(request: Request) -> RepoSnapshotStarter:
+    """The snapshot starter on this app; tests put a fake on `app.state` first."""
+    configured = getattr(request.app.state, "repo_snapshot_starter", None)
+    if configured is not None:
+        return cast(RepoSnapshotStarter, configured)
+    from ge_api.services.temporal_control import dataset_workflow_client
+
+    start = dataset_workflow_client(get_settings().job_temporal).start_repo_snapshot
+    request.app.state.repo_snapshot_starter = start
+    return start
+
+
+SnapshotStarter = Annotated[RepoSnapshotStarter, Depends(get_repo_snapshot_starter)]
+
 
 #: Cancels one Temporal workflow by id.
 WorkflowCanceller = Callable[..., Awaitable[None]]

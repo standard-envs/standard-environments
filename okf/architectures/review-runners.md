@@ -8,6 +8,7 @@ tags: [code-review, github-actions, gcp-batch, security]
 timestamp: "2026-11-16T12:00:00Z"
 sources:
   - resource: "services/api/src/ge_api/services/review_runners.py"
+  - resource: "services/api/src/ge_api/services/github_webhooks.py"
   - resource: "services/api/src/ge_api/routers/review_runners.py"
   - resource: "web/src/app/api/github/review-runners/route.ts"
   - resource: "images/review-runner/Dockerfile"
@@ -24,6 +25,7 @@ related:
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/review_runners.py"
+  - "services/api/src/ge_api/services/github_webhooks.py"
   - "services/api/src/ge_api/routers/review_runners.py"
   - "services/api/tests/test_review_runners.py"
   - "services/api/tests/test_review_runner_relaunch.py"
@@ -47,7 +49,7 @@ A review card set to Off in Settings, Plugins is read inside the job, so an Off 
 
 1. GitHub queues the job and the GitHub App `standardenvs-review-runners` sends a `workflow_job` delivery to `POST /api/github/review-runners`.
 2. The web route (`web/src/app/api/github/review-runners/route.ts`) is outside the AuthKit matcher, because GitHub calls with a signature and no session. It refuses a body over 256 KiB, forwards the raw bytes with `X-Hub-Signature-256` and `X-GitHub-Event` to the API's `/github/review-runners`, and returns the API's status with an empty body, or 503 when the API is unreachable.
-3. The API route checks the signature (HMAC-SHA256 of the raw body under the App's webhook secret) and reads the job: its id, repository, installation, labels and the runner GitHub gave it.
+3. The API route checks the signature with `github_webhooks.signature_matches` (HMAC-SHA256 of the raw body under the App's webhook secret) and reads the job: its id, repository, installation, labels and the runner GitHub gave it.
 4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`. If Batch still holds that job id from an earlier VM that is being deleted, the runner is removed and the delivery fails with 500, like any Batch refusal. If GitHub already holds the runner's name (409), the delivery answers 200 while that runner's Batch job is queued, scheduled or running, 500 when it has no Batch job, and 500 when the Batch job can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted); it removes nothing, and the relaunch step clears it ([A lost delivery](#a-lost-delivery)). After the VM is created the API asks GitHub once more whether the job has ended. A job cancelled meanwhile has its idle runner removed and its VM deleted. A job that another runner took (possible when jobs share labels) keeps its runner, which then serves the job whose runner that was. A cancel that lands after that check leaves the VM until its 65-minute limit.
 5. Batch starts a VM, the container's entrypoint starts the runner with that configuration, the runner takes its job, runs it and exits, and Batch deletes the VM.
 6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted. A runner GitHub lists as `busy`, or refuses to delete with 422, keeps its VM. If the Batch delete fails after the runner was removed, the VM is left with no runner, and the relaunch step deletes it ([A lost delivery](#a-lost-delivery)).

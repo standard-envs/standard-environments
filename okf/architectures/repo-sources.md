@@ -7,6 +7,11 @@ tags: [repo-sources, github, authoring]
 sources:
   - resource: "packages/ge-core/src/ge_core/github_app.py"
   - resource: "services/api/src/ge_api/services/repo_sources.py"
+  - resource: "services/api/src/ge_api/routers/github_repo_webhook.py"
+  - resource: "services/api/src/ge_api/services/github_webhooks.py"
+  - resource: "web/src/app/api/github/repo-sources/route.ts"
+  - resource: "services/worker/src/ge_worker/workflows/repo_snapshot.py"
+  - resource: "services/api/migrations/versions/20261204_repo_source_snapshot.py"
 verified:
   by: "claude/repo-import-owner-trust"
   at: "2026-10-11T22:00:00Z"
@@ -26,6 +31,11 @@ covers:
   - "services/api/migrations/versions/20261021_repo_prompt_cache.py"
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
   - "services/api/src/ge_api/services/repo_sources.py"
+  - "services/api/src/ge_api/routers/github_repo_webhook.py"
+  - "services/api/src/ge_api/services/github_webhooks.py"
+  - "web/src/app/api/github/repo-sources/route.ts"
+  - "services/worker/src/ge_worker/workflows/repo_snapshot.py"
+  - "services/api/migrations/versions/20261204_repo_source_snapshot.py"
   - "services/api/src/ge_api/routers/repo_sources.py"
   - "web/src/data/repo-sources-client.ts"
   - "web/src/app/(app)/settings/repositories.tsx"
@@ -37,11 +47,32 @@ covers:
   - "web/src/app/(app)/github/callback/page.test.tsx"
 ---
 
-A user connects a GitHub repository through the platform's GitHub App, and the platform reads it with a token it mints per use. Nothing here runs the repository's code, edits it or listens for pushes. Imports of a repository's committed evals build on the record and the token (`okf/architectures/repo-imports.md`).
+A user connects a GitHub repository through the platform's GitHub App, and the platform reads it with a token it mints per use. Nothing here runs the repository's code or edits it; a signed App webhook listens for default-branch pushes and repository changes and refreshes the source's stored eval-set snapshot. Imports of a repository's committed evals build on the record and the token (`okf/architectures/repo-imports.md`).
 
 ## The App
 
 One GitHub App, shared by every deployment whose callback it registers, configured by `GE_API_GITHUB_APP_ID`, `_SLUG`, `_CLIENT_ID`, `_CLIENT_SECRET` and `_PRIVATE_KEY` (the PEM on one line with `\n` escapes, which `ApiSettings` unescapes). With any of them unset the repo-source routes answer 503 and the worker records each import folder as refused. `github_app_config` builds the App from these settings in `services/repo_sources.py`, read by the API's dependency and by the worker. The App asks for Metadata read, Contents, Pull requests and Checks read and write, and "request user authorization during installation". Its user-authorization callback is `<web origin>/github/callback`: both sign-in starts (`GET /repo-sources/github/start` and the prompt pull request's start) take the page's own callback as `callback` (an http(s) URL ending `/github/callback`, else 422) and send it to GitHub as `redirect_uri`, which GitHub accepts only when the App registers it. So one App serves every origin it lists (localhost:3000, localhost:3011 and production). GitHub's install and configure pages take no `redirect_uri`. With user authorization during installation and "Redirect on update" on, every install and every repository change returns to the first callback listed, with `code`, `installation_id` and `setup_action` but no `state` (recorded 2026-10-29). Production's callback is listed first, then localhost:3011 and localhost:3000; GitHub orders the list by when each URL was added and refuses a save that moves a URL onto another's row, so reordering means deleting the others and adding them back. The dev App `ge-dev-davidbzyk` (id 5254801) was made through GitHub's manifest flow on 2026-10-09.
+
+## Stored snapshot and events
+
+`repo_sources.snapshot` holds the default branch's last eval-set read: its status, commit,
+headline reason and each set's path, status and reason. A read of the default
+branch writes it and clears `snapshot_stale_at` only when neither that marker nor the stored
+snapshot moved meanwhile; a write that lost that race publishes nothing, and an explicit
+`?ref=` read never writes either column. Every reason is cut to 2,000 characters as it is read, so neither the
+report list nor JSONB holds more. A snapshot whose compact JSON exceeds 1 MiB is not stored;
+its marker stays stale for a later read. The manifest route remains for explicit refs and API
+reads.
+
+`POST /repo-sources/github/webhook` verifies `x-hub-signature-256` with
+`GE_API_GITHUB_APP_WEBHOOK_SECRET` before any database read; with the unset secret it answers
+404. GitHub reaches it through the public `api/github/repo-sources` relay, which forwards
+the raw body and signature and is outside the AuthKit matcher. A push whose ref is the repository's default branch, a repository edit, rename, transfer,
+privatization or deletion, and installation additions or removals mark the matching rows stale
+and start one `RepoSnapshotWorkflow` per source on the import queue. Its activity rereads and
+stores the snapshot; a second event signals the running refresh for one more pass after the
+current read, and no timer starts one. A source removed before that read is skipped, and every
+matching source is started even when one start fails. The route never uses the App private key.
 
 ## Connecting
 

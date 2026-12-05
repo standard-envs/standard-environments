@@ -445,6 +445,34 @@ async def test_a_repository_import_starts_once_on_the_import_queue() -> None:
     ]
 
 
+async def test_a_repository_snapshot_start_signals_a_running_refresh() -> None:
+    """A second event joins the run and asks it to read the branch again."""
+    calls: list[tuple[tuple, dict]] = []
+
+    class Recording:
+        """A Temporal client that records starts."""
+
+        async def start_workflow(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            """Record the start."""
+            calls.append((args, kwargs))
+
+    settings = TemporalSettings(import_task_queue="ge-repo-imports.test")
+    control = TemporalDatasetWorkflowClient(settings, client=Recording())  # type: ignore[arg-type]
+    source_id = uuid4()
+    await control.start_repo_snapshot(source_id)
+    assert calls == [
+        (
+            ("RepoSnapshotWorkflow", str(source_id)),
+            {
+                "id": f"repo-snapshot-{source_id}",
+                "task_queue": "ge-repo-imports.test",
+                "id_conflict_policy": WorkflowIDConflictPolicy.USE_EXISTING,
+                "start_signal": "ask",
+            },
+        )
+    ]
+
+
 async def test_the_catalog_search_build_is_one_workflow_per_deployment() -> None:
     """A stack sharing the namespace must never join this deployment's build."""
     calls: list[dict] = []

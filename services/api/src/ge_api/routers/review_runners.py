@@ -8,6 +8,7 @@ from typing import cast
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from ge_api.deps import ApiConfig, CoreServices
+from ge_api.services.github_webhooks import signature_matches
 from ge_api.services.review_runners import (
     Jobs,
     ReviewJob,
@@ -18,7 +19,6 @@ from ge_api.services.review_runners import (
     retire,
     review_job,
     runner_settings,
-    signature_matches,
 )
 
 router = APIRouter(prefix="/github", tags=["github"], include_in_schema=False)
