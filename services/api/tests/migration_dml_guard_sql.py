@@ -610,6 +610,13 @@ def helper_direct_returns(
 
 def execute_sql_arg(call: ast.Call) -> ast.AST | None:
     """Return statement argument of execute/exec_driver_sql/scalar calls."""
+    if isinstance(call.func, ast.Call):
+        fn = call.func.func
+        if (
+            (isinstance(fn, ast.Name) and fn.id == "methodcaller")
+            or (isinstance(fn, ast.Attribute) and fn.attr == "methodcaller")
+        ) and len(call.func.args) >= 2:
+            return call.func.args[1]
     if call.args:
         return call.args[0]
     return next((kw.value for kw in call.keywords if kw.arg == "statement"), None)

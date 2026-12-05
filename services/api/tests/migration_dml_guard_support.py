@@ -9,10 +9,8 @@ from collections.abc import Collection, Iterable, Sequence
 from migration_dml_guard_aliases import (
     ANY_ATTR_PREFIX,
     FRESH_PREFIX,
-    INTROSPECT_CALLS,
     KEY_ALIAS_PREFIX,
     SINK_RET_PREFIX,
-    arg_names,
     assign_leaf_into_aliases,
     assign_leaf_target,
     assigned_global_names,
@@ -23,6 +21,7 @@ from migration_dml_guard_aliases import (
     copy_aliases_dropping_sa,
     copy_global_aliases,
     dict_key_alias_method,
+    direct_name_rebounds,
     exec_alias_method,
     fn_sink_return,
     guaranteed_try_imports,
@@ -35,17 +34,14 @@ from migration_dml_guard_aliases import (
     merge_target_method,
     mutated_container_globals,
     mutated_names,
-    mutating_call_target,
-    param_default_pairs,
-    pattern_bound_names,
     scope_introspect_shadows,
-    stmt_nodes,
-    stmt_nodes_scoped,
 )
 from migration_dml_guard_sa import (
+    INTROSPECT_CALLS,
     SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
+    arg_names,
     child_stmt_blocks,
     clear_sa_aliases,
     decl_names,
@@ -57,7 +53,12 @@ from migration_dml_guard_sa import (
     is_sa_monkeypatched,
     iter_def_scopes,
     merge_branch_sa_aliases,
+    mutating_call_target,
+    param_default_pairs,
+    pattern_bound_names,
     setattr_sa_roots,
+    stmt_nodes,
+    stmt_nodes_scoped,
     target_names,
 )
 from migration_dml_guard_sa import (
@@ -338,7 +339,7 @@ def _collect_helper_returns(
 ) -> SqlEnv:
     """Collect helper functions whose every `return` expression resolves statically."""
     out: SqlEnv = {}
-    aliases = base_aliases or {}
+    aliases = base_aliases if base_aliases is not None else {}
     for idx, stmt in enumerate(tree.body):
         if isinstance(
             stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -362,8 +363,10 @@ def _collect_helper_returns(
             clear_sa_aliases(fn_aliases, args | set().union(*sub_mut))
             for a_name in args:
                 clear_alias_name(fn_aliases, a_name)
+            body_aliases = dict(fn_aliases)
+            merge_aliases(body_aliases, later_aliases(stmt.body, body_aliases))
             if base_aliases is not None and (
-                ret_sink := fn_sink_return(stmt, fn_aliases)
+                ret_sink := fn_sink_return(stmt, body_aliases)
             ):
                 merge_aliases(base_aliases, {f"{SINK_RET_PREFIX}{stmt.name}": ret_sink})
             evals = [
@@ -398,17 +401,19 @@ def _merge_fn_side_effects(
     global_names: set[str],
     local_bound: set[str],
     param_roots: Collection[str] = frozenset(),
+    direct_bound: Collection[str] | None = None,
     *,
     scan_exprs: bool = True,
 ) -> set[str]:
-    """Propagate `global` sinks and non-local/param attr sinks across `fn.body`."""
+    """Propagate `global`, param attr, and non-local container sinks cleanly."""
     fn_aliases = dict(base_aliases)
     fn_env: SqlEnv = {}
     touched_fresh: set[str] = set()
+    non_sub_locals = local_bound if direct_bound is None else direct_bound
     stack: list[ast.AST] = list(reversed(fn.body))
     while stack:
         cur = stack.pop()
-        if isinstance(cur, (ast.Assign, ast.AnnAssign)):
+        if isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             _bind_assignment(cur, fn_env, fn_aliases)
         elif isinstance(cur, ast.NamedExpr):
             if alias := exec_alias_method(cur.value, fn_aliases):
@@ -434,25 +439,30 @@ def _merge_fn_side_effects(
             copy_global_aliases(scratch, fn_aliases, global_names)
             merge_aliases(out, scratch)
         for key, val in fn_aliases.items():
-            if base_aliases.get(key) != val and key.startswith(
-                ("attr:", "attr*:", ANY_ATTR_PREFIX)
-            ):
-                root = (
-                    key.split(":", 1)[1]
-                    if key.startswith(ANY_ATTR_PREFIX)
-                    else attr_key_root(key)
-                )
-                if root is not None and root in param_roots:
-                    wild = (
-                        f"{ANY_ATTR_PREFIX}."
-                        if key.startswith(ANY_ATTR_PREFIX)
-                        else f"attr:.{key.rsplit('.', 1)[-1]}"
-                    )
-                    merge_aliases(out, {wild: val})
-                elif root is None or root not in local_bound:
+            if base_aliases.get(key) != val:
+                if (
+                    ":" not in key
+                    and key not in non_sub_locals
+                    and key not in param_roots
+                ):
                     merge_aliases(out, {key: val})
-                    if root is not None:
-                        touched_fresh.add(root)
+                elif key.startswith(("attr:", "attr*:", ANY_ATTR_PREFIX)):
+                    root = (
+                        key.split(":", 1)[1]
+                        if key.startswith(ANY_ATTR_PREFIX)
+                        else attr_key_root(key)
+                    )
+                    if root is not None and root in param_roots:
+                        wild = (
+                            f"{ANY_ATTR_PREFIX}."
+                            if key.startswith(ANY_ATTR_PREFIX)
+                            else f"attr:.{key.rsplit('.', 1)[-1]}"
+                        )
+                        merge_aliases(out, {wild: val})
+                    elif root is None or root not in local_bound:
+                        merge_aliases(out, {key: val})
+                        if root is not None:
+                            touched_fresh.add(root)
     return touched_fresh
 
 
@@ -472,6 +482,7 @@ def _collect_global_sinks(
         fn_nonlocals = decl_names(fn, ast.Nonlocal, enabled=True)
         body_mut = mutated_names(fn.body, include_calls=False)
         local_only = body_mut - (fn_globals | fn_nonlocals)
+        direct_only = direct_name_rebounds(fn.body) - (fn_globals | fn_nonlocals)
         param_roots = arg_names(fn.args) - body_mut
         for root in _merge_fn_side_effects(
             fn,
@@ -480,6 +491,7 @@ def _collect_global_sinks(
             fn_globals,
             local_only,
             param_roots,
+            direct_only,
             scan_exprs=scan_exprs,
         ):
             base_aliases.pop(f"{FRESH_PREFIX}{root}", None)
@@ -701,7 +713,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 fn_dicts = (
                     enclosing_dicts if enclosing_dicts is not None else local_dicts
                 ) - fn_rebound
-                walk_stmts(
+                fn_seen = walk_stmts(
                     stmt.body,
                     fn_env,
                     fn_aliases,
@@ -712,6 +724,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 body_mut = mutated_names(stmt.body, include_calls=False)
                 local_only = body_mut - (global_names | nonlocals)
+                direct_only = direct_name_rebounds(stmt.body) - (
+                    global_names | nonlocals
+                )
                 param_roots = arg_names(stmt.args) - body_mut
                 touched = _merge_fn_side_effects(
                     stmt,
@@ -720,6 +735,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     nonlocals,
                     local_only,
                     param_roots,
+                    direct_only,
                     scan_exprs=has_walrus,
                 )
                 for root in touched:
@@ -734,7 +750,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     _drop_names(local_env, decls | {stmt.name})
                     clear_sa_aliases(local_aliases, nonlocals | fn_globals_mutated)
                     clear_alias_name(local_aliases, stmt.name)
-                    if ret_sink := fn_sink_return(stmt, fn_aliases):
+                    if ret_sink := fn_sink_return(stmt, fn_seen):
                         local_aliases[f"{SINK_RET_PREFIX}{stmt.name}"] = ret_sink
                 continue
             if isinstance(stmt, ast.ClassDef):

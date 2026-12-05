@@ -363,28 +363,41 @@ def helper_sa_refs(
     return sa_refs(scoped)
 
 
-def _record_escaped_names(exprs: Iterable[ast.AST], out: set[str]) -> None:
-    """Record bare `Name` variables escaping via calls or container literals."""
-    for expr in exprs:
-        if isinstance(expr, ast.Name):
-            out.add(expr.id)
+def _escaped_names_in(tree: ast.Module) -> set[str]:
+    """Return bare variable names passed into calls or stored in container literals."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            out.update(e.id for e in node.elts if isinstance(e, ast.Name))
+        elif isinstance(node, ast.Dict):
+            out.update(v.id for v in node.values if isinstance(v, ast.Name))
+        elif isinstance(node, ast.Call):
+            for arg in node.args:
+                if isinstance(arg, ast.Name):
+                    out.add(arg.id)
+            for kw in node.keywords:
+                if isinstance(kw.value, ast.Name):
+                    out.add(kw.value.id)
+    return out
 
 
 def is_sa_monkeypatched(tree: ast.Module) -> bool:
     """True when `sqlalchemy` mod/submod/`text`/alias/dict/`sys.modules` is patched."""
     sa_roots = set(DEFAULT_SA_ROOTS)
+    imported_sa_roots = {"sqlalchemy"}
     sa_text_roots: set[str] = set()
     sa_dict_roots: set[str] = set()
     alias_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     dict_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     call_candidates: list[ast.Call] = []
     write_targets: list[ast.Attribute | ast.Subscript] = []
-    escaped_names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for key in import_aliases(node):
                 if key.startswith(SA_MOD_PREFIX):
-                    sa_roots.add(key.split(":", 1)[1])
+                    name = key.split(":", 1)[1]
+                    sa_roots.add(name)
+                    imported_sa_roots.add(name)
                 elif key.startswith(SA_TEXT_PREFIX):
                     sa_text_roots.add(key.split(":", 1)[1])
             continue
@@ -429,14 +442,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 or (isinstance(val, ast.Attribute) and val.attr == "__dict__")
             ):
                 dict_binds.append((val, [node.target]))
-        elif isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-            _record_escaped_names(node.elts, escaped_names)
-        elif isinstance(node, ast.Dict):
-            _record_escaped_names(node.values, escaped_names)
         elif isinstance(node, ast.Call):
-            _record_escaped_names(
-                [*node.args, *(kw.value for kw in node.keywords)], escaped_names
-            )
             fn = node.func
             if (isinstance(fn, ast.Name) and fn.id == "setattr" and node.args) or (
                 isinstance(fn, ast.Attribute)
@@ -466,6 +472,12 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                     for name in target_names(tgt):
                         if name not in sa_roots:
                             sa_roots.add(name)
+                            changed = True
+                        if (
+                            src_root in imported_sa_roots
+                            and name not in imported_sa_roots
+                        ):
+                            imported_sa_roots.add(name)
                             changed = True
             elif src_root in sa_text_roots:
                 for tgt in targets:
@@ -514,7 +526,108 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 or (isinstance(tgt.value, ast.Name) and tgt.value.id in sa_dict_roots)
             ):
                 return True
-    return bool(has_patch_surface and (escaped_names & (sa_roots | sa_text_roots)))
+    if not has_patch_surface:
+        return False
+    return bool(_escaped_names_in(tree) & (imported_sa_roots | sa_text_roots))
+
+
+_MUTATING_METHODS = frozenset(
+    {"append", "extend", "insert", "pop", "clear", "update"}
+    | {"setdefault", "remove", "sort", "reverse", "add", "discard"}
+)
+INTROSPECT_CALLS = frozenset(
+    {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
+    | {"list", "tuple", "set", "iter"}
+)
+
+
+def mutating_call_target(node: ast.AST) -> str | None:
+    """Return receiver variable name for an in-place mutating method call."""
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _MUTATING_METHODS
+        and isinstance(node.func.value, ast.Name)
+    ):
+        return node.func.value.id
+    return None
+
+
+def pattern_bound_names(pattern: ast.pattern) -> set[str]:
+    """Return variable names bound by a structural `match` pattern."""
+    names: set[str] = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def arg_names(args: ast.arguments) -> set[str]:
+    """Return every parameter name declared on a function signature."""
+    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
+    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+
+
+def param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
+    """Yield `(param_name, default_expr)` pairs declared on `args`."""
+    pos = [*args.posonlyargs, *args.args]
+    if args.defaults:
+        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
+            yield arg.arg, default
+    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        if kw_default is not None:
+            yield arg.arg, kw_default
+
+
+_LamScope = tuple[frozenset[str], tuple[tuple[str, ast.AST], ...]]
+
+
+def stmt_nodes_scoped(
+    node: ast.AST,
+) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]]:
+    """Yield `(node, shadowed_names, lambda_scopes)` within `node`."""
+    stack: list[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]] = [
+        (node, frozenset(), ())
+    ]
+    while stack:
+        current, shadows, lam_scopes = stack.pop()
+        yield current, shadows, lam_scopes
+        if isinstance(current, (ast.Name, ast.Constant, ast.expr_context)):
+            continue
+        if isinstance(current, ast.Lambda):
+            for d in [*current.args.defaults, *current.args.kw_defaults]:
+                if d is not None:
+                    stack.append((d, shadows, lam_scopes))
+            params = frozenset(arg_names(current.args))
+            new_scope: _LamScope = (params, tuple(param_default_pairs(current.args)))
+            stack.append((current.body, shadows | params, (*lam_scopes, new_scope)))
+            continue
+        if isinstance(
+            current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
+        ):
+            comp_shadows = set(shadows)
+            for gen_idx, gen in enumerate(current.generators):
+                gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
+                stack.append((gen.iter, gen_shadows, lam_scopes))
+                comp_shadows.update(target_names(gen.target))
+                for cond in gen.ifs:
+                    stack.append((cond, frozenset(comp_shadows), lam_scopes))
+            body_shadows = frozenset(comp_shadows)
+            for child in ast.iter_child_nodes(current):
+                if not isinstance(child, ast.comprehension):
+                    stack.append((child, body_shadows, lam_scopes))
+            continue
+        for child in ast.iter_child_nodes(current):
+            if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            stack.append((child, shadows, lam_scopes))
+
+
+def stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
+    """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
+    return (child for child, _, _ in stmt_nodes_scoped(node))
 
 
 def decl_names(

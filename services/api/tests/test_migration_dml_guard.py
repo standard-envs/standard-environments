@@ -1442,6 +1442,91 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "class C:\n    run = op.execute\n"
         'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
     ),
+    (
+        "chained_helper_return_sink",
+        "from alembic import op\n"
+        "def get():\n    return op.execute\n"
+        "def get2():\n    return get()\n"
+        'def upgrade():\n    get2()("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "local_var_helper_return_sink",
+        "from alembic import op\n"
+        "def get():\n    f = op.execute\n    return f\n"
+        'def upgrade():\n    get()("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "nested_late_helper_return_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    def run():\n        get()("UPDATE t SET x = 1")\n'
+        "    def get():\n        return op.execute\n"
+        "    run()\n",
+    ),
+    (
+        "class_unpack_attr_sink",
+        "from alembic import op\n"
+        "class C:\n    run, other = op.execute, None\n"
+        'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "class_for_attr_sink",
+        "from alembic import op\n"
+        "class C:\n    for run in [op.execute]:\n        pass\n"
+        'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "class_walrus_attr_sink",
+        "from alembic import op\n"
+        "class C:\n    x = (run := op.execute)\n"
+        'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "class_import_attr_sink",
+        "class C:\n    from alembic.op import execute as run\n"
+        'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "class_if_attr_sink",
+        "from alembic import op\n"
+        "class C:\n    if True:\n        run = op.execute\n"
+        'def upgrade():\n    C.run("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "helper_subscript_container_sink",
+        "from alembic import op\n"
+        "reg = {}\n"
+        'def setup():\n    reg["run"] = op.execute\n'
+        'def upgrade():\n    setup()\n    reg["run"]("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "helper_global_list_iadd_sink",
+        "from alembic import op\n"
+        "fs = []\n"
+        "def setup():\n    global fs\n    fs += [op.execute]\n"
+        'def upgrade():\n    setup()\n    fs[0]("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "lambda_var_return_sink",
+        "from alembic import op\n"
+        "def upgrade():\n    g = lambda: op.execute\n"
+        '    g()("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "operator_attrgetter_sink",
+        "import operator\nfrom alembic import op\ndef upgrade():\n"
+        '    operator.attrgetter("execute")(op)("UPDATE t SET x = 1")\n',
+    ),
+    (
+        "operator_methodcaller_sink",
+        "import operator\nfrom alembic import op\ndef upgrade():\n"
+        '    operator.methodcaller("execute", "UPDATE t SET x = 1")(op)\n',
+    ),
+    (
+        "list_dict_values_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    list({"a": op.execute}.values())[0]("UPDATE t SET x = 1")\n',
+    ),
 ]
 
 
@@ -1758,6 +1843,23 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    import sqlalchemy as sa\n"
         'def upgrade():\n    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
     )
+    local_sql_with_subscript_sa_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    cfg = {}\n"
+        '    cfg["a"] = 1\n'
+        '    sql = "CREATE INDEX i ON t (x)"\n'
+        "    op.execute(sql)\n"
+        '    op.execute(sa.text("CREATE INDEX j ON t (y)"))\n'
+    )
+    local_expr_with_setattr_sa_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    expression = "CREATE INDEX i ON t (x)"\n'
+        "    print(expression)\n"
+        '    setattr(object(), "x", 1)\n'
+        '    op.execute(sa.text("CREATE INDEX j ON t (y)"))\n'
+    )
     union_intersect_between_safe = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -1805,6 +1907,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(closure_late_sa_import_safe, "m.py") == []
     assert migration_dml_violations(readonly_globals_vars_sa_safe, "m.py") == []
     assert migration_dml_violations(module_if_else_sa_safe, "m.py") == []
+    assert migration_dml_violations(local_sql_with_subscript_sa_safe, "m.py") == []
+    assert migration_dml_violations(local_expr_with_setattr_sa_safe, "m.py") == []
     assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "

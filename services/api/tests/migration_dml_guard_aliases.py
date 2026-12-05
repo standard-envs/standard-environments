@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Sequence
 from weakref import WeakKeyDictionary
 
 from migration_dml_guard_sa import (
+    INTROSPECT_CALLS,
     SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
+    arg_names,
     attr_root_name,
     child_stmt_blocks,
     clear_sa_aliases,
@@ -19,6 +21,9 @@ from migration_dml_guard_sa import (
     import_aliases,
     imported_local_names,
     iter_def_scopes,
+    mutating_call_target,
+    param_default_pairs,
+    stmt_nodes,
     subscript_root_name,
     target_names,
 )
@@ -185,14 +190,30 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             return _getattr_method(node.args[0])
         if isinstance(fn, ast.Name) and f"{SINK_RET_PREFIX}{fn.id}" in aliases:
             return aliases[f"{SINK_RET_PREFIX}{fn.id}"]
+        if (
+            (isinstance(fn, ast.Name) and fn.id == "methodcaller")
+            or (isinstance(fn, ast.Attribute) and fn.attr == "methodcaller")
+        ) and node.args:
+            return _getattr_method(node.args[0])
+        if isinstance(fn, ast.Call):
+            inner = fn.func
+            if (
+                (isinstance(inner, ast.Name) and inner.id == "attrgetter")
+                or (isinstance(inner, ast.Attribute) and inner.attr == "attrgetter")
+            ) and fn.args:
+                return _getattr_method(fn.args[0])
         if isinstance(fn, ast.Lambda):
-            lam_aliases = dict(aliases)
-            for p in arg_names(fn.args):
-                lam_aliases.pop(p, None)
-            for p, d in param_default_pairs(fn.args):
-                if dm := exec_alias_method(d, aliases):
-                    lam_aliases[p] = dm
-            return exec_alias_method(fn.body, lam_aliases)
+            return _lambda_sink_return(fn, aliases)
+        if (
+            isinstance(fn, ast.Name)
+            and fn.id in {"list", "tuple", "set", "iter"}
+            and node.args
+        ):
+            return exec_alias_method(node.args[0], aliases)
+        if isinstance(fn, ast.Attribute) and fn.attr == "values" and not node.args:
+            return exec_alias_method(fn.value, aliases)
+        if isinstance(fn, ast.Attribute) and fn.attr == "keys" and not node.args:
+            return dict_key_alias_method(fn.value, aliases)
         if isinstance(fn, ast.Attribute) and fn.attr in {"get", "pop", "setdefault"}:
             default_m = (
                 exec_alias_method(node.args[1], aliases)
@@ -201,6 +222,17 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             )
             return combine_sink_methods(exec_alias_method(fn.value, aliases), default_m)
     return None
+
+
+def _lambda_sink_return(fn: ast.Lambda, aliases: dict[str, str]) -> str | None:
+    """Return DB sink method returned by a `lambda` expression body."""
+    lam_aliases = dict(aliases)
+    for param in arg_names(fn.args):
+        clear_alias_name(lam_aliases, param)
+    for param, default in param_default_pairs(fn.args):
+        if dm := exec_alias_method(default, aliases):
+            lam_aliases[param] = dm
+    return exec_alias_method(fn.body, lam_aliases)
 
 
 def _attr_prefixes(target_prefix: str) -> tuple[str, ...]:
@@ -309,6 +341,13 @@ def merge_unpacked_later(
     if method := exec_alias_method(rhs, aliases):
         merge_target_method(out, target, method)
         merge_target_method(aliases, target, method)
+    if (
+        isinstance(rhs, ast.Lambda)
+        and isinstance(target, ast.Name)
+        and (lam_ret := _lambda_sink_return(rhs, aliases)) is not None
+    ):
+        merge_aliases(out, {f"{SINK_RET_PREFIX}{target.id}": lam_ret})
+        merge_aliases(aliases, {f"{SINK_RET_PREFIX}{target.id}": lam_ret})
 
 
 def bind_for_aliases(
@@ -474,16 +513,15 @@ def bind_class_attrs(
     cls_stmt: ast.ClassDef, cls_aliases: dict[str, str], dst: dict[str, str]
 ) -> None:
     """Record direct class-body attribute sinks (`class C: run = op.execute`)."""
-    local_cls = dict(cls_aliases)
-    for sub in cls_stmt.body:
-        if isinstance(sub, (ast.Assign, ast.AnnAssign)) and sub.value is not None:
-            targets = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
-            method = exec_alias_method(sub.value, local_cls)
-            for tgt in targets:
-                if isinstance(tgt, ast.Name):
-                    set_name_alias(local_cls, tgt.id, method, clear=True)
-                    if method is not None:
-                        merge_aliases(dst, {f"attr:{cls_stmt.name}.{tgt.id}": method})
+    bound = later_aliases(cls_stmt.body, cls_aliases)
+    for name, method in bound.items():
+        if ":" not in name:
+            merge_aliases(dst, {f"attr:{cls_stmt.name}.{name}": method})
+        elif name.startswith(SINK_RET_PREFIX):
+            attr_name = name.split(":", 1)[1]
+            merge_aliases(
+                dst, {f"{SINK_RET_PREFIX}{cls_stmt.name}.{attr_name}": method}
+            )
 
 
 def copy_global_aliases(
@@ -509,68 +547,62 @@ def copy_global_aliases(
                 fn_aliases[key] = val
 
 
-_MUTATING_METHODS = frozenset(
-    {"append", "extend", "insert", "pop", "clear", "update"}
-    | {"setdefault", "remove", "sort", "reverse", "add", "discard"}
-)
+_MUTATED_CACHE: WeakKeyDictionary[
+    ast.stmt, tuple[frozenset[str], frozenset[str], frozenset[str]]
+] = WeakKeyDictionary()
 
 
-def mutating_call_target(node: ast.AST) -> str | None:
-    """Return receiver variable name for an in-place mutating method call."""
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in _MUTATING_METHODS
-        and isinstance(node.func.value, ast.Name)
-    ):
-        return node.func.value.id
-    return None
+def _record_target_names(target: ast.AST, no_calls: set[str], direct: set[str]) -> None:
+    """Update both full mutated targets and non-subscript direct name targets."""
+    no_calls.update(target_names(target))
+    if isinstance(target, ast.Name):
+        direct.add(target.id)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        direct.update(
+            e.id
+            for e in ast.walk(target)
+            if isinstance(e, ast.Name) and isinstance(e.ctx, ast.Store)
+        )
 
 
-def pattern_bound_names(pattern: ast.pattern) -> set[str]:
-    """Return variable names bound by a structural `match` pattern."""
-    names: set[str] = set()
-    for node in ast.walk(pattern):
-        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
-            names.add(node.name)
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            names.add(node.rest)
-    return names
-
-
-_MUTATED_CACHE: WeakKeyDictionary[ast.stmt, tuple[frozenset[str], frozenset[str]]] = (
-    WeakKeyDictionary()
-)
-
-
-def _stmt_mutated_pair(stmt: ast.stmt) -> tuple[frozenset[str], frozenset[str]]:
-    """Return `(non_call_mutated, call_mutated)` for one statement."""
+def _stmt_mutated_triple(
+    stmt: ast.stmt,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Return `(non_call_mutated, call_mutated, direct_rebounds)` cached per stmt."""
     cached = _MUTATED_CACHE.get(stmt)
     if cached is not None:
         return cached
     no_calls: set[str] = set()
     calls_only: set[str] = set()
+    direct: set[str] = set()
     stack: list[ast.AST] = [stmt]
     while stack:
         cur = stack.pop()
         if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             no_calls.add(cur.name)
+            direct.add(cur.name)
             continue
         if isinstance(cur, (ast.Assign, ast.Delete)):
             for target in cur.targets:
-                no_calls.update(target_names(target))
+                _record_target_names(target, no_calls, direct)
         elif isinstance(cur, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
-            no_calls.update(target_names(cur.target))
+            _record_target_names(cur.target, no_calls, direct)
         elif isinstance(cur, (ast.With, ast.AsyncWith)):
             for item in cur.items:
                 if item.optional_vars is not None:
-                    no_calls.update(target_names(item.optional_vars))
+                    bound = target_names(item.optional_vars)
+                    no_calls.update(bound)
+                    direct.update(bound)
         elif isinstance(cur, (ast.Import, ast.ImportFrom)):
-            no_calls.update(imported_local_names(cur))
+            imported = imported_local_names(cur)
+            no_calls.update(imported)
+            direct.update(imported)
         elif isinstance(cur, ast.ExceptHandler) and cur.name:
             no_calls.add(cur.name)
+            direct.add(cur.name)
         elif isinstance(cur, ast.NamedExpr):
             no_calls.add(cur.target.id)
+            direct.add(cur.target.id)
         elif isinstance(cur, (ast.MatchAs, ast.MatchStar)) and cur.name:
             no_calls.add(cur.name)
         elif isinstance(cur, ast.MatchMapping) and cur.rest:
@@ -580,16 +612,24 @@ def _stmt_mutated_pair(stmt: ast.stmt) -> tuple[frozenset[str], frozenset[str]]:
         if isinstance(cur, (ast.Name, ast.Constant, ast.expr_context)):
             continue
         stack.extend(ast.iter_child_nodes(cur))
-    pair = (frozenset(no_calls), frozenset(calls_only))
-    _MUTATED_CACHE[stmt] = pair
-    return pair
+    triple = (frozenset(no_calls), frozenset(calls_only), frozenset(direct))
+    _MUTATED_CACHE[stmt] = triple
+    return triple
+
+
+def direct_name_rebounds(nodes: Sequence[ast.stmt]) -> set[str]:
+    """Collect directly rebound bare variable names (skipping subscript writes)."""
+    rebound: set[str] = set()
+    for stmt in nodes:
+        rebound.update(_stmt_mutated_triple(stmt)[2])
+    return rebound
 
 
 def mutated_names(nodes: Sequence[ast.stmt], *, include_calls: bool = True) -> set[str]:
     """Collect variable names rebound anywhere inside `nodes` in current scope."""
     mutated: set[str] = set()
     for stmt in nodes:
-        no_calls, calls_only = _stmt_mutated_pair(stmt)
+        no_calls, calls_only, _ = _stmt_mutated_triple(stmt)
         mutated.update(no_calls)
         if include_calls:
             mutated.update(calls_only)
@@ -627,14 +667,35 @@ def later_aliases(
     stack: list[tuple[ast.AST, bool]] = [(n, True) for n in reversed(nodes)]
     while stack:
         cur, is_top = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if (
+                is_top
+                and cur.name not in {"upgrade", "downgrade"}
+                and helper_direct_returns(cur)
+            ):
+                body_a = dict(aliases)
+                merge_aliases(body_a, later_aliases(cur.body, body_a))
+                if ret_m := fn_sink_return(cur, body_a):
+                    merge_aliases(out, {f"{SINK_RET_PREFIX}{cur.name}": ret_m})
+                    merge_aliases(aliases, {f"{SINK_RET_PREFIX}{cur.name}": ret_m})
+            continue
+        if isinstance(cur, ast.ClassDef):
+            if is_top:
+                bind_class_attrs(cur, aliases, out)
+                bind_class_attrs(cur, aliases, aliases)
             continue
         if isinstance(cur, (ast.Assign, ast.AnnAssign)) and cur.value is not None:
             for target in cur.targets if isinstance(cur, ast.Assign) else [cur.target]:
                 merge_unpacked_later(target, cur.value, aliases, out)
                 clear_sa_aliases(sa_out, target_names(target))
                 drop_sa_target_attr(target, sa_out)
-        elif isinstance(cur, (ast.Delete, ast.AugAssign, ast.For, ast.AsyncFor)):
+        elif isinstance(cur, (ast.For, ast.AsyncFor)):
+            bind_for_aliases(cur.target, cur.iter, out, aliases)
+            bind_for_aliases(cur.target, cur.iter, aliases, aliases)
+            for target in [cur.target]:
+                clear_sa_aliases(sa_out, target_names(target))
+                drop_sa_target_attr(target, sa_out)
+        elif isinstance(cur, (ast.Delete, ast.AugAssign)):
             targets = cur.targets if isinstance(cur, ast.Delete) else [cur.target]
             for target in targets:
                 clear_sa_aliases(sa_out, target_names(target))
@@ -818,6 +879,12 @@ def assign_leaf_target(
                 _reroot_attr_aliases(aliases, src_name, target.id)
         set_name_alias(aliases, target.id, alias, clear)
         set_name_alias(aliases, f"{KEY_ALIAS_PREFIX}{target.id}", key_alias, clear)
+        lam_ret = (
+            _lambda_sink_return(rhs, src_aliases)
+            if isinstance(rhs, ast.Lambda)
+            else None
+        )
+        set_name_alias(aliases, f"{SINK_RET_PREFIX}{target.id}", lam_ret, clear)
     elif clear:
         if isinstance(target, ast.Attribute):
             drop_sa_target_attr(target, aliases)
@@ -875,29 +942,6 @@ def assign_leaf_into_aliases(
             )
 
 
-_LamScope = tuple[frozenset[str], tuple[tuple[str, ast.AST], ...]]
-INTROSPECT_CALLS = frozenset(
-    {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
-)
-
-
-def arg_names(args: ast.arguments) -> set[str]:
-    """Return every parameter name declared on a function signature."""
-    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
-    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-
-
-def param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
-    """Yield `(param_name, default_expr)` pairs declared on `args`."""
-    pos = [*args.posonlyargs, *args.args]
-    if args.defaults:
-        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
-            yield arg.arg, default
-    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
-        if kw_default is not None:
-            yield arg.arg, kw_default
-
-
 def scope_introspect_shadows(
     stmts: list[ast.stmt], args: ast.arguments | None = None
 ) -> frozenset[str]:
@@ -933,49 +977,3 @@ def guaranteed_try_imports(stmt: ast.Try) -> dict[str, str]:
         for k, v in imported.items()
         if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
     }
-
-
-def stmt_nodes_scoped(
-    node: ast.AST,
-) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]]:
-    """Yield `(node, shadowed_names, lambda_scopes)` within `node`."""
-    stack: list[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]] = [
-        (node, frozenset(), ())
-    ]
-    while stack:
-        current, shadows, lam_scopes = stack.pop()
-        yield current, shadows, lam_scopes
-        if isinstance(current, (ast.Name, ast.Constant, ast.expr_context)):
-            continue
-        if isinstance(current, ast.Lambda):
-            for d in [*current.args.defaults, *current.args.kw_defaults]:
-                if d is not None:
-                    stack.append((d, shadows, lam_scopes))
-            params = frozenset(arg_names(current.args))
-            new_scope: _LamScope = (params, tuple(param_default_pairs(current.args)))
-            stack.append((current.body, shadows | params, (*lam_scopes, new_scope)))
-            continue
-        if isinstance(
-            current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
-        ):
-            comp_shadows = set(shadows)
-            for gen_idx, gen in enumerate(current.generators):
-                gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
-                stack.append((gen.iter, gen_shadows, lam_scopes))
-                comp_shadows.update(target_names(gen.target))
-                for cond in gen.ifs:
-                    stack.append((cond, frozenset(comp_shadows), lam_scopes))
-            body_shadows = frozenset(comp_shadows)
-            for child in ast.iter_child_nodes(current):
-                if not isinstance(child, ast.comprehension):
-                    stack.append((child, body_shadows, lam_scopes))
-            continue
-        for child in ast.iter_child_nodes(current):
-            if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            stack.append((child, shadows, lam_scopes))
-
-
-def stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
-    """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
-    return (child for child, _, _ in stmt_nodes_scoped(node))
