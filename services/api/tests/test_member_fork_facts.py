@@ -1,6 +1,7 @@
 """Unit contracts for the shared member-fork worker projection."""
 
 import importlib.util
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -131,24 +132,64 @@ async def test_empty_pending_projection_makes_no_other_reads() -> None:
 
 
 @pytest.mark.asyncio
-async def test_postcommit_replay_resolves_membership_that_landed_mid_write() -> None:
-    """Replay old change seeds even when the writer saw no member to invalidate."""
+async def test_postcommit_replay_resolves_membership_that_landed_mid_write(
+    monkeypatch,
+) -> None:
+    """A writer found no member; its durable seed makes the next drain converge."""
+    from ge_api.services import behind_fork_state
+
     target, origin = uuid4(), uuid4()
     ask = SimpleNamespace(
-        ask_id=42,
-        source="tasks",
-        rows=[{"task_id": str(origin), "digest": "old"}],
+        ask_id=42, source="tasks", rows=[{"task_id": str(origin), "digest": "old"}]
     )
-    session = AsyncMock()
-    # The committed query sees a new membership the original writer could not see.
-    session.scalars.return_value = Mock(all=lambda: [ask])
-    session.execute.side_effect = [
+    bench, replay, refresh = AsyncMock(), AsyncMock(), AsyncMock()
+    bench.execute.return_value = Mock(scalars=lambda: Mock(all=lambda: []))
+    replay.scalars.return_value = Mock(all=lambda: [ask])
+    # The committed selector sees the membership that landed after the writer's read.
+    replay.execute.side_effect = [
         Mock(scalars=lambda: Mock(all=lambda: [target])),
         None,
         None,
     ]
-    assert await member_fork_facts.replay_member_fork_changes(session)
-    resolve, invalidate, prune = session.execute.await_args_list
+    committed: list[object] = []
+
+    @asynccontextmanager
+    async def transaction(session):
+        """Commit each part before the next transaction can observe its pending rows."""
+        yield
+        committed.append(session)
+
+    @asynccontextmanager
+    async def factory():
+        """Use separate sessions for benchmark flags, replay and pending refresh."""
+        session = (bench, replay, refresh)[len(committed)]
+        session.begin = Mock(return_value=transaction(session))
+        yield session
+
+    async def read_pending(stmt):
+        """The fork is pending only after the replay transaction commits."""
+        assert committed == [bench, replay]
+        rows = [target] if "FOR UPDATE" in str(stmt) else [object()]
+        return Mock(all=lambda: rows)
+
+    refresh.scalars.side_effect = read_pending
+    refresh.execute.side_effect = [
+        Mock(all=lambda: [("viewer", Role.CONTRIBUTOR)]),
+        None,
+        None,
+        None,
+    ]
+    read = TaskRead.model_construct(
+        task_id=target, forked_from_digest="old", source_benchmark="org/public"
+    )
+    monkeypatch.setattr(member_fork_facts.TaskRead, "model_validate", lambda _: read)
+    monkeypatch.setattr(member_fork_facts, "attach_source_benchmark", AsyncMock())
+    monkeypatch.setattr(
+        member_fork_facts, "attach_fork_origin", AsyncMock(return_value={})
+    )
+
+    assert await behind_fork_state.drain_behind_fork_asks(factory) == (True, False)
+    resolve, invalidate, prune = replay.execute.await_args_list
     assert "jsonb_populate_recordset" in str(resolve.args[0])
     assert (
         resolve.args[1]["rows"]
@@ -158,6 +199,10 @@ async def test_postcommit_replay_resolves_membership_that_landed_mid_write() -> 
     assert target in invalidate.args[1]["targets"]
     assert "DELETE FROM benchmark_member_fork_changes" in str(prune.args[0])
     assert [42] in prune.args[0].compile().params.values()
+    assert refresh.execute.await_args_list[-1].args[1] == [
+        {"task_id": target, "source_benchmark": "org/public", "ready": True}
+    ]
+    assert committed == [bench, replay, refresh]
 
 
 def test_schema_migration_freezes_invalidation_sql_and_never_backfills(
