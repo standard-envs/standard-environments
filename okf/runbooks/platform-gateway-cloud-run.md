@@ -261,9 +261,14 @@ fails until you do):
 uv run python scripts/build_litellm_proxy_image.py --registry us-east1-docker.pkg.dev/<project>/ge
 ```
 
-The build refuses a base whose LiteLLM is not the pin, or whose FastAPI is already the
-lock's or newer; in that case delete `images/litellm-proxy/` and point `litellm_image`
-at the mirror again. Read upstream's FastAPI at the new tag first:
+The build refuses a base whose LiteLLM is not the pin (mirror the pinned tag and update
+the `FROM` digest; that does not retire the overlay), and a base whose FastAPI is already
+the lock's or newer. Only the second means upstream ships the fix: point `litellm_image`
+at the mirror and retire the overlay together, deleting `images/litellm-proxy/`,
+`scripts/build_litellm_proxy_image.py`, `cli/tests/test_litellm_proxy_pin.py` with its
+entries in `scripts/run_touched_tests.py` and `cli/tests/test_prepush_scope.py`, its two
+rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from`
+comment in `variables.tf`. Read upstream's FastAPI at the new tag first:
 `gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
 
 Before moving `litellm_image`, start the built image against a Postgres that
@@ -334,8 +339,13 @@ curl -s -H "X-Serverless-Authorization: Bearer $IDENTITY" \
   | jq '[.data[] | select(.model_name | startswith("cheaperinference/"))] | length'
 curl -s -o /dev/null -w '%{http_code}\n' "$RUNTIME/model/info"        # 404: facade rejects management
 gcloud run services describe ge-litellm-<env> --region <region> \
-  --format='value(spec.template.spec.containers[0].image)'            # the litellm_image digest, 100% traffic
+  --format='value(status.traffic[].revisionName,status.traffic[].percent)'  # one revision at 100
+gcloud run revisions describe <that revision> --region <region> \
+  --format='value(spec.containers[0].image)'                          # the litellm_image digest
 ```
+
+The service template's image is not enough: Cloud Run can keep traffic on an older
+revision after a deploy, so read the image of the revision that holds the 100%.
 
 An unauthenticated `GET $RUNTIME/v1/models` and a `POST $RUNTIME/v1/chat/completions` with
 `Authorization: Bearer sk-invalid` both answer LiteLLM's 401 before and after an image

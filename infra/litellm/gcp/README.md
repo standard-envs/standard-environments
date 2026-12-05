@@ -98,9 +98,15 @@ docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver>
 gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver> --format="value(image_summary.digest)"  # the AR digest, not the local one
 ```
 
-The build refuses when the base's LiteLLM is not the pin, or when the base's FastAPI is
-already the lock's or newer: then upstream ships the fix, so set `litellm_image` to the
-mirror and delete `images/litellm-proxy/`. Read upstream's FastAPI first:
+The build refuses when the base's LiteLLM is not the pin (mirror the pinned tag and update
+the `FROM` digest; that does not retire the overlay), and when the base's FastAPI is
+already the lock's or newer. Only the second means upstream ships the fix: set
+`litellm_image` to the mirror and retire the overlay together, deleting
+`images/litellm-proxy/`, `scripts/build_litellm_proxy_image.py`,
+`cli/tests/test_litellm_proxy_pin.py` with its entries in `scripts/run_touched_tests.py`
+and `cli/tests/test_prepush_scope.py`, its two rows in
+`packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from` comment in
+`variables.tf`. Read upstream's FastAPI first:
 `gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
 
 ## Point the platform at it

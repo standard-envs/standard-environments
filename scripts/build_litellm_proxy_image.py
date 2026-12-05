@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     _require_clean_checkout(args.allow_dirty, not args.no_push)
 
     requirement, fastapi, litellm = build_inputs()
+    digest = source_digest()
     with tempfile.TemporaryDirectory(prefix="litellm-proxy-") as tmp:
         context = Path(tmp)
         (context / "stage").mkdir()
@@ -142,11 +143,15 @@ def main(argv: list[str] | None = None) -> int:
         status = subprocess.call(command)
         if status != 0:
             return status
+        if source_digest() != digest:
+            raise SystemExit(
+                "the checkout changed during the build; do not pin this image"
+            )
         if args.no_push:
             print(f"loaded {tag}")
         else:
             print(f"pushed {_pushed_ref(metadata, tag)}")
-        print(f"litellm proxy source sha256:{source_digest()}")
+        print(f"litellm proxy source sha256:{digest}")
     return 0
 
 

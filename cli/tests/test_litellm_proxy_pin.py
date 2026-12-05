@@ -30,6 +30,8 @@ overlay = _load("images/litellm-proxy/check_overlay.py")
 
 def test_the_pinned_proxy_image_matches_its_source() -> None:
     """Fail when the proxy image's sources or locked FastAPI changed after its build."""
+    # Review finding declined: no offline test can tie the recorded hash to the pushed
+    # digest, as with the facade's pin (STA-376); the build prints both for a rebuild.
     recorded = RECORDED.findall(VARIABLES.read_text())
     assert recorded == [build.source_digest()], (
         "The LiteLLM proxy image's source differs from the pinned image's. On beast, "
@@ -207,3 +209,15 @@ def test_a_clean_checkout_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(build, "_pushed_ref", lambda metadata, tag: tag)
     assert build.main([]) == 0
     assert "--push" in docker[0] and "--load" not in docker[0]
+
+
+def test_an_edit_during_the_build_is_refused_not_pinned(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A source change between staging and the end of the build prints no pin."""
+    _checkout(monkeypatch, "")
+    digests = iter(["a" * 64, "b" * 64])
+    monkeypatch.setattr(build, "source_digest", lambda: next(digests))
+    with pytest.raises(SystemExit, match="changed during the build"):
+        build.main([])
+    assert "source sha256" not in capsys.readouterr().out
