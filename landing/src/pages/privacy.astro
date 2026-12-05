@@ -22,6 +22,10 @@ import "../styles/blog.css";
 
       <p>When you sign in, the service receives an account identifier from your identity provider and stores it to recognize your account. It also stores your email address when provided for account display. Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them.</p>
 
+      <h2>Gateway call records</h2>
+      <p>Account recording is on by default. A record holds the request and the model response, your account identifier, the key, job or trial the call belongs to, and the model and provider. It also holds the call's status and, for a failed call, its error code, class and message, plus when it started and ended, its token counts and its cost. Your client's session, agent, thread and trace identifiers and a short list of its request headers, including the user agent, are kept with it.</p>
+      <p>You can ask to delete the records already kept for your account, and deleting your account also requests their removal. A request covers records stored up to the time you make it; calls made afterward are recorded while recording is on. Deleted records stay restorable for seven days, then are permanently removed.</p>
+
       <h2>Contact form</h2>
       <p>The contact form asks for your name, email address, request type and message. Organization is optional. We use those details to respond to you.</p>
       <p>Cloudflare Turnstile checks each submission. Cloudflare receives the verification response and, when available, your request IP address. The message is sent through Google Workspace to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>, with your email address as the reply address. The contact form does not store a separate copy.</p>
@@ -32,8 +36,14 @@ import "../styles/blog.css";
       <h2>Repository evaluations</h2>
       <p>For a repository evaluation, you specify the folder to send us. We keep only the evaluation files from that folder; we keep no other contents from your repository.</p>
 
+      <h2>Usage logs</h2>
+      <p>When you are signed in, the service logs your account identifier with each page you open (its path, without any query string), how long the page takes to load, and each API request you make, with its route, status and timings. We use these logs to see how the service is used and how fast it runs.</p>
+
+      <h2>Blog comments</h2>
+      <p>Anyone can post a comment on a published blog post without signing in. A comment is public and holds its text, an optional name (a blank name shows as Anonymous), its post and the time it was posted. To limit how often one visitor can post, the service keeps a keyed hash of your IP address, not the address itself, with a count that expires after ten minutes.</p>
+
       <h2>Retention</h2>
-      <p>We have not set a retention period for information the service records.</p>
+      <p>We have not set a retention period for information the service records. Usage logs are the exception: they are kept for 30 days.</p>
       <p>These privacy practices accompany our <a href="/terms/">Terms of service</a>.</p>
 
       <h2>Contact us</h2>

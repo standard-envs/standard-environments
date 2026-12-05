@@ -8,6 +8,8 @@ const terms = readFileSync(new URL("../src/pages/terms.astro", import.meta.url),
 const siteFooter = readFileSync(new URL("../src/components/SiteFooter.astro", import.meta.url), "utf8");
 const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8");
 
+// Review note (PR 3170): these assertions pin the approved policy wording on purpose, so a copy
+// change has to change them too.
 test("privacy policy states how the service handles information", /** Checks the agreed privacy disclosures and public navigation. */ () => {
   assert.match(privacy, /<h1>Privacy policy<\/h1>/);
   assert.match(privacy, /The service records evaluation runs and their outputs/);
@@ -39,6 +41,27 @@ test("privacy policy states how the service handles information", /** Checks the
   assert.doesNotMatch(terms, /<a\b(?=[^>]*\bclass="button")[^>]*>/s);
   assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
   assert.doesNotMatch(siteFooter, /class="button"/);
+});
+
+test("privacy policy names what gateway records, usage logs and blog comments keep", /** Checks each disclosure against the sentence the recorder, logs or comment service make true. */ () => {
+  for (const heading of ["Gateway call records", "Usage logs", "Blog comments"]) {
+    assert.match(privacy, new RegExp(`<h2>${heading}</h2>`));
+  }
+  for (const sentence of [
+    /Account recording is on by default/,
+    /your account identifier, the key, job or trial the call belongs to, and the model and provider/,
+    /for a failed call, its error code, class and message, plus when it started and ended, its token counts and its cost/,
+    /session, agent, thread and trace identifiers and a short list of its request headers, including the user agent/,
+    /deleting your account also requests their removal/,
+    /Deleted records stay restorable for seven days, then are permanently removed/,
+    /logs your account identifier with each page you open \(its path, without any query string\)/,
+    /each API request you make, with its route, status and timings/,
+    /Usage logs are the exception: they are kept for 30 days/,
+    /Anyone can post a comment on a published blog post without signing in/,
+    /a keyed hash of your IP address, not the address itself, with a count that expires after ten minutes/,
+  ]) {
+    assert.match(privacy, sentence);
+  }
 });
 
 test("a detector exception explains itself without naming the pull request that added it", /** Keeps one-time pull request facts out of the saved detector config. */ () => {

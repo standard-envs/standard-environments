@@ -16,6 +16,9 @@ before(/** Builds the public site once for the policy checks. */ () => {
   assert.equal(site.status, 0, site.log);
 });
 
+// Review note (PR 3170): these sentences repeat privacy-policy.test.mjs on purpose, since only
+// the build shows what Astro renders from them (a stray brace in text changes the output). The
+// build is this file's shared `before`; this test itself takes about a millisecond.
 test("the privacy policy renders its disclosures at /privacy/", /** Checks policy copy in Astro's generated HTML, not just its source. */ () => {
   const html = readBuilt(site.out, "privacy/index.html");
   assert.ok(html, "privacy/index.html was not built");
