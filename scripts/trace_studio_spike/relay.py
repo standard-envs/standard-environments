@@ -17,7 +17,10 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from scripts.trace_studio_spike.browser_origins import validate_browser_origins
+from scripts.trace_studio_spike.browser_origins import (
+    SyntheticHttpsProfile,
+    validate_browser_origins,
+)
 
 # The loopback fixture loads both modules together, and the launcher owns the PTY
 # size format.
@@ -77,10 +80,29 @@ class LocalRelay:
     """Own disposable authority and active connections for one local session."""
 
     def __init__(
-        self, binding: Binding, app_origin: str, relay_origin: str, launcher_token: str
+        self,
+        binding: Binding,
+        app_origin: str,
+        relay_origin: str,
+        launcher_token: str,
+        *,
+        https_profile: SyntheticHttpsProfile | None = None,
     ) -> None:
         """Keep trusted configuration outside all browser and shell messages."""
-        app_origin, relay_origin = validate_browser_origins(app_origin, relay_origin)
+        if https_profile is None:
+            app_origin, relay_origin = validate_browser_origins(
+                app_origin, relay_origin
+            )
+        elif (
+            app_origin != https_profile.app_origin
+            or relay_origin != https_profile.relay_origin
+            or binding
+            != Binding(
+                "synthetic-admin", https_profile.session_id, https_profile.generation
+            )
+        ):
+            raise ValueError("Synthetic HTTPS profile binding refused.")
+        self.https_profile = https_profile
         if not launcher_token:
             raise ValueError("A launcher credential is required.")
         self.binding = binding
@@ -88,6 +110,7 @@ class LocalRelay:
         self.relay_origin = relay_origin
         self._launcher_token = launcher_token
         self._active = True
+        self._revoked = asyncio.Event()
         self._tickets: dict[str, _Authority] = {}
         self._cookies: dict[str, _Authority] = {}
         self._browser: WebSocket | None = None
@@ -149,6 +172,7 @@ class LocalRelay:
     async def revoke(self) -> None:
         """Invalidate all authority and close both live transports on an event."""
         self._active = False
+        self._revoked.set()
         self._tickets.clear()
         self._cookies.clear()
         self._fail_pending()
@@ -266,23 +290,93 @@ def _dashboard_path(binding: Binding) -> str:
     return f"/dashboard/{quote(binding.session_id, safe='')}/{binding.generation}/"
 
 
-def create_relay(relay: LocalRelay) -> FastAPI:
+async def _request_disconnected(request: Request) -> None:
+    """Wait on incoming ASGI events until the pending browser request disconnects."""
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _synthetic_launcher_ready(relay: LocalRelay, request: Request) -> None:
+    """Wait once for trusted readiness, revocation or the request's disconnection."""
+    if relay.launcher_connected.is_set():
+        return
+    ready = asyncio.create_task(relay.launcher_connected.wait())
+    ended = asyncio.create_task(relay._revoked.wait())
+    disconnected = asyncio.create_task(_request_disconnected(request))
+    tasks = {ready, ended, disconnected}
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if ended in done or disconnected in done or not relay.current(relay.binding):
+            raise HTTPException(403, "Session unavailable")
+        if not relay.launcher_connected.is_set():
+            raise HTTPException(503, "Launcher unavailable")
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def create_relay(relay: LocalRelay, *, bootstrap_token: str | None = None) -> FastAPI:
     """Expose authenticated local terminal and scoped dashboard transports."""
+    if bootstrap_token is not None and (
+        relay.https_profile is None or not bootstrap_token
+    ):
+        raise ValueError(
+            "Synthetic ticket issuance requires the explicit HTTPS profile."
+        )
     app = _app()
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[relay.app_origin],
         allow_credentials=True,
         allow_methods=["POST"],
-        allow_headers=["content-type"],
+        allow_headers=["content-type"]
+        + (["x-trace-studio-bootstrap"] if bootstrap_token is not None else []),
     )
 
     @app.middleware("http")
     async def browser_host(request: Request, call_next):
         """Refuse browser HTTP authority addressed to any other host or port."""
-        if request.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc]:
+        if request.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc] or (
+            relay.https_profile is not None and request.url.scheme != "https"
+        ):
             return JSONResponse({"detail": "Host refused"}, status_code=403)
         return await call_next(request)
+
+    if bootstrap_token is not None:
+
+        def authorize_synthetic(request: Request) -> None:
+            """Require the exact origin, bootstrap bearer and live synthetic binding."""
+            if request.headers.getlist("origin") != [relay.app_origin]:
+                raise HTTPException(403, "Origin refused")
+            if (
+                len(request.headers.getlist("x-trace-studio-bootstrap")) != 1
+                or not secrets.compare_digest(
+                    request.headers.get("x-trace-studio-bootstrap", "").encode(),
+                    bootstrap_token.encode(),
+                )
+                or not relay.current(relay.binding)
+            ):
+                raise HTTPException(403, "Bootstrap refused")
+
+        @app.post("/synthetic-tickets")
+        async def synthetic_tickets(
+            request: Request, purpose: str | None = None
+        ) -> dict:
+            """Require trusted bootstrap authority for synthetic tickets."""
+            authorize_synthetic(request)
+            if purpose not in {None, "dashboard"}:
+                raise HTTPException(400, "Invalid ticket purpose")
+            await _synthetic_launcher_ready(relay, request)
+            authorize_synthetic(request)
+            return _issue_browser_tickets(relay, purpose)
+
+        @app.post("/synthetic-revoke")
+        async def synthetic_revoke(request: Request) -> dict:
+            """Revoke only the configured synthetic generation."""
+            authorize_synthetic(request)
+            await relay.revoke()
+            return {"revoked": True}
 
     @app.websocket("/terminal/{session_id}/{generation}")
     async def terminal(socket: WebSocket, session_id: str, generation: int) -> None:
@@ -290,21 +384,36 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         binding = Binding(relay.binding.user_id, session_id, generation)
         if (
             socket.headers.getlist("host") != [urlsplit(relay.relay_origin).netloc]
-            or socket.headers.get("origin") != relay.app_origin
+            or socket.headers.getlist("origin") != [relay.app_origin]
+            or (relay.https_profile is not None and socket.url.scheme != "wss")
             or not relay.current(binding)
         ):
             await socket.close(code=4403)
             return
-        await socket.accept()
+        if relay.https_profile is not None:
+            protocols = socket.headers.getlist("sec-websocket-protocol")
+            parts = protocols[0].split(",") if len(protocols) == 1 else []
+            parts = [part.strip() for part in parts]
+            if (
+                len(parts) != 2
+                or parts[0] != "trace-studio"
+                or not relay.consume_ticket(parts[1], "terminal", binding)
+            ):
+                await socket.close(code=4403)
+                return
+            await socket.accept(subprotocol="trace-studio")
+        else:
+            await socket.accept()
         relay._sockets.add(socket)
         try:
             if not relay.current(binding):
                 await relay._close(socket, 4403)
                 return
-            ticket = await _receive_text(socket)
-            if not relay.consume_ticket(ticket, "terminal", binding):
-                await relay._close(socket, 4403)
-                return
+            if relay.https_profile is None:
+                ticket = await _receive_text(socket)
+                if not relay.consume_ticket(ticket, "terminal", binding):
+                    await relay._close(socket, 4403)
+                    return
             if relay._browser is not None:
                 await relay._close(socket, 4409)
                 return
@@ -349,11 +458,26 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         """Authenticate the trusted launcher before pairing any session bytes."""
         binding = Binding(relay.binding.user_id, session_id, generation)
         port = urlsplit(relay.relay_origin).port or 80
-        host = "127.0.0.1" + (f":{port}" if port != 80 else "")
+        host = (
+            urlsplit(relay.relay_origin).netloc
+            if relay.https_profile is not None
+            else "127.0.0.1" + (f":{port}" if port != 80 else "")
+        )
         if (
             socket.headers.getlist("host") != [host]
             or socket.headers.getlist("origin")
+            or (relay.https_profile is not None and socket.url.scheme != "wss")
             or not relay.current(binding)
+        ):
+            await socket.close(code=4403)
+            return
+        if relay.https_profile is not None and (
+            len(socket.headers.getlist("authorization")) != 1
+            or not secrets.compare_digest(
+                socket.headers.get("authorization", "").encode(),
+                f"Bearer {relay._launcher_token}".encode(),
+            )
+            or relay._launcher is not None
         ):
             await socket.close(code=4403)
             return
@@ -363,7 +487,11 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             if not relay.current(binding):
                 await relay._close(socket, 4403)
                 return
-            token = await _receive_text(socket)
+            token = (
+                await _receive_text(socket)
+                if relay.https_profile is None
+                else relay._launcher_token
+            )
             if (
                 not secrets.compare_digest(
                     token.encode(), relay._launcher_token.encode()
@@ -416,7 +544,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
         request: Request, session_id: str, generation: int
     ) -> Response:
         """Exchange one origin-bound ticket for a short-lived host-only cookie."""
-        if request.headers.get("origin") != relay.app_origin:
+        if request.headers.getlist("origin") != [relay.app_origin]:
             raise HTTPException(403, "Origin refused")
         binding = _binding(relay, session_id, generation)
         try:
@@ -440,7 +568,7 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             path=_dashboard_path(binding),
             secure=True,
             httponly=True,
-            samesite="strict",
+            samesite="none" if relay.https_profile is not None else "strict",
         )
         return response
 
@@ -460,8 +588,9 @@ def create_relay(relay: LocalRelay) -> FastAPI:
             and authority.expires > time.monotonic()
         ):
             raise HTTPException(403, "Dashboard authorization required")
-        origin = request.headers.get("origin")
-        if origin and origin != relay.relay_origin:
+        origins = request.headers.getlist("origin")
+        origin = origins[0] if len(origins) == 1 else None
+        if len(origins) > 1 or (origin and origin != relay.relay_origin):
             raise HTTPException(403, "Origin refused")
         if (
             request.method not in READ_ONLY_DASHBOARD_METHODS
@@ -544,6 +673,24 @@ def create_relay(relay: LocalRelay) -> FastAPI:
     return app
 
 
+def _issue_browser_tickets(relay: LocalRelay, purpose: str | None) -> dict:
+    """Issue the same purpose-scoped authority for each authenticated fixture issuer."""
+    if purpose not in {None, "dashboard"}:
+        raise HTTPException(400, "Invalid ticket purpose")
+    binding = relay.binding
+    issued = {
+        "dashboard_ticket": relay.issue_ticket("dashboard"),
+        "relay_origin": relay.relay_origin,
+        "session_id": binding.session_id,
+        "generation": binding.generation,
+    }
+    if relay.https_profile is not None:
+        issued["terminal_auth"] = "subprotocol"
+    if purpose is None:
+        issued["terminal_ticket"] = relay.issue_ticket("terminal")
+    return issued
+
+
 def create_page_app(
     relay: LocalRelay,
     *,
@@ -608,24 +755,13 @@ def create_page_app(
     @app.post("/tickets")
     async def tickets(request: Request, purpose: str | None = None) -> dict:
         """Require trusted bootstrap authority before minting browser tickets."""
-        if request.headers.get("origin") != relay.app_origin:
+        if request.headers.getlist("origin") != [relay.app_origin]:
             raise HTTPException(403, "Origin refused")
         if not secrets.compare_digest(
             request.headers.get("x-trace-studio-bootstrap", "").encode(),
             bootstrap_token.encode(),
         ):
             raise HTTPException(403, "Bootstrap refused")
-        if purpose not in {None, "dashboard"}:
-            raise HTTPException(400, "Invalid ticket purpose")
-        binding = relay.binding
-        issued = {
-            "dashboard_ticket": relay.issue_ticket("dashboard"),
-            "relay_origin": relay.relay_origin,
-            "session_id": binding.session_id,
-            "generation": binding.generation,
-        }
-        if purpose is None:
-            issued["terminal_ticket"] = relay.issue_ticket("terminal")
-        return issued
+        return _issue_browser_tickets(relay, purpose)
 
     return app

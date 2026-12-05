@@ -114,7 +114,10 @@ async function connect() {
     const key = "/" + encodeURIComponent(details.session_id) + "/" + encodeURIComponent(details.generation);
     const terminalUrl = new URL("/terminal" + key, relay);
     terminalUrl.protocol = relay.protocol === "https:" ? "wss:" : "ws:";
-    const connection = new WebSocket(terminalUrl);
+    const upgradeAuth = details.terminal_auth === "subprotocol";
+    const connection = upgradeAuth
+      ? new WebSocket(terminalUrl, ["trace-studio", details.terminal_ticket])
+      : new WebSocket(terminalUrl);
     socket = connection;
     /** Initialize the terminal when its socket opens. */
     function handleOpen() {
@@ -122,7 +125,7 @@ async function connect() {
         connection.close();
         return;
       }
-      connection.send(details.terminal_ticket);
+      if (!upgradeAuth) connection.send(details.terminal_ticket);
       sendResize(terminal);
       send({type: "refresh"});
       setStatus("Terminal socket open", "pass");

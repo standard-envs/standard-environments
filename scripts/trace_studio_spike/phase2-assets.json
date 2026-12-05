@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "base": {
+    "image": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run@sha256:9b9c6cea5006b4a7306ed4fe08f8a9010b10fad5d37c2df22a41762920ec540d",
+    "platform": "linux/amd64",
+    "source_commit": "04cf5a03eb613ee8d504d394b1f0ff396512d9e2",
+    "python_packages": {
+      "fastapi": "0.163.2",
+      "uvicorn": "0.52.3",
+      "websockets": "15.0.1",
+      "PyYAML": "6.0.3",
+      "psycopg": "3.3.4",
+      "psycopg-binary": "3.3.4",
+      "numpy": "2.5.3"
+    }
+  },
+  "tts": {
+    "version": "0.1.8",
+    "source": "https://github.com/davidbzyk/plugins.git",
+    "commit": "eae1c6c3b84af90f7b95a7ead24a055be98d1c58",
+    "committed_at": "2026-11-17T15:16:13-05:00",
+    "prefix": "plugins/trace-to-skill/",
+    "archive_sha256": "c645728eb26ea526689a0318abc281272282b11da55ba19e3c84108e9e72753b",
+    "files": {
+      "pyproject.toml": "828b244d698281da5819db5da054e74fd11df51c3926f7d7949e82af21ee4bfe",
+      "src/trace_to_skill/__init__.py": "e358254b70c01340546e2a86455fd2a5a754b77033e031a9529e277d3af63472",
+      "src/trace_to_skill/atif.py": "a2c99dce8a27688c0fa56b6898403cbf96500c44991b7a176e4e4ba8449cee83",
+      "src/trace_to_skill/cli.py": "587d659c1679bca8fc37794aee83a6450431cf59d2af90d2d2aa3028418e8073",
+      "src/trace_to_skill/common.py": "3aa740638984080163991929d3577eca15867dbde50645e6ae120e80f8f196e4",
+      "src/trace_to_skill/dashboard.py": "62f121de53bfa4de2120d4f5a6037923c6daa9319b1de37b79fa5d68883eb85e",
+      "src/trace_to_skill/database.py": "eb0a944c6e2f82767a1351245c1373410981fb6e107e502acb1b70e8ba710c68",
+      "src/trace_to_skill/evaluation.py": "d9a695dcbeaccee008b035fd30d009849cdaa59715e6e3767106e07c448ca4a8",
+      "src/trace_to_skill/exporting.py": "e95c0dc24837a312c6dc255eda767303446ee0d3becf333e7e208757c5639040",
+      "src/trace_to_skill/harbor_intake.py": "f3fc9b8a5b186af9dad4445a35781fe6417a0c123ccc211a5df47e7cb09ab572",
+      "src/trace_to_skill/harbor_worker.py": "ecc78dbdd3e9f90b58b983ca9dcc32791385570c749cf507774947953d4c27aa",
+      "src/trace_to_skill/induction.py": "f5c3741b3f580cba3f5f90dffcd7800f518ec38a73b57ef2e0fb797d19cb927a",
+      "src/trace_to_skill/knowledge.py": "00b5c092f1010744f4e14504c6afb1af3e037d4d15fca64fa152e388ee06079f",
+      "src/trace_to_skill/native_sources.py": "d830f27b49af8b64cac3644522c9e571067240866dcd64be5dc72090ee9895c0",
+      "src/trace_to_skill/recent.py": "a465ae554b198d58ba407d20e35f4e8dc4068a128f9b6fd5a507ba68d0b3a793",
+      "src/trace_to_skill/retrieval.py": "57498f095e9a819319ab6a1cfe16b0f7928100b845827896cc540da1d746d514",
+      "src/trace_to_skill/session_labels.py": "c178a96c98d9726c2116685b28e76ed17048eb02b190a2530772f4c050a18e11",
+      "src/trace_to_skill/store.py": "0b6bf01b3d1113dcaab41ac0681243b1fa4cf6110ab6e2d358eff3222f7bbfb3",
+      "src/trace_to_skill/traces.py": "190b543c80035d7c61cd2f7d25a85f9d50877ede6402c0f2a76121500873b52c",
+      "src/trace_to_skill/web/app.js": "067e9e681aa8d48c044755f77799db4624246c0c7fedba5668bdf6e9b9b4360f",
+      "src/trace_to_skill/web/index.html": "f793deb98734fb20cbce40772e8925245aa40a79fb87093816c6d62de21e2f92",
+      "src/trace_to_skill/web/style.css": "a2ae578b1b134790125cd6f8251046b80811e20a92321f29ea9793059d7532c1",
+      "uv.lock": "f09481db6a78e15f9596a0e4b3c600f66852ca242e08949ca370e2a16af075a8"
+    }
+  },
+  "xterm": {
+    "version": "6.0.0",
+    "source": "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz",
+    "published_at": "2025-12-22T13:50:12.430Z",
+    "integrity": "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg==",
+    "sha256": "908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6",
+    "files": {
+      "package/lib/xterm.js": "14903579ff54664cd72f8e8699e6961a6272c21863ec1c3b118cdc8af5d4a972",
+      "package/css/xterm.css": "854a7c0fb70e8b1a083c16797ab827299fb18744f5ad34f227b48337e33293c6"
+    }
+  },
+  "debian": {
+    "distribution": "trixie",
+    "architecture": "amd64",
+    "packages": [
+      {
+        "name": "libevent-core-2.1-7t64",
+        "version": "2.1.13-stable-1~deb13u1",
+        "source": "https://deb.debian.org/debian/pool/main/libe/libevent/libevent-core-2.1-7t64_2.1.13-stable-1~deb13u1_amd64.deb",
+        "filename": "libevent-core-2.1-7t64_2.1.13-stable-1~deb13u1_amd64.deb",
+        "sha256": "faa7d20cc8fa05ac3b0497065fa60bc920eacd3711ff039649d43a7aa34421ce",
+        "changelog_date": "2026-09-09"
+      },
+      {
+        "name": "libjemalloc2",
+        "version": "5.3.0-3",
+        "source": "https://deb.debian.org/debian/pool/main/j/jemalloc/libjemalloc2_5.3.0-3_amd64.deb",
+        "filename": "libjemalloc2_5.3.0-3_amd64.deb",
+        "sha256": "e7d64919e620e8ea46960104efe1e9c977d751e5b610a5d89b0b51aeae9530d7",
+        "changelog_date": "2025-03-03"
+      },
+      {
+        "name": "libutempter0",
+        "version": "1.2.1-4",
+        "source": "https://deb.debian.org/debian/pool/main/libu/libutempter/libutempter0_1.2.1-4_amd64.deb",
+        "filename": "libutempter0_1.2.1-4_amd64.deb",
+        "sha256": "e0b2cac30eca88d6297c8fae18dcc5890ab61bf6e9a6321a975da31daf48e79e",
+        "changelog_date": "2024-11-12"
+      },
+      {
+        "name": "tmux",
+        "version": "3.5a-3",
+        "source": "https://deb.debian.org/debian/pool/main/t/tmux/tmux_3.5a-3_amd64.deb",
+        "filename": "tmux_3.5a-3_amd64.deb",
+        "sha256": "e6b6aa51780044e2c4a0e618c33f832b70ec80caa30303e6c254a0c851b5af78",
+        "changelog_date": "2025-02-07"
+      }
+    ]
+  }
+}

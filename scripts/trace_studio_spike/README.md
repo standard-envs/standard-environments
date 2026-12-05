@@ -53,3 +53,29 @@ make test-trace-studio-local
 For a manual browser check, start the macOS fixture and use a disposable
 Chromium profile. Connect, refresh the dashboard, and verify that a scoped
 dashboard request succeeds while the terminal stays attached.
+
+## Disposable hosted fixture (STA-279 phase 2)
+
+`phase2.py` is an experiment entrypoint, not a deployed GE feature. It has two
+fixed Cloud Run modes (relay and job) and requires an explicitly configured
+synthetic session, exact HTTPS relay origin, and separate ephemeral launcher and
+browser authority. The synthetic app origin is not a real app login or deployment.
+The browser ticket is one-use and checked before the WebSocket upgrade; the
+launcher uses a separate trusted-parent bearer. The dashboard cookie is Secure,
+HttpOnly and scoped to the session path. A browser that blocks the cross-site
+cookie is not given a fallback that weakens its privacy settings.
+
+The job starts one named sandbox without network egress and checks non-root,
+isolated HOME, credential absence, and denied metadata and relay connectivity
+before starting the fixture. The terminal is a fixed byte-echo program inside
+private tmux, not an arbitrary command shell. The dashboard request adapter
+accepts only the pinned synthetic dashboard's exact methods and paths over the
+provider command channel. No model or private traces are needed for this test.
+The provider CLI is required; unsupported isolation or command transport fails
+closed. The job deletes its owned sandbox on exit.
+
+`phase2-assets.json` records the immutable parent image and upstream asset pins;
+`prepare_image.py` checks clean committed source and hashes of those exact inputs
+before staging an offline build context. `Dockerfile.phase2` is separate from
+shared release images. The default image command verifies imports rather than
+starting a listener. The fixture must never be used as a general remote terminal.

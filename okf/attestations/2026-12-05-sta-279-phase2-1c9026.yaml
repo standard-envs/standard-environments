@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T17:52:40.123402Z"
+  kind: reread
+  status: pass
+  method: "Read TM-39 against local and hosted synthetic relay, launcher, sandbox admission, dashboard fixture, and focused tests; hosted provider verification remains separate"
+  details: "Record isolated hosted fixture security scope and limits"

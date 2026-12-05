@@ -1,6 +1,7 @@
 """Validate the browser hosts that isolate one local fixture's cookies."""
 
 import re
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -36,3 +37,42 @@ def validate_browser_origins(app_origin: str, relay_origin: str) -> tuple[str, s
     if app_host.partition(".")[2] != relay_host.partition(".")[2]:
         raise ValueError("Browser origins must share the same per-run localhost site.")
     return app_origin, relay_origin
+
+
+@dataclass(frozen=True, slots=True)
+class SyntheticHttpsProfile:
+    """Approve one synthetic admin harness destination and session generation."""
+
+    relay_origin: str
+    session_id: str
+    generation: int
+
+    def __post_init__(self) -> None:
+        """Require a canonical HTTPS Cloud Run origin and unambiguous session path."""
+        if (
+            re.fullmatch(
+                r"https://[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+                r"(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.run\.app",
+                self.relay_origin,
+            )
+            is None
+            or re.fullmatch(r"[A-Za-z0-9_-]+", self.session_id) is None
+            or type(self.generation) is not int
+            or self.generation <= 0
+        ):
+            raise ValueError(
+                "An exact synthetic HTTPS relay and generation are required."
+            )
+
+    @property
+    def app_origin(self) -> str:
+        """Bind the intercepted synthetic browser harness to the approved app origin."""
+        return "https://dev.standardenvs.com"
+
+    @property
+    def launcher_url(self) -> str:
+        """Name the sole TLS trusted-parent upgrade destination."""
+        return (
+            self.relay_origin.replace("https://", "wss://", 1)
+            + f"/launcher/{self.session_id}/{self.generation}"
+        )

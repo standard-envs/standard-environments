@@ -141,8 +141,9 @@ function createHarness(fetchImpl) {
     static OPEN = 1;
 
     /** Create a socket that the test controls. */
-    constructor(url) {
+    constructor(url, protocols) {
       this.url = String(url);
+      this.protocols = protocols;
       this.readyState = 0;
       this.sent = [];
       sockets.push(this);
@@ -528,3 +529,22 @@ test(
   "late refresh rejection after socket close preserves Disconnected",
   testRefreshRejectionAfterSocketClose,
 );
+
+
+/** Require cloud browser authority in the upgrade rather than its first data frame. */
+async function testCloudSubprotocolAuthority() {
+  const details = {
+    ...initialDetails, relay_origin: "https://synthetic-123.us-east1.run.app",
+    terminal_auth: "subprotocol",
+  };
+  const {elements, sockets} = createHarness(createFetch([details], []));
+  await elements.get("connect").click();
+  assert.deepEqual(Array.from(sockets[0].protocols ?? []), ["trace-studio", "terminal-ticket"]);
+  sockets[0].open();
+  assert.deepEqual(sockets[0].sent, [
+    JSON.stringify({type: "resize", cols: 70, rows: 24}),
+    JSON.stringify({type: "refresh"}),
+  ]);
+}
+
+test("cloud upgrade carries one-use authority in its subprotocol", testCloudSubprotocolAuthority);
