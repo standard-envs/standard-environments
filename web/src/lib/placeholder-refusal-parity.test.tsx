@@ -15,6 +15,7 @@ import {
   isQueryScopeAccessRefused,
   maskRefusedQueryResult,
   observeQueryCacheRefusals,
+  useQueryScopeAccessRefused,
   useZeroRevocationReset,
 } from "@/lib/zero-revocation-gate";
 
@@ -184,22 +185,63 @@ it("joins a superseding sweep when an older sweep rejects and handles latest-swe
     expect(screen.getByTestId("rej-y")).toHaveTextContent("y:false");
   });
 
-  // A latest-boundary sweep that rejects stays safely closed after rejection settles.
+  // A transient latest-sweep failure automatically retries once and recovers; persistent failure stays closed.
+  const transientScope = {
+    scopeKey: ["reject-transient", "alice", "bench-1"] as const,
+    match: /** Match keys under the transient-rejection scope. */ (key: readonly unknown[]) =>
+      key[0] === "reject-transient",
+  };
+  let rejectTransient!: (err: Error) => void;
+  vi.spyOn(client, "cancelQueries").mockImplementationOnce(
+    /** Reject first attempt transiently so bounded retry recovers on the second attempt. */
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectTransient = reject;
+      }),
+  );
+  /** Render a single hook whose latest sweep fails transiently once then succeeds on retry. */
+  function TransientHook() {
+    const resetting = useZeroRevocationReset(["reject-transient", "p1"], 2500, transientScope);
+    return <span data-testid="rej-transient">{`transient:${resetting}`}</span>;
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <TransientHook />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Wait for transient cancelQueries attempt to start. */ () => expect(rejectTransient).toBeDefined());
+  await act(/** Reject attempt 0 and allow bounded retry to succeed. */ async () => {
+    rejectTransient(new Error("transient cancel failed"));
+    await Promise.resolve();
+  });
+  await waitFor(/** Confirm bounded retry recovers to resetting=false. */ () =>
+    expect(screen.getByTestId("rej-transient")).toHaveTextContent("transient:false"),
+  );
+
+  // If both initial attempt and bounded retry reject, the gate stays safely closed without looping.
   const latestScope = {
     scopeKey: ["reject-latest", "alice", "bench-1"] as const,
     match: /** Match keys under the latest-rejection scope. */ (key: readonly unknown[]) =>
       key[0] === "reject-latest",
   };
-  let rejectLatestCancel!: (err: Error) => void;
-  const cancelSpy = vi.spyOn(client, "cancelQueries").mockImplementationOnce(
-    /** Defer latest-sweep rejection so we explicitly assert post-settlement state. */
-    () =>
-      new Promise<void>((_resolve, reject) => {
-        rejectLatestCancel = reject;
-      }),
-  );
+  let rejectLatest1!: (err: Error) => void;
+  let rejectLatest2!: (err: Error) => void;
+  const cancelSpy = vi
+    .spyOn(client, "cancelQueries")
+    .mockImplementationOnce(
+      /** Reject initial latest-sweep attempt. */ () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectLatest1 = reject;
+        }),
+    )
+    .mockImplementationOnce(
+      /** Reject bounded retry attempt too. */ () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectLatest2 = reject;
+        }),
+    );
   let latestRenders = 0;
-  /** Render a single hook whose latest sweep rejects. */
+  /** Render a single hook whose latest sweep persistently rejects. */
   function LatestHook() {
     latestRenders += 1;
     const resetting = useZeroRevocationReset(["reject-latest", "p1"], 3000, latestScope);
@@ -210,16 +252,22 @@ it("joins a superseding sweep when an older sweep rejects and handles latest-swe
       <LatestHook />
     </QueryClientProvider>,
   );
-  await waitFor(/** Wait for latest sweep cancelQueries to be invoked. */ () => expect(cancelSpy).toHaveBeenCalled());
-  const rendersBeforeReject = latestRenders;
-  await act(/** Reject latest sweep and flush the hook's catch/then re-render tick. */ async () => {
-    rejectLatestCancel(new Error("latest cancel failed"));
+  await waitFor(/** Wait for initial latest-sweep attempt. */ () => expect(rejectLatest1).toBeDefined());
+  await act(/** Reject attempt 0 to trigger attempt 1. */ async () => {
+    rejectLatest1(new Error("latest cancel failed 1"));
     await Promise.resolve();
   });
-  await waitFor(/** Confirm the post-rejection re-render tick ran while staying closed. */ () => {
-    expect(latestRenders).toBeGreaterThan(rendersBeforeReject);
+  await waitFor(/** Wait for bounded retry attempt 1 to start. */ () => expect(rejectLatest2).toBeDefined());
+  const rendersBeforeFinalReject = latestRenders;
+  await act(/** Reject attempt 1 and flush the hook's post-rejection tick. */ async () => {
+    rejectLatest2(new Error("latest cancel failed 2"));
+    await Promise.resolve();
+  });
+  await waitFor(/** Confirm post-rejection tick ran while staying closed with no further retries. */ () => {
+    expect(latestRenders).toBeGreaterThan(rendersBeforeFinalReject);
     expect(screen.getByTestId("rej-latest")).toHaveTextContent("latest:true");
   });
+  expect(cancelSpy).toHaveBeenCalled();
 });
 
 it("persists 403 refusals across 503 retries for improvementIssuesQuery via observeQueryCacheRefusals", /** QueryCache refusal tracking stops 403->503 issues from leaking as placeholderData on key change. */ async () => {
@@ -706,10 +754,65 @@ it("does not reopen a refused scope on invalidateQueries, recovers on a newer un
   });
   expect(masked.data).toBeUndefined();
 
-  // Stopping the observer and recording a strictly newer unobserved authorized success clears scope refusal.
+  // Stopping the observer and updating an already-observed query A with a strictly newer success clears scope refusal.
   stop();
-  client.setQueryData(keyC, { rows: ["c"] }, { updatedAt: refusedAt + 50 });
+  client.setQueryData(keyA, { rows: ["a2"] }, { updatedAt: refusedAt + 50 });
   expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
+
+  // A new query C succeeding after a fresh refusal also clears scope refusal.
+  const stop2 = observeQueryCacheRefusals(client);
+  queryB.setState({
+    status: "error",
+    error: new CustomBenchmarkRequestError("Forbidden", 403),
+    errorUpdatedAt: refusedAt + 60,
+  });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
+  stop2();
+  client.setQueryData(keyC, { rows: ["c"] }, { updatedAt: refusedAt + 100 });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
+});
+
+it("seeds pre-existing 403 refusals on observer attachment and re-renders when a refusing query is removed", /** Pre-attachment 403 survives 503 retry, and removing the refusing query updates useQueryScopeAccessRefused immediately. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const scopePrefix = ["seed-remove-scope", "alice"] as const;
+  const keyRefused = [...scopePrefix, "p1"] as const;
+  const preRefused = client.getQueryCache().build(client, { queryKey: keyRefused });
+  preRefused.setState({
+    status: "error",
+    error: new CustomBenchmarkRequestError("Forbidden", 403),
+    errorUpdatedAt: Date.now(),
+  });
+
+  /** Probe reactive scope-refusal state across pre-existing refusal, 503 retry, and cache removal. */
+  function ScopeProbe() {
+    const refused = useQueryScopeAccessRefused(scopePrefix);
+    return <span data-testid="seed-remove">{`refused:${refused}`}</span>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <ScopeProbe />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("seed-remove")).toHaveTextContent("refused:true");
+
+  // Overwriting the seeded 403 with 503 must keep the refusal persisted.
+  await act(/** Replace pre-existing 403 with 503 after observer attached. */ async () => {
+    preRefused.setState({
+      status: "error",
+      error: new CustomBenchmarkRequestError("Unavailable", 503),
+      errorUpdatedAt: Date.now() + 5,
+    });
+  });
+  expect(screen.getByTestId("seed-remove")).toHaveTextContent("refused:true");
+
+  // Removing the refusing query from the cache must immediately re-render scopeRefused to false.
+  await act(/** Remove the refusing query from QueryCache. */ async () => {
+    client.removeQueries({ queryKey: keyRefused, exact: true });
+  });
+  await waitFor(/** Confirm removal re-rendered the scope hook to false. */ () =>
+    expect(screen.getByTestId("seed-remove")).toHaveTextContent("refused:false"),
+  );
 });
 
 it("ignores auxiliary new-trials 403 refusals when gating AnalyzeBoard visibility", /** A 403 on the auxiliary new-trials query must not hide an otherwise authorized AnalyzeBoard. */ async () => {
