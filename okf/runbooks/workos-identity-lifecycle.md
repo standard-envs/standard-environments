@@ -287,6 +287,13 @@ it blocks only a token with the same signed session ID. An idempotent insert pre
 entries and a conditional cursor update preserves a concurrent pass's progress. The provider and
 session ID form the revocation table's primary key.
 
+The server-defaulted `created_at` timestamp (STA-359) records the inserting
+transaction's start time, not the provider event time. Existing rows receive
+the migration time; repeated inserts keep the recorded time. After a restore,
+[reapply the current revocation set](cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359)
+before opening traffic, then drain from the restored cursor rather than copying
+a later cursor.
+
 The OIDC principal query refuses a signed session ID when its revocation is visible. It checks
 after acquiring the identity locks and after any WorkOS profile lookup. Streams check after
 acquiring the same locks when they reauthenticate. Other sessions can still sign in.

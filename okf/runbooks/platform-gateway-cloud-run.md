@@ -500,6 +500,9 @@ properties.
 4. Reconcile revocations, disabled users, cancelled runs and expired grants against
    current authority before any restored service accepts traffic (PR14/16). Prove an
    older backup cannot reactivate a revoked credential or resume a cancelled job.
+   For app session revocations, follow the
+   [STA-359 reconcile procedure](cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359).
+   This procedure has not yet been exercised on a restored service.
 5. Record the restore point, software version, secret version identifiers, negative
    authorization results and operator sign-off. Until then, restored data remains
    isolated and PR11's restore acceptance is unverified.

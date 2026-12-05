@@ -431,6 +431,15 @@ After any Cloud SQL write is accepted, freeze both databases and export the
 target before deciding a recovery direction. Do not use the rollback command
 or reactivate the local database until those writes are reconciled.
 
+For a point-in-time restore or rollback, retain the complete current
+`session_revocations` set before replacing data. Before restarting any clients,
+including Zero and local contributor backends, follow the
+[session revocation recovery procedure](cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359).
+The restored schema must have the timestamp migration before replay. Reapply
+all known denials using the existing composite key, then reconcile WorkOS from the
+restored cursor; do not replace the cursor or remove a denial. Keep services
+stopped if any authority is missing or feed coverage is unverified.
+
 ## Evidence to retain
 
 - reviewed plan and zero-drift follow-up result;

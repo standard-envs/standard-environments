@@ -1,0 +1,28 @@
+- note: "okf/architectures/organizations.md"
+  by: "codex/lane4"
+  at: "2026-12-05T16:22:05.702281Z"
+  kind: reread
+  status: pass
+  method: "Read provisioning and membership claims against identity.py table declarations and the unchanged principal revocation predicate; examined the one-line model diff. No organization schema or provisioning change."
+  details: "No organization model or sign-in behavior changed; STA-359 adds only a timestamp to SessionRevocation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/lane4"
+  at: "2026-12-05T16:22:07.255695Z"
+  kind: reread
+  status: pass
+  method: "Read Person names and People passages, compared identity.py model diff and services/zero/publication.json; session_revocations is not a published table, users and People projections are unchanged."
+  details: "SessionRevocation gains a server timestamp; Zero publication and queries are unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/lane4"
+  at: "2026-12-05T16:25:13.517738Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both dependent notes for gcp-control-plane.md, backup, restore and revocation; only the dependency reference matched. The changed control-plane paragraph adds recovery guidance and changes no capacity or metering claims; did not re-read entire dependent notes."
+  details: "Named through gcp-control-plane.md; only session revocation restore procedure changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/lane4"
+  at: "2026-12-05T16:25:13.517738Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both dependent notes for gcp-control-plane.md, backup, restore and revocation; only the dependency reference matched. The changed control-plane paragraph adds recovery guidance and changes no capacity or metering claims; did not re-read entire dependent notes."
+  details: "Named through gcp-control-plane.md; only session revocation restore procedure changed."
