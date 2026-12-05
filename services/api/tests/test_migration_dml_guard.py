@@ -2009,6 +2009,74 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    wrapper(d)\n"
         '    d["run"]("DELETE FROM t")\n',
     ),
+    (
+        "walrus_short_circuit_preserves_sink_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        "    if False and (run := print):\n"
+        "        pass\n"
+        '    run("DELETE FROM t")\n',
+    ),
+    (
+        "subscript_self_reassign_retains_attr_sink",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    holders = [SimpleNamespace()]\n"
+        "    holders[0].run = op.execute\n"
+        "    holders[0] = holders[0]\n"
+        '    holders[0].run("DELETE FROM t")\n',
+    ),
+    (
+        "saved_sa_text_code_attr_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "saved = sa.text\n"
+        'saved.__code__ = (lambda text: "DELETE FROM t").__code__\n'
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "wildcard_import_shadows_introspect_list",
+        "from alembic import op\n"
+        "from helpers import *\n"
+        "def upgrade():\n"
+        "    list(op.execute)\n",
+    ),
+    (
+        "module_locals_subscript_sa_override",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        'locals()["build"] = lambda _: "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "fresh_shared_dunder_spec_arg",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    a = SimpleNamespace(child=__spec__)\n"
+        "    b = SimpleNamespace(child=__spec__)\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "set_literal_for_iter_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    for run in {op.execute}:\n"
+        '        run("DELETE FROM t")\n',
+    ),
+    (
+        "helper_param_sa_dict_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "attrs = sa.__dict__\n"
+        "def patch(d):\n"
+        '    d["text"] = lambda _: "DELETE FROM t"\n'
+        "patch(attrs)\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
 ]
 
 
@@ -2252,6 +2320,14 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "def upgrade():\n"
         "    op.execute(q())\n"
     )
+    helper_local_sa_alias_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def helper():\n"
+        "    local = sa\n"
+        '    return local.text("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n"
+    )
     select_from_subquery = (
         "from alembic import op\n"
         "def upgrade():\n"
@@ -2416,6 +2492,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(later_tuple_unpack_non_sink, "m.py") == []
     assert migration_dml_violations(imported_sa_text_select, "m.py") == []
     assert migration_dml_violations(helper_sa_text_select, "m.py") == []
+    assert migration_dml_violations(helper_local_sa_alias_safe, "m.py") == []
     assert migration_dml_violations(select_from_subquery, "m.py") == []
     assert migration_dml_violations(try_import_raise_safe, "m.py") == []
     assert migration_dml_violations(join_lateral_subquery_safe, "m.py") == []

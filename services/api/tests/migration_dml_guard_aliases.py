@@ -170,7 +170,7 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return exec_alias_method(node.value, aliases)
     if isinstance(node, (ast.NamedExpr, ast.Starred)):
         return exec_alias_method(node.value, aliases)
-    if isinstance(node, (ast.Tuple, ast.List, ast.Dict, ast.BoolOp)):
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set, ast.Dict, ast.BoolOp)):
         items = node.values if isinstance(node, (ast.Dict, ast.BoolOp)) else node.elts
         combined: str | None = None
         for item in items:
@@ -447,12 +447,13 @@ def is_isolated_fresh_call(
             continue
         if isinstance(cur, ast.Name):
             if (
-                cur.id in mutated
-                or cur.id in aliases
-                or f"{FRESH_PREFIX}{cur.id}" in aliases
+                cur.id in _ast.SAFE_FRESH_NAMES
+                and cur.id not in mutated
+                and cur.id not in aliases
+                and f"{FRESH_SHADOW_PREFIX}{cur.id}" not in aliases
             ):
-                return False
-            continue
+                continue
+            return False
         if isinstance(cur, ast.Call) and _is_known_fresh_ctor(cur.func, aliases):
             stack.extend(cur.args)
             stack.extend(kw.value for kw in cur.keywords)
@@ -475,12 +476,8 @@ def invalidate_fresh_loads(
     if not any(k.startswith(FRESH_PREFIX) for k in aliases):
         return
     if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        for node in ast.walk(stmt):
-            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-                aliases.pop(f"{FRESH_PREFIX}{node.id}", None)
-            elif isinstance(node, (ast.Global, ast.Nonlocal)):
-                for name in node.names:
-                    aliases.pop(f"{FRESH_PREFIX}{name}", None)
+        for name in _ast.def_scope_ref_names(stmt):
+            aliases.pop(f"{FRESH_PREFIX}{name}", None)
         return
     discard_call = _ast.stmt_discard_attr_call(stmt)
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
@@ -713,7 +710,11 @@ def assign_leaf_target(
                         )
                         merge_aliases(aliases, {any_key: alias})
             elif (root_name := subscript_root_name(target)) is not None:
-                clear_attr_prefix(aliases, ast.unparse(target))
+                if rhs is None or (
+                    isinstance(rhs, ast.Constant)
+                    or is_isolated_fresh_call(rhs, src_aliases, set())
+                ):
+                    clear_attr_prefix(aliases, ast.unparse(target))
                 if alias is not None:
                     merge_aliases(aliases, {root_name: alias})
                 if (key_m := exec_alias_method(target.slice, src_aliases)) is not None:
@@ -729,19 +730,10 @@ def assign_leaf_into_aliases(
     rhs: ast.AST | None = None,
 ) -> None:
     """Walk nested unpack targets, merging subscript roots rather than clearing."""
-    stack: list[ast.AST] = [target]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, ast.Tuple | ast.List):
-            stack.extend(cur.elts)
-        elif isinstance(cur, ast.Dict):
-            stack.extend(cur.values)
-        elif isinstance(cur, ast.Starred):
-            stack.append(cur.value)
-        else:
-            assign_leaf_target(
-                cur, alias, key_alias, aliases, src_aliases, clear=True, rhs=rhs
-            )
+    for cur in _ast.unpack_assign_targets(target):
+        assign_leaf_target(
+            cur, alias, key_alias, aliases, src_aliases, clear=True, rhs=rhs
+        )
 
 
 def invalidate_after_compound(
@@ -927,14 +919,17 @@ def apply_named_exprs(
         if calls_only := _sa.stmt_call_mutated_names(stmt):
             drop_names(env, calls_only)
         return
-    for node in _ast.stmt_nodes(stmt):
-        if isinstance(node, ast.NamedExpr):
-            alias = exec_alias_method(node.value, aliases)
-            env.pop(node.target.id, None)
-            clear_alias_name(aliases, node.target.id)
+    for wnode, uncond in _ast.stmt_named_exprs(stmt):
+        alias = exec_alias_method(wnode.value, aliases)
+        env.pop(wnode.target.id, None)
+        if uncond:
+            clear_alias_name(aliases, wnode.target.id)
             if alias:
-                aliases[node.target.id] = alias
-        elif sa_roots := _sa.setattr_sa_roots(node):
+                aliases[wnode.target.id] = alias
+        elif alias:
+            merge_aliases(aliases, {wnode.target.id: alias})
+    for node in _ast.stmt_nodes(stmt):
+        if sa_roots := _sa.setattr_sa_roots(node):
             clear_sa_aliases(aliases, sa_roots)
         elif (mut_target := _ast.mutating_call_target(node)) is not None:
             env.pop(mut_target, None)

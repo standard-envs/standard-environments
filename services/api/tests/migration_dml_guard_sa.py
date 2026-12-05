@@ -10,6 +10,8 @@ from migration_dml_guard_ast import (
     AST_LEAF_NODES,
     INTROSPECT_CALLS,
     append_ast_children,
+    call_param_binds,
+    escaped_names_in,
     iter_write_leaf_targets,
     mutating_call_target,
     stmt_nodes,
@@ -158,7 +160,7 @@ def _is_module_namespace_dict(node: ast.AST, ns_roots: Collection[str] = ()) -> 
         or (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id in {"globals", "vars"}
+            and node.func.id in {"globals", "vars", "locals"}
             and not node.args
             and not node.keywords
         )
@@ -264,7 +266,11 @@ def _sa_dict_expr(node: ast.AST, sa_mod_roots: set[str]) -> bool:
     ):
         return True
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        if node.func.id in {"globals", "vars"} and not node.args and not node.keywords:
+        if (
+            node.func.id in {"globals", "vars", "locals"}
+            and not node.args
+            and not node.keywords
+        ):
             return True
         if (
             node.func.id == "vars"
@@ -493,8 +499,22 @@ def _collect_return_sa_refs(
             continue
         for block in child_stmt_blocks(sub):
             _collect_return_sa_refs(block, cur, out)
+        pre = dict(cur)
         clear_sa_aliases(cur, mutated_names([sub], include_calls=False))
         drop_sa_attr_and_star([sub], cur)
+        if isinstance(sub, (ast.Assign, ast.AnnAssign)) and sub.value is not None:
+            tgts = sub.targets if isinstance(sub, ast.Assign) else [sub.target]
+            prov = sa_expr_provenance(sub.value, cur) or (
+                sa_expr_provenance(sub.value, pre)
+                if isinstance(sub.value, ast.Name)
+                and any(isinstance(t, ast.Name) and t.id == sub.value.id for t in tgts)
+                else None
+            )
+            if prov is not None:
+                val_str = "sqlalchemy" if prov == SA_MOD_PREFIX else "text"
+                for tgt in tgts:
+                    if isinstance(tgt, ast.Name):
+                        cur[f"{prov}{tgt.id}"] = val_str
 
 
 def helper_return_sa_refs(
@@ -508,20 +528,6 @@ def helper_return_sa_refs(
     scoped = {k: base_aliases[k] for k in sa_refs(base_aliases, args)}
     out: dict[ast.Return, frozenset[str]] = {}
     _collect_return_sa_refs(stmt.body, scoped, out)
-    return out
-
-
-def _escaped_names_in(tree: ast.Module) -> set[str]:
-    """Return bare variable names passed into calls or stored in container literals."""
-    out: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-            out.update(e.id for e in node.elts if isinstance(e, ast.Name))
-        elif isinstance(node, ast.Dict):
-            out.update(v.id for v in node.values if isinstance(v, ast.Name))
-        elif isinstance(node, ast.Call):
-            vals = [*node.args, *(kw.value for kw in node.keywords)]
-            out.update(v.id for v in vals if isinstance(v, ast.Name))
     return out
 
 
@@ -575,19 +581,22 @@ def _add_target_names(
 
 def is_sa_monkeypatched(tree: ast.Module) -> bool:
     """True when `sqlalchemy` mod/submod/`text`/alias/dict/`sys.modules` is patched."""
-    sa_roots = set(DEFAULT_SA_ROOTS)
-    imported_sa_roots = {"sqlalchemy"}
+    sa_roots, imported_sa_roots = set(DEFAULT_SA_ROOTS), {"sqlalchemy"}
     sa_text_roots: set[str] = set()
     sa_dict_roots: set[str] = set()
     unknown_dict_roots: set[str] = set()
     alias_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     dict_binds: list[tuple[ast.expr, list[ast.expr]]] = []
+    fn_args_by_name: dict[str, list[ast.arguments]] = {}
     call_candidates: list[ast.Call] = []
+    param_calls: list[ast.Call] = []
     write_targets: list[ast.Attribute | ast.Subscript] = []
     aug_targets: list[ast.expr] = []
     walk_stack: list[ast.AST] = [tree]
     while walk_stack:
         node = walk_stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn_args_by_name.setdefault(node.name, []).append(node.args)
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for key in import_aliases(node):
                 if key.startswith(SA_MOD_PREFIX):
@@ -611,6 +620,8 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
             )
         elif isinstance(node, ast.Call):
             fn = node.func
+            if isinstance(fn, ast.Name) and (node.args or node.keywords):
+                param_calls.append(node)
             if (isinstance(fn, ast.Name) and fn.id == "setattr" and node.args) or (
                 isinstance(fn, ast.Attribute)
                 and (
@@ -622,6 +633,13 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         append_ast_children(node, walk_stack, AST_LEAF_NODES)
     if not call_candidates and not write_targets and not aug_targets:
         return False
+    for call in param_calls:
+        if isinstance(call.func, ast.Name) and (
+            defs := fn_args_by_name.get(call.func.id)
+        ):
+            for fn_args in defs:
+                for val, p_tgts in call_param_binds(call, fn_args):
+                    _record_sa_bind(val, p_tgts, sa_roots, alias_binds, dict_binds)
     changed = bool(alias_binds or dict_binds)
     while changed:
         changed = False
@@ -636,8 +654,11 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 else None
             )
             if src_root in sa_roots:
-                also = imported_sa_roots if src_root in imported_sa_roots else None
-                changed |= _add_target_names(targets, sa_roots, also)
+                if isinstance(val, ast.Attribute) and val.attr == "text":
+                    changed |= _add_target_names(targets, sa_text_roots)
+                else:
+                    also = imported_sa_roots if src_root in imported_sa_roots else None
+                    changed |= _add_target_names(targets, sa_roots, also)
             elif src_root in sa_text_roots:
                 changed |= _add_target_names(targets, sa_text_roots)
         for val, targets in dict_binds:
@@ -679,7 +700,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
             has_patch_surface = True
     if not has_patch_surface:
         return False
-    return bool(_escaped_names_in(tree) & (imported_sa_roots | sa_text_roots))
+    return bool(escaped_names_in(tree) & (imported_sa_roots | sa_text_roots))
 
 
 def sa_expr_provenance(node: ast.AST | None, aliases: dict[str, str]) -> str | None:
@@ -889,6 +910,19 @@ def scope_introspect_shadows(
     stmts: list[ast.stmt], args: ast.arguments | None = None
 ) -> frozenset[str]:
     """Return builtin introspection names bound directly within a lexical scope."""
+    stack: list[ast.stmt] = list(stmts)
+    while stack:
+        sub = stack.pop()
+        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if (
+            isinstance(sub, ast.ImportFrom)
+            and (sub.module or "") != "alembic.op"
+            and any(a.name == "*" for a in sub.names)
+        ):
+            return INTROSPECT_CALLS
+        for block in child_stmt_blocks(sub):
+            stack.extend(block)
     bound = mutated_names(stmts)
     if args is not None:
         bound |= arg_names(args)

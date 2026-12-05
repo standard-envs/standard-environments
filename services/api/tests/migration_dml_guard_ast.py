@@ -48,6 +48,23 @@ MUTATING_METHODS = frozenset(
         "discard",
     }
 )
+SAFE_FRESH_NAMES = frozenset(
+    {
+        "print",
+        "len",
+        "str",
+        "int",
+        "float",
+        "bool",
+        "bytes",
+        "frozenset",
+        "repr",
+        "id",
+        "hash",
+        "ord",
+        "chr",
+    }
+)
 INTROSPECT_CALLS = frozenset(
     {
         "hasattr",
@@ -380,3 +397,134 @@ def assign_src_root(node: ast.AST) -> str | None:
         if isinstance(node.value, ast.Subscript):
             return subscript_root_name(node.value)
     return None
+
+
+def stmt_named_exprs(stmt: ast.stmt) -> Iterator[tuple[ast.NamedExpr, bool]]:
+    """Yield `(named_expr, unconditional)` pairs directly owned by `stmt`."""
+    stack: list[tuple[ast.AST, bool]] = []
+    for field in stmt._fields:
+        val = getattr(stmt, field)
+        if isinstance(val, ast.AST) and not isinstance(val, _SKIP_STMT_EXPR):
+            stack.append((val, True))
+        elif isinstance(val, list):
+            for item in val:
+                if isinstance(item, ast.AST) and not isinstance(item, _SKIP_STMT_EXPR):
+                    stack.append((item, True))
+    while stack:
+        cur, uncond = stack.pop()
+        if isinstance(cur, ast.NamedExpr):
+            yield cur, uncond
+            if not isinstance(cur.value, _SKIP_STMT_EXPR):
+                stack.append((cur.value, uncond))
+            continue
+        if isinstance(cur, ast.Lambda):
+            for d in (*cur.args.defaults, *cur.args.kw_defaults):
+                if d is not None and not isinstance(d, _SKIP_STMT_EXPR):
+                    stack.append((d, uncond))
+            continue
+        if isinstance(cur, ast.BoolOp) and cur.values:
+            stack.append((cur.values[0], uncond))
+            for val in cur.values[1:]:
+                stack.append((val, False))
+            continue
+        if isinstance(cur, ast.IfExp):
+            stack.extend(((cur.test, uncond), (cur.body, False), (cur.orelse, False)))
+            continue
+        if isinstance(cur, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+            if cur.generators:
+                stack.append((cur.generators[0].iter, uncond))
+                for gen in cur.generators[1:]:
+                    stack.append((gen.iter, False))
+                for gen in cur.generators:
+                    for cond in gen.ifs:
+                        stack.append((cond, False))
+            for elt in (
+                (cur.key, cur.value) if isinstance(cur, ast.DictComp) else (cur.elt,)
+            ):
+                stack.append((elt, False))
+            continue
+        for field in cur._fields:
+            val = getattr(cur, field)
+            if isinstance(val, ast.AST) and not isinstance(val, _SKIP_STMT_EXPR):
+                stack.append((val, uncond))
+            elif isinstance(val, list):
+                for item in val:
+                    if isinstance(item, ast.AST) and not isinstance(
+                        item, _SKIP_STMT_EXPR
+                    ):
+                        stack.append((item, uncond))
+
+
+def def_scope_ref_names(
+    stmt: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+) -> Iterator[str]:
+    """Yield variable names loaded or declared `global`/`nonlocal` inside `stmt`."""
+    for node in ast.walk(stmt):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            yield node.id
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            yield from node.names
+
+
+def unpack_assign_targets(target: ast.AST) -> Iterator[ast.AST]:
+    """Yield leaf write targets across tuple, list, dict values, and starred nodes."""
+    stack: list[ast.AST] = [target]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Tuple | ast.List):
+            stack.extend(cur.elts)
+        elif isinstance(cur, ast.Dict):
+            stack.extend(cur.values)
+        elif isinstance(cur, ast.Starred):
+            stack.append(cur.value)
+        else:
+            yield cur
+
+
+def call_param_binds(
+    call: ast.Call, fn_args: ast.arguments
+) -> list[tuple[ast.expr, list[ast.expr]]]:
+    """Map actual call arguments onto formal parameter `Name` targets."""
+    pos_names = [a.arg for a in (*fn_args.posonlyargs, *fn_args.args)]
+    kw_names = pos_names[len(fn_args.posonlyargs) :] + [
+        a.arg for a in fn_args.kwonlyargs
+    ]
+    all_names = [*pos_names, *(a.arg for a in fn_args.kwonlyargs)]
+    binds: list[tuple[ast.expr, list[ast.expr]]] = []
+    for idx, arg in enumerate(call.args):
+        if isinstance(arg, ast.Starred):
+            tgts: list[ast.expr] = [ast.Name(id=n) for n in all_names[idx:]]
+            if fn_args.vararg is not None:
+                tgts.append(ast.Name(id=fn_args.vararg.arg))
+            if tgts:
+                binds.append((arg.value, tgts))
+        elif idx < len(pos_names):
+            binds.append((arg, [ast.Name(id=pos_names[idx])]))
+        elif fn_args.vararg is not None:
+            binds.append((arg, [ast.Name(id=fn_args.vararg.arg)]))
+    for kw in call.keywords:
+        if kw.arg is None:
+            tgts = [ast.Name(id=n) for n in kw_names]
+            if fn_args.kwarg is not None:
+                tgts.append(ast.Name(id=fn_args.kwarg.arg))
+            if tgts:
+                binds.append((kw.value, tgts))
+        elif kw.arg in kw_names:
+            binds.append((kw.value, [ast.Name(id=kw.arg)]))
+        elif fn_args.kwarg is not None:
+            binds.append((kw.value, [ast.Name(id=fn_args.kwarg.arg)]))
+    return binds
+
+
+def escaped_names_in(tree: ast.Module) -> set[str]:
+    """Return bare variable names passed into calls or stored in container literals."""
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+            out.update(e.id for e in node.elts if isinstance(e, ast.Name))
+        elif isinstance(node, ast.Dict):
+            out.update(v.id for v in node.values if isinstance(v, ast.Name))
+        elif isinstance(node, ast.Call):
+            vals = [*node.args, *(kw.value for kw in node.keywords)]
+            out.update(v.id for v in vals if isinstance(v, ast.Name))
+    return out

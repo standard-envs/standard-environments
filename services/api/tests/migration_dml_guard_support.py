@@ -340,7 +340,7 @@ def _collect_global_sinks(
     return out
 
 
-_DYN_NS_RE = re.compile(r"\b(?:globals|vars|exec)\b|\.modules\b")
+_DYN_NS_RE = re.compile(r"\b(?:globals|vars|locals|exec)\b|\.modules\b")
 _FRESH_CTOR_RE = re.compile(r"\b(?:SimpleNamespace|dict|list|set|tuple)\b")
 
 
@@ -896,7 +896,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     )
     if _FRESH_CTOR_RE.search(source):
         for cname in _ast.collect_fresh_shadows(
-            tree, _al.ISOLATED_CTOR_NAMES | {"types"}
+            tree, _al.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"}
         ):
             mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
     mod_dicts: set[str] = set()
