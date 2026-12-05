@@ -38,6 +38,8 @@ if ! pg_ctlcluster $cluster status >/dev/null 2>&1; then
   # Overlayfs refuses to rename the image's directory (EXDEV) and `mv` would copy and delete it,
   # so the script removes it, then renames the copy.
   rm -rf "$data"
+  # Review finding shown invalid: no caller runs two at once (finish.py waits on each `gate_setup` command, the eval's
+  # start.sh calls it once), so no lock is added; a second `pg_ctlcluster start` on a running cluster already exits 2.
   mv "$data.new" "$data"
   pg_ctlcluster $cluster start
 fi
