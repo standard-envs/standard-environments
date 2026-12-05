@@ -96,13 +96,25 @@ def _memory_map(
 
 def _tracked(monkeypatch: pytest.MonkeyPatch, paths: list[str]) -> None:
     """Answer Git's tracked-file listing with *paths*; any other read is a bug."""
-    listed = b"".join(os.fsencode(f"{path}\0") for path in paths)
 
     def read(command: list[str]) -> bytes:
-        """List *paths* for `ls-files`; refuse a Git read the fixture cannot answer."""
-        if "ls-files" in command:
-            return listed
-        raise RuntimeError(f"the fixture answers no such Git read: {command}")
+        """List *paths* for `ls-files` as its pathspec asks; refuse other reads."""
+        if "ls-files" not in command:
+            raise RuntimeError(f"the fixture answers no such Git read: {command}")
+        specs = command[command.index("--") + 1 :] if "--" in command else []
+        assert not any(spec.startswith(":") for spec in specs), specs
+        chosen = [
+            path
+            for path in paths
+            if not specs
+            or any(
+                fnmatch.fnmatchcase(path, spec)
+                or path == spec
+                or path.startswith(spec.rstrip("/") + "/")
+                for spec in specs
+            )
+        ]
+        return b"".join(os.fsencode(f"{path}\0") for path in chosen)
 
     monkeypatch.setattr(gate, "_git_output", read)
 
@@ -685,7 +697,8 @@ def test_a_deleted_module_outside_any_package_stays_refused(tmp_path: Path) -> N
     """A bare top-level name is too short to search for, so only a packaged module
     with nothing left naming it is admitted."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _commit(tmp_path, {"services/api/src/ge_api/__init__.py": ""})
+    _write(tmp_path, {"services/api/src/ge_api/__init__.py": ""})
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
     assert not gate._gone_unread(str(tmp_path), "services/api/src/solo_ü.py")
     assert gate._gone_unread(str(tmp_path), "services/api/src/ge_api/gone_ü.py")
 
@@ -1457,37 +1470,32 @@ def test_without_a_map_a_relative_dynamic_import_is_resolved_against_its_package
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`import_module(".visibility", "ge_api")` imports `ge_api.visibility`."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     relative = (
         'import importlib\n\nM = importlib.import_module(".visibility", "ge_api")\n'
     )
-    _commit(
-        tmp_path,
-        {
-            VISIBLE: VISIBILITY,
-            "services/worker/tests/test_relative.py": relative,
-            "services/worker/tests/test_other.py": "import json\n",
-        },
-    )
+    files = {
+        VISIBLE: VISIBILITY,
+        "services/worker/tests/test_relative.py": relative,
+        "services/worker/tests/test_other.py": "import json\n",
+    }
+    _write(tmp_path, files)
+    _tracked(monkeypatch, list(files))
     monkeypatch.chdir(tmp_path)
     assert "services/worker/tests/test_relative.py" in gate.import_readers(VISIBLE)
     assert "services/worker/tests/test_other.py" not in gate.import_readers(VISIBLE)
 
 
-def test_without_a_map_a_deleted_module_selects_the_tests_that_imported_it(
+def test_a_deleted_module_in_no_tree_selects_the_map_readers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The deleted file is not in the pushed tree, so its readers come from its name."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _commit(
-        tmp_path,
-        {
-            "services/worker/tests/test_reader.py": "from ge_api import visibility\n",
-            "services/worker/tests/test_other.py": "import json\n",
-            "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
-        },
-    )
-    monkeypatch.chdir(tmp_path)
+    """The deleted file is not in the pushed tree, so the map's import facts name
+    the tests that read it, and an unrelated test stays out."""
+    files = {
+        "services/worker/tests/test_reader.py": "from ge_api import visibility\n",
+        "services/worker/tests/test_other.py": "import json\n",
+        "services/api/tests/test_rounds.py": "def test_rounds(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert "services/worker/tests/test_reader.py" in roots
     assert "services/worker/tests/test_other.py" not in roots
@@ -2033,12 +2041,13 @@ def test_shared_runtime_input_keeps_the_changed_source_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Narrowing resolver inputs retains the tests of source changed beside them."""
-    _mapped_repo(tmp_path, monkeypatch)
-    assert gate.touched_surfaces(["uv.lock", VISIBLE]) == (
-        ["services/api/tests/test_rounds.py"],
-        False,
-        [],
-    )
+    files = {
+        VISIBLE: VISIBILITY,
+        ROUNDS: ROUNDS_TEXT,
+        "services/api/tests/test_uploads.py": "def test_uploads(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, tracked=sorted(files))
+    assert gate.touched_surfaces(["uv.lock", VISIBLE]) == ([ROUNDS], False, [])
 
 
 @pytest.mark.parametrize(
@@ -2409,6 +2418,13 @@ def test_a_plugin_with_no_suite_selects_no_folder_that_does_not_exist() -> None:
     roots, _, _ = gate.touched_surfaces(["packages/plugins/no-suite-card/README.md"])
 
     assert "packages/plugins/no-suite-card/tests" not in roots
+
+
+def test_every_shared_guard_names_a_test_that_exists() -> None:
+    """A renamed guard would silently drop from selection, so each row's test exists."""
+    assert [
+        guard for guard in gate.SHARED_GUARD_INPUTS if not (ROOT / guard).is_file()
+    ] == []
 
 
 def test_a_shared_component_selects_the_suite_of_every_plugin_that_bakes_it() -> None:
