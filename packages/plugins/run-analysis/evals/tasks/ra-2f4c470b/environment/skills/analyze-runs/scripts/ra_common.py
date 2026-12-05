@@ -91,7 +91,7 @@ METHOD_LINES = {
     # Review note (#3302): `The pass line is 10.0` is not read as 0.0, nor `-0.60` as 0.60, because a digit and
     # a point must come right after the literal text; neither matches, so the method is refused for no pass line.
     "pass_line": (None, re.compile(r"The pass line is (\d\.\d+)")),
-    "tiers": ("### Three tiers of failure", re.compile(r"^- \*\*Tier (\d+): ([^*]+)\*\* \(([^)]+)\)\.", re.M)),
+    "tiers": ("### Three tiers of failure", re.compile(r"^- \*\*Tier ([1-9]\d*): ([^*]+)\*\* \(([^)]+)\)\.", re.M)),
     "ratings": (
         "### Grader Rating",
         re.compile(r"^\| (\w+) \(`(\w+)`\) \| (?:(\d\.\d+) or less|more than (\d\.\d+)) \|$", re.M),

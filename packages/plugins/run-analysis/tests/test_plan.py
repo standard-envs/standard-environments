@@ -679,6 +679,13 @@ def test_a_method_without_tier_1_is_refused(monkeypatch):
         ra_common.diagnosis()
 
 
+def test_a_zero_padded_tier_number_is_refused(monkeypatch):
+    """ra_check looks a failure's tier up as `str(1)`, so a `Tier 01` key could never match it."""
+    edited_method(monkeypatch, "- **Tier 1: Domain reasoning**", "- **Tier 01: Domain reasoning**")
+    with pytest.raises(ra_common.Fatal, match=r"cannot read: \['- \*\*Tier 01: Domain reasoning"):
+        ra_common.diagnosis()
+
+
 def test_a_rule_restating_another_pass_line_is_refused(monkeypatch):
     """Rule 1 restates the pass line; moving only one of the two splits the brief from ra_check."""
     edited_method(monkeypatch, "at or below 0.60", "at or below 0.70")

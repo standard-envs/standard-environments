@@ -2195,14 +2195,20 @@ def test_shared_component_code_is_owned_by_every_plugin_that_bakes_it() -> None:
     assert set(suites) <= set(roots)
 
 
-def test_shared_component_code_skips_a_baking_plugin_with_no_tests(monkeypatch) -> None:
-    """A baking plugin with no runnable tests is left out, as the Markdown route does,
-    so pytest is never handed a folder that is gone."""
+@pytest.mark.parametrize(
+    "files", [(), ("conftest.py", "helpers.py")], ids=["gone", "helpers-only"]
+)
+def test_shared_component_code_skips_a_baking_plugin_with_no_tests(
+    monkeypatch, tmp_path, files
+) -> None:
+    """A baking plugin whose suite is gone or holds only helpers is left out, as the
+    Markdown route does, so pytest is never handed a folder with nothing to collect."""
     path = "packages/plugins/" + "shared/failure-analysis/helper.py"
-    baking = [
-        "packages/plugins/run-analysis/tests",
-        "packages/plugins/no-tests-plugin/tests",
-    ]
+    suite = tmp_path / "tests"
+    for name in files:
+        suite.mkdir(exist_ok=True)
+        (suite / name).write_text("")
+    baking = ["packages/plugins/run-analysis/tests", str(suite)]
     monkeypatch.setattr(gate, "plugin_suites", lambda _path: baking)
     assert gate._tree_owners(path) == ["packages/plugins/run-analysis/tests"]
 
