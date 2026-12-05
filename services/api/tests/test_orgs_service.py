@@ -144,7 +144,7 @@ def _added(session: Any) -> list[str]:
     "name", ["a", "A1", "9lives", "a.b", "a_b-c", "a.b.c", "a" + "x" * 127]
 )
 def test_a_name_that_is_a_task_identifier_has_no_problem(name: str) -> None:
-    """Letters, digits, dot, dash and underscore from a letter or digit, to 128."""
+    """Letters, digits, dot, dash and underscore, starting alphanumeric, up to 128."""
     assert orgs.org_name_problem(name) is None
 
 
@@ -303,7 +303,7 @@ async def test_membership_does_not_reach_a_forks_line(locks: AsyncMock) -> None:
 async def test_a_stranger_cannot_add_a_version_to_another_authors_task(
     locks: AsyncMock,
 ) -> None:
-    """Neither the author nor a member: refused, naming the owners to ask."""
+    """A user who is neither author nor member is refused, with the owners to ask."""
     rows = {("acme", "t"): _version(contributor="bob")}
 
     result, _ = await _decide(locks, [("acme", "t", False)], newest=rows)
@@ -446,7 +446,7 @@ async def test_names_after_the_first_refusal_are_not_decided(locks: AsyncMock) -
 async def test_the_single_refusal_decides_one_name_with_its_fork_flag(
     locks: AsyncMock, fork: bool, added: list[str]
 ) -> None:
-    """A fork in an unclaimed org claims nothing; the same name not a fork claims it."""
+    """A fork in an unclaimed org claims nothing; the same name as a non-fork does."""
     session = _world()
 
     refusal = await orgs.org_refusal(session, USER, "mine", "t", fork=fork)
@@ -565,7 +565,7 @@ async def test_a_claim_adds_the_org_then_its_owner_with_a_flush_after_each() -> 
 async def test_a_fork_lands_in_its_parents_org_only_where_the_user_may_publish(
     row: Org | None, role: str, members: list[str], lands: str
 ) -> None:
-    """Unclaimed, admin or member keeps the parent's org; otherwise the user's own."""
+    """A fork stays in the parent's org if unclaimed or the user is admin or member."""
     session = _session(get=row, scalar=role, scalars=members)
 
     assert await orgs.fork_org(session, USER, "parent") == lands
@@ -614,7 +614,7 @@ async def test_only_one_query_runs_when_no_org_is_linked_and_none_when_no_org() 
 
 
 async def test_the_named_members_come_owners_first_in_byte_order() -> None:
-    """Sorted by org, then role descending (owner first), then user id, all in C."""
+    """Org, then role descending (owner first), then user id; org and id COLLATE C."""
     session = _session()
     session.execute.side_effect = [_rows([])]
 
@@ -649,7 +649,7 @@ def test_a_viewer_who_is_not_listed_is_a_member() -> None:
 
 
 async def test_the_orgs_listed_are_those_the_user_holds_by_row_or_grant() -> None:
-    """The query is ordered by name in C and names both ways in; emails are scrubbed."""
+    """Orgs come from a member row or a grant, ordered by name; emails are scrubbed."""
     session = _session()
     session.scalars.return_value = _rows([Org(name="acme")])
     session.execute.side_effect = [
@@ -671,7 +671,7 @@ async def test_the_orgs_listed_are_those_the_user_holds_by_row_or_grant() -> Non
 
 
 async def test_github_organizations_are_the_users_fresh_organization_grants() -> None:
-    """Distinct logins from the user's recent Organization grants, ordered in C."""
+    """Distinct logins of the user's recent Organization grants, in COLLATE C order."""
     session = _session()
     session.scalars.return_value = _rows(["acme", "beta"])
 
@@ -780,7 +780,7 @@ async def test_a_created_org_gets_its_display_name_and_is_viewed_by_its_creator(
 
 
 def _owner_of(monkeypatch: pytest.MonkeyPatch, row: Org) -> None:
-    """Make the caller an owner of *row*, as `_owned` decides and tests separately."""
+    """Stub `_owned` to make the caller an owner of *row*; its own tests cover that."""
     monkeypatch.setattr(orgs, "_owned", AsyncMock(return_value=row))
 
 
