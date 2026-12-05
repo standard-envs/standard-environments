@@ -2,10 +2,18 @@
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 
 from ge_api.services import leaderboard_scoring as subject
+
+CONFIG_A = "sha256:" + "a" * 64
+CONFIG_B = "sha256:" + "b" * 64
+CONFIG_C = "sha256:" + "c" * 64
+CONFIG_D = "sha256:" + "d" * 64
+TASK_ONE = str(UUID("00000000-0000-0000-0000-000000000001"))
+TASK_TWO = str(UUID("00000000-0000-0000-0000-000000000002"))
 
 
 def test_pass_at_k_requires_every_task_to_support_larger_k() -> None:
@@ -22,26 +30,26 @@ def test_rank_rows_uses_competition_ranks_at_shared_precision() -> None:
     """Rounded ties share rank one; the next complete row receives rank three."""
     rows = [
         SimpleNamespace(
-            configuration_id="c", completed_rounds=1, mean_score=0.8, rank=None
+            configuration_id=CONFIG_C, completed_rounds=1, mean_score=0.8, rank=None
         ),
         SimpleNamespace(
-            configuration_id="b", completed_rounds=1, mean_score=0.9, rank=None
+            configuration_id=CONFIG_B, completed_rounds=1, mean_score=0.9, rank=None
         ),
         SimpleNamespace(
-            configuration_id="a",
+            configuration_id=CONFIG_A,
             completed_rounds=1,
             mean_score=0.90000000000001,
             rank=None,
         ),
         SimpleNamespace(
-            configuration_id="d", completed_rounds=0, mean_score=1.0, rank=None
+            configuration_id=CONFIG_D, completed_rounds=0, mean_score=1.0, rank=None
         ),
     ]
     ranked = subject.rank_rows(rows)
     assert [(row.configuration_id, row.rank) for row in ranked] == [
-        ("a", 1),
-        ("b", 1),
-        ("c", 3),
+        (CONFIG_A, 1),
+        (CONFIG_B, 1),
+        (CONFIG_C, 3),
     ]
     assert rows[3].rank is None
 
@@ -54,9 +62,17 @@ async def test_effort_levels_are_batched_and_kept_with_their_configurations(
     first = "sha256:" + "a" * 64
     second = "sha256:" + "b" * 64
     third = "sha256:" + "c" * 64
-    config = {"harness": "unknown", "model_name": "model"}
+    config = {
+        "model_provider": "anthropic",
+        "model_name": "model",
+        "model_quantization": None,
+        "harness": "claude-code",
+        "harness_version": "1.0.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+    }
     scored = {
-        "first": subject.ScoredConfiguration(
+        CONFIG_A: subject.ScoredConfiguration(
             1,
             1,
             0,
@@ -70,7 +86,7 @@ async def test_effort_levels_are_batched_and_kept_with_their_configurations(
                 {"config_digest": first, "config": config},
             ],
         ),
-        "second": subject.ScoredConfiguration(
+        CONFIG_B: subject.ScoredConfiguration(
             1,
             1,
             0,
@@ -91,11 +107,11 @@ async def test_effort_levels_are_batched_and_kept_with_their_configurations(
     result = await subject._with_levels(session, scored)
 
     observed.assert_awaited_once_with(session, {first, second, third})
-    assert result["first"].levels == ("high", "low")
-    assert result["first"].observed == {first: ("high",), second: ("low", "high")}
-    assert result["second"].levels == ()
-    assert result["second"].observed == {}
-    assert scored["first"].levels == ()
+    assert result[CONFIG_A].levels == ("high", "low")
+    assert result[CONFIG_A].observed == {first: ("high",), second: ("low", "high")}
+    assert result[CONFIG_B].levels == ()
+    assert result[CONFIG_B].observed == {}
+    assert scored[CONFIG_A].levels == ()
 
 
 @pytest.mark.asyncio
@@ -117,13 +133,21 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
         sa.column("solved"),
         sa.column("judge"),
     ).cte("samples")
-    config = {"harness": "unknown", "model_name": "model"}
+    config = {
+        "model_provider": "anthropic",
+        "model_name": "model",
+        "model_quantization": None,
+        "harness": "claude-code",
+        "harness_version": "1.0.0",
+        "reasoning_effort": "high",
+        "agent_options": {},
+    }
     digest = "sha256:" + "a" * 64
     base = {
         "rounds": 1,
         "covered_tasks": 2,
         "next_round_covered_tasks": 1,
-        "mean_score": 0.6,
+        "mean_score": 0.4,
         "config_digest": digest,
         "config": config,
     }
@@ -131,38 +155,51 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
         SimpleNamespace(
             _mapping=base
             | {
-                "config_key": "first",
-                "task_key": "one",
+                "config_key": CONFIG_A,
+                "task_key": TASK_ONE,
                 "task_samples": 2,
                 "task_successes": 1,
                 "reward": 0.2,
+                "included": True,
+                "sample_round": 1,
             }
         ),
         SimpleNamespace(
             _mapping=base
             | {
-                "config_key": "first",
-                "task_key": "one",
+                "config_key": CONFIG_A,
+                "task_key": TASK_ONE,
                 "task_samples": 2,
                 "task_successes": 1,
                 "reward": 1.0,
+                "included": False,
+                "sample_round": 2,
             }
         ),
         SimpleNamespace(
             _mapping=base
             | {
-                "config_key": "first",
-                "task_key": "two",
+                "config_key": CONFIG_A,
+                "task_key": TASK_TWO,
                 "task_samples": 1,
                 "task_successes": 0,
                 "reward": 0.6,
+                "included": True,
+                "sample_round": 1,
             }
         ),
         SimpleNamespace(
             _mapping=base
             | {
-                "config_key": "second",
-                "task_key": "one",
+                "config_key": CONFIG_B,
+                "config_digest": CONFIG_B,
+                "config": config | {"model_name": "model-b"},
+                "rounds": 0,
+                "covered_tasks": 1,
+                "mean_score": 1.0,
+                "included": True,
+                "sample_round": 1,
+                "task_key": TASK_ONE,
                 "task_samples": 1,
                 "task_successes": 1,
                 "reward": 1.0,
@@ -175,26 +212,27 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
         execute=AsyncMock(
             side_effect=[
                 SimpleNamespace(all=Mock(return_value=projection)),
-                [("first", judge_a, 3), ("second", judge_b, 1)],
+                [(CONFIG_A, judge_a, 3), (CONFIG_B, judge_b, 1)],
             ]
         )
     )
-    observed = AsyncMock(return_value={digest: ("high",)})
+    observed = AsyncMock(return_value={digest: ("high",), CONFIG_B: ("low",)})
     monkeypatch.setattr(subject, "observed_efforts", observed)
 
-    scored = await subject.score_samples(session, samples, ["one", "two"])
+    scored = await subject.score_samples(session, samples, [TASK_ONE, TASK_TWO])
 
-    assert set(scored) == {"first", "second"}
-    assert scored["first"].attempts == {"one": 2, "two": 1}
-    assert scored["first"].successes == {"one": 1, "two": 0}
+    assert set(scored) == {CONFIG_A, CONFIG_B}
+    assert scored[CONFIG_A].attempts == {TASK_ONE: 2, TASK_TWO: 1}
+    assert scored[CONFIG_A].successes == {TASK_ONE: 1, TASK_TWO: 0}
     assert (
-        scored["first"].rounds,
-        scored["first"].mean_score,
-        scored["first"].next_round_covered_tasks,
-    ) == (1, 0.6, 1)
-    assert [item["reward"] for item in scored["first"].samples] == [0.2, 1.0, 0.6]
-    assert scored["first"].judges == [(judge_a, 3)]
-    assert scored["second"].judges == [(judge_b, 1)]
-    assert scored["second"].attempts == {"one": 1}
-    assert scored["first"].levels == ("high",)
-    observed.assert_awaited_once_with(session, {digest})
+        scored[CONFIG_A].rounds,
+        scored[CONFIG_A].mean_score,
+        scored[CONFIG_A].next_round_covered_tasks,
+    ) == (1, 0.4, 1)
+    assert [item["reward"] for item in scored[CONFIG_A].samples] == [0.2, 1.0, 0.6]
+    assert scored[CONFIG_A].judges == [(judge_a, 3)]
+    assert scored[CONFIG_B].judges == [(judge_b, 1)]
+    assert scored[CONFIG_B].attempts == {TASK_ONE: 1}
+    assert scored[CONFIG_A].levels == ("high",)
+    assert scored[CONFIG_B].levels == ("low",)
+    observed.assert_awaited_once_with(session, {digest, CONFIG_B})
