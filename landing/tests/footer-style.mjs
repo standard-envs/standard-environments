@@ -503,6 +503,8 @@ export function styleBlocks(source) {
   return [...source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(/** Reads one style block's CSS. */ ([, css]) => css).join("\n");
 }
 
+// Kept as an over-flag: `button.foo` and `button!` are not the `button` token in HTML, but this name stops at punctuation, so they count as the button class.
+// The cost is a false alarm on a nav link with such a class, and the live header has none; a real `button` token is always matched.
 /** Matches the word `button` as a whole class name, with no letter, digit, `_` or `-` on either side. */
 const BUTTON_NAME = /(?<![\w-])button(?![\w-])/;
 
@@ -535,6 +537,8 @@ function expressionEnd(html, at) {
 /** Tells whether a header nav link's HTML gives it the button class: a class holding `button` as a whole name, quoted or not, a class expression that is not only string literals, a spread attribute, or a class value still holding a `&` after decoding, since the scanner cannot read what those give. */
 export function buttonClassed(html) {
   if (/\{\s*\.\.\./.test(html)) return true;
+  // Kept as an over-flag: `\b` also matches the `class` at the end of `data-class`, since `-` is not a word character, so `data-class="button"` counts as the button class.
+  // No `data-class` attribute exists in `landing/src`, so the cost is a false alarm on a nav link that carries one; a real `class` attribute is always matched.
   return [...html.matchAll(/\bclass(?::list)?\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`{]+)|\{)/gi)].some(/** Tells whether one class attribute gives the button class. */ (match) => {
     const quoted = match[1] ?? match[2] ?? match[3];
     if (quoted !== undefined) {

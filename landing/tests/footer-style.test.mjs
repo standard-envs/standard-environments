@@ -454,9 +454,13 @@ test("no style gives a header nav link other than the call to action the button'
   assert.equal(body.split("<slot />").length, 2, "Base.astro needs exactly one <slot /> in its body");
   // Each aria-current expression renders as the current page, the worst case, so a rule for the current link reaches every link.
   const nav = headerNavMarkup(source).replace(/aria-current=\{[^}]*\}/g, 'aria-current="page"');
+  // Kept as an over-flag: the synthetic footer lets a footer-only selector such as `footer .header nav a` reach the header, though on the live page the header is not in a footer.
+  // Such a rule could fail this check while harmless on the page; the footer is needed so `footer a` rules reach the header's links.
   const page = `<html><body>${body.replace("<slot />", /** Puts the footer and header where the slot is. */ () => `<footer><header class="header">${nav}</header></footer>`)}</body></html>`;
   // The stylesheets and the component's own `<style>` block are read as the built page would style them.
   const css = readdirSync(new URL("../src/styles/", import.meta.url)).filter(/** Keeps each stylesheet. */ (file) => file.endsWith(".css")).map(/** Reads one stylesheet. */ (file) => readFileSync(new URL(`../src/styles/${file}`, import.meta.url), "utf8"));
+  // Kept as an over-flag, not a miss: Astro adds the same `data-astro-cid-*` attribute to a scoped selector and to the template elements it styles.
+  // A scoped rule therefore reaches no more elements than its plain selector, which this check matches, so it may over-flag a scoped rule but cannot miss one.
   const styles = dividerless([...css, styleBlocks(source)].join("\n"));
   assert.deepEqual(footerReach(buttonAim, styles, [["Header.astro", page]]), [], "these styles give header nav links the button styling");
 });
