@@ -100,6 +100,7 @@ from ge_worker.score_drain import ScoreDrainActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
 from ge_worker.task_qa import TaskQaActivities, wake_expiring_sessions_beside
+from ge_worker.trace_conversions import TraceConversionActivities
 from ge_worker.verifier_parity import assert_verifier_parity
 from ge_worker.watchdog import LoopWatchdog
 from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
@@ -117,6 +118,7 @@ from ge_worker.workflows.retry import STEP_RETRY
 from ge_worker.workflows.round_registry import RoundRegistryWorkflow
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
+from ge_worker.workflows.trace_conversion import TraceConversionWorkflow
 
 logger = logging.getLogger("ge_worker")
 
@@ -543,6 +545,13 @@ async def serve(settings: WorkerSettings) -> None:
             settings.task_qa_api_url,
             sessionmaker,
         )
+        trace_conversions = TraceConversionActivities(
+            plugin_deps,
+            client,
+            temporal.control_task_queue,
+            services.settings.deployment,
+            sessionmaker,
+        )
         # Review (test serve's registration of this activity) does not hold: serve
         # needs a lease, a listener and Temporal, so a test would stub all of them to
         # check one list; `_worker`'s test pins the control worker's workflows.
@@ -560,6 +569,7 @@ async def serve(settings: WorkerSettings) -> None:
                 [
                     *plugin_runs.all(),
                     *task_qa.all(),
+                    *trace_conversions.all(),
                     *analyze_rebuild.all(),
                     *catalog_search.all(),
                     *gateway_cleanup.all(),
@@ -1180,6 +1190,7 @@ def _worker(
                 RepoImportWorkflow,
                 PluginRunWorkflow,
                 TaskQaWorkflow,
+                TraceConversionWorkflow,
             ],
             workflow_runner=WORKFLOW_RUNNER,
             activities=[*control, *imports, *plugin_runs],

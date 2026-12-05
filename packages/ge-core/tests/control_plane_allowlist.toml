@@ -27,6 +27,12 @@ host = "EH"
 reason = "the in-app plugin entrypoint runs in the ge-plugin-run Cloud Run job, never on the control plane; its HOME and logs under /work go when the run ends"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/trace_convert.py"
+names = ["tempfile"]
+host = "EH"
+reason = "trace conversion runs inside the ge-plugin-run Cloud Run job, never on the control plane; each per-conversion run directory under /work/trace-convert is removed in run_conversion's finally"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/live/plugin_role.py"
 function = "prepare_role_live"
 names = ["tempfile"]

@@ -920,6 +920,11 @@ def task_qa_attempt_key(session_id: str, generation: int) -> str:
     return f"task_qa:{session_id}:{generation}"
 
 
+def trace_conversion_attempt_key(group_id: str) -> str:
+    """The attempt key of one trace group conversion's Cloud Run execution."""
+    return f"trace_conversion:{group_id}"
+
+
 __all__ = [
     "CLOUD_RUN_LANE",
     "close_cloud_run",
@@ -927,6 +932,7 @@ __all__ = [
     "plugin_run_attempt_key",
     "conversation_feature",
     "task_qa_attempt_key",
+    "trace_conversion_attempt_key",
     "JobUsageMeter",
     "Launch",
     "close_job_attempts",

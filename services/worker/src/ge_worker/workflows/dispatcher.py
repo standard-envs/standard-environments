@@ -27,6 +27,7 @@ PASS_ACTIVITIES = (
     "dispatch_admit",
     "dispatch_start_plugin_runs",
     "dispatch_task_qa",
+    "dispatch_trace_conversions",
     "dispatch_start_awaiters",
     "dispatch_held_image_handoffs",
     "dispatch_wake_due",
@@ -60,9 +61,14 @@ class JobDispatcherWorkflow:
             handoffs = workflow.patched("held-image-handoffs-v1")
             if not handoffs and not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
+            trace_conversions = workflow.patched("trace-conversion-pass-v1")
+            if not trace_conversions and not workflow.unsafe.is_replaying():
+                workflow.continue_as_new(request)
             next_look: float | None = None
             for name in PASS_ACTIVITIES:
                 if name == "dispatch_held_image_handoffs" and not handoffs:
+                    continue
+                if name == "dispatch_trace_conversions" and not trace_conversions:
                     continue
                 result = await self._run(name, request)
                 if name == WAKE_DUE_PASS:

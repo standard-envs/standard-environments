@@ -734,6 +734,12 @@ class FakeDispatch:
         self.passes.append("task-qa")
         return 0
 
+    @activity.defn(name="dispatch_trace_conversions")
+    async def trace_conversions(self) -> int:
+        """Record the uploaded trace conversion reconciliation pass."""
+        self.passes.append("trace-conversions")
+        return 0
+
     @activity.defn(name="dispatch_start_awaiters")
     async def start_awaiters(self) -> int:
         """Record the pass that starts each waiting build's awaiter."""
@@ -755,6 +761,7 @@ def _dispatch_activities(fake: FakeDispatch) -> list[object]:
         fake.admit,
         fake.plugin_runs,
         fake.task_qa,
+        fake.trace_conversions,
         fake.start_awaiters,
         fake.held_image_handoffs,
         fake.wake_due,
@@ -786,7 +793,16 @@ async def test_the_dispatcher_runs_start_admit_and_due_looks_in_order_each_pass(
                 await handle.signal(JobDispatcherWorkflow.wake)
                 await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    each = ["start", "admit", "plugins", "task-qa", "awaiters", "handoffs", "due"]
+    each = [
+        "start",
+        "admit",
+        "plugins",
+        "task-qa",
+        "trace-conversions",
+        "awaiters",
+        "handoffs",
+        "due",
+    ]
     assert fake.passes == each * 3
 
 
@@ -817,7 +833,7 @@ async def test_the_patched_dispatcher_runs_no_pass_without_a_wake_or_a_stored_de
             woken = len(fake.passes)
             await handle.terminate()
     timers = [e for e in history.events if e.HasField("timer_started_event_attributes")]
-    assert (idle, woken, timers) == (7, 14, [])
+    assert (idle, woken, timers) == (8, 16, [])
 
 
 async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
@@ -842,7 +858,8 @@ async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
             await env.sleep(timedelta(seconds=35))
             await handle.terminate()
     assert fake.passes == [
-        "start", "admit", "plugins", "task-qa", "awaiters", "handoffs", "due", "due"
+        "start", "admit", "plugins", "task-qa", "trace-conversions",
+        "awaiters", "handoffs", "due", "due",
     ]  # fmt: skip
     first, alone = fake.due_at[:2]
     # A skipped clock also counts real time: the pass may trail by the real time
@@ -1015,7 +1032,8 @@ async def test_live_wake_only_dispatcher_adds_handoff_pass_after_upgrade() -> No
             await handle.terminate()
     assert fake.passes == [
         "start", "admit", "plugins", "task-qa", "awaiters", "due",
-        "start", "admit", "plugins", "task-qa", "awaiters", "handoffs", "due",
+        "start", "admit", "plugins", "task-qa", "trace-conversions",
+        "awaiters", "handoffs", "due",
     ]  # fmt: skip
 
 

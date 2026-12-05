@@ -2357,9 +2357,13 @@ def main(argv: list[str] | None = None) -> int:
     """`python -m ge_core.plugin_exec`: read the order, run it, write the result."""
     from ge_core.plugin_session import SESSION_ORDER_ENV
     from ge_core.plugin_session import main as session_main
+    from ge_core.trace_convert import TRACE_CONVERT_ORDER_ENV
+    from ge_core.trace_convert import main as trace_convert_main
 
     if SESSION_ORDER_ENV in os.environ:
         return session_main()
+    if TRACE_CONVERT_ORDER_ENV in os.environ:
+        return trace_convert_main(argv)
     parser = argparse.ArgumentParser(prog="ge-plugin-run")
     parser.add_argument("--work", type=Path, default=WORK_DIR)
     args = parser.parse_args(argv)

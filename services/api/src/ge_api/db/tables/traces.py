@@ -98,6 +98,17 @@ class TraceGroup(Base):
         sa.CheckConstraint("lane_count >= 0", name="lane_count_nonnegative"),
         digest_check("upload_manifest_digest"),
         sa.Index("ix_trace_groups_folder_id_uploaded_at", "folder_id", "uploaded_at"),
+        sa.Index(
+            "ix_trace_groups_look_at",
+            "look_at",
+            postgresql_where=sa.text("look_at IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_trace_groups_active",
+            "deployment",
+            "status",
+            postgresql_where=sa.text("status IN ('uploaded', 'converting')"),
+        ),
     )
 
     group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
@@ -125,6 +136,12 @@ class TraceGroup(Base):
     lane_count: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default=sa.text("0")
     )
+    #: Stack deployment owning conversion; NULL until claimed by a worker pass.
+    deployment: Mapped[str | None] = mapped_column(sa.Text)
+    #: Cloud Run execution name running conversion; matched by `RUN_EVENTS`.
+    execution: Mapped[str | None] = mapped_column(sa.Text)
+    #: Next wake timestamp written by provider events and drained by the dispatcher.
+    look_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 class TraceLane(Base):

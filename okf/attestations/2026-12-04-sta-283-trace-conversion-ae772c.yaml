@@ -1,0 +1,91 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:23.937209Z"
+  kind: reread
+  status: pass
+  method: "Read the added Trace conversion section against packages/ge-core/src/ge_core/trace_convert.py, services/api/src/ge_api/db/tables/traces.py, services/worker/src/ge_worker/trace_conversions.py, workflows/trace_conversion.py, workflows/dispatcher.py, activities.py, and batch_events.py; verified with test_trace_convert.py (7 passed), test_trace_conversions.py (9 passed), test_batch_events.py (18 passed), and test_job_workflow.py dispatcher tests. Earlier sections were not re-read."
+  details: "STA-283 trace conversion worker: documented zero-polling dispatch_trace_conversions + TraceConversionWorkflow + RUN_EVENTS wake path, offline sandboxed per-lane harbor_conversion with D4 native/ATIF masking, optional ATIF on limit/error, raw upload_manifest_digest retirement via remember_deleted_cas_roots, and trace_folder:<folder_id> LIVE_CHANNEL notify."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:25.534573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:28.702552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:30.907356Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:33.482187Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:35.375480Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:37.489991Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:40.136806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:42.683961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:45.318631Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:46.929555Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:50.147542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent9"
+  at: "2026-12-04T17:32:51.846303Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for PASS_ACTIVITIES, WAKE_TABLES, RUN_EVENTS, trace_group, trace_conversion, TraceConversion, and dispatch_task_qa (0 hits); no other passages were read."
+  details: "Dependency-only (STA-283): worker dispatcher, WakeTable, RUN_EVENTS, metering, and plugin_exec entrypoint added TraceConversionWorkflow beside TaskQaWorkflow and PluginRunWorkflow; this note's text was unchanged."
