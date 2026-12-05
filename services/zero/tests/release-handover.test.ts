@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync} from 'node:fs';
-import {homedir, tmpdir} from 'node:os';
+import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
@@ -315,16 +315,6 @@ test('a deferred prune spares the copy a restarted Zero now writes',
     assert.deepEqual(kept(zero), [false, true, true]);
   });
 
-test('a deferred prune never deletes a copy later than the active one',
-  /** Verify a copy a restart wrote survives although the log no longer names it. */
-  t => {
-    const zero = deferredPrune(t);
-    const result = zero.call('prune_lineages', BACKUP);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
-    assert.deepEqual(kept(zero), [false, true, true]);
-  });
-
 test('a prune never deletes a folder whose name is not a number',
   /** Verify a folder Zero did not name is left where it is. */
   t => {
@@ -507,7 +497,10 @@ test('start.sh holds the shared swap lock across slot selection through redirect
 test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
   /** Verify container-controlled symlinks cannot redirect root chmod/chown. */
   () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ge-zero-symlink-'));
+    const root = join(homedir(), '.cache', 'ge-zero-release-tests');
+    mkdirSync(root, {recursive: true});
+    const dir = mkdtempSync(join(root, 'symlink-'));
+    assert.ok(dir.startsWith(`${root}/`), dir);
     const dataDir = join(dir, 'data');
     const outside = join(dir, 'outside');
     mkdirSync(dataDir);
