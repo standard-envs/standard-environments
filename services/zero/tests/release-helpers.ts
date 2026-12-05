@@ -11,6 +11,8 @@ export const THIRD = `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`;
 export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '1796000000003', rotated: '1796000000004',
   green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
+/** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
+export const hookTimeoutMs = 5000;
 
 type Slot = 'blue' | 'green' | 'legacy';
 
