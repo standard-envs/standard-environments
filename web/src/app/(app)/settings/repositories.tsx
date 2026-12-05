@@ -115,7 +115,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   });
   // One row per eval set; before the read lands, or when the repository is
   // unreadable, a single row says why.
-  const shown = stored ? source.snapshot : manifest.data;
+  const shown = stored ? source.snapshot : manifest.data ?? source.snapshot;
   const sets: readonly (RepoSet | null)[] = shown?.sets.length ? shown.sets : [null];
   return (
     <>
