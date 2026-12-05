@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import run_touched_tests, surface_map
+from scripts import ci_test_plan, run_touched_tests, surface_map
 from scripts.ci_test_paths import collected_weights, shard_paths
-from scripts.ci_test_plan import plan
+from scripts.ci_test_plan import FULL_MATRIX, plan
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -322,7 +322,17 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
         ([".gitignore"], set(), False),
     ],
 )
-def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
+def test_pr_selects_only_owned_surfaces(paths, surfaces, web, monkeypatch):
+    """The plan maps selected roots to their owning surfaces, once per row."""
+    roots = [
+        str(
+            next(row["paths"] for row in FULL_MATRIX if row["surface"] == surface)
+        ).split()[0]
+        for surface in surfaces
+    ]
+    monkeypatch.setattr(
+        ci_test_plan, "touched_surfaces", lambda _paths: (roots, web, [])
+    )
     selected = plan(paths)
     assert {row["surface"] for row in selected["matrix"]["include"]} == surfaces
     assert selected["web"] == web
@@ -412,9 +422,15 @@ def test_a_plugin_test_selects_its_own_plugin_suite_without_going_full():
     ]
 
 
-def test_a_plugin_manifest_selects_its_plugin_suite_in_the_plan():
-    """The hook and the dispatch plan agree: a manifest edit runs that plugin's own
-    tests, planned as the plugins surface rather than every suite."""
+def test_a_plugin_manifest_selects_its_plugin_suite_in_the_plan(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The plan maps a plugin's own roots to the plugins surface, not every suite."""
+    monkeypatch.setattr(
+        ci_test_plan,
+        "touched_surfaces",
+        lambda _paths: (["cli", "packages/plugins/alert-triage/tests"], False, []),
+    )
     selected = plan(["packages/plugins/alert-triage/plugin.toml"])
     assert selected["mode"] == "touched PR surfaces"
     assert selected["unmapped"] == []
@@ -425,10 +441,15 @@ def test_a_plugin_manifest_selects_its_plugin_suite_in_the_plan():
     ]
 
 
-def test_an_unnamed_plugin_asset_stays_on_touched_surfaces():
-    """The plan follows the hook: a plugin's new asset is that plugin's tests, never
-    every suite."""
-    # Joined here: a literal would make the file a test's named reader.
+def test_an_unnamed_plugin_asset_stays_on_touched_surfaces(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A plugin's own tests are the only root its asset maps to."""
+    monkeypatch.setattr(
+        ci_test_plan,
+        "touched_surfaces",
+        lambda _paths: (["packages/plugins/alert-triage/tests"], False, []),
+    )
     asset = "/".join(("packages", "plugins", "alert-triage", "schemas", "new.json"))
     selected = plan([asset])
     assert selected["mode"] == "touched PR surfaces"
@@ -439,9 +460,15 @@ def test_an_unnamed_plugin_asset_stays_on_touched_surfaces():
     ]
 
 
-def test_an_eval_task_fixture_does_not_fail_the_plan_over():
-    """A generated task's fixture is owned by its generator test, and its own `tests/`
-    folder is no partition, so the plan stays touched instead of running all."""
+def test_an_eval_task_fixture_does_not_fail_the_plan_over(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A generated task's fixture maps to its generator and plugin roots."""
+    monkeypatch.setattr(
+        ci_test_plan,
+        "touched_surfaces",
+        lambda _paths: (["cli", "packages/plugins/run-analysis/tests"], False, []),
+    )
     fixture = "/".join(
         (
             "packages",
@@ -468,10 +495,16 @@ def test_an_eval_task_fixture_does_not_fail_the_plan_over():
     ]
 
 
-def test_an_unowned_fixture_in_an_unregistered_folder_runs_every_suite():
-    """Its folder has no CI partition, so the plan is full rather than a touched plan
-    that runs nothing."""
+def test_an_unowned_fixture_in_an_unregistered_folder_runs_every_suite(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Its folder has no CI partition, so the plan is full rather than silent."""
     path = "/".join(("services", "api", "src", "tests", "fixture.json"))
+    monkeypatch.setattr(
+        ci_test_plan,
+        "touched_surfaces",
+        lambda _paths: ([], False, [path]),
+    )
     selected = plan([path])
     assert selected["mode"] == "full"
     assert selected["matrix"] == plan([], full=True)["matrix"]

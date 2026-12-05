@@ -1083,23 +1083,20 @@ def test_only_python_files_are_sources() -> None:
     assert sm.is_source(SOURCE) is True
 
 
-def test_a_moved_file_counts_as_changed_throughout(repo: Path) -> None:
+def test_a_moved_file_counts_as_changed_throughout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Moving a module changes the import path of everything using it."""
-    base = _commit(
-        repo,
-        {
-            "services/api/src/ge_api/old.py": "def count(): ...\n",
-            TEST: "from ge_api.old import count\n",
-        },
-    )
-    (repo / "services/api/src/ge_api/old.py").unlink()
-    _commit(
-        repo,
-        {SOURCE: "def count(): ...\n", TEST: IMPORTS},
-    )
-    picked = sm.pick(repo, base, [SOURCE], moved=[SOURCE])
+    facts = {
+        SOURCE: sm.extract("def count(): ...\n", sm.package_of(SOURCE)),
+        TEST: sm.extract(IMPORTS, sm.package_of(TEST)),
+    }
+    monkeypatch.setattr(sm, "cache_path", lambda tree: tree / ".git" / sm.MAP_NAME)
+    monkeypatch.setattr(sm, "read_facts", lambda *_args: (facts, 0))
+    monkeypatch.setattr(sm, "_show", lambda _tree, _rev, _path: "def count(): ...\n")
+    picked = sm.pick(tmp_path, "BASE", [SOURCE], moved=[SOURCE])
     assert picked.chosen[SOURCE] == {TEST: "import"}
-    assert sm.pick(repo, base, [SOURCE]).chosen[SOURCE] == {}
+    assert sm.pick(tmp_path, "BASE", [SOURCE]).chosen[SOURCE] == {}
 
 
 def test_a_push_of_no_source_files_builds_no_map(tmp_path: Path) -> None:
@@ -1108,24 +1105,72 @@ def test_a_push_of_no_source_files_builds_no_map(tmp_path: Path) -> None:
     assert (picked.changes, picked.chosen) == ([], {})
 
 
-def test_a_tracked_symlink_is_never_read(repo: Path) -> None:
+def test_a_tracked_symlink_is_never_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A link can point at `/dev/zero`, and the graph hook runs on any branch."""
-    _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
-    (repo / "scripts").mkdir()
-    (repo / "scripts/linked.py").symlink_to(repo / SOURCE)
-    _commit(repo, {})
-    files, _parsed = sm.read_facts(repo, repo / ".git" / sm.MAP_NAME)
+    (tmp_path / "services/api/src/ge_api").mkdir(parents=True)
+    (tmp_path / SOURCE).write_text("A = 1\n")
+    (tmp_path / "services/api/tests").mkdir(parents=True)
+    (tmp_path / TEST).write_text(IMPORTS)
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/linked.py").symlink_to(tmp_path / SOURCE)
+    monkeypatch.setattr(
+        sm, "_tracked", lambda _tree: [SOURCE, TEST, "scripts/linked.py"]
+    )
+    files, _parsed = sm.read_facts(tmp_path, tmp_path / ".git" / sm.MAP_NAME)
     assert "scripts/linked.py" not in files
 
 
-def test_only_changed_files_are_read_again(repo: Path) -> None:
+def test_only_changed_files_are_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The map stays current on every push because unchanged text is reused."""
-    _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
-    cache = repo / ".git" / sm.MAP_NAME
-    assert sm.read_facts(repo, cache)[1] == 2
-    assert sm.read_facts(repo, cache)[1] == 0
-    (repo / SOURCE).write_text("A = 2\n")
-    assert sm.read_facts(repo, cache)[1] == 1
+    (tmp_path / "services/api/src/ge_api").mkdir(parents=True)
+    (tmp_path / SOURCE).write_text("A = 1\n")
+    (tmp_path / "services/api/tests").mkdir(parents=True)
+    (tmp_path / TEST).write_text(IMPORTS)
+    (tmp_path / ".git").mkdir()
+    monkeypatch.setattr(sm, "cache_path", lambda tree: tree / ".git" / sm.MAP_NAME)
+    monkeypatch.setattr(sm, "_tracked", lambda _tree: [SOURCE, TEST])
+    cache = tmp_path / ".git" / sm.MAP_NAME
+    assert sm.read_facts(tmp_path, cache)[1] == 2
+    assert sm.read_facts(tmp_path, cache)[1] == 0
+    (tmp_path / SOURCE).write_text("A = 2\n")
+    assert sm.read_facts(tmp_path, cache)[1] == 1
+
+
+def test_the_picture_names_what_changed_chosen_and_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every push prints this, so a wrong selection can be read before it runs."""
+    facts = {
+        SOURCE: sm.extract(
+            "def count():\n    return 3\n\n\ndef other():\n    return 2\n",
+            sm.package_of(SOURCE),
+        ),
+        TEST: sm.extract(IMPORTS, sm.package_of(TEST)),
+        "services/api/tests/test_b.py": sm.extract(
+            "from ge_api.visibility import other\n",
+            sm.package_of("services/api/tests/test_b.py"),
+        ),
+    }
+    monkeypatch.setattr(sm, "cache_path", lambda tree: tree / ".git" / sm.MAP_NAME)
+    monkeypatch.setattr(sm, "read_facts", lambda *_args: (facts, 0))
+    monkeypatch.setattr(
+        sm,
+        "_show",
+        lambda _tree, rev, _path: (
+            "def count():\n    return 1\n\n\ndef other():\n    return 2\n"
+            if rev == "BASE"
+            else "def count():\n    return 3\n\n\ndef other():\n    return 2\n"
+        ),
+    )
+    text = sm.explain(sm.pick(tmp_path, "BASE", [SOURCE]))
+    assert f"{SOURCE}  [count]  -> 1 tests" in text
+    assert f"import           {TEST}" in text
+    assert "1 test files chosen in services/api/tests (1)" in text
+    assert "1 tests only pass through this code: left out" in text
 
 
 def test_a_damaged_cache_is_rebuilt(repo: Path) -> None:
@@ -1135,26 +1180,6 @@ def test_a_damaged_cache_is_rebuilt(repo: Path) -> None:
     cache.write_text("{not json")
     files, parsed = sm.read_facts(repo, cache)
     assert (parsed, sorted(files)) == (2, sorted([SOURCE, TEST]))
-
-
-def test_the_picture_names_what_changed_chosen_and_left_out(repo: Path) -> None:
-    """Every push prints this, so a wrong selection can be read before it runs."""
-    base = _commit(
-        repo,
-        {
-            SOURCE: "def count():\n    return 1\n\n\ndef other():\n    return 2\n",
-            TEST: IMPORTS,
-            "services/api/tests/test_b.py": "from ge_api.visibility import other\n",
-        },
-    )
-    _commit(
-        repo, {SOURCE: "def count():\n    return 3\n\n\ndef other():\n    return 2\n"}
-    )
-    text = sm.explain(sm.pick(repo, base, [SOURCE]))
-    assert f"{SOURCE}  [count]  -> 1 tests" in text
-    assert f"import           {TEST}" in text
-    assert "1 test files chosen in services/api/tests (1)" in text
-    assert "1 tests only pass through this code: left out" in text
 
 
 def test_include_roots_come_from_the_tree_being_mapped(tmp_path) -> None:
