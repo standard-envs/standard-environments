@@ -471,19 +471,21 @@ def _eval_text_arg(
 
 
 def _is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
-    """True only when `func` resolves to SQLAlchemy's `text()` helper."""
+    """True when `func` resolves to `text()` or `sa[.sql[.expression]].text()`."""
     if isinstance(func, ast.Name):
         return f"sa_text:{func.id}" in sa_refs
     if isinstance(func, ast.Attribute) and func.attr == "text":
-        base = func.value
-        if isinstance(base, ast.Name):
-            return f"sa_mod:{base.id}" in sa_refs
-        if (
-            isinstance(base, ast.Attribute)
-            and base.attr == "sql"
-            and isinstance(base.value, ast.Name)
-        ):
-            return f"sa_mod:{base.value.id}" in sa_refs
+        attrs: list[str] = []
+        cur = func.value
+        while isinstance(cur, ast.Attribute):
+            attrs.append(cur.attr)
+            cur = cur.value
+        attrs.reverse()
+        return (
+            isinstance(cur, ast.Name)
+            and f"sa_mod:{cur.id}" in sa_refs
+            and tuple(attrs) in {(), ("sql",), ("sql", "expression")}
+        )
     return False
 
 

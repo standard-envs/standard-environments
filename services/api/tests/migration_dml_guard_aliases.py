@@ -12,6 +12,8 @@ FRESH_PREFIX = "fresh:"
 SA_MOD_PREFIX = "sa_mod:"
 SA_TEXT_PREFIX = "sa_text:"
 SA_DISABLED_KEY = "meta:sa_disabled"
+DEFAULT_SA_ROOTS = frozenset({"sqlalchemy", "sql", "expression"})
+_SA_PATCH_ATTRS = frozenset({"text", "sql", "expression"})
 
 
 def target_names(target: ast.AST) -> set[str]:
@@ -80,8 +82,8 @@ def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
                 out[f"{SA_TEXT_PREFIX}text"] = "text"
             elif a.name == "text":
                 out[f"{SA_TEXT_PREFIX}{a.asname or 'text'}"] = "text"
-            elif a.name == "sql":
-                out[f"{SA_MOD_PREFIX}{a.asname or 'sql'}"] = "sqlalchemy"
+            elif a.name in {"sql", "expression"}:
+                out[f"{SA_MOD_PREFIX}{a.asname or a.name}"] = "sqlalchemy"
         return out
     return {}
 
@@ -228,14 +230,19 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
     return None
 
 
-def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
-    """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
-    prefixes = (
+def _attr_prefixes(target_prefix: str) -> tuple[str, ...]:
+    """Return all exact/wildcard attribute key prefixes rooted at `target_prefix`."""
+    return (
         f"attr:{target_prefix}.",
         f"attr:{target_prefix}[",
         f"attr*:{target_prefix}.",
         f"attr*:{target_prefix}[",
     )
+
+
+def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
+    """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
+    prefixes = _attr_prefixes(target_prefix)
     for key in [k for k in aliases if k.startswith(prefixes)]:
         aliases.pop(key, None)
 
@@ -469,43 +476,54 @@ def setattr_sa_root(node: ast.AST) -> str | None:
     return None
 
 
+def _sa_mod_roots(aliases: dict[str, str]) -> set[str]:
+    """Return active SQLAlchemy module/submodule root names plus built-in defaults."""
+    return set(DEFAULT_SA_ROOTS) | {
+        k.split(":", 1)[1] for k in aliases if k.startswith(SA_MOD_PREFIX)
+    }
+
+
+def _sa_text_roots(aliases: dict[str, str]) -> set[str]:
+    """Return active imported SQLAlchemy `text` function names in `aliases`."""
+    return {k.split(":", 1)[1] for k in aliases if k.startswith(SA_TEXT_PREFIX)}
+
+
+def _sa_attr_chain_patched(
+    tgt: ast.Attribute,
+    sa_mod_roots: set[str],
+    sa_text_roots: set[str] | frozenset[str],
+) -> bool:
+    """True when attribute write hits a tracked SQLAlchemy text helper or submodule."""
+    segs: list[str] = []
+    cur: ast.AST = tgt
+    while isinstance(cur, ast.Attribute):
+        segs.append(cur.attr)
+        cur = cur.value
+    if _is_sys_modules_access(cur):
+        return not segs or any(seg in _SA_PATCH_ATTRS for seg in segs)
+    if isinstance(cur, ast.Name):
+        if cur.id in sa_text_roots:
+            return True
+        return cur.id in sa_mod_roots and any(seg in _SA_PATCH_ATTRS for seg in segs)
+    return False
+
+
 def drop_sa_target_attr(target: ast.AST, aliases: dict[str, str]) -> None:
-    """Drop SQLAlchemy provenance when `sa.text`/`sa.sql`/module dict is patched."""
+    """Drop SQLAlchemy provenance when `sa.text`/submodule/module dict is patched."""
+    mod_roots = _sa_mod_roots(aliases)
     if (
         isinstance(target, ast.Attribute)
-        and (
-            f"{SA_TEXT_PREFIX}{attr_root_name(target)}" in aliases
-            or (
-                target.attr in {"text", "sql"}
-                and (root := attr_root_name(target)) is not None
-                and (
-                    root in {"sqlalchemy", "sql"}
-                    or f"{SA_MOD_PREFIX}{root}" in aliases
-                    or _is_sys_modules_access(target.value)
-                )
-            )
-        )
+        and _sa_attr_chain_patched(target, mod_roots, _sa_text_roots(aliases))
         or isinstance(target, ast.Subscript)
-        and (
-            _is_sys_modules_access(target)
-            or _sa_dict_expr(
-                target.value,
-                {"sqlalchemy", "sql"}
-                | {k.split(":", 1)[1] for k in aliases if k.startswith(SA_MOD_PREFIX)},
-            )
-        )
+        and (_is_sys_modules_access(target) or _sa_dict_expr(target.value, mod_roots))
     ):
         clear_sa_aliases(aliases)
 
 
 def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
     """Drop SQLAlchemy text provenance on `sa.text=`/`setattr` and `*` imports."""
-    sa_mod_roots = {"sqlalchemy", "sql"} | {
-        k.split(":", 1)[1] for k in aliases if k.startswith(SA_MOD_PREFIX)
-    }
-    sa_text_roots = {
-        k.split(":", 1)[1] for k in aliases if k.startswith(SA_TEXT_PREFIX)
-    }
+    sa_mod_roots = _sa_mod_roots(aliases)
+    sa_text_roots = _sa_text_roots(aliases)
     stack: list[ast.AST] = list(nodes)
     while stack:
         cur = stack.pop()
@@ -538,7 +556,7 @@ def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) ->
 
 def is_sa_monkeypatched(tree: ast.Module) -> bool:
     """True when `sqlalchemy` mod/submod/`text`/dict/`sys.modules` is patched."""
-    sa_roots: set[str] = {"sqlalchemy", "sql"}
+    sa_roots = set(DEFAULT_SA_ROOTS)
     sa_text_roots: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -565,15 +583,8 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
                 else [node.target]
             )
             for tgt in targets:
-                if isinstance(tgt, ast.Attribute) and (
-                    attr_root_name(tgt) in sa_text_roots
-                    or (
-                        tgt.attr in {"text", "sql"}
-                        and (
-                            attr_root_name(tgt) in sa_roots
-                            or _is_sys_modules_access(tgt.value)
-                        )
-                    )
+                if isinstance(tgt, ast.Attribute) and _sa_attr_chain_patched(
+                    tgt, sa_roots, sa_text_roots
                 ):
                     return True
                 if isinstance(tgt, ast.Subscript) and (
@@ -583,11 +594,23 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
     return False
 
 
+_ISOLATED_CTOR_NAMES = frozenset({"SimpleNamespace", "dict", "list", "set", "tuple"})
+
+
+def _is_known_fresh_ctor(func: ast.AST) -> bool:
+    """True only for known side-effect-free fresh container constructors."""
+    if isinstance(func, ast.Name):
+        return func.id in _ISOLATED_CTOR_NAMES
+    return (
+        isinstance(func, ast.Attribute) and ast.unparse(func) == "types.SimpleNamespace"
+    )
+
+
 def is_isolated_fresh_call(
     node: ast.AST | None, aliases: dict[str, str], mutated: set[str]
 ) -> bool:
-    """True when `node` constructs fresh objects with no shared var refs."""
-    if not isinstance(node, ast.Call):
+    """True when `node` constructs fresh containers via known constructors only."""
+    if not isinstance(node, ast.Call) or not _is_known_fresh_ctor(node.func):
         return False
     stack: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
     while stack:
@@ -602,7 +625,7 @@ def is_isolated_fresh_call(
             ):
                 return False
             continue
-        if isinstance(cur, ast.Call):
+        if isinstance(cur, ast.Call) and _is_known_fresh_ctor(cur.func):
             stack.extend(cur.args)
             stack.extend(kw.value for kw in cur.keywords)
             continue
@@ -668,12 +691,7 @@ def copy_global_aliases(
         for direct in (gname, f"{KEY_ALIAS_PREFIX}{gname}", f"{FRESH_PREFIX}{gname}"):
             if direct in mod_aliases:
                 fn_aliases[direct] = mod_aliases[direct]
-        prefixes = (
-            f"attr:{gname}.",
-            f"attr:{gname}[",
-            f"attr*:{gname}.",
-            f"attr*:{gname}[",
-        )
+        prefixes = _attr_prefixes(gname)
         for key, val in mod_aliases.items():
             if key.startswith(prefixes):
                 fn_aliases[key] = val
@@ -797,8 +815,10 @@ def decl_names(
     }
 
 
-def assigned_global_names(tree: ast.AST, enabled: bool) -> set[str]:
-    """Return `global`-declared names actually rebound in their declaring function."""
+def assigned_global_names(
+    tree: ast.AST, enabled: bool, *, include_calls: bool = True
+) -> set[str]:
+    """Return `global`-declared names mutated in their declaring function."""
     if not enabled:
         return set()
     assigned: set[str] = set()
@@ -806,7 +826,9 @@ def assigned_global_names(tree: ast.AST, enabled: bool) -> set[str]:
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             fn_globals = decl_names(fn, ast.Global, enabled=True)
             if fn_globals:
-                assigned |= fn_globals & mutated_names(fn.body, include_calls=False)
+                assigned |= fn_globals & mutated_names(
+                    fn.body, include_calls=include_calls
+                )
     return assigned
 
 

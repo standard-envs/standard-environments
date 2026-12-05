@@ -859,6 +859,72 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    run("DELETE FROM t")\n',
     ),
     (
+        "global_dict_mutated_dml_bypass",
+        "from alembic import op\n"
+        'QUERIES = {"SELECT 1": 1}\n'
+        "def setup():\n"
+        "    global QUERIES\n"
+        '    QUERIES.update({"DELETE FROM t": 1})\n'
+        "def upgrade():\n"
+        "    setup()\n"
+        "    for q in QUERIES:\n"
+        "        op.execute(q)\n",
+    ),
+    (
+        "non_ctor_class_shared_handlers_bypass",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "class Config:\n"
+        "    handlers = SimpleNamespace()\n"
+        "def upgrade():\n"
+        "    cfg = Config()\n"
+        "    cfg.handlers.run = op.execute\n"
+        "    other = Config()\n"
+        '    other.handlers.run("DELETE FROM t")\n',
+    ),
+    (
+        "singleton_get_context_bypass",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    ctx1 = op.get_context()\n"
+        "    ctx1.run = op.execute\n"
+        "    ctx2 = op.get_context()\n"
+        '    ctx2.run("DELETE FROM t")\n',
+    ),
+    (
+        "global_walrus_sink_bypass",
+        "from alembic import op\n"
+        "def setup():\n"
+        "    global runner\n"
+        "    (runner := op.execute)\n"
+        "def upgrade():\n"
+        "    setup()\n"
+        '    runner("DELETE FROM t")\n',
+    ),
+    (
+        "global_for_sink_bypass",
+        "from alembic import op\n"
+        "def setup():\n"
+        "    global runner\n"
+        "    for runner in [op.execute]:\n"
+        "        pass\n"
+        "def upgrade():\n"
+        "    setup()\n"
+        '    runner("DELETE FROM t")\n',
+    ),
+    (
+        "sa_text_dunder_code_monkeypatch_bypass",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa.text.__code__ = fake.__code__\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "union_except_fn_bypass",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT 1 EXCEPT (SELECT pg_terminate_backend(1))")\n',
+    ),
+    (
         "dunder_call_sink",
         "from alembic import op\n"
         "def upgrade():\n"
@@ -1270,6 +1336,18 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    global sa\n"
         '    op.execute(sa.text("SELECT 1"))\n'
     )
+    sa_sql_expression_text_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(sa.sql.expression.text("SELECT 1"))\n'
+    )
+    union_intersect_between_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT 1 UNION (SELECT 2)")\n'
+        '    op.execute("SELECT 1 INTERSECT (SELECT 2)")\n'
+        '    op.execute("SELECT x FROM t WHERE x BETWEEN (1) AND (2)")\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -1304,6 +1382,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(join_lateral_subquery_safe, "m.py") == []
     assert migration_dml_violations(loop_sa_insert_preserves_sa_text, "m.py") == []
     assert migration_dml_violations(global_sa_readonly_safe, "m.py") == []
+    assert migration_dml_violations(sa_sql_expression_text_safe, "m.py") == []
+    assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

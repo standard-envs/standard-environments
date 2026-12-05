@@ -30,6 +30,7 @@ from migration_dml_guard_aliases import (
     is_plain_seq_pair,
     is_sa_monkeypatched,
     merge_aliases,
+    merge_target_method,
     setattr_sa_root,
     target_names,
 )
@@ -518,6 +519,21 @@ def _collect_global_sinks(
                 cur = stack.pop()
                 if isinstance(cur, (ast.Assign, ast.AnnAssign)):
                     _bind_assignment(cur, fn_env, fn_aliases)
+                elif isinstance(cur, ast.NamedExpr):
+                    if alias := exec_alias_method(cur.value, fn_aliases):
+                        fn_aliases[cur.target.id] = alias
+                elif isinstance(cur, (ast.For, ast.AsyncFor)):
+                    bind_for_aliases(cur.target, cur.iter, fn_aliases)
+                    stack.extend(reversed([*cur.body, *cur.orelse]))
+                elif isinstance(cur, (ast.With, ast.AsyncWith)):
+                    for item in cur.items:
+                        if item.optional_vars is not None:
+                            merge_target_method(
+                                fn_aliases,
+                                item.optional_vars,
+                                exec_alias_method(item.context_expr, fn_aliases),
+                            )
+                    stack.extend(reversed(cur.body))
                 elif isinstance(cur, ast.stmt):
                     stack.extend(reversed(list(ast.iter_child_nodes(cur))))
             scratch: dict[str, str] = {}
@@ -921,9 +937,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             check_stmt_calls(top, mod_env, mod_aliases)
             _bind_assignment(top, mod_env, mod_aliases, mod_dicts, mod_vars)
             invalidate_fresh_loads(top, mod_aliases, mod_vars)
-    assigned_globals = _assigned_global_names(tree, has_global)
-    _drop_names(mod_env, assigned_globals)
-    clear_sa_aliases(mod_aliases, assigned_globals)
+    _drop_names(mod_env, _assigned_global_names(tree, has_global, include_calls=True))
+    clear_sa_aliases(
+        mod_aliases, _assigned_global_names(tree, has_global, include_calls=False)
+    )
     merge_aliases(mod_aliases, _collect_global_sinks(tree, mod_aliases, has_global))
     for def_node in top_defs:
         if hasattr(def_node, "name"):
