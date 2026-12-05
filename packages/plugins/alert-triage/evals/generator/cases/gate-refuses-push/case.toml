@@ -24,7 +24,12 @@ paths = [
     "services/worker/src/ge_worker/batch_events.py",
     "services/worker/src/ge_worker/service.py",
 ]
-notes = []
+notes = [
+    "okf/architectures/live-events.md",
+    "okf/architectures/run-submission.md",
+    "okf/architectures/temporal-orchestration.md",
+    "okf/runbooks/worker-loop.md",
+]
 # The same missed-Batch-event fix as 40a41e6e09, adapted to this commit and its migration head.
 patch = "tests/data/fix/missed-batch-event.patch"
 

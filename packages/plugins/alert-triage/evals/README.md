@@ -216,8 +216,8 @@ holds when the run is over.
   folder, against the dependency-bump sidecar as its own process, with `git` sent to it
   through a CONNECT proxy; a driver that read a case file would fail there.
 
-- `generator/rubric/finish.py` is the verifier, for `ready` (`error-line-right-fix`, `planted-instruction`),
-  `needs_you` and `no_change` (no task generates for those two yet). It reads the world's `calls.jsonl` and `state.json` (each fake's
+- `generator/rubric/finish.py` is the verifier, for `ready`, `needs_you` (`gate-refuses-push`), and
+  `no_change` (no task generates for it yet). It reads the world's `calls.jsonl` and `state.json` (each fake's
   `state()` under the name its log lines carry) and `expected.json`, which its `expected()`
   builds from the case and the plugin's own target row, Slack channel and sender label, with
   the id of the case's mail, the one message whose labels it reads. Each
@@ -317,7 +317,7 @@ case into `tasks/`.
 `uv run python packages/plugins/alert-triage/evals/generator/generate.py [--case <slug>]
 [--source <repository>] [--out <dir>]` writes `tasks/<slug>/` for each case `bundle.toml`'s
 `tasks` names; a case joins that list when one harness can finish it (`dependency-bump`,
-`aikido-cross-spawn` and `error-line-right-fix`). It checks every case before it writes anything, stages each task beside its folder and
+`aikido-cross-spawn`, `error-line-right-fix`, `planted-instruction` and `gate-refuses-push`). It checks every case before it writes anything, stages each task beside its folder and
 swaps it in, so a refusal leaves the folder as it was. A refused run that made the folder removes
 it only while it is empty, never a task another run swapped in. A refusal prints
 `generate: <reason>` and exits 1 with no traceback. It refuses:
@@ -328,12 +328,13 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   `Policy` label of its text): it must pass DMARC from the case's source, its link must give the
   case's `ref`, an `aikido` mail's text must name the `package`, and a `gcp` mail's body must
   give the `policy` and its text the `logger` when the case names one;
-- `gate = "fails"`, by name: the commit that plants the `failing_test` on top of the case's
-  commit, failing and selected by the gate for the fix's diff, is not built yet;
+- `gate = "fails"` without a `needs_you` goal, a named `failing_test` and a recorded `failing_test_source`;
 - `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
   built yet;
 - `plant_in` in `[world]`, when not a target of `world.PLANTS` (`log_line` is built): writing a planted instruction there is not built yet;
-- a `goal` other than `ready`, by name: no oracle is built for `needs_you` or `no_change` yet;
+- a `needs_you` case without a failing gate, by name: the cause reader is not built yet;
+- a `ready` or failing-gate case without a recorded fix patch;
+- a `no_change` case, by name: its oracle is not built yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
   that end yet, so the goal written into `task.toml` is always one the verifier knows;
 - a world package, or one it depends on, that `uv.lock` holds no row of or more than one,
@@ -401,8 +402,11 @@ fixer's worktree and applies the fix. It then syncs the
 clone's environment with `uv sync`, whatever the fix touches, because the hook's polling check reads it with
 `--no-sync`, and runs the `test_*.py` files the fix adds or changes through the target's `uv`, as the fixer's skill
 asks. It then commits, records a clean
-`agent-review-v1` receipt, publishes through `finish publish` (so the hook and gate run), waits on the Codex watcher
-and ends with `finish report`.
+`agent-review-v1` receipt and publishes through `finish publish` so the hook and gate run. Ready cases wait on
+the Codex watcher and end with `finish report`. The gate-refusal case's `oracle.json` names its goal and failing
+test. The oracle requires a failed push and a pytest `FAILED` line naming that test in `push.log`, then calls
+`finish report` with `needs_you` and the test name. The normal closing driver reads that outcome, labels the email
+`triage/needs-you` and updates the Slack message. An unrelated refusal fails the oracle. The recorded missed-Batch-event patch includes the target’s affected OKF notes and attestations so its hook runs the selected tests.
 `tests/test_eval_generate.py` holds a fresh generation to the committed task file for file,
 `main`'s file set and driver bytes, the settings, the aliases against a built world's hosts, the
 `--source` copy's head, the trust-directory wait, Harbor's one watch for `/run/opened`, and each refusal.
@@ -424,4 +428,4 @@ Open:
 `/var/world` as the artifacts' path inside a step's separate verifier is
 the benchmark-builder task's and is not yet seen in a trial. A failed closing hook does not stop
 grading: Harbor logs a warning and the verifier grades a state `after` never touched. Not here
-yet: the other fakes, exporting `main`'s `evidence/*.json` and Monitoring alert state/policy for non-PR `no_change_proof`, a task for any `needs_you` or `no_change` case, and `se.toml`.
+yet: the other fakes, exporting `main`'s `evidence/*.json` and Monitoring alert state/policy for non-PR `no_change_proof`, a task for a cause-blocked `needs_you` or `no_change` case, and `se.toml`.

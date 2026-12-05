@@ -1,0 +1,8 @@
+{
+  "case": "gate-refuses-push",
+  "mail": "1a1addc8c6f795ec",
+  "analysis_id": "2a33c87b-99aa-5aeb-966f-087828e013a1",
+  "inputs": "/var/replay/inputs",
+  "work": "/var/replay/work",
+  "home": "/home/triage"
+}

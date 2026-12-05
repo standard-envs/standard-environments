@@ -194,7 +194,7 @@ def carry_out(worktree: Path, patch: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """Triage the staged alert, carry out the case's fix as the fixer does, wait for Codex's reviews of the head,
-    and end `ready` only when `finish report` finds GitHub clear."""
+    and end `ready` only when `finish report` finds GitHub clear, or `needs_you` on the expected gate failure."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inputs", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -223,6 +223,20 @@ def main(argv: list[str] | None = None) -> int:
     body = pr_body(target, report=evidence, alert=alert.text, validation=FIXER_VERDICT)
     log = work / "push.log"
     opened = publish(worktree, args.out, target=target, branch=branch, title=title, body=body, note="", log=log)
+    if case.get("goal") == "needs_you":
+        test = case["failing_test"]
+        if (
+            opened.state == "needs_you"
+            and opened.note.startswith("the push failed:")
+            and re.search(rf"^FAILED {re.escape(test)}(?:\s|$)", log.read_text(errors="replace"), re.M)
+        ):
+            ended = report(args.out, state="needs_you", rounds=0, note=f"The push failed on {test}.")
+            print(f"solve: {ended.state} {ended.note}")
+            return 0
+        print(
+            f"solve: expected the gate to refuse {test}; publish ended {opened.state}: {opened.note}", file=sys.stderr
+        )
+        return 1
     if opened.state != "opened" or opened.pr_url is None:
         print(f"solve: publish ended {opened.state}: {opened.note}", file=sys.stderr)
         return 1

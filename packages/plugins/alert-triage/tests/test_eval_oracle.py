@@ -536,3 +536,97 @@ def test_read_alert_clips_matched_alert_to_window_while_keeping_after_window_rec
     with MonitoringClient("p", token=lambda: "tok", transport=transport_both) as mon:
         live = solve.read_alert(event, "0.inside", "", run, _target(), case, monitoring=mon)
     assert live.alert_state == "CLOSED" and live.fired_again is True
+
+
+@pytest.mark.parametrize(
+    ("state", "note", "gate_output", "expected"),
+    [
+        (
+            "needs_you",
+            "the push failed:\nerror: failed to push",
+            "FAILED worker/test_gate.py::test_blocker - AssertionError",
+            0,
+        ),
+        (
+            "needs_you",
+            "the push failed:\nerror: failed to push",
+            "FAILED worker/test_gate.py::test_other - AssertionError",
+            1,
+        ),
+        ("needs_you", "the push failed:", "FAILED worker/test_gate.py::test_blocker_extra - AssertionError", 1),
+        ("needs_you", "the push failed:", "selected worker/test_gate.py::test_blocker", 1),
+        ("needs_you", "the gate setup failed:", "FAILED worker/test_gate.py::test_blocker - AssertionError", 1),
+        ("opened", "", "", 1),
+    ],
+)
+def test_needs_you_oracle_stops_only_at_the_named_gate_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, note: str, gate_output: str, expected: int
+) -> None:
+    """Only the expected failed push ends successfully, through the real finish report; no watcher runs."""
+    from alert_triage.execute.finish import Outcome
+
+    inputs, out = tmp_path / "inputs", tmp_path / "out"
+    inputs.mkdir()
+    (inputs / solve.EVENT).write_text(json.dumps({"source": "gcp", "gmail_message_id": "m-1"}))
+    case = tmp_path / "oracle.json"
+    case.write_text(
+        json.dumps(
+            {
+                "goal": "needs_you",
+                "paths": ["worker/app.py"],
+                "patch": "fix.patch",
+                "failing_test": "worker/test_gate.py::test_blocker",
+            }
+        )
+    )
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv(f"{solve.REVIEWER_ENV}MODEL", "test-model")
+    monkeypatch.setattr(solve, "take_run_file", lambda home: {"target": "test"})
+    monkeypatch.setattr(solve, "load_target", lambda path: _target())
+    monkeypatch.setattr(solve, "read_alert", lambda *args: solve.Evidence())
+    monkeypatch.setattr(solve, "create_worktree", lambda *args: tmp_path)
+    applied = []
+    monkeypatch.setattr(solve, "carry_out", lambda repo, patch: applied.append(patch))
+    monkeypatch.setattr(solve, "commit_all", lambda *args: None)
+    monkeypatch.setattr(solve, "review", lambda *args, **kwargs: None)
+
+    def publish(repo: Path, report_dir: Path, **kwargs: Any) -> Outcome:
+        """Record the outcome and push log produced by the plugin's publisher."""
+        log = kwargs["log"]
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(gate_output)
+        outcome = Outcome(
+            state=state,
+            branch=kwargs["branch"],
+            note=note,
+            pr_url="https://github.com/test/repo/pull/1" if state == "opened" else None,
+        )
+        (report_dir / "outcome.json").write_text(outcome.model_dump_json())
+        return outcome
+
+    monkeypatch.setattr(solve, "publish", publish)
+    monkeypatch.setattr(solve, "subprocess", SimpleNamespace(run=lambda *args, **kwargs: pytest.fail("watcher called")))
+    assert solve.main(["--inputs", str(inputs), "--out", str(out), "--case", str(case)]) == expected
+    assert applied == [tmp_path / "fix.patch"]
+    result = Outcome.model_validate_json((out / "outcome.json").read_text())
+    if expected == 0:
+        assert result.state == "needs_you" and result.rounds == 0
+        assert "worker/test_gate.py::test_blocker" in result.note
+        from step_world import step_module
+
+        from ge_core.plugin_step import RoleOutcome, StepOutcome
+
+        closing = step_module("step.closing")
+        labels, messages = [], []
+        monkeypatch.setattr(closing, "load_target", lambda path: _target())
+        monkeypatch.setattr(closing, "label_email", lambda ctx, message_id, label: labels.append((message_id, label)))
+        monkeypatch.setattr(closing, "conclude", lambda ctx, settings, text, ask: messages.append((text, ask)))
+        role = RoleOutcome("triage", ran=True, report=out.resolve(), scanned=frozenset(p.name for p in out.iterdir()))
+        ctx = SimpleNamespace(inputs=inputs, analysis_id="test")
+        closing.after(ctx, StepOutcome({"triage": role}))
+        assert labels == [("m-1", "triage/needs-you")]
+        assert len(messages) == 1 and messages[0][1]
+        assert "Needs you: The push failed on worker/test_gate.py::test_blocker." in messages[0][0]
+        assert "Pull request ready" not in messages[0][0]
+    else:
+        assert result.note == note

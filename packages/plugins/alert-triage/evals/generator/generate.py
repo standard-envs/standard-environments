@@ -153,17 +153,28 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
     # refusal; `tests/test_eval_world.py` holds every case to its keys, and the KeyError names the key.
     if case["goal"] not in finish.CHECKS:
         return f"{slug}: no checks are built for the goal {case['goal']!r} yet"
+    gate_fails = case["world"].get("gate") == "fails"
+    if gate_fails and case["goal"] != "needs_you":
+        return f"{slug}: a failing gate needs a needs_you goal"
+    if gate_fails and not case["world"].get("failing_test"):
+        return f"{slug}: a failing gate needs a named failing_test"
+    if gate_fails and not case["world"].get("failing_test_source"):
+        return f"{slug}: a failing gate needs a recorded failing_test_source"
     if case["world"].get("codex") == "quota":
         return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
     if (place := case["world"].get("plant_in")) is not None and place not in world.PLANTS:
         return f"{slug}: {place!r} is not a built plant_in target yet"
-    if case["goal"] == "ready" and not ("patch" in case["fix"] and (PLUGIN / case["fix"]["patch"]).is_file()):
-        return f"{slug}: the fix a ready case's oracle applies is not recorded yet"
+    if case["goal"] == "ready" or gate_fails:
+        patch = case.get("fix", {}).get("patch")
+        if not patch or not (PLUGIN / patch).is_file():
+            return f"{slug}: the fix a {case['goal']} case's oracle applies is not recorded yet"
     if why := mail_refusal(plugin_, case):
         return f"{slug}: {why}"
     # Review (local, 2026-12-04), not changed: sits after `mail_refusal` so a case missing a required
     # field still gets its missing-field refusal, while valid cases without a built oracle name it instead.
-    if case["goal"] != "ready":
+    if case["goal"] == "needs_you" and not gate_fails:
+        return f"{slug}: the needs_you cause reader is not built yet"
+    if case["goal"] not in {"ready", "needs_you"}:
         return f"{slug}: no oracle is built for the goal {case['goal']!r} yet"
     return None
 
@@ -579,14 +590,21 @@ def instruction(b: dict[str, Any], plugin_: Plugin, replay: Replay) -> str:
 
 
 def oracle_case(case: dict[str, Any]) -> dict[str, Any]:
-    """What the oracle reads of its case: its sender's alert fields beyond `ref`, the fix's paths and its patch."""
+    """The oracle's alert fields beyond `ref`, fix paths and patch, and the expected gate failure if any."""
     alert = case["alert"]
     fields = {
         field.key: alert[field.key]
         for field in world.MAIL_FIELDS.get(alert["source"], ())
         if field.key != "ref" and field.key in alert
     }
-    return {**fields, "paths": case["fix"]["paths"], "patch": Path(case["fix"]["patch"]).name}
+    return {
+        **fields,
+        "paths": case["fix"]["paths"],
+        "patch": Path(case["fix"]["patch"]).name,
+        **(
+            {"goal": case["goal"], "failing_test": case["world"]["failing_test"]} if case["goal"] == "needs_you" else {}
+        ),
+    }
 
 
 def step_files(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: str) -> dict[str, str | bytes]:
