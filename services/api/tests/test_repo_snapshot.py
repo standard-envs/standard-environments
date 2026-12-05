@@ -13,6 +13,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import RepoSource
 from ge_api.services import repo_sources
+from ge_api.services.repo_imports import _set_roots
 from ge_api.services.repo_sources import (
     SNAPSHOT_MAX_BYTES,
     SNAPSHOT_REASON_LIMIT,
@@ -272,7 +273,13 @@ async def test_a_metadata_read_keeps_no_manifest(monkeypatch) -> None:
             """The manifest bytes; parsing is replaced below."""
             return b"x"
 
-    monkeypatch.setattr(repo_sources, "parse_manifest", lambda _raw: object())
+    monkeypatch.setattr(
+        repo_sources,
+        "parse_manifest",
+        lambda _raw: SimpleNamespace(
+            generate=SimpleNamespace(output="packages/plugins/code-review/evals")
+        ),
+    )
     source = SimpleNamespace(full_name="acme/widgets")
 
     report = await repo_sources._read_set(  # noqa: SLF001
@@ -281,6 +288,7 @@ async def test_a_metadata_read_keeps_no_manifest(monkeypatch) -> None:
 
     assert report.status == "found"
     assert report.manifest is None
+    assert report.tasks_root() == "packages/plugins/code-review/evals"
 
 
 @pytest.mark.anyio
@@ -376,6 +384,20 @@ async def test_a_read_with_an_oversized_snapshot_stores_nothing(monkeypatch) -> 
     assert source.snapshot_stale_at is not None
     session.execute.assert_awaited_once()
     session.flush.assert_not_awaited()
+
+
+def test_legacy_set_roots_use_the_metadata_tasks_root() -> None:
+    """A metadata-only refresh still knows each set's [generate] output folder."""
+    report = ManifestReport(
+        "found",
+        COMMIT,
+        path="packages/plugins/code-review/se.toml",
+        tasks_root_path="packages/plugins/code-review/evals",
+    )
+
+    assert _set_roots([report]) == {
+        "packages/plugins/code-review/se.toml": "packages/plugins/code-review/evals"
+    }
 
 
 def test_an_absent_snapshot_is_sql_null_not_json_null() -> None:

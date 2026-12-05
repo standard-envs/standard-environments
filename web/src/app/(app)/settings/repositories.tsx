@@ -81,8 +81,10 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   const queryClient = useQueryClient();
   const { identity, capabilities } = useIdentity();
   // The stored snapshot answers while it is current; a missing or stale one falls back
-  // to the REST read, which stores a fresh snapshot and clears the marker.
-  const stored = source.snapshot !== null && source.snapshot_stale_at === null;
+  // to the REST read. Refresh is the one-shot way to reread a current snapshot.
+  const [refreshing, setRefreshing] = useState(false);
+  const stored =
+    source.snapshot !== null && source.snapshot_stale_at === null && !refreshing;
   const manifest = useQuery({
     ...repoManifestQuery(identity.userId, source, queryClient),
     enabled: !stored,
@@ -160,6 +162,17 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
           </td>
           {index === 0 ? (
             <td rowSpan={sets.length} className="px-3 py-1.5 text-right">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={manifest.isFetching}
+                onClick={() => {
+                  if (refreshing) void manifest.refetch();
+                  else setRefreshing(true);
+                }}
+              >
+                Refresh
+              </Button>
               <Button
                 variant="ghost"
                 size="sm"

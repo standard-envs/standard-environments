@@ -71,7 +71,8 @@ its marker stays stale for a later read. The manifest route remains for explicit
 reads. Zero publishes the snapshot and `snapshot_stale_at` on the owner's `repoSources` row;
 the Repositories page renders the snapshot's sets while the marker is null, and falls back to
 the GitHub-backed manifest read only when the snapshot is absent or stale. A current snapshot
-costs no per-source manifest GET, and the fallback read stores a fresh one. The worker
+costs no per-source manifest GET, its Refresh button rereads it on demand, and the fallback
+read stores a fresh one. The worker
 refresh also runs `resolve_legacy`, so the page's read is not what names old import and link
 sets.
 

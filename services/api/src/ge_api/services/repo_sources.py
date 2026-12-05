@@ -307,9 +307,13 @@ class ManifestReport:
     #: The commit's tree when discovery listed it, so an import does not list it again.
     tree: list[TreeEntry] | None = None
     manifest_digest: str | None = None
+    #: `generate.output`, kept when only metadata is read and the manifest is dropped.
+    tasks_root_path: str | None = None
 
     def tasks_root(self) -> str:
         """The folder this set's tasks are read under: `generate.output`, or `evals`."""
+        if self.tasks_root_path is not None:
+            return self.tasks_root_path
         return self.manifest.generate.output if self.manifest else DEFAULT_TASKS_ROOT
 
 
@@ -421,9 +425,15 @@ async def _read_set(
             "invalid", commit, _bounded_reason(str(exc)), path=path, tree=tree
         )
     digest = "sha256:" + sha256(raw).hexdigest()
+    tasks_root = manifest.generate.output
     if not keep_manifest:
         return ManifestReport(
-            "found", commit, path=path, tree=tree, manifest_digest=digest
+            "found",
+            commit,
+            path=path,
+            tree=tree,
+            manifest_digest=digest,
+            tasks_root_path=tasks_root,
         )
     return ManifestReport(
         "found",
@@ -432,6 +442,7 @@ async def _read_set(
         path=path,
         tree=tree,
         manifest_digest=digest,
+        tasks_root_path=tasks_root,
     )
 
 

@@ -38,7 +38,7 @@ describe("Repositories", () => {
       },
       snapshot_stale_at: null,
     };
-    routes({
+    const fetchMock = routes({
       [`GET ${apiUrl("/repo-sources")}`]: () => response([stored]),
       [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
     });
@@ -47,6 +47,44 @@ describe("Repositories", () => {
 
     const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
     expect(await within(row).findByText("se.toml found")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes("/manifest")),
+    ).toBe(false);
+  });
+
+  it("rereads a current snapshot on Refresh without a per-row read before it", async () => {
+    const stored = {
+      ...sourceWire,
+      snapshot: {
+        status: "found",
+        commit: "old",
+        reason: null,
+        sets: [{ path: "old/se.toml", status: "found", reason: null }],
+      },
+      snapshot_stale_at: null,
+    };
+    routes({
+      [`GET ${apiUrl("/repo-sources")}`]: () => response([stored]),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/manifest`)}`]: () =>
+        response({
+          status: "found",
+          commit: "new",
+          reason: null,
+          manifest: null,
+          sets: [{ path: "new/se.toml", status: "found", reason: null }],
+          full_name: "davidbzyk/Ollama",
+          default_branch: "main",
+        }),
+      [`GET ${apiUrl(`/repo-sources/${SOURCE}/imports`)}`]: () => response([]),
+    });
+    const user = userEvent.setup();
+    mount();
+
+    const row = (await screen.findByText("davidbzyk/Ollama")).closest("tr")!;
+    expect(await within(row).findByText("old/se.toml")).toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "Refresh" }));
+
+    expect(await within(row).findByText("new/se.toml")).toBeInTheDocument();
   });
 
   it("falls back to the manifest when Zero says the stored snapshot is stale", async () => {
