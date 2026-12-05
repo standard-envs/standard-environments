@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 from uuid import UUID
 
@@ -197,15 +198,21 @@ class QaPropose(QaModel):
     changes: list[QaChange] = Field(min_length=1, max_length=200)
 
 
+_CHECKPOINT_DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
+
+
 def _is_checkpoint_artifact(item: object) -> bool:
-    """True when *item* has the trace fields conversation reads and Zero expect."""
+    """True when *item* has the trace fields conversation and Zero read."""
     if not isinstance(item, dict):
         return False
-    path, fmt, size = item.get("path"), item.get("format"), item.get("size_bytes")
+    path, digest = item.get("path"), item.get("digest")
+    fmt, size = item.get("format"), item.get("size_bytes")
     atif = item.get("atif_status")
     return (
         isinstance(path, str)
         and bool(path)
+        and isinstance(digest, str)
+        and bool(_CHECKPOINT_DIGEST_RE.fullmatch(digest))
         and isinstance(fmt, str)
         and bool(fmt)
         and isinstance(size, int)
@@ -242,8 +249,8 @@ class QaRuntimeEvent(QaModel):
             raise ValueError("checkpoint artifacts must be an array")
         if not all(_is_checkpoint_artifact(item) for item in artifacts):
             raise ValueError(
-                "checkpoint artifact descriptors require non-empty path, format, "
-                "and non-negative integer size_bytes"
+                "checkpoint artifact descriptors require non-empty path, sha256 digest,"
+                " format, and non-negative integer size_bytes"
             )
         return self
 

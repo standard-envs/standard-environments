@@ -564,3 +564,51 @@ it("does not render retained REST history data after an authorization refusal", 
   expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
   expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
 });
+
+it("refreshes retained overflow tail rows when checkpoint files change without changing row identity", /** Keep tail file lists and download callbacks fresh. */ async () => {
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  const updatedTail = {
+    ...all[99],
+    files: [
+      ...all[99].files,
+      { index: 1, path: ".claude/sessions/updated-100.atif.json", format: "atif", atif_status: "converted", size_bytes: 256 },
+    ],
+  };
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  const file = vi.spyOn(pluginsApi, "fetchPluginConversationFile").mockResolvedValue({ filename: "updated-100.atif.json", blob: new Blob(["{}"]) });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(/** Suppress browser downloads. */ () => {});
+  const user = userEvent.setup();
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(tailRow).toBeInTheDocument();
+
+  act(/** Update checkpoint files on the tail row without changing id, timestamp, or status. */ () => replica.commit({
+    conversations: { [page1Key]: all.slice(0, 51), [page2Key]: [...all.slice(50, 99), updatedTail, all[100]] },
+  }));
+  act(/** Displace the tail into a pending overflow page so retainedOverflowItems renders it. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  const retainedTail = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  await user.click(within(retainedTail).getByRole("button"));
+  expect(within(retainedTail).getByText(".claude/sessions/updated-100.atif.json")).toBeInTheDocument();
+  await user.click(within(retainedTail).getByRole("button", { name: /updated-100\.atif\.json/i }));
+  expect(file).toHaveBeenCalledWith(all[99].sessionId, {
+    index: 1,
+    path: ".claude/sessions/updated-100.atif.json",
+    format: "atif",
+    atifStatus: "converted",
+    sizeBytes: 256,
+  });
+  expect(saved).toHaveBeenCalledTimes(1);
+});

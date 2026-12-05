@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Re-read task-qa.md (lines 354-363) against ConversationPages and PluginConversationHistory in plugins.tsx and the 30 vitest cases in plugins-zero.test.tsx; rest of the note not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-231-plugin-history-zero-followup"
+  at: "2026-12-05T18:42:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read task-qa.md (lines 354-363) against _is_checkpoint_artifact in services/api/src/ge_api/task_qa_schemas.py and sameKeptRow/sameConversationTail in web/src/app/(app)/settings/plugins.tsx after rebasing onto origin/main and addressing all 3 #3526 review findings red-first (requiring sha256:<64 hex> digest on checkpoint artifact descriptors and comparing full KeptRow metadata/files in sameConversationTail); verified ruff format --check, ruff check, mypy (task_qa_schemas.py, 0 issues), pytest (78 passed across test_task_qa_runtime_event_validation.py, test_docs_seed_content.py, test_plugin_history_migration.py), web tsc --noEmit (0 issues), vitest (78 passed across plugins-zero.test.tsx and plugins.test.tsx), and ge-okf validate (150 files, 0 errors); rest of the note not re-read."

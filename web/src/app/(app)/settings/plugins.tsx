@@ -722,15 +722,41 @@ interface ConversationTail {
   readonly revoked?: boolean;
 }
 
+/** Check whether two kept-row owners refer to the same kind or user id. */
+function sameKeptWhat(left: KeptRow["what"], right: KeptRow["what"]): boolean {
+  if (left === right) return true;
+  return typeof left === "object" && typeof right === "object" && left.userId === right.userId;
+}
+
+/** Check whether two kept-row file lists expose the same keys, labels, and notes. */
+function sameKeptFiles(left: KeptRow["files"], right: KeptRow["files"]): boolean {
+  if (left === right) return true;
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  return left.every(/** Compare file identity, label, and conversion note. */ (file, index) => {
+    const other = right[index];
+    return file.key === other.key && file.label === other.label && file.note === other.note;
+  });
+}
+
+/** Check whether two rendered kept rows carry identical display and download metadata. */
+function sameKeptRow(left: KeptRow, right: KeptRow): boolean {
+  return left.id === right.id
+    && left.createdAt === right.createdAt
+    && left.status === right.status
+    && left.detail === right.detail
+    && left.reportHref === right.reportHref
+    && left.empty === right.empty
+    && sameKeptWhat(left.what, right.what)
+    && sameKeptFiles(left.files, right.files);
+}
+
 /** Check whether two tail snapshots describe the same authority, floor, and rendered rows. */
 function sameConversationTail(left: ConversationTail | undefined, right: ConversationTail): boolean {
   return !!left && left.authority === right.authority && !left.revoked === !right.revoked
     && left.floor.createdAt === right.floor.createdAt && left.floor.id === right.floor.id
     && left.items.length === right.items.length
-    && left.items.every(/** Same row id, timestamp, and status. */ (row, index) => {
-      const other = right.items[index];
-      return row.id === other.id && row.createdAt === other.createdAt && row.status === other.status;
-    });
+    && left.items.every(/** Same row identity and rendered/download metadata. */ (row, index) =>
+      sameKeptRow(row, right.items[index]));
 }
 
 /** Keep the rendered list mounted while its live cursor subscriptions change. */
