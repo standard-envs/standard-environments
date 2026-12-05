@@ -150,6 +150,8 @@ def closes(fence: str, line: str) -> bool:
     """Whether *line* closes the code block *fence* opened: a bare fence of its character at least as long, so a
     `~~~` line inside a backtick block is code."""
     mark = FENCE.match(line)
+    # Review note (STA-372): `refuse_setext`, the only caller, passes *line* with its tabs expanded to spaces, so a
+    # closer with a tab after it (`~~~\t`) closes here, as it does in cmark-gfm.
     return bool(mark and mark.group(1).startswith(fence) and not line.strip(" ").strip(fence[0]))
 
 
@@ -159,6 +161,8 @@ def cells(row: str) -> int:
     # Review note (STA-372): backslash parity does not count. cmark-gfm 2025.10.22 reads `a\\|b|c` (two backslashes)
     # as two cells, `a|b` and `c`, and `\\|a` as one, since its cell scanner takes `\|` as an escape wherever it
     # stands; the backslashes pair up only later, in inline parsing.
+    # Review note (STA-372): only spaces and tabs are stripped at the start, since cmark-gfm skips only those before
+    # a row, so a leading `\f` or `\v` is cell text: `\f| a |` is two cells, and over `|---|` it renders `<h2>`.
     parts = re.sub(r"\\\|", "x", row.lstrip(" \t").rstrip(TABLE_PAD)).split("|")
     return len(parts) - (len(parts) > 1 and not parts[0]) - (len(parts) > 1 and not parts[-1])
 
@@ -218,6 +222,8 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             if para and rest.strip(" ") and not any(block.match(rest) for block in (*OPENERS, LIST_ITEM)):
                 # cmark-gfm keeps a lazy line's leading spaces as cell text, so a pipe after them opens a cell: `> a`,
                 # ` | b |`, `> |---|---|` is a table.
+                # Review note (STA-372): a lazy line never spends the paragraph, since cmark-gfm tries a table only on a
+                # line inside the paragraph's container: `> x`, `|---|---|`, `> y`, `> |---|` is a table headed `y`.
                 table, header = False, cells(rest) + (rest[:1] == " " and rest.lstrip(" ")[:1] == "|")
                 continue  # a lazy line: paragraph text that stays in the item or quote above, never an underline
             # Review note (STA-372): a blank line reaches here only when it lacks an open quote's `>` or follows an item
@@ -253,7 +259,9 @@ def refuse_setext(lines: list[str]) -> list[bool]:
             fence, para, table, header = mark.group(1), False, False, 0
             fenced[-1] = True
             continue
-        blank = not rest.strip(" ")  # a CommonMark blank line holds only spaces, so a nonbreaking space is text
+        # Review note (STA-372): tabs are spaces by now (`expandtabs` above), so this is CommonMark's blank line; a
+        # nonbreaking space is text.
+        blank = not rest.strip(" ")
         code = not (blank or para) and bool(INDENTED.match(rest))
         opens = any(block.match(rest) for block in OPENERS)
         # Review note (STA-372): a line without pipes under a table is still a row in GFM (spec example 202), and

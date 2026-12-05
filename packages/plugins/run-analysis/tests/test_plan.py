@@ -646,6 +646,7 @@ def test_the_brief_keeps_code_in_every_fence_markdown_allows(fence):
     [
         (["```example```", "# Heading"], ["```example```", "## Heading"]),
         (["~~~", "x", "~~~\u00a0", "# Example"], ["~~~", "x", "~~~\u00a0", "# Example"]),
+        (["~~~", "x", "~~~\t", "# Example"], ["~~~", "x", "~~~\t", "## Example"]),
     ],
 )
 def test_a_fence_opens_and_closes_only_where_commonmark_says(lines, want):
@@ -811,6 +812,8 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["| a | b |", "|---|---|\f", "Title", "---"],
         ["| a |\f", "|---|", "Title", "---"],
         ["\f| a |", "|---|---|", "Title", "---"],
+        ["> x", "|---|---|", "> y", "> |---|", "> Title", "> ---"],
+        ["Title", "\t", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -836,6 +839,7 @@ def test_a_heading_rule_cell_less_line_or_indented_code_ends_a_table(opener):
         ["| `a|b` |", "|---|", "Title", "---"],
         ["\\\\|a", "---|---", "Title", "---"],
         ["- intro", " | b |", "  |---|", "  Title", "  ---"],
+        ["\f| a |", "|---|", "Title", "---"],
     ],
 )
 def test_a_delimiter_row_whose_cell_count_differs_from_the_row_above_makes_no_table(lines):
