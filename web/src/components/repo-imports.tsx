@@ -155,6 +155,7 @@ export function repoManifestQuery(
   source: RepoSource,
   queryClient: QueryClient,
   version: string | number = 0,
+  settled?: (failed: boolean) => void,
 ) {
   return {
     // A new stale marker is a new key, so a cached pre-marker answer cannot skip the read.
@@ -167,22 +168,28 @@ export function repoManifestQuery(
     ] as const,
     // A new key for the same source keeps the last successful manifest while it reads.
     queryFn: async ({ signal }: { signal: AbortSignal }) => {
-      const read = await fetchRepoManifest(source.source_id, signal);
-      const imports = queryClient
-        .getQueriesData<RepoImport[]>({
-          queryKey: repoImportKeys.imports(userId, source.source_id),
-        })
-        .flatMap(([, data]) => data ?? []);
-      const unnamed =
-        source.benchmarks.some((link) => link.manifest_path === null) ||
-        imports.some((item) => item.manifest_path === null);
-      if (unnamed) {
-        void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(userId) });
-        void queryClient.invalidateQueries({
-          queryKey: repoImportKeys.imports(userId, source.source_id),
-        });
+      try {
+        const read = await fetchRepoManifest(source.source_id, signal);
+        const imports = queryClient
+          .getQueriesData<RepoImport[]>({
+            queryKey: repoImportKeys.imports(userId, source.source_id),
+          })
+          .flatMap(([, data]) => data ?? []);
+        const unnamed =
+          source.benchmarks.some((link) => link.manifest_path === null) ||
+          imports.some((item) => item.manifest_path === null);
+        if (unnamed) {
+          void queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(userId) });
+          void queryClient.invalidateQueries({
+            queryKey: repoImportKeys.imports(userId, source.source_id),
+          });
+        }
+        settled?.(false);
+        return read;
+      } catch (error) {
+        settled?.(true);
+        throw error;
       }
-      return read;
     },
   };
 }

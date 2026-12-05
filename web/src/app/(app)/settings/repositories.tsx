@@ -83,6 +83,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   // The stored snapshot answers while it is current; a missing or stale one falls back
   // to the REST read. Refresh is the one-shot way to reread a current snapshot.
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [refreshFrom, setRefreshFrom] = useState<RepoSource["snapshot"]>();
   const [refreshVersion, setRefreshVersion] = useState(0);
   const refreshId = useId();
@@ -90,8 +91,12 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   const refreshActive = refreshing && source.snapshot === refreshFrom;
   const stored =
     source.snapshot !== null && source.snapshot_stale_at === null && !refreshActive;
+  const settleRefresh = (failed: boolean) => {
+    setRefreshing(false);
+    setRefreshFailed(failed);
+  };
   const manifest = useQuery({
-    ...repoManifestQuery(identity.userId, source, queryClient, refreshKey),
+    ...repoManifestQuery(identity.userId, source, queryClient, refreshKey, settleRefresh),
     enabled: !stored,
   });
   const refreshed = manifest.data;
@@ -124,9 +129,18 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
     .filter((query) => query.state.data !== undefined)
     .sort((left, right) => right.state.dataUpdatedAt - left.state.dataUpdatedAt)[0]
     ?.state.data as RepoManifestStatus | undefined;
+  const currentSnapshot =
+    source.snapshot !== null && source.snapshot_stale_at === null
+      ? source.snapshot
+      : undefined;
+  const manualResult =
+    source.snapshot === refreshFrom && manifest.data !== undefined
+      ? manifest.data
+      : undefined;
   const shown = stored
-    ? source.snapshot
-    : manifest.data ?? source.snapshot ?? cachedManifest;
+    ? manualResult ?? source.snapshot
+    : manifest.data ?? currentSnapshot ?? cachedManifest ?? source.snapshot;
+  const refreshError = refreshFailed && source.snapshot === refreshFrom;
   const sets: readonly (RepoSet | null)[] = shown?.sets.length ? shown.sets : [null];
   return (
     <>
@@ -155,9 +169,9 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
               set={set}
               source={source}
               data={shown ?? undefined}
-              error={manifest.error}
+              error={stored && !refreshError ? null : manifest.error}
             />
-            {index === 0 && manifest.error ? (
+            {index === 0 && (refreshError || !stored) && manifest.error ? (
               <p role="alert" className="text-[11px] text-err">
                 {manifest.error.message}
               </p>
@@ -180,6 +194,7 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
                 size="sm"
                 disabled={manifest.isFetching}
                 onClick={() => {
+                  setRefreshFailed(false);
                   setRefreshFrom(source.snapshot);
                   setRefreshing(true);
                   setRefreshVersion((version) => version + 1);
