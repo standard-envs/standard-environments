@@ -843,14 +843,30 @@ test(
   },
 );
 
-/** Checks the built terms page has its title and all sixteen sections. */
+/** Checks the built terms page has its title and the T3 section headings, in our names. */
 test("the terms page is built at /terms/ with its title and the sections it covers", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.ok(html, "terms/index.html was not built");
   assert.match(html, /<h1>Terms of service<\/h1>/);
-  for (const heading of ["Accounts and access", "Your content and model providers", "The platform and its library", "Acceptable use", "Fees", "Privacy", "Beta and early access", "Availability and changes", "Disclaimers and liability", "Indemnification", "Third-party services", "Feedback", "Copyright complaints", "Suspension and termination", "Dispute resolution", "Contact us"]) {
+  for (const heading of ["Introduction", "Accounts and access", "Your content and model providers", "The platform and its library", "Acceptable use", "Availability and changes", "Fees", "Privacy", "Suspension and termination", "Beta and early access", "Disclaimers", "Limitation of liability", "Indemnification", "Copyright complaints", "Third-party services", "Feedback", "Dispute resolution", "Miscellaneous", "Changes to these terms", "Contact us"]) {
     assert.match(html, new RegExp(`<h2[^>]*>${heading}</h2>`), `no "${heading}" section`);
   }
+});
+
+/** Checks the built terms page carries the T3 protections and leaves hosted-run pricing without a number. */
+test("the terms page carries the T3 protections and states no hosted-run price", () => {
+  const html = readBuilt(site.out, "terms/index.html");
+  assert.match(html, /href="\/privacy\/"/, "the privacy policy is not linked");
+  assert.match(html, /<h2[^>]*>Disclaimers<\/h2>/, "disclaimers are not their own section");
+  assert.match(html, /<h2[^>]*>Limitation of liability<\/h2>/, "limitation of liability is not its own section");
+  assert.match(html, /\$100/, "the liability cap is missing");
+  assert.match(html, /JAMS/, "the arbitration administrator is missing");
+  assert.match(html, /opt out/i, "the arbitration opt-out is missing");
+  assert.match(html, /30 days/, "the 30-day period is missing");
+  assert.doesNotMatch(html, /November 30, 2026/, "the old effective date is still on the page");
+  const fees = html.split("<h2>Fees</h2>")[1]?.split("<h2>")[0] ?? "";
+  assert.match(fees, /cost plus a margin/, "hosted runs are not billed at cost plus a margin");
+  assert.doesNotMatch(fees, /\$\d/, "hosted-run pricing names a number");
 });
 
 /** Checks the built terms page has no placeholder and names the Worker's contact address. */
@@ -947,11 +963,11 @@ test("the terms page takes its mailing address from the brand constant, written 
   assert.match(brand, /export const MAILING_ADDRESS = "407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139";/, "brand.ts does not define MAILING_ADDRESS");
 });
 
-/** Checks the built terms page renders the mailing address in both sections. */
-test("the built terms page renders the mailing address in both its sections", () => {
+/** Checks the built terms page renders the mailing address for copyright, dispute notice, opt-out, and contact. */
+test("the built terms page renders the mailing address for copyright, dispute notice, opt-out, and contact", () => {
   const address = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf8").match(/export const MAILING_ADDRESS = "([^"]+)";/)?.[1];
   assert.ok(address, "brand.ts does not define MAILING_ADDRESS");
   const { document } = parseHTML(readBuilt(site.out, "terms/index.html"));
   const text = document.querySelector("main").textContent;
-  assert.equal(text.split(address).length - 1, 2, "the built terms page does not render the mailing address in both the copyright and contact sections");
+  assert.equal(text.split(address).length - 1, 4, "the built terms page does not render the mailing address for copyright, dispute notice, opt-out, and contact");
 });

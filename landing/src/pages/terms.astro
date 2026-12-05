@@ -1,6 +1,6 @@
 ---
 import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
-/** Terms page: how the platform may be used, with its contact address read from the Worker's CONTACT_TO. */
+/** Terms of service, at the strength of the T3 terms, with this product's facts. */
 import Header from "../components/Header.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
@@ -14,59 +14,104 @@ import "../styles/blog.css";
       <p class="dek">How you may use {SITE_NAME}, what we provide, and how either side can end the arrangement.</p>
     </div>
     <div class="prose">
-      <p>Effective date: November 30, 2026</p>
-      <p>These terms govern your use of {SITE_NAME}: the website, the platform, the command-line tool and the task format. They form a contract between you and Standard Environments LLC, a Florida limited liability company, which runs {SITE_NAME}. Using the site or the platform means you accept them.</p>
+      <p>Effective date: the date this version merges.</p>
+
+      <h2>Introduction</h2>
+      <p>These terms are a binding agreement between you and Standard Environments LLC, a Florida limited liability company ("Standard Environments," "we," "us," or "our"). They govern your access to and use of {SITE_NAME}: the website, the platform, the command-line tool, and the task format (together, the "Services").</p>
+      <p>By accessing or using the Services, you agree to these terms. If you use the Services for an organization, you represent that you have authority to bind that organization, and "you" includes the organization. If you do not agree to these terms, do not use the Services.</p>
+      <p>You must be at least 13 years old to use the Services. If the law where you live requires a greater age to enter these terms, you must meet that age, or a parent or legal guardian must agree for you.</p>
 
       <h2>Accounts and access</h2>
-      <p>Access is invite-only while compute capacity grows. Sign in only with an account you are allowed to use, keep its details to yourself, and tell us if you think someone else has used it.</p>
+      <p>Access is invite-only while compute capacity grows. You agree to give accurate account information, keep your credentials secure, and tell us promptly if you suspect someone else has used your account. You are responsible for activity through your account, except to the extent caused by our failure to use reasonable security measures.</p>
+      <p>You may not share credentials in a way that compromises the Services, impersonate another person, or create accounts by unauthorized automated means. We may require reasonable verification before we restore access or act on an account request.</p>
 
       <h2>Your content and model providers</h2>
-      <!-- Review note (STA-354), shown invalid: these sentences are the approved wording.
-           The legal-prose test guards them; it did not choose them. -->
-      <p>You own the workflows, tasks and results you create. A model call runs through your subscription. You are responsible for those accounts and their terms. We use what you run only to produce your results.</p>
+      <p>You keep the rights you have in the workflows, tasks, prompts, files, and results you submit, and in the recorded outputs of your evaluation runs (together, "User Content").</p>
+      <p>A model call runs on the subscription or API key you bring, and that provider processes the call under its own terms. You are responsible for those accounts. A hosted evaluation run is processed on our platform. You grant Standard Environments a limited, non-exclusive license to host, transmit, reproduce, and process that User Content only as reasonably necessary to provide, secure, and troubleshoot the run, and to display its recorded outputs. The license ends when the content is no longer needed for those purposes, subject to reasonable backup, security, and legal-retention requirements.</p>
+      <p>You represent that you have the rights needed to submit User Content and to direct its processing. Review your provider's terms and data controls before you send confidential, proprietary, regulated, or personal information.</p>
 
       <h2>The platform and its library</h2>
-      <p>We own the platform and its software. Benchmarks in the library keep the license their source gives them.</p>
+      <p>Standard Environments and its licensors own the Services and their branding, designs, hosted infrastructure, and documentation, excluding User Content and third-party materials. These terms do not transfer ownership of either party's intellectual property.</p>
+      <p>Open benchmarks in the library stay public and forkable under the license their source gives them. Where a component is open-source software, that license governs your use of it, and these terms do not limit the rights that license grants you.</p>
+      <p>Subject to these terms, we grant you a limited, non-exclusive, non-transferable, revocable right to access and use the Services for lawful personal or internal business purposes. You may not use our trademarks or trade dress without written permission.</p>
 
       <h2>Acceptable use</h2>
-      <p>Do not use the platform to break the law, to probe or attack systems you are not allowed to test, to get around access limits, or to interfere with other people's runs. We may suspend access for use that breaks these rules.</p>
-
-      <h2>Fees</h2>
-      <p>The command-line tool, the task format and the validity gate are free to use on your own Docker. Hosted runs are billed at cost plus a margin once early access ends.</p>
-
-      <h2>Privacy</h2>
-      <p>How we collect and use personal information is set out in our <a href="/privacy/">privacy policy</a>.</p>
-
-      <h2>Beta and early access</h2>
-      <p>During early access, features, limits and capacity may change while compute grows, and the platform is provided as it stands in that period.</p>
+      <p>You may not use the Services to:</p>
+      <ul>
+        <li>Violate applicable law or another person's rights;</li>
+        <li>Upload, transmit, or generate content you do not have the right to use;</li>
+        <li>Distribute malware, exploit code, or harmful content, except in authorized security work;</li>
+        <li>Probe, attack, disrupt, or gain unauthorized access to the Services or another system;</li>
+        <li>Bypass rate limits, access controls, security measures, or usage restrictions;</li>
+        <li>Interfere with other users or place an unreasonable load on shared infrastructure;</li>
+        <li>Use the Services to facilitate fraud, harassment, abuse, or deceptive conduct; or</li>
+        <li>Misrepresent that output from a third-party agent was produced or endorsed by us.</li>
+      </ul>
+      <p>Authorized security research must follow our <a href="/security-policy/">security policy</a>. We may investigate suspected violations and take proportionate action to protect users and the Services.</p>
 
       <h2>Availability and changes</h2>
-      <p>We may change, pause or remove parts of the platform. When these terms change, we will update this page, and the effective date above shows when the current version began.</p>
+      <p>We may add, change, suspend, or discontinue features. We aim to give reasonable notice when a change materially reduces an account feature, but urgent security, legal, or reliability changes may take effect immediately. The Services may be unavailable because of maintenance, provider outages, network conditions, or events outside our control.</p>
+      <p>The Services depend on software, environments, networks, and model providers that you configure or that others operate. We do not control their availability, compatibility, or behavior.</p>
 
-      <h2>Disclaimers and liability</h2>
-      <p>To the extent the law allows, the platform is provided without warranties, and we are not liable for indirect or consequential losses.</p>
+      <h2>Fees</h2>
+      <p>The command-line tool, the task format, and the validity gate are free to use on your own Docker. Hosted runs are billed at cost plus a margin once early access ends. We will show any new fee, and its payment terms, before you incur it.</p>
+      <p>You pay the charges of the model providers and other services you choose. On a campaign, each contributor runs a slice on that contributor's own API key or sign-in, and those charges are not a fee of Standard Environments.</p>
 
-      <h2>Indemnification</h2>
-      <p>You will defend us against claims that arise from your content or from your breach of these terms.</p>
-
-      <h2>Third-party services</h2>
-      <p>The platform depends on model providers and on sign-in, hosting and email services. Each has its own terms, which apply to your use of it.</p>
-
-      <h2>Feedback</h2>
-      <p>If you send us ideas or feedback, we may use them without paying you or owing you credit.</p>
-
-      <h2>Copyright complaints</h2>
-      <p>To report material you believe infringes your rights, write to Standard Environments LLC, {MAILING_ADDRESS}, with the details the law requires.</p>
+      <h2>Privacy</h2>
+      <p>How we collect and use personal information is set out in our <a href="/privacy/">privacy policy</a>. Model providers and the sign-in, hosting, and email services the platform uses process information under their own terms.</p>
 
       <h2>Suspension and termination</h2>
-      <p>You may stop using the platform at any time. We may suspend or end access that breaks these terms. The sections on your content, fees, liability and disputes continue after that.</p>
+      <p>You may stop using the Services at any time. You may ask us to delete an account as the privacy policy describes.</p>
+      <p>We may suspend or end access to hosted features if we reasonably believe you materially violated these terms, created a security or legal risk, failed to pay an applicable fee, or used the Services in a way that could harm other users or shared infrastructure. When practicable, we will give notice and an opportunity to cure. We may act immediately where needed to prevent harm or to comply with law.</p>
+      <p>Ownership, your content license, fees, disclaimers, limitation of liability, indemnification, and the dispute terms survive the end of access.</p>
+
+      <h2>Beta and early access</h2>
+      <p>During early access, some or all features may be preview or experimental. They may be incomplete, change without notice, contain errors, or lose data. Do not rely on early access as the only copy of important work. Review evaluation output and recorded results before you rely on them.</p>
+
+      <h2>Disclaimers</h2>
+      <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE SERVICES ARE PROVIDED "AS IS" AND "AS AVAILABLE," WITHOUT WARRANTIES OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT.</p>
+      <p>Models and evaluation runs can produce incorrect, insecure, incomplete, or harmful output, including recorded outputs. You are responsible for reviewing output before you rely on it or act on it. We do not warrant that the Services or a third party's output will be uninterrupted, secure, accurate, error-free, or suitable for your purpose.</p>
+      <p>Some jurisdictions do not allow certain warranty exclusions, so some of the foregoing may not apply to you.</p>
+
+      <h2>Limitation of liability</h2>
+      <p>TO THE MAXIMUM EXTENT PERMITTED BY LAW, STANDARD ENVIRONMENTS AND ITS AFFILIATES, OFFICERS, EMPLOYEES, AGENTS, AND LICENSORS WILL NOT BE LIABLE FOR INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, OR FOR LOST PROFITS, REVENUE, DATA, GOODWILL, OR BUSINESS OPPORTUNITIES, ARISING FROM OR RELATED TO THE SERVICES OR THESE TERMS.</p>
+      <p>To the maximum extent permitted by law, our aggregate liability for all claims arising from or relating to the Services or these terms will not exceed the greater of $100 or the amount you paid directly to Standard Environments LLC for the Services during the 12 months before the event giving rise to the claim. These limitations apply regardless of the legal theory and even if a remedy fails of its essential purpose. They do not limit liability that cannot lawfully be limited.</p>
+
+      <h2>Indemnification</h2>
+      <p>To the extent permitted by law, you will defend, indemnify, and hold harmless Standard Environments and its affiliates, officers, employees, and agents from third-party claims, damages, losses, and reasonable legal fees arising from your User Content, your use of the Services in violation of these terms or law, or your infringement of another person's rights. We will promptly notify you of a covered claim and reasonably cooperate in its defense. You may not settle a claim in a way that admits fault by us or imposes an obligation on us without our written consent.</p>
+
+      <h2>Copyright complaints</h2>
+      <p>If you believe material available through a part of the Services we operate infringes your copyright, send a notice to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to Standard Environments LLC, {MAILING_ADDRESS}. Identify the copyrighted work, the material and where it appears, and your contact information. Include a statement of your good-faith belief, a statement under penalty of perjury that the notice is accurate and that you are authorized to act, and your physical or electronic signature.</p>
+      <p>We do not control content that stays only with a model provider you selected. Send those requests to the operator that hosts that material. A notice about a recorded evaluation run that we store comes to us.</p>
+
+      <h2>Third-party services</h2>
+      <p>The Services connect to model providers and to sign-in, hosting, and email services. Your use of those services is governed by their terms. We do not endorse or control them, and we are not responsible for their content, security, availability, output, or data practices. The subscription or API key you bring is one of those services.</p>
+      <p>Open-source software included with the Services is governed by its license. Where that license conflicts with these terms for that software, the open-source license controls.</p>
+
+      <h2>Feedback</h2>
+      <p>If you send us ideas, suggestions, or other feedback about the Services, you grant Standard Environments a perpetual, irrevocable, worldwide, royalty-free right to use and commercialize that feedback without restriction or compensation to you. This does not transfer ownership of your User Content.</p>
 
       <h2>Dispute resolution</h2>
-      <p>Governing law: Florida law governs these terms.</p>
-      <p>Disputes are resolved by binding arbitration on an individual basis. You waive any right to bring or join a class action or other representative proceeding.</p>
+      <p>PLEASE READ THIS SECTION CAREFULLY. IT REQUIRES MOST DISPUTES TO BE RESOLVED BY INDIVIDUAL BINDING ARBITRATION AND WAIVES JURY TRIALS AND CLASS OR REPRESENTATIVE ACTIONS.</p>
+      <h3>Informal resolution</h3>
+      <p>Before starting arbitration or a court proceeding, the party raising a dispute must send a written notice describing the dispute and the relief requested. Notices to us go to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}. The parties will try in good faith to resolve the dispute for at least 30 days.</p>
+      <h3>Binding arbitration</h3>
+      <p>Except for disputes that qualify for small-claims court, and requests for an injunction to protect intellectual property or to prevent unauthorized access, an unresolved dispute will be resolved by binding individual arbitration administered by JAMS under its applicable rules. The Federal Arbitration Act governs this agreement to arbitrate. Arbitration may take place remotely unless the arbitrator determines that an in-person hearing is necessary.</p>
+      <h3>No class actions</h3>
+      <p>Disputes must be brought only on an individual basis. To the extent the law allows, neither party may participate in a class, collective, consolidated, or representative action or arbitration. Each party waives any right to a jury trial in a dispute that these terms require to be arbitrated.</p>
+      <h3>Opt out</h3>
+      <p>You may opt out of this arbitration agreement by emailing <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> within 30 days after you first accept these terms, or by mailing that statement to {MAILING_ADDRESS}. Include your name, the email associated with your account if you have one, and a clear statement that you opt out of arbitration.</p>
+      <p>If this arbitration agreement does not apply, exclusive jurisdiction and venue lie in the state and federal courts located in Miami-Dade County, Florida, and each party consents to those courts.</p>
+
+      <h2>Miscellaneous</h2>
+      <p>Florida law governs these terms, without regard to conflict-of-law rules, except that the Federal Arbitration Act governs the arbitration provisions. These terms are the entire agreement between you and us about the Services. If a provision is unenforceable, it will be modified to the minimum extent necessary, or severed, and the rest will continue. Our failure to enforce a provision is not a waiver.</p>
+      <p>You may not assign these terms without our written consent. We may assign them in connection with a merger, acquisition, reorganization, or sale of assets. We are not liable for a delay or failure caused by events beyond our reasonable control. Headings are for convenience only, and "including" means "including without limitation."</p>
+
+      <h2>Changes to these terms</h2>
+      <p>We may update these terms from time to time. We will post the updated terms on this page and change the effective date. If a change materially affects your rights, we will give further notice when reasonably practicable, or when the law requires it. Changes apply from their effective date. Continuing to use the Services after that date means you accept the updated terms.</p>
 
       <h2>Contact us</h2>
-      <p>Questions about these terms go to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}. You can also use the <a href="/contact/">contact page</a>.</p>
+      <p>Questions about these terms, and legal notices under them, go to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}. You can also use the <a href="/contact/">contact page</a>.</p>
     </div>
   </main>
   <SiteFooter />
