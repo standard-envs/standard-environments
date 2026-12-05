@@ -1,5 +1,6 @@
 """Shared setup for tests of per-PR attestation files."""
 
+import subprocess
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -57,3 +58,29 @@ def _tier(okf: Path) -> str:
     graph = build_knowledge_graph(okf, workspace_root=okf.parent)
     node = next(node for node in graph.nodes if node.id == NOTE)
     return str(getattr(node.trust_tier, "value", node.trust_tier))
+
+
+def _commit(root: Path) -> str:
+    """Commit everything and return the commit."""
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-qm",
+            "c",
+        ],
+        cwd=root,
+        check=True,
+    )
+    return subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()

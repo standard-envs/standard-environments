@@ -21,6 +21,7 @@ from .attestation_test_support import (
     PASS,
     _attest,
     _bundle,
+    _commit,
     _tier,
     runner,
 )
@@ -115,32 +116,6 @@ def repository(tmp_path: Path) -> Path:
     source.parent.mkdir(parents=True)
     source.write_text("before\n", encoding="utf-8")
     return tmp_path
-
-
-def _commit(root: Path) -> str:
-    """Commit everything and return the commit."""
-    subprocess.run(["git", "add", "."], cwd=root, check=True)
-    subprocess.run(
-        [
-            "git",
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@e.invalid",
-            "commit",
-            "-qm",
-            "c",
-        ],
-        cwd=root,
-        check=True,
-    )
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
 
 
 def test_a_changed_attestation_file_satisfies_impact_for_its_note(
