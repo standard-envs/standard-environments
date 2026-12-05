@@ -40,7 +40,7 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
         module.subprocess,
         "run",
         lambda command, **kwargs: subprocess.CompletedProcess(
-            command, 1, "", "missing"
+            command, 1, "", "manifest unknown"
         ),
     )
     monkeypatch.setattr(module.subprocess, "call", run)
@@ -53,6 +53,25 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
         f"{module.DEFAULT_REGISTRY}/harbor-egress-sidecar:sha-" + "b" * 40
     )
     assert "--push" in command
+
+
+def test_main_stops_when_the_registry_cannot_be_read(monkeypatch) -> None:
+    """A transient inspection failure must not rebuild and push the commit tag."""
+    module = _module()
+    built = []
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(
+            command, 3, "", "TLS timeout"
+        ),
+    )
+    monkeypatch.setattr(
+        module.subprocess, "call", lambda command, **kwargs: built.append(command) or 0
+    )
+
+    assert module.main(["--image-version", "sha-" + "e" * 40]) == 3
+    assert built == []
 
 
 def test_main_rebuilds_the_mutable_main_tag(monkeypatch) -> None:

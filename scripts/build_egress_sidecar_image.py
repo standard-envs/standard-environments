@@ -87,6 +87,17 @@ def main(argv: list[str] | None = None) -> int:
         if existing.returncode == 0:
             print(f"reusing immutable sidecar tag {tag}")
             return 0
+        output = (existing.stdout or "") + (existing.stderr or "")
+        if not any(
+            word in output.lower()
+            for word in ("manifest unknown", "not found", "no such manifest")
+        ):
+            print(output, file=sys.stderr, end="")
+            print(
+                f"cannot tell whether {tag} exists; refusing to rebuild",
+                file=sys.stderr,
+            )
+            return existing.returncode or 1
     with tempfile.TemporaryDirectory(prefix="egress-sidecar-ctx-") as tmp:
         context = Path(tmp)
         shutil.copytree(sidecar_context_path(), context / "harbor-sidecar")
