@@ -125,7 +125,7 @@ async def _readable_job(
     """Resolve a job readable through ownership or a privacy-safe benchmark grant;
     *board* also admits a campaign's job, which never reaches its logs."""
     job = await session.get(JobSubmission, job_id)
-    granted = shared_job(principal, JobSubmission.job_id)
+    granted = shared_job(principal, JobSubmission.job_id, candidate_job_ids=(job_id,))
     if job is None or not (
         viewer_owns(job, principal)
         or await session.scalar(

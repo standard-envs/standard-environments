@@ -2808,8 +2808,9 @@ graded-count statement of `task_graded_counts` runs under `force_custom_plan` fo
 caller (`audience_graded_counts` shares `_graded_counts_for_clauses` for the identity-free
 `"signed_in"` and `"evidence"` baselines used by `canonical_task_counts` in
 [Zero display sync](zero-display-sync.md)): since STA-408 the signed-in baseline builds
-`shared_job` as one family-filtered set per count statement, so its plan no longer carries
-the per-row lineage walk; the evidence baseline is unchanged. The benchmark members list
+`shared_job` as one family-filtered set joined into the count statement, so its plan no longer
+carries the per-row lineage walk and a returned fork is included through its parent family;
+the evidence baseline is unchanged. The benchmark members list
 (`GET /custom-benchmarks/{id}/tasks`), dataset reads
 and catalog search, which since 2026-11-18 reach it as the live fallback of
 `graded_counts` ("Member counts" below). The `candidate_runs` page statement of `POST /runs/by-tasks` runs

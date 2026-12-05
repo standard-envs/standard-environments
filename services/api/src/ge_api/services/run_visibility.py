@@ -36,6 +36,7 @@ from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
+    _shared_job_ids,
     lineage_parent,
     private_group,
     same_task_step,
@@ -579,6 +580,7 @@ def _graded_counts_select(
     family_arrays: tuple[Any, Any] | None = None,
     viewer_id: str | None = None,
     cte_prefix: str = "",
+    shared_jobs: Any | None = None,
 ) -> sa.Select[Any]:
     """Build the `(org, name, run_count, trial_count)` or keyed batch select."""
     orgs, names = (
@@ -590,17 +592,25 @@ def _graded_counts_select(
         )
     )
     version = aliased(Task)
+    visibility = job_visibility
+    if shared_jobs is not None:
+        visibility = sa.and_(
+            job_evidence_allowed(None),
+            sa.or_(job_visibility, shared_jobs.c.job_id.is_not(None)),
+        )
     graded = (
         JobSubmission.kind == HARBOR_RUN_KIND,
         completed_graded_run(),
         JobSubmission.purged_at.is_(None),
-        job_visibility,
+        visibility,
         ~replaced_by_retry(),
     )
-    jobs = sa.union_all(
+    version_jobs = (
         sa.select(version.org, version.name, JobSubmission.job_id)
         .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
-        .where(in_arrays((version.org, version.name), orgs, names), *graded),
+        .where(in_arrays((version.org, version.name), orgs, names), *graded)
+    )
+    fork_jobs = (
         sa.select(
             TaskRunReturn.parent_org, TaskRunReturn.parent_name, JobSubmission.job_id
         )
@@ -614,8 +624,24 @@ def _graded_counts_select(
                 (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
             ),
             *graded,
-        ),
-    ).cte(f"{cte_prefix}graded_jobs")
+        )
+    )
+    if shared_jobs is not None:
+        version_jobs = version_jobs.outerjoin(
+            shared_jobs, shared_jobs.c.job_id == JobSubmission.job_id
+        )
+        fork_jobs = fork_jobs.outerjoin(
+            shared_jobs, shared_jobs.c.job_id == JobSubmission.job_id
+        )
+    jobs = sa.union_all(version_jobs, fork_jobs).cte(f"{cte_prefix}graded_jobs")
+    if shared_jobs is not None:
+        trial_visibility = sa.and_(
+            trial_evidence_allowed(None),
+            sa.or_(
+                trial_visibility,
+                Trial.job_id.in_(sa.select(shared_jobs.c.job_id)),
+            ),
+        )
     family = (jobs.c.org, jobs.c.name)
     runs = (
         sa.select(*family, sa.func.count(jobs.c.job_id).label("counted"))
@@ -655,6 +681,8 @@ async def _graded_counts_for_clauses(
     families: Sequence[tuple[str, str]],
     job_visibility: sa.ColumnElement[bool],
     trial_visibility: sa.ColumnElement[bool],
+    *,
+    shared_jobs: Any | None = None,
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """Aggregate `(org, name) -> (run_count, graded_trial_count)` under explicit
     job and trial visibility clauses in one statement."""
@@ -664,7 +692,12 @@ async def _graded_counts_for_clauses(
     # connection's sixth run (timings: okf/runbooks/cloud-sql-database-cutover.md).
     async with plan_as(session, "force_custom_plan"):
         rows = await session.execute(
-            _graded_counts_select(families, job_visibility, trial_visibility)
+            _graded_counts_select(
+                families,
+                job_visibility,
+                trial_visibility,
+                shared_jobs=shared_jobs,
+            )
         )
     return {(org, name): (run, trial) for org, name, run, trial in rows.all()}
 
@@ -679,38 +712,26 @@ async def audience_graded_counts(
     ordered = sorted(set(families))
     if not ordered:
         return {}
+    shared_jobs = None
     if audience == "public":
         job_clause = job_visible_to(None)
         trial_clause = public_task_trial_clause()
     elif audience == "signed_in":
-        job_clause = sa.and_(
-            job_evidence_allowed(None),
-            sa.or_(
-                shared_job(
-                    None,
-                    JobSubmission.job_id,
-                    benchmark_id=sa.null(),
-                    families=ordered,
-                ),
-                _public_task_runs(),
-            ),
-        )
-        trial_clause = sa.and_(
-            trial_evidence_allowed(None),
-            sa.or_(
-                public_task_trial_clause(),
-                shared_job(
-                    None,
-                    Trial.job_id,
-                    benchmark_id=sa.null(),
-                    families=ordered,
-                ),
-            ),
-        )
+        shared_jobs = _shared_job_ids(
+            None, benchmark_id=sa.null(), families=ordered
+        ).cte("shared_job_ids")
+        job_clause = _public_task_runs()
+        trial_clause = public_task_trial_clause()
     else:
         job_clause = AUDIENCES["evidence"]()
         trial_clause = trial_evidence_allowed(None)
-    return await _graded_counts_for_clauses(session, ordered, job_clause, trial_clause)
+    return await _graded_counts_for_clauses(
+        session,
+        ordered,
+        job_clause,
+        trial_clause,
+        shared_jobs=shared_jobs,
+    )
 
 
 class _TaskFamily(Protocol):
