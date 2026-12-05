@@ -82,6 +82,7 @@ from ge_api.services.jobs import (
     active_draft_job,
     active_task_job,
     request_job_cancellation,
+    require_stored_archive,
     retry_agent_job,
     submit_task_job,
 )
@@ -332,6 +333,7 @@ async def create_job(
     subject = await _submitted_subject(session, principal, body)
 
     try:
+        require_stored_archive(subject)
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         skill_overlay = await launch_overlay_record(

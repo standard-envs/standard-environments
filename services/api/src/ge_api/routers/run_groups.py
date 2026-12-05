@@ -73,6 +73,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
     longest_declared_run,
+    require_stored_archive,
     submit_task_job,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
@@ -338,6 +339,8 @@ async def _resolve_sandboxes(
     prepared: PreparedRunGroup,
 ) -> list[ResolvedSandbox]:
     """Resolve every task's sandbox; this may start an image publish."""
+    for selected in prepared.tasks:
+        require_stored_archive(selected.ran)
     resolved_sandboxes = await resolve_run_group_sandboxes(
         run.sandbox,
         settings=services.settings,
@@ -921,6 +924,11 @@ async def submit_comparison(
             "gateway": next((s.run.gateway for s in siblings if s.run.gateway), None)
         }
     )
+    # Every arm is checked before any resolves: arms sharing one resolution would
+    # otherwise skip the check for all but the first.
+    for entry in prepared:
+        for row in entry.tasks:
+            require_stored_archive(row.ran)
     # Arms differing in drafts run different subjects, so each set is admitted on
     # its own; arms with the same subjects share one resolution.
     by_subjects: dict[tuple[tuple[str, str], ...], list[ResolvedSandbox]] = {}

@@ -738,6 +738,23 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   Docker lane's bundle materialisation takes; on the Batch lane this read is the
   control plane's only one before `submit`.
 
+## Archive-required launch (STA-149, 2026-12-05)
+
+A task version whose `archive_digest` is NULL is refused before a launch publishes a sandbox image or queues a job. One helper, `require_stored_archive` in `services/jobs.py`, enforces it at four launch entry points:
+
+- `create_job` in `routers/jobs.py`, as the first statement inside its `try`, before `freeze_launch_versions` and `resolve_sandbox`. Model admission and the subject read still run first.
+- `_resolve_sandboxes` in `routers/run_groups.py`, before `resolve_run_group_sandboxes`, for every member of a group. `submit_comparison` also checks every arm's members before its first `_resolve_sandboxes` call, because arms with the same draft subjects share one resolution and would otherwise skip the check for every arm after the first. So neither run-group route publishes an image for a refused member or arm.
+- `_run_job_submit` in `cli.py`, as the first statement inside its `try`, before `resolve_sandbox`. Its existing handler prints the refusal and exits 2.
+- `submit_task_job`, as its first statement, which backstops every caller that reaches it directly.
+
+Each raises `JobSubmissionRefused` with the text in `NO_STORED_ARCHIVE_REFUSAL`, followed by the task's org, name and version (`_no_archive_refusal`; a draft revision names its revision and org instead, since a draft has no name or version). `create_job` and the run-group routes answer 409 with that text. The run-setup guide quotes the sentence under Execution and says the identity follows it. A stored draft cannot reach the draft branch: a draft revision cannot carry an empty archive digest (`manifest_digest` has the `sha256:` format check), so that branch only guards a direct call.
+
+Lanes affected: every lane, because the check runs before lane selection. A SQL count on 2026-12-05 found 0 of 356,552 task versions with no archive, so no existing run is refused today. The exact writable-mount count is still queued; it does not change this rule.
+
+Not changed: the gate keeps its own refusal for a subject with no storage digest (`services/gate.py`), and the worker's `prepare_task_job` is unchanged because no new no-archive job can reach it. Harbor checks keep their own refusal (`enqueue_harbor_checks` in `services/harbor_checks.py`), which runs before the lane admission that starts a publish.
+
+Recovery: `ge-ingest restore-layered` cannot repair this case, because it re-stores only rows whose archive digest is set. A push of changed content creates a new version with its archive set. A push of identical bytes returns the existing row unchanged (`existing.get` in the bundle ingest), so pushing the same content again does not repair a NULL-archive version. The refusal therefore states the fact and no recovery step.
+
 ## A launch holds the page's selection (2026-10-01)
 
 A page that owns the launcher's task selection (the catalog and custom benchmark

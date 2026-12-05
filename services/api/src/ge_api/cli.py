@@ -245,7 +245,11 @@ from ge_api.services.ingest import (
 from ge_api.services.job_demotion import demote_failed_jobs, jobs_with_stored_failures
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
-from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    require_stored_archive,
+    submit_task_job,
+)
 from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
@@ -5091,6 +5095,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
         try:
+            require_stored_archive(task)
             environment, environment_kwargs = await resolve_sandbox(
                 SandboxSelection(
                     provider=args.sandbox,

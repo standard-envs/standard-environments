@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-149-archive-required"
+  at: "2026-12-05T21:56:03.311910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the archive-required launch section (STA-149). Searched the body for archive, 409, submit_task_job, create_job, no stored, restore-layered and run-setup; no passage describes a refusal of a task version with no stored archive, so the new section does not contradict it. Body not re-read."
+  details: "STA-149 2026-12-05: named only because run-submission.md changed; no text in this note changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-149-archive-required"
+  at: "2026-12-05T21:56:03.311910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the archive-required launch section (STA-149). Searched the body for archive, 409, submit_task_job, create_job, no stored, restore-layered and run-setup; no passage describes a refusal of a task version with no stored archive, so the new section does not contradict it. Body not re-read."
+  details: "STA-149 2026-12-05: named only because run-submission.md changed; no text in this note changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-149-archive-required"
+  at: "2026-12-05T21:56:03.311910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the archive-required launch section (STA-149). Searched the body for archive, 409, submit_task_job, create_job, no stored, restore-layered and run-setup; no passage describes a refusal of a task version with no stored archive, so the new section does not contradict it. Body not re-read."
+  details: "STA-149 2026-12-05: named only because run-submission.md changed; no text in this note changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-149-archive-required"
+  at: "2026-12-05T21:56:03.311910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the archive-required launch section (STA-149). Searched the body for archive, 409, submit_task_job, create_job, no stored, restore-layered and run-setup; no passage describes a refusal of a task version with no stored archive, so the new section does not contradict it. Body not re-read."
+  details: "STA-149 2026-12-05: named only because run-submission.md changed; no text in this note changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-149-archive-required"
+  at: "2026-12-05T21:56:03.311910Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained the archive-required launch section (STA-149). Searched the body for archive, 409, submit_task_job, create_job, no stored, restore-layered and run-setup; no passage describes a refusal of a task version with no stored archive, so the new section does not contradict it. Body not re-read."
+  details: "STA-149 2026-12-05: named only because run-submission.md changed; no text in this note changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-149-archive-required"
+  at: "2026-12-05T21:56:04.502313Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-setup.json and test_docs_seed_content.py changed (one new Execution paragraph quoting the archive refusal). Searched the body for run-setup, stored, refus and 409; its run-setup passages cover budgets and retries, not the archive refusal. Body not re-read."
+  details: "STA-149 2026-12-05: named only because the run-setup guide gained one Execution paragraph; no text in this note changed."
