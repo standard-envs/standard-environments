@@ -2,6 +2,13 @@
   by: "lane2/sta-415-pg-copyup"
   at: "2026-12-05T07:50:20.488260Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the image paragraph's start-test-postgres clause (line 187) and the two other mentions (line 94 gate_setup, line 200 eval start.sh) against images/plugin-run/start-test-postgres.sh as changed and tests/test_start_test_postgres.py (10 passed). The rest of the note was not re-read."
-  details: "Root now copies a stopped cluster's data dir to a sibling with cp -a and renames it into place before pg_ctlcluster start, and the next run recovers a swap killed between its renames (STA-415); a running cluster and a non-root caller are unchanged."
+  details: "Root now copies a stopped cluster's data dir to a sibling with cp -a and renames it into place before pg_ctlcluster start, and the next run recovers a swap killed between its renames (STA-415); a running cluster and a non-root caller are unchanged.\nRetraction: Retracted: the 07:50 reread described the first swap (cp -a, two renames, recovery from .old), which this PR no longer has."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane2/sta-415-pg-copyup"
+  at: "2026-12-05T09:15:47.958711Z"
+  kind: reread
+  status: pass
+  method: "Read the image paragraph's start-test-postgres clause (line 187) and the two other mentions (line 94 gate_setup, line 200 eval start.sh) against images/plugin-run/start-test-postgres.sh as changed and tests/test_start_test_postgres.py (11 passed). The rest of the note was not re-read."
+  details: "Root now copies a stopped cluster's data dir to .tmp, renames it to .new once whole, removes the dir and renames .new into place, and the next run finishes or redoes a killed swap, because overlayfs refuses to rename the image's dir (EXDEV, measured on Beast) so mv would copy and delete it (STA-415); a running cluster and a non-root caller are unchanged."
