@@ -431,6 +431,11 @@ test("text inside another attribute's value is not the call to action", () => {
   assert.deepEqual(headerNavLinks(`<nav><a title="href='/#access'" href="/join/" class="button">Join</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
 });
 
+/** Checks a namespaced `xlink:href` is not the call to action, so its anchor keeps its own button check. */
+test("a namespaced href is not the call to action", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a xlink:href="/#access" class="button">Ns</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Ns"]);
+});
+
 /** Checks a braced destination that concatenates more than `/#access` is not the call to action, since it names another link. */
 test("a braced destination that concatenates more than /#access is not the call to action", () => {
   assert.throws(/** Reads a nav whose only /#access is a concatenation. */ () => headerNavMarkup(`<nav><a href={"/#access" + "-other"} class="button">Other</a></nav>`), /exactly one link to/);

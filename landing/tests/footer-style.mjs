@@ -493,6 +493,8 @@ const ACCESS = /^(?:"\/#access"|'\/#access'|\{\s*(?:"\/#access"|'\/#access')\s*\
 
 /** Tells whether an anchor's attributes give `href` as exactly `/#access`, so a `data-href` or text inside another value does not count. */
 function isCallToAction(attributes) {
+  // Kept as written: `href` must be the whole attribute name, so `xlink:href` and `data-href` never count.
+  // The scan has no lookbehind, so `:` cannot come before `href`; an earlier review read one that let it.
   return [...attributes.matchAll(ATTRIBUTE)].some(([, name, value]) => name === "href" && ACCESS.test(value ?? ""));
 }
 
