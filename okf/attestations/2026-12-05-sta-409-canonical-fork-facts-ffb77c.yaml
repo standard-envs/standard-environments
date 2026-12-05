@@ -75,3 +75,17 @@
   status: unknown
   method: "Dependency-only: Searched notes for member fork facts, origin, behind-fork and references to the edited Zero/custom benchmark notes; no campaign, Analyze board, builder or research implementation changed. Did not reread those notes."
   details: "Only the dependency notes describe the new backend-only member facts; consumers unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:47:28.296912Z"
+  kind: reread
+  status: pass
+  method: "Reread member fork facts and live query key boundaries against queue-only trigger, compact arrays, optimized postcommit replay and revocation regression."
+  details: "The trigger queues only committed change keys; selector and invalidation moved to existing drain. Live key gates prevent stale ready origin exposure."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/agent4"
+  at: "2026-12-05T15:47:28.296912Z"
+  kind: reread
+  status: pass
+  method: "Reread member fork facts and live query key boundaries against queue-only trigger, compact arrays, optimized postcommit replay and revocation regression."
+  details: "The trigger queues only committed change keys; selector and invalidation moved to existing drain. Live key gates prevent stale ready origin exposure."

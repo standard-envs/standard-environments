@@ -44,9 +44,21 @@ async def replay_member_fork_changes(session: AsyncSession) -> bool:
     if not asks:
         return False
     by_source: dict[str, list[dict[str, Any]]] = {}
+    task_ids: set[UUID] = set()
+    task_digests: set[str] = set()
     for ask in asks:
-        by_source.setdefault(ask.source, []).extend(ask.rows)
+        if ask.source == "canonical_dataset_tasks":
+            task_ids.update(ask.task_ids or [])
+            task_digests.update(ask.task_digests or [])
+        else:
+            by_source.setdefault(ask.source, []).extend(ask.rows or [])
     targets: set[UUID] = set()
+    if task_ids or task_digests:
+        result = await session.execute(
+            sa.text(member_fork_replay_sql("canonical_dataset_tasks")),
+            {"task_ids": sorted(task_ids), "task_digests": sorted(task_digests)},
+        )
+        targets.update(result.scalars().all())
     for source, rows in by_source.items():
         result = await session.execute(
             sa.text(member_fork_replay_sql(source)), {"rows": json.dumps(rows)}

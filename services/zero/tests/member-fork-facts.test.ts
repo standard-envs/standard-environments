@@ -77,6 +77,59 @@ test('server context without a viewer fails closed; local evaluation retains syn
   }
 });
 
+type MockRow = Record<string, unknown>;
+
+/** Evaluate the transformed predicates against mocked rows, failing on any unhandled AST operator. */
+function matches(row: MockRow, where: AST['where'], tables: Record<string, MockRow[]>): boolean {
+  if (!where) return true;
+  switch (where.type) {
+    case 'and': return where.conditions.every(condition => matches(row, condition, tables));
+    case 'or': return where.conditions.some(condition => matches(row, condition, tables));
+    case 'simple': {
+      assert.equal(where.left.type, 'column');
+      assert.equal(where.right.type, 'literal');
+      if (where.left.type !== 'column' || where.right.type !== 'literal') assert.fail('expected scalar comparison');
+      const value = row[where.left.name];
+      if (where.op === '=' || where.op === 'IS') return value === where.right.value;
+      if (where.op === 'IN' && Array.isArray(where.right.value)) return where.right.value.includes(value);
+      return assert.fail(`unexpected operator ${where.op}`);
+    }
+    case 'correlatedSubquery': {
+      assert.equal(where.op, 'EXISTS');
+      const {correlation, subquery} = where.related;
+      return tables[subquery.table].some(child => correlation.parentField.every((column, index) =>
+        row[column] === child[correlation.childField[index]]) && matches(child, subquery.where, tables));
+    }
+    default: return assert.fail('unexpected predicate');
+  }
+}
+
+test('revoking the origin or latest share hides a stale ready origin before the postcommit worker drains', async () => {
+  const originId = '00000000-0000-4000-8000-000000000002';
+  const latestId = '00000000-0000-4000-8000-000000000003';
+  const fact = {task_id: ID, ready: true, source_benchmark: null};
+  const origin = {task_id: ID, viewer_id: 'alice', origin_task_id: originId, latest_task_id: latestId,
+    origin: {version: 1, latest_version: 2, can_update: false}};
+  const originShare = {task_id: originId, key: 'user:alice'};
+  const latestShare = {task_id: latestId, key: 'bench:shared'};
+  const held = ['audience:signed_in', 'user:alice', 'bench:shared'];
+  for (const [name, args] of pages) {
+    const facts = taskRelation(await queryAST(name, args, {userId: 'alice', keys: held}), 'benchmark_member_fork_facts');
+    const origins = taskRelation(facts, 'benchmark_member_fork_origins');
+    // No rebuild: these exact projected rows remain ready, and the same account still opens the member.
+    assert.equal(matches(fact, facts.where, {}), true);
+    assert.equal(matches(origin, origins.where, {task_keys: [originShare, latestShare]}), true);
+    // A task share deletion removes the held task-key row, although Alice keeps her account key.
+    assert.equal(matches(origin, origins.where, {task_keys: [latestShare]}), false);
+    // A benchmark share deletion removes Alice's permission key, though the latest task stays a member.
+    const revokedFacts = taskRelation(await queryAST(name, args, {userId: 'alice', keys: held.filter(key => key !== 'bench:shared')}),
+      'benchmark_member_fork_facts');
+    assert.equal(matches(fact, revokedFacts.where, {}), true);
+    const revokedOrigins = taskRelation(revokedFacts, 'benchmark_member_fork_origins');
+    assert.equal(matches(origin, revokedOrigins.where, {task_keys: [originShare, latestShare]}), false);
+  }
+});
+
 test('fork facts publish only approved columns, with nullable origin and one shared row per task', () => {
   const columns = /** Published columns of a named table. */ (name: string) => publicationDocument().tables.find(entry => entry.table === name)?.columns;
   assert.deepEqual(columns('benchmark_member_fork_facts'), ['ready', 'source_benchmark', 'task_id']);

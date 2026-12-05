@@ -3,9 +3,11 @@
 import pytest
 
 from ge_api.services.member_fork_invalidation import (
+    INVALIDATE_MEMBER_FORK_TARGETS,
     MEMBER_FORK_IDS,
     SEED_MEMBER_FORK_FACTS,
     drop_member_fork_sql,
+    member_fork_replay_sql,
     member_fork_sql,
 )
 
@@ -67,28 +69,33 @@ def test_fork_eligibility_and_startup_seed_exact_rows() -> None:
     assert "NULL, false" in SEED_MEMBER_FORK_FACTS
 
 
-def test_invalidation_keeps_existing_fact_rows_pending_without_publishing_origins() -> (
-    None
-):
-    """Both lost members and newly eligible members receive an ordered pending write."""
-    sql = _writer_sql("tasks")
-    assert "FROM benchmark_member_fork_facts" in sql
-    assert MEMBER_FORK_IDS in sql
-    assert "ORDER BY task_id" in sql
-    assert "ON CONFLICT (task_id) DO UPDATE" in sql
-    assert "SET ready = false, source_benchmark = NULL" in sql
+@pytest.mark.parametrize("table", WRITERS)
+def test_writer_only_enqueues_and_notifies(table: str) -> None:
+    """Writers never query dependency tables or lock derived fact rows."""
+    sql = _writer_sql(table)
+    assert sql.count("INSERT INTO benchmark_member_fork_changes") == 3
     assert "pg_notify('ge_live_changes', 'queue:behind-forks')" in sql
-    assert "DELETE FROM benchmark_member_fork_facts" not in sql
-    assert "benchmark_member_fork_origins" not in sql
+    for fragment in (
+        "FROM tasks",
+        "JOIN tasks",
+        "FROM canonical_dataset_tasks",
+        "JOIN canonical_dataset_tasks",
+        "FROM custom_benchmark_tasks",
+        "JOIN custom_benchmark_tasks",
+        "benchmark_member_fork_facts",
+        "benchmark_member_fork_origins",
+        "WITH RECURSIVE",
+    ):
+        assert fragment not in sql
 
 
 def test_tasks_invalidate_descendants_origin_family_and_returned_forks() -> None:
     """A deleted middle digest or any origin version can change a member fork."""
-    sql = _writer_sql("tasks")
+    sql = member_fork_replay_sql("tasks")
     assert "SELECT r.task_id, r.digest, r.org, r.name FROM changed_rows r" in sql
     assert "FROM task_run_returns ret" in sql
     assert "r.task_id = ret.parent_task_id" in sql
-    assert "lineage(digest) AS" in sql
+    assert "lineage(task_id, digest) AS" in sql
     assert "SELECT digest FROM seeds" in sql
     assert "\n        UNION\n" in sql
     assert "child.forked_from_digest = lineage.digest" in sql
@@ -100,7 +107,7 @@ def test_tasks_invalidate_descendants_origin_family_and_returned_forks() -> None
 
 def test_catchup_invalidation_stays_on_fixed_line_and_covered_versions() -> None:
     """A catchup only covers members of that lineage at or above the changed version."""
-    sql = _writer_sql("fork_catchups")
+    sql = member_fork_replay_sql("fork_catchups")
     for fragment in (
         "f.org = r.org AND f.name = r.name",
         "f.forked_from_digest = r.forked_from_digest",
@@ -111,9 +118,11 @@ def test_catchup_invalidation_stays_on_fixed_line_and_covered_versions() -> None
 
 def test_publication_changes_follow_every_publication_and_membership_image() -> None:
     """Names and publication ordering affect historical as well as current ancestry."""
-    membership = _writer_sql("canonical_dataset_tasks")
-    publication = _writer_sql("canonical_dataset_publications")
-    assert "SELECT r.task_id, r.task_digest AS digest FROM changed_rows r" in membership
+    membership = member_fork_replay_sql("canonical_dataset_tasks")
+    publication = member_fork_replay_sql("canonical_dataset_publications")
+    assert "unnest(CAST(:task_ids AS uuid[]))" in membership
+    assert "unnest(CAST(:task_digests AS text[]))" in membership
+    assert "jsonb_populate_recordset" not in membership
     assert "m.dataset_id = r.dataset_id" in publication
     for sql in (membership, publication):
         assert "child.forked_from_digest = lineage.digest" in sql
@@ -137,7 +146,7 @@ def test_access_writes_reach_members_through_origin_family(
     table: str, join: str
 ) -> None:
     """A grant on a newer accepted task changes the older origin's runnable fact."""
-    sql = _writer_sql(table)
+    sql = member_fork_replay_sql(table)
     assert join in sql
     assert "origin.org = s.org AND origin.name = s.name" in sql
     assert "c.origin_digest = origin.digest" in sql
@@ -145,61 +154,85 @@ def test_access_writes_reach_members_through_origin_family(
 
 def test_user_change_includes_existing_and_new_member_facts() -> None:
     """User creation/deletion or role and activity changes invalidate the viewer set."""
-    sql = _writer_sql("users")
+    sql = member_fork_replay_sql("users")
     assert "EXISTS (SELECT 1 FROM changed_rows)" in sql
     assert MEMBER_FORK_IDS in sql
     assert "FROM benchmark_member_fork_facts" in sql
 
 
-@pytest.mark.parametrize("table", WRITERS)
+@pytest.mark.parametrize(
+    "table", [t for t in WRITERS if t != "canonical_dataset_tasks"]
+)
 def test_writer_queues_nonempty_seeds_even_without_candidates(table: str) -> None:
-    """A writer's precommit candidate set may omit a concurrent dependency."""
+    """Each JSON seed depends only on nonempty old/new transition rows."""
     sql = _writer_sql(table)
     assert sql.count("INSERT INTO benchmark_member_fork_changes (source, rows)") == 3
     assert (
         sql.count(f"SELECT '{table}', jsonb_agg(to_jsonb(r)) FROM changed_rows r") == 3
     )
     assert sql.count("HAVING count(*) > 0") == 3
-    assert sql.count("SELECT EXISTS (SELECT 1 FROM queued) INTO has_changes;") == 3
-    assert "IF has_changes THEN" in sql
-    assert "IF FOUND THEN" not in sql
+    assert "IF FOUND THEN" in sql
 
 
-@pytest.mark.parametrize("table,columns", WRITERS.items())
-def test_replay_uses_same_selector_and_current_eligibility(
-    table: str, columns: str
-) -> None:
-    """Replay finds membership/dependency commits that landed after a writer's query."""
-    from ge_api.services.member_fork_invalidation import member_fork_replay_sql
+def test_canonical_writer_queues_deduplicated_typed_arrays() -> None:
+    """No giant JSON object array or task scan is needed for canonical publication."""
+    sql = _writer_sql("canonical_dataset_tasks")
+    assert sql.count("(source, task_ids, task_digests)") == 3
+    assert sql.count("array_agg(r.task_id)") == 3
+    assert sql.count("array_agg(r.task_digest)") == 3
+    assert sql.count("SELECT DISTINCT task_id, task_digest FROM changed_rows") == 3
+    assert "jsonb_agg" not in sql
+    assert sql.count("HAVING count(*) > 0") == 3
 
+
+@pytest.mark.parametrize(
+    "table,columns",
+    [item for item in WRITERS.items() if item[0] != "canonical_dataset_tasks"],
+)
+def test_replay_uses_typed_rows(table: str, columns: str) -> None:
+    """Replay uses old/new row keys and current committed membership."""
     sql = member_fork_replay_sql(table)
     assert (
         f"SELECT {columns} FROM jsonb_populate_recordset("
         f"NULL::{table}, CAST(:rows AS jsonb))" in sql
     )
-    assert "SELECT DISTINCT task_id FROM candidates" in sql
     assert "INSERT INTO benchmark_member_fork_changes" not in sql
     assert "INSERT INTO benchmark_member_fork_facts" not in sql
     assert "pg_notify" not in sql
-    writer = _writer_sql(table)
-    selector = sql.split("CAST(:rows AS jsonb))),\n    ")[1].split(
-        "\n    SELECT DISTINCT task_id FROM candidates"
-    )[0]
-    assert selector in writer
+
+
+@pytest.mark.parametrize("table", WRITERS)
+def test_replay_only_returns_eligible_or_existing_ids(table: str) -> None:
+    """The worker receives only fork members and existing facts needing prune."""
+    sql = member_fork_replay_sql(table)
+    assert "eligible_or_existing AS MATERIALIZED" in sql
+    assert "FROM benchmark_member_fork_facts" in sql
+    assert MEMBER_FORK_IDS in sql
+    assert "JOIN eligible_or_existing e ON e.task_id = c.task_id" in sql
+
+
+@pytest.mark.parametrize(
+    "table", ["canonical_dataset_tasks", "canonical_dataset_publications"]
+)
+def test_canonical_lineage_walk_only_forks_and_carries_task_id(table: str) -> None:
+    """A bulk seed traverses a sparse fork relation, not the entire task catalog."""
+    sql = member_fork_replay_sql(table)
+    assert "forks AS MATERIALIZED" in sql
+    assert "FROM tasks WHERE forked_from_digest IS NOT NULL" in sql
+    assert "lineage(task_id, digest) AS" in sql
+    assert "SELECT child.task_id, child.digest FROM forks child" in sql
+    assert "SELECT task_id FROM lineage" in sql
+    assert "JOIN lineage ON t.digest" not in sql
 
 
 def test_replay_source_identifiers_are_whitelisted() -> None:
     """Only source table names from the writer registry can become identifiers."""
-    from ge_api.services.member_fork_invalidation import member_fork_replay_sql
-
     with pytest.raises(ValueError, match="source"):
         member_fork_replay_sql("not_a_source")
 
 
 def test_replay_invalidates_all_collected_targets_in_one_ordered_write() -> None:
     """Replay needs current membership eligibility only after merging all source IDs."""
-    from ge_api.services.member_fork_invalidation import INVALIDATE_MEMBER_FORK_TARGETS
-
     sql = INVALIDATE_MEMBER_FORK_TARGETS
     assert "unnest(CAST(:targets AS uuid[]))" in sql
     assert MEMBER_FORK_IDS in sql
@@ -209,3 +242,25 @@ def test_replay_invalidates_all_collected_targets_in_one_ordered_write() -> None
     assert "SET ready = false, source_benchmark = NULL" in sql
     assert "INSERT INTO benchmark_member_fork_changes" not in sql
     assert "pg_notify" not in sql
+
+
+def test_change_payload_schema_matches_source_registry() -> None:
+    """Canonical asks take typed arrays; other sources take JSON rows."""
+    from sqlalchemy.dialects.postgresql import dialect
+    from sqlalchemy.schema import CreateTable
+
+    from ge_api.db.tables import BenchmarkMemberForkChange
+
+    sql = str(
+        CreateTable(BenchmarkMemberForkChange.__table__).compile(dialect=dialect())
+    )
+    for column in ("rows JSONB", "task_ids UUID[]", "task_digests TEXT[]"):
+        assert column in sql
+        assert f"{column} NOT NULL" not in sql
+    for source in WRITERS:
+        assert f"'{source}'" in sql
+    assert "source = 'canonical_dataset_tasks' AND rows IS NULL" in sql
+    assert "task_ids IS NOT NULL AND cardinality(task_ids) > 0" in sql
+    assert "task_digests IS NOT NULL AND cardinality(task_digests) > 0" in sql
+    assert "task_ids IS NULL AND task_digests IS NULL AND rows IS NOT NULL" in sql
+    assert "jsonb_typeof(rows) = 'array' AND rows <> '[]'::jsonb" in sql

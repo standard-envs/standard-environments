@@ -205,6 +205,52 @@ async def test_postcommit_replay_resolves_membership_that_landed_mid_write(
     assert committed == [bench, replay, refresh]
 
 
+@pytest.mark.asyncio
+async def test_compact_canonical_seeds_coalesce_and_replay_without_pairs() -> None:
+    """Union distinct ids and digests, preserve noncanonical rows and served asks."""
+    first, second, target = uuid4(), uuid4(), uuid4()
+    asks = [
+        SimpleNamespace(
+            ask_id=1,
+            source="canonical_dataset_tasks",
+            rows=None,
+            task_ids=[first],
+            task_digests=["shared", "old"],
+        ),
+        SimpleNamespace(
+            ask_id=2,
+            source="canonical_dataset_tasks",
+            rows=None,
+            task_ids=[first, second],
+            task_digests=["shared", "new"],
+        ),
+        SimpleNamespace(
+            ask_id=3,
+            source="users",
+            rows=[{"user_id": "u"}],
+            task_ids=None,
+            task_digests=None,
+        ),
+    ]
+    session = AsyncMock()
+    session.scalars.return_value = Mock(all=lambda: asks)
+    session.execute.side_effect = [
+        Mock(scalars=lambda: Mock(all=lambda: [target])),
+        Mock(scalars=lambda: Mock(all=lambda: [target])),
+        None,
+        None,
+    ]
+    assert await member_fork_facts.replay_member_fork_changes(session)
+    canonical, users, invalidate, delete = session.execute.await_args_list
+    assert canonical.args[1] == {
+        "task_ids": sorted([first, second]),
+        "task_digests": ["new", "old", "shared"],
+    }
+    assert users.args[1] == {"rows": '[{"user_id": "u"}]'}
+    assert invalidate.args[1] == {"targets": [target]}
+    assert [1, 2, 3] in delete.args[0].compile().params.values()
+
+
 def test_schema_migration_freezes_invalidation_sql_and_never_backfills(
     monkeypatch,
 ) -> None:

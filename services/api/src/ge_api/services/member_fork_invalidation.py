@@ -1,4 +1,4 @@
-"""Writer-transaction invalidation of shared canonical/custom member fork facts."""
+"""Durable change seeds and post-commit selectors for member fork facts."""
 
 from __future__ import annotations
 
@@ -18,16 +18,30 @@ ORDER BY task_id
 ON CONFLICT DO NOTHING"""
 
 
-# Source names follow the fixed chain, seeded even from missing middle/old digests.
-_LINEAGE = """lineage(digest) AS (
-        SELECT digest FROM seeds
+# Source names follow the fixed chain even from missing middle/old digests.
+# Task.digest is unique; direct IDs cover seeds and recursive rows carry child IDs.
+_LINEAGE = """forks AS MATERIALIZED (
+        SELECT task_id, digest, forked_from_digest
+        FROM tasks WHERE forked_from_digest IS NOT NULL
+    ), lineage(task_id, digest) AS (
+        SELECT child.task_id, child.digest FROM forks child
+        WHERE child.forked_from_digest IN (SELECT digest FROM seeds)
         UNION
-        SELECT child.digest FROM tasks child
+        SELECT child.task_id, child.digest FROM forks child
         JOIN lineage ON child.forked_from_digest = lineage.digest
     )"""
-_LINEAGE_TARGETS = (
-    """SELECT t.task_id FROM tasks t JOIN lineage ON t.digest = lineage.digest"""
-)
+_LINEAGE_TARGETS = "SELECT task_id FROM lineage"
+
+# Canonical membership's old/new IDs and digests are independent sets.
+_CANONICAL_MEMBERSHIP = f"""seeds AS (
+        SELECT unnest(CAST(:task_digests AS text[])) AS digest
+    ), {_LINEAGE},
+    candidates AS (
+        SELECT unnest(CAST(:task_ids AS uuid[])) AS task_id
+        UNION
+        {_LINEAGE_TARGETS}
+    )"""
+
 
 # Any origin-family version can become visible, accepted or runnable. Every possible
 # catch-up target is safe to invalidate, even if a later catch-up overrides it.
@@ -70,10 +84,7 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     (
         "canonical_dataset_tasks",
         ("dataset_id", "task_id", "task_digest"),
-        _task_targets(
-            "SELECT r.task_id, r.task_digest AS digest FROM changed_rows r",
-            lineage=True,
-        ),
+        _CANONICAL_MEMBERSHIP,
     ),
     (
         "canonical_dataset_publications",
@@ -166,11 +177,8 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     (
         "users",
         ("user_id", "role", "is_active"),
-        f"""candidates AS (
-        SELECT task_id FROM ({MEMBER_FORK_IDS}) eligible
-        WHERE EXISTS (SELECT 1 FROM changed_rows)
-        UNION
-        SELECT task_id FROM benchmark_member_fork_facts
+        """candidates AS (
+        SELECT task_id FROM eligible_or_existing
         WHERE EXISTS (SELECT 1 FROM changed_rows)
     )""",
     ),
@@ -196,41 +204,51 @@ INVALIDATE_MEMBER_FORK_TARGETS = f"""WITH candidates AS (
 {_INVALIDATE}"""
 
 
+_ELIGIBLE_OR_EXISTING = f"""eligible_or_existing AS MATERIALIZED (
+        SELECT task_id FROM benchmark_member_fork_facts
+        UNION
+        {MEMBER_FORK_IDS}
+    )"""
+
+
 def member_fork_replay_sql(source: str) -> str:
-    """Replay the writer's selector against committed state; bind JSON as :rows."""
+    """Select affected live member forks and existing facts from committed seeds."""
     for table, columns, selector in SOURCES:
         if table == source:
-            listed = ", ".join(columns)
+            changed_rows = ""
+            if table != "canonical_dataset_tasks":
+                listed = ", ".join(columns)
+                changed_rows = (
+                    "changed_rows AS (\n"
+                    f"        SELECT {listed} FROM jsonb_populate_recordset("
+                    f"NULL::{table}, CAST(:rows AS jsonb))),\n    "
+                )
             return (
-                "WITH RECURSIVE changed_rows AS (\n"
-                f"        SELECT {listed} FROM jsonb_populate_recordset("
-                f"NULL::{table}, CAST(:rows AS jsonb))),\n"
-                f"    {selector}\n    SELECT DISTINCT task_id FROM candidates"
+                f"WITH RECURSIVE {changed_rows}{_ELIGIBLE_OR_EXISTING},\n"
+                f"    {selector}\n"
+                "    SELECT DISTINCT c.task_id FROM candidates c\n"
+                "    JOIN eligible_or_existing e ON e.task_id = c.task_id"
             )
     raise ValueError(f"Unknown member fork change source: {source}")
 
 
-def _invalidate(table: str, rows: str, selector: str) -> str:
-    """Write pending facts and durable old/new seeds in the source transaction."""
-    # A concurrent writer may introduce dependencies absent from this snapshot.
-    # Queue even when the selector found no candidate; the drain will replay it.
-    return f"""WITH RECURSIVE changed_rows AS ({rows}),
-    {selector},
-    queued AS (
-        INSERT INTO benchmark_member_fork_changes (source, rows)
-        SELECT '{table}', jsonb_agg(to_jsonb(r)) FROM changed_rows r
-        HAVING count(*) > 0
-        RETURNING ask_id
-    ), invalidated AS (
-        {_INVALIDATE}
-        RETURNING task_id
-    )
-    SELECT EXISTS (SELECT 1 FROM queued) INTO has_changes;"""
+def _enqueue(table: str, rows: str) -> str:
+    """Store only nonempty transition seeds, without reading any dependency table."""
+    if table == "canonical_dataset_tasks":
+        columns = "source, task_ids, task_digests"
+        values = "array_agg(r.task_id), array_agg(r.task_digest)"
+        source = "(SELECT DISTINCT task_id, task_digest FROM changed_rows) r"
+    else:
+        columns = "source, rows"
+        values = "jsonb_agg(to_jsonb(r))"
+        source = "changed_rows r"
+    return f"""WITH changed_rows AS ({rows})
+    INSERT INTO benchmark_member_fork_changes ({columns})
+    SELECT '{table}', {values} FROM {source}
+    HAVING count(*) > 0;"""
 
 
-def _trigger_sql(
-    table: str, columns: tuple[str, ...], selector: str
-) -> tuple[str, ...]:
+def _trigger_sql(table: str, columns: tuple[str, ...]) -> tuple[str, ...]:
     """Install one transition-table function and statement trigger for every event."""
     # As in key_triggers, use set differences: UPDATE OF forbids transition tables.
     old, new = "member_fork_old_rows", "member_fork_new_rows"
@@ -246,16 +264,15 @@ def _trigger_sql(
     return (
         f"""CREATE FUNCTION member_fork_{table}() RETURNS trigger
 LANGUAGE plpgsql AS $$
-DECLARE has_changes boolean;
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        {_invalidate(table, f"SELECT {listed} FROM {new}", selector)}
+        {_enqueue(table, f"SELECT {listed} FROM {new}")}
     ELSIF TG_OP = 'DELETE' THEN
-        {_invalidate(table, f"SELECT {listed} FROM {old}", selector)}
+        {_enqueue(table, f"SELECT {listed} FROM {old}")}
     ELSE
-        {_invalidate(table, moved, selector)}
+        {_enqueue(table, moved)}
     END IF;
-    IF has_changes THEN
+    IF FOUND THEN
         PERFORM pg_notify('ge_live_changes', 'queue:behind-forks');
     END IF;
     RETURN NULL;
@@ -273,9 +290,7 @@ $$""",
 def member_fork_sql() -> tuple[str, ...]:
     """Every statement installing the member fork invalidation triggers."""
     return tuple(
-        sql
-        for table, columns, targets in SOURCES
-        for sql in _trigger_sql(table, columns, targets)
+        sql for table, columns, _ in SOURCES for sql in _trigger_sql(table, columns)
     )
 
 
