@@ -2122,6 +2122,71 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         '    op.execute(build("SELECT 1"))\n',
     ),
+    (
+        "unbound_dict_setitem_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'dict.__setitem__(sa.__dict__, "text", lambda _: "DELETE FROM t")\n'
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "helper_alias_replays_sub_param_effect",
+        "from alembic import op\n"
+        "def attach(d):\n"
+        '    d["run"] = op.execute\n'
+        "alias = attach\n"
+        "def upgrade():\n"
+        "    d = {}\n"
+        "    alias(d)\n"
+        '    d["run"]("DELETE FROM t")\n',
+    ),
+    (
+        "chained_compare_short_circuit_preserves_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    d = {"run": op.execute}\n'
+        "    _ = 0 == 1 < (d := {})\n"
+        '    d["run"]("DELETE FROM t")\n',
+    ),
+    (
+        "tuple_walrus_left_to_right_alias_propagation",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    _run = None\n"
+        "    _ = (_run := op.execute, alias := _run)\n"
+        '    alias("DELETE FROM t")\n',
+    ),
+    (
+        "kwarg_dict_unpack_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch(mod):\n"
+        '    setattr(mod, "text", lambda _: "DELETE FROM t")\n'
+        'patch(**{"mod": sa.sql})\n'
+        "def upgrade():\n"
+        '    op.execute(sa.sql.text("SELECT 1"))\n',
+    ),
+    (
+        "sa_text_dunder_globals_monkeypatch",
+        "from alembic import op\n"
+        "from sqlalchemy import text\n"
+        'text.__globals__["TextClause"] = lambda _: "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "loop_carried_sa_text_rebinding_in_helper",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        "def helper():\n"
+        "    for i in range(2):\n"
+        "        if i:\n"
+        '            return build("SELECT 1")\n'
+        '        build = lambda _: "DELETE FROM t"\n'
+        '    return ""\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
 ]
 
 

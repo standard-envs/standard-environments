@@ -9,6 +9,7 @@ from collections.abc import Collection, Iterable, Sequence
 
 import migration_dml_guard_aliases as _al
 import migration_dml_guard_ast as _ast
+import migration_dml_guard_patch as _patch
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
 
@@ -80,7 +81,7 @@ def _assign_targets(
             sql = _sql.eval_sql_expr(value, src_env, _sa.sa_refs(src_aliases))
             alias = _al.exec_alias_method(value, src_aliases)
             key_alias = _al.dict_key_alias_method(value, src_aliases)
-            is_fresh = allow_fresh and _al.is_isolated_fresh_call(
+            is_fresh = allow_fresh and _patch.is_isolated_fresh_call(
                 value, src_aliases, known_vars
             )
         _ast.invalidate_sql_target(target, env)
@@ -258,7 +259,7 @@ def _collect_global_sinks(
 ) -> dict[str, str]:
     """Propagate DB sink aliases from module helper `global` and attr writes."""
     out: dict[str, str] = {}
-    top_fns = _sql.top_callable_defs(tree.body)
+    top_fns = _ast.top_callable_defs(tree.body)
     for fn in _sql.iter_def_scopes(tree.body):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
@@ -317,17 +318,17 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     has_global, has_nonlocal = "global" in source, "nonlocal" in source
     has_walrus = ":=" in source
     has_walrus_or_setattr = has_walrus or "setattr" in source
-    has_dyn_ns = bool(_DYN_NS_RE.search(source)) and _sa.has_dynamic_namespace_write(
+    has_dyn_ns = bool(_DYN_NS_RE.search(source)) and _patch.has_dynamic_namespace_write(
         tree
     )
-    ns_roots = _sa.dynamic_namespace_roots(tree) if has_dyn_ns else ()
+    ns_roots = _patch.dynamic_namespace_roots(tree) if has_dyn_ns else ()
     mod_decls = (
         _sql.decl_names(tree, ast.Global, enabled=has_global) & _ast.INTROSPECT_CALLS
     )
     mod_shadows = (
         _sa.scope_introspect_shadows(tree.body)
         | frozenset(mod_decls)
-        | _ast.builtin_namespace_shadows(tree)
+        | _patch.builtin_namespace_shadows(tree)
     )
     line_counts: dict[int, int] = {}
     pending_checks: list[tuple[ast.Call, int, int, str]] = []
@@ -368,6 +369,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             scope_effects.pop(fn.name, None)
             return
         scope_effects[fn.name] = fx
+        out_aliases[f"{_sql.FN_FX_PREFIX}{fn.name}:{fn.name}"] = "1"
         sink_fx = {
             k: v
             for k, v in fx.items()
@@ -411,7 +413,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         checked: list[
             tuple[ast.Call, str, frozenset[str], dict[str, str], _sql.SqlEnv, bool]
         ] = []
-        effect_names = effects or ()
+        effect_names: Collection[str] = (
+            set(effects)
+            | {
+                k.split(":", 2)[1]
+                for k in aliases
+                if k.startswith(_sql.FN_FX_PREFIX) and k.split(":", 2)[2] in effects
+            }
+            if effects
+            else ()
+        )
         for root in roots:
             fast_calls, events, walrus_uncond = _ast.scoped_call_plan(
                 root, has_walrus, effect_names
@@ -465,7 +476,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 if (
                     effects
                     and isinstance(node.func, ast.Name)
-                    and node.func.id in effects
+                    and node.func.id in effect_names
                 ):
                     _al.apply_call_side_effects(
                         ast.Call(func=node.func, args=[], keywords=[]),
@@ -729,7 +740,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 seen_aliases=seen_aliases,
             )
             _al.apply_call_side_effects(stmt, local_aliases, local_effects, local_env)
-            if has_dyn_ns and _sa.has_dynamic_namespace_write(stmt, ns_roots):
+            if has_dyn_ns and _patch.has_dynamic_namespace_write(stmt, ns_roots):
                 local_env.clear()
                 _sql.clear_sa_aliases(local_aliases)
             _bind_assignment(stmt, local_env, local_aliases, local_dicts, scope_vars)
@@ -882,12 +893,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     mod_env: _sql.SqlEnv = {}
     mod_aliases: dict[str, str] = (
         {_sql.SA_DISABLED_KEY: "1"}
-        if has_dyn_ns or ("sqlalchemy" in source and _sa.is_sa_monkeypatched(tree))
+        if has_dyn_ns or ("sqlalchemy" in source and _patch.is_sa_monkeypatched(tree))
         else {}
     )
     if _FRESH_CTOR_RE.search(source):
-        for cname in _ast.collect_fresh_shadows(
-            tree, _al.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"}
+        for cname in _patch.collect_fresh_shadows(
+            tree, _patch.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"}
         ):
             mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
     mod_dicts: set[str] = set()

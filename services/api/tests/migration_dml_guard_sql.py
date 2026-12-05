@@ -23,6 +23,7 @@ FRESH_SHADOW_PREFIX = "meta:fresh_shadow:"
 ANY_ATTR_PREFIX = "anyattr:"
 SINK_RET_PREFIX = "ret:"
 SUB_PARAM_PREFIX = "sub_param:"
+FN_FX_PREFIX = "fn_fx:"
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 ALWAYS_BOUNDED_METHODS = frozenset(
@@ -933,6 +934,9 @@ def clear_alias_name(aliases: dict[str, str], name: str) -> None:
     aliases.pop(f"{KEY_ALIAS_PREFIX}{name}", None)
     aliases.pop(f"{FRESH_PREFIX}{name}", None)
     aliases.pop(f"{SINK_RET_PREFIX}{name}", None)
+    fn_pfx = f"{FN_FX_PREFIX}{name}:"
+    for key in [k for k in aliases if k.startswith(fn_pfx)]:
+        aliases.pop(key, None)
     clear_attr_and_sa(aliases, name)
 
 
@@ -977,21 +981,3 @@ def copy_global_aliases(
         for key, val in mod_aliases.items():
             if key.startswith(prefixes):
                 fn_aliases[key] = val
-
-
-def top_callable_defs(
-    stmts: Sequence[ast.stmt],
-) -> set[ast.FunctionDef | ast.AsyncFunctionDef]:
-    """Return functions/class methods reachable without entering function bodies."""
-    found: set[ast.FunctionDef | ast.AsyncFunctionDef] = set()
-    stack: list[ast.stmt] = list(stmts)
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            found.add(cur)
-        elif isinstance(cur, ast.ClassDef):
-            stack.extend(cur.body)
-        else:
-            for block in child_stmt_blocks(cur):
-                stack.extend(block)
-    return found

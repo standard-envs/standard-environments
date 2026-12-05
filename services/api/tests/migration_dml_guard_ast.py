@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
@@ -13,6 +13,7 @@ from migration_dml_guard_sql import (
     arg_names,
     attr_alias_key,
     attr_key_root,
+    child_stmt_blocks,
     clear_alias_name,
     drop_names,
     obj_dict_target,
@@ -188,128 +189,6 @@ def invalidate_sql_target(target: ast.AST, env: SqlEnv) -> None:
     drop_names(env, target_names(target))
 
 
-def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset[str]:
-    """Return tracked fresh constructor/module names bound or shadowed in `tree`."""
-    watched = frozenset(names)
-    shadows: set[str] = set()
-    named_nodes = (
-        ast.FunctionDef,
-        ast.AsyncFunctionDef,
-        ast.ClassDef,
-        ast.ExceptHandler,
-        ast.MatchAs,
-        ast.MatchStar,
-    )
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name.split(".")[0]
-                if local in watched and not (
-                    alias.name == "types" and alias.asname is None
-                ):
-                    shadows.add(local)
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            for alias in node.names:
-                if alias.name == "*":
-                    if mod != "alembic.op":
-                        shadows.update(watched)
-                else:
-                    local = alias.asname or alias.name
-                    if local in watched and not (
-                        mod == "types"
-                        and alias.name == "SimpleNamespace"
-                        and alias.asname is None
-                    ):
-                        shadows.add(local)
-        elif isinstance(node, named_nodes) and node.name is not None:
-            if node.name in watched:
-                shadows.add(node.name)
-        elif isinstance(node, ast.arg) and node.arg in watched:
-            shadows.add(node.arg)
-        elif (
-            isinstance(node, ast.Name)
-            and isinstance(node.ctx, (ast.Store, ast.Del))
-            and node.id in watched
-        ):
-            shadows.add(node.id)
-        elif isinstance(node, ast.Attribute) and isinstance(
-            node.ctx, (ast.Store, ast.Del)
-        ):
-            if node.attr == "SimpleNamespace":
-                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
-            elif (
-                isinstance(node.value, ast.Name)
-                and node.value.id == "types"
-                and "types" in watched
-            ):
-                shadows.add("types")
-        elif isinstance(node, ast.Subscript) and isinstance(
-            node.ctx, (ast.Store, ast.Del)
-        ):
-            val = node.value
-            is_types_dict = (
-                isinstance(val, ast.Attribute)
-                and isinstance(val.value, ast.Name)
-                and (
-                    (val.value.id == "types" and val.attr == "__dict__")
-                    or (val.value.id == "sys" and val.attr == "modules")
-                )
-            ) or (
-                isinstance(val, ast.Call)
-                and isinstance(val.func, ast.Name)
-                and val.func.id == "vars"
-                and val.args
-                and isinstance(val.args[0], ast.Name)
-                and val.args[0].id == "types"
-            )
-            if is_types_dict:
-                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
-        elif isinstance(node, ast.Call):
-            fn = node.func
-            if isinstance(fn, ast.Name) and fn.id == "setattr" and len(node.args) >= 2:
-                tgt_arg, attr_arg = node.args[0], node.args[1]
-                if (isinstance(tgt_arg, ast.Name) and tgt_arg.id == "types") or (
-                    isinstance(attr_arg, ast.Constant)
-                    and attr_arg.value == "SimpleNamespace"
-                ):
-                    shadows.update(
-                        k for k in ("types", "SimpleNamespace") if k in watched
-                    )
-            elif (
-                isinstance(fn, ast.Attribute)
-                and fn.attr in MUTATING_METHODS | {"__setitem__", "__delitem__"}
-                and (
-                    (
-                        isinstance(fn.value, ast.Attribute)
-                        and isinstance(fn.value.value, ast.Name)
-                        and (
-                            (
-                                fn.value.value.id == "types"
-                                and fn.value.attr == "__dict__"
-                            )
-                            or (
-                                fn.value.value.id == "sys"
-                                and fn.value.attr == "modules"
-                            )
-                        )
-                    )
-                    or (
-                        isinstance(fn.value, ast.Call)
-                        and isinstance(fn.value.func, ast.Name)
-                        and fn.value.func.id == "vars"
-                        and fn.value.args
-                        and isinstance(fn.value.args[0], ast.Name)
-                        and fn.value.args[0].id == "types"
-                    )
-                )
-            ):
-                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
-        elif isinstance(node, ast.MatchMapping) and node.rest in watched:
-            shadows.add(node.rest)
-    return frozenset(shadows)
-
-
 def iter_write_leaf_targets(targets: Iterable[ast.expr]) -> Iterator[ast.expr]:
     """Yield leaf write targets, unwrapping nested tuple, list, or starred unpacking."""
     stack = list(reversed(list(targets)))
@@ -414,21 +293,14 @@ def assign_src_root(node: ast.AST) -> str | None:
 
 
 def stmt_named_exprs(stmt: ast.AST) -> Iterator[tuple[ast.NamedExpr, bool]]:
-    """Yield `(named_expr, unconditional)` pairs directly owned by `stmt`."""
+    """Yield `(named_expr, unconditional)` pairs in Python evaluation order."""
     stack: list[tuple[ast.AST, bool]] = []
     if isinstance(stmt, ast.expr):
         stack.append((stmt, True))
     else:
-        for field in stmt._fields:
-            val = getattr(stmt, field)
-            if isinstance(val, ast.AST) and not isinstance(val, _SKIP_STMT_EXPR):
-                stack.append((val, True))
-            elif isinstance(val, list):
-                for item in val:
-                    if isinstance(item, ast.AST) and not isinstance(
-                        item, _SKIP_STMT_EXPR
-                    ):
-                        stack.append((item, True))
+        for child in reversed(list(_iter_eval_children(stmt))):
+            if not isinstance(child, _SKIP_STMT_EXPR):
+                stack.append((child, True))
     while stack:
         cur, uncond = stack.pop()
         if isinstance(cur, ast.NamedExpr):
@@ -437,41 +309,37 @@ def stmt_named_exprs(stmt: ast.AST) -> Iterator[tuple[ast.NamedExpr, bool]]:
                 stack.append((cur.value, uncond))
             continue
         if isinstance(cur, ast.Lambda):
-            for d in (*cur.args.defaults, *cur.args.kw_defaults):
+            for d in reversed((*cur.args.defaults, *cur.args.kw_defaults)):
                 if d is not None and not isinstance(d, _SKIP_STMT_EXPR):
                     stack.append((d, uncond))
             continue
         if isinstance(cur, ast.BoolOp) and cur.values:
-            stack.append((cur.values[0], uncond))
-            for val in cur.values[1:]:
+            for val in reversed(cur.values[1:]):
                 stack.append((val, False))
+            stack.append((cur.values[0], uncond))
             continue
         if isinstance(cur, ast.IfExp):
-            stack.extend(((cur.test, uncond), (cur.body, False), (cur.orelse, False)))
+            stack.extend(((cur.orelse, False), (cur.body, False), (cur.test, uncond)))
+            continue
+        if isinstance(cur, ast.Compare):
+            for idx in range(len(cur.comparators) - 1, -1, -1):
+                stack.append((cur.comparators[idx], uncond if idx == 0 else False))
+            stack.append((cur.left, uncond))
             continue
         if isinstance(cur, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
-            if cur.generators:
-                stack.append((cur.generators[0].iter, uncond))
-                for gen in cur.generators[1:]:
-                    stack.append((gen.iter, False))
-                for gen in cur.generators:
-                    for cond in gen.ifs:
-                        stack.append((cond, False))
-            for elt in (
-                (cur.key, cur.value) if isinstance(cur, ast.DictComp) else (cur.elt,)
-            ):
+            elts = (cur.key, cur.value) if isinstance(cur, ast.DictComp) else (cur.elt,)
+            for elt in reversed(elts):
                 stack.append((elt, False))
+            if cur.generators:
+                for idx in range(len(cur.generators) - 1, -1, -1):
+                    gen = cur.generators[idx]
+                    for cond in reversed(gen.ifs):
+                        stack.append((cond, False))
+                    stack.append((gen.iter, uncond if idx == 0 else False))
             continue
-        for field in cur._fields:
-            val = getattr(cur, field)
-            if isinstance(val, ast.AST) and not isinstance(val, _SKIP_STMT_EXPR):
-                stack.append((val, uncond))
-            elif isinstance(val, list):
-                for item in val:
-                    if isinstance(item, ast.AST) and not isinstance(
-                        item, _SKIP_STMT_EXPR
-                    ):
-                        stack.append((item, uncond))
+        for child in reversed(list(_iter_eval_children(cur))):
+            if not isinstance(child, _SKIP_STMT_EXPR):
+                stack.append((child, uncond))
 
 
 def def_scope_ref_names(
@@ -503,30 +371,63 @@ def unpack_assign_targets(target: ast.AST) -> Iterator[ast.AST]:
 def call_param_binds(
     call: ast.Call, fn_args: ast.arguments
 ) -> list[tuple[ast.expr, list[ast.expr]]]:
-    """Map actual call arguments onto formal parameter `Name` targets."""
+    """Map actual call arguments (expanding literal `*`/`**`) onto parameter `Name`s."""
     pos_names = [a.arg for a in (*fn_args.posonlyargs, *fn_args.args)]
     kw_names = pos_names[len(fn_args.posonlyargs) :] + [
         a.arg for a in fn_args.kwonlyargs
     ]
     all_names = [*pos_names, *(a.arg for a in fn_args.kwonlyargs)]
     binds: list[tuple[ast.expr, list[ast.expr]]] = []
-    for idx, arg in enumerate(call.args):
-        if isinstance(arg, ast.Starred):
-            tgts: list[ast.expr] = [ast.Name(id=n) for n in all_names[idx:]]
+    pos_idx, dyn_star = 0, False
+
+    def bind_pos_val(val: ast.expr) -> None:
+        """Bind one expanded positional expression or fall back after dynamic `*`."""
+        nonlocal pos_idx, dyn_star
+        if dyn_star:
+            tgts: list[ast.expr] = [ast.Name(id=n) for n in all_names[pos_idx:]]
             if fn_args.vararg is not None:
                 tgts.append(ast.Name(id=fn_args.vararg.arg))
             if tgts:
-                binds.append((arg.value, tgts))
-        elif idx < len(pos_names):
-            binds.append((arg, [ast.Name(id=pos_names[idx])]))
+                binds.append((val, tgts))
+        elif pos_idx < len(pos_names):
+            binds.append((val, [ast.Name(id=pos_names[pos_idx])]))
+            pos_idx += 1
         elif fn_args.vararg is not None:
-            binds.append((arg, [ast.Name(id=fn_args.vararg.arg)]))
+            binds.append((val, [ast.Name(id=fn_args.vararg.arg)]))
+
+    def kw_all_targets() -> list[ast.expr]:
+        """Return parameter targets for dynamic keyword mapping."""
+        tgts: list[ast.expr] = [ast.Name(id=n) for n in kw_names]
+        if fn_args.kwarg is not None:
+            tgts.append(ast.Name(id=fn_args.kwarg.arg))
+        return tgts
+
+    for arg in call.args:
+        if isinstance(arg, ast.Starred):
+            if not dyn_star and isinstance(arg.value, (ast.Tuple, ast.List)):
+                for elt in arg.value.elts:
+                    if isinstance(elt, ast.Starred):
+                        dyn_star = True
+                        bind_pos_val(elt.value)
+                    else:
+                        bind_pos_val(elt)
+            else:
+                dyn_star = True
+                bind_pos_val(arg.value)
+        else:
+            bind_pos_val(arg)
     for kw in call.keywords:
         if kw.arg is None:
-            tgts = [ast.Name(id=n) for n in kw_names]
-            if fn_args.kwarg is not None:
-                tgts.append(ast.Name(id=fn_args.kwarg.arg))
-            if tgts:
+            if isinstance(kw.value, ast.Dict):
+                for key, val in zip(kw.value.keys, kw.value.values, strict=False):
+                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                        if key.value in kw_names:
+                            binds.append((val, [ast.Name(id=key.value)]))
+                        elif fn_args.kwarg is not None:
+                            binds.append((val, [ast.Name(id=fn_args.kwarg.arg)]))
+                    elif tgts := kw_all_targets():
+                        binds.append((val, tgts))
+            elif tgts := kw_all_targets():
                 binds.append((kw.value, tgts))
         elif kw.arg in kw_names:
             binds.append((kw.value, [ast.Name(id=kw.arg)]))
@@ -838,153 +739,19 @@ def bump_line_counts(line_counts: dict[int, int], call: ast.Call) -> None:
         line_counts[line] = line_counts.get(line, 0) + 1
 
 
-def builtin_namespace_shadows(tree: ast.AST) -> frozenset[str]:
-    """Return `INTROSPECT_CALLS` names mutated via `builtins`/`__builtins__`."""
-    ns_roots: set[str] = {"builtins", "__builtins__"}
-    dict_roots: set[str] = {"__builtins__"}
-    alias_pairs: list[tuple[str, ast.expr]] = []
-    nodes = list(ast.walk(tree))
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "builtins":
-                    ns_roots.add(alias.asname or "builtins")
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for tgt in tgts:
-                for tname in target_names(tgt):
-                    alias_pairs.append((tname, node.value))
-        elif isinstance(node, ast.NamedExpr):
-            alias_pairs.append((node.target.id, node.value))
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            alias_pairs.extend(param_default_pairs(node.args))
-    changed = True
-    while changed and alias_pairs:
-        changed = False
-        for tname, val in alias_pairs:
-            if (
-                isinstance(val, ast.Name)
-                and val.id in ns_roots
-                and tname not in ns_roots
-            ):
-                ns_roots.add(tname)
-                changed = True
-            if (
-                _is_builtin_dict_expr(val, ns_roots, dict_roots)
-                and tname not in dict_roots
-            ):
-                dict_roots.add(tname)
-                changed = True
-    out: set[str] = set()
-    for node in nodes:
-        if isinstance(node, ast.Attribute) and isinstance(
-            node.ctx, (ast.Store, ast.Del)
-        ):
-            if (
-                isinstance(node.value, ast.Name)
-                and node.value.id in ns_roots
-                and node.attr in INTROSPECT_CALLS
-            ):
-                out.add(node.attr)
-        elif (
-            isinstance(node, ast.Subscript)
-            and isinstance(node.ctx, (ast.Store, ast.Del))
-            and _is_builtin_dict_expr(node.value, ns_roots, dict_roots)
-        ):
-            sl = node.slice
-            if isinstance(sl, ast.Constant) and isinstance(sl.value, str):
-                if sl.value in INTROSPECT_CALLS:
-                    out.add(sl.value)
-            else:
-                return INTROSPECT_CALLS
-        elif (
-            isinstance(node, ast.AugAssign)
-            and isinstance(node.op, ast.BitOr)
-            and _is_builtin_dict_expr(node.target, ns_roots, dict_roots)
-        ):
-            if isinstance(node.value, ast.Dict) and all(
-                isinstance(k, ast.Constant) and isinstance(k.value, str)
-                for k in node.value.keys
-            ):
-                out.update(
-                    k.value
-                    for k in node.value.keys
-                    if isinstance(k, ast.Constant)
-                    and isinstance(k.value, str)
-                    and k.value in INTROSPECT_CALLS
-                )
-            else:
-                return INTROSPECT_CALLS
-        elif isinstance(node, ast.Call):
-            fn = node.func
-            if (
-                isinstance(fn, ast.Name)
-                and fn.id == "setattr"
-                and len(node.args) >= 2
-                and isinstance(node.args[0], ast.Name)
-                and node.args[0].id in ns_roots
-            ) or (
-                isinstance(fn, ast.Attribute)
-                and fn.attr == "__setattr__"
-                and node.args
-                and isinstance(fn.value, ast.Name)
-                and fn.value.id in ns_roots
-            ):
-                attr_arg = node.args[1] if isinstance(fn, ast.Name) else node.args[0]
-                if isinstance(attr_arg, ast.Constant) and isinstance(
-                    attr_arg.value, str
-                ):
-                    if attr_arg.value in INTROSPECT_CALLS:
-                        out.add(attr_arg.value)
-                else:
-                    return INTROSPECT_CALLS
-            elif (
-                isinstance(fn, ast.Attribute)
-                and fn.attr
-                in {
-                    "update",
-                    "setdefault",
-                    "__setitem__",
-                    "__delitem__",
-                    "pop",
-                    "popitem",
-                    "clear",
-                }
-                and _is_builtin_dict_expr(fn.value, ns_roots, dict_roots)
-            ):
-                if (
-                    fn.attr == "update"
-                    and len(node.args) <= 1
-                    and (
-                        not node.args
-                        or (
-                            isinstance(node.args[0], ast.Dict)
-                            and all(
-                                isinstance(k, ast.Constant) and isinstance(k.value, str)
-                                for k in node.args[0].keys
-                            )
-                        )
-                    )
-                ):
-                    out.update(
-                        kw.arg for kw in node.keywords if kw.arg in INTROSPECT_CALLS
-                    )
-                    if node.args and isinstance(node.args[0], ast.Dict):
-                        out.update(
-                            k.value
-                            for k in node.args[0].keys
-                            if isinstance(k, ast.Constant)
-                            and isinstance(k.value, str)
-                            and k.value in INTROSPECT_CALLS
-                        )
-                elif (
-                    fn.attr in {"setdefault", "__setitem__", "__delitem__", "pop"}
-                    and node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and isinstance(node.args[0].value, str)
-                ):
-                    if node.args[0].value in INTROSPECT_CALLS:
-                        out.add(node.args[0].value)
-                else:
-                    return INTROSPECT_CALLS
-    return frozenset(out)
+def top_callable_defs(
+    stmts: Sequence[ast.stmt],
+) -> set[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Return functions/class methods reachable without entering function bodies."""
+    found: set[ast.FunctionDef | ast.AsyncFunctionDef] = set()
+    stack: list[ast.stmt] = list(stmts)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.add(cur)
+        elif isinstance(cur, ast.ClassDef):
+            stack.extend(cur.body)
+        else:
+            for block in child_stmt_blocks(cur):
+                stack.extend(block)
+    return found

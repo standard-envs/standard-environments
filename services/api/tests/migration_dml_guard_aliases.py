@@ -6,12 +6,13 @@ import ast
 from collections.abc import Collection
 
 import migration_dml_guard_ast as _ast
+import migration_dml_guard_patch as _patch
 import migration_dml_guard_sa as _sa
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
     CHECKED_METHODS,
+    FN_FX_PREFIX,
     FRESH_PREFIX,
-    FRESH_SHADOW_PREFIX,
     KEY_ALIAS_PREFIX,
     SA_DISABLED_KEY,
     SA_MOD_PREFIX,
@@ -45,8 +46,17 @@ from migration_dml_guard_sql import (
     target_names,
 )
 
-ISOLATED_CTOR_NAMES = frozenset({"SimpleNamespace", "dict", "list", "set", "tuple"})
 _ATTR_KEY_PREFIXES = ("attr:", "attr*:", ANY_ATTR_PREFIX)
+
+
+def _copy_fn_fx_aliases(
+    src: dict[str, str], src_name: str, dst: dict[str, str], dst_name: str
+) -> None:
+    """Propagate side-effect helper identity keys from `src_name` to `dst_name`."""
+    pfx = f"{FN_FX_PREFIX}{src_name}:"
+    for key, val in list(src.items()):
+        if key.startswith(pfx):
+            dst[f"{FN_FX_PREFIX}{dst_name}:{key[len(pfx) :]}"] = val
 
 
 def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | None:
@@ -408,57 +418,6 @@ def bind_for_aliases(
     merge_target_method(aliases, target, combined)
 
 
-def _is_known_fresh_ctor(func: ast.AST, aliases: dict[str, str]) -> bool:
-    """True only for unshadowed side-effect-free fresh container constructors."""
-    if SA_DISABLED_KEY in aliases:
-        return False
-    if isinstance(func, ast.Name):
-        return (
-            func.id in ISOLATED_CTOR_NAMES
-            and f"{FRESH_SHADOW_PREFIX}{func.id}" not in aliases
-        )
-    return (
-        isinstance(func, ast.Attribute)
-        and ast.unparse(func) == "types.SimpleNamespace"
-        and f"{FRESH_SHADOW_PREFIX}types" not in aliases
-    )
-
-
-def is_isolated_fresh_call(
-    node: ast.AST | None, aliases: dict[str, str], mutated: set[str]
-) -> bool:
-    """True when `node` constructs fresh containers from constants/fresh calls only."""
-    if not isinstance(node, ast.Call) or not _is_known_fresh_ctor(node.func, aliases):
-        return False
-    stack: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, ast.Constant):
-            continue
-        if isinstance(cur, ast.Name):
-            if (
-                cur.id in _ast.SAFE_FRESH_NAMES
-                and cur.id not in mutated
-                and cur.id not in aliases
-                and f"{FRESH_SHADOW_PREFIX}{cur.id}" not in aliases
-            ):
-                continue
-            return False
-        if isinstance(cur, ast.Call) and _is_known_fresh_ctor(cur.func, aliases):
-            stack.extend(cur.args)
-            stack.extend(kw.value for kw in cur.keywords)
-            continue
-        if isinstance(cur, (ast.Tuple, ast.List, ast.Set)):
-            stack.extend(cur.elts)
-            continue
-        if isinstance(cur, ast.Dict):
-            stack.extend(k for k in cur.keys if k is not None)
-            stack.extend(cur.values)
-            continue
-        return False
-    return True
-
-
 def invalidate_fresh_loads(
     stmt: ast.stmt, aliases: dict[str, str], mutated: set[str]
 ) -> None:
@@ -472,7 +431,7 @@ def invalidate_fresh_loads(
     discard_call = _ast.stmt_discard_attr_call(stmt)
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-        if not is_isolated_fresh_call(stmt.value, aliases, mutated):
+        if not _patch.is_isolated_fresh_call(stmt.value, aliases, mutated):
             for tgt in targets:
                 if (
                     isinstance(tgt, ast.Attribute)
@@ -541,6 +500,10 @@ def later_aliases(
         if isinstance(cur, (ast.Assign, ast.AnnAssign)) and cur.value is not None:
             for target in cur.targets if isinstance(cur, ast.Assign) else [cur.target]:
                 merge_unpacked_later(target, cur.value, aliases, out)
+                if isinstance(cur.value, ast.Name):
+                    for tname in target_names(target):
+                        _copy_fn_fx_aliases(aliases, cur.value.id, out, tname)
+                        _copy_fn_fx_aliases(aliases, cur.value.id, aliases, tname)
                 clear_sa_aliases(sa_out, target_names(target))
                 _sa.drop_sa_target_attr(target, sa_out)
         elif isinstance(cur, (ast.For, ast.AsyncFor)):
@@ -558,6 +521,9 @@ def later_aliases(
             if method := exec_alias_method(cur.value, aliases):
                 merge_aliases(out, {cur.target.id: method})
                 merge_aliases(aliases, {cur.target.id: method})
+            if isinstance(cur.value, ast.Name):
+                _copy_fn_fx_aliases(aliases, cur.value.id, out, cur.target.id)
+                _copy_fn_fx_aliases(aliases, cur.value.id, aliases, cur.target.id)
             clear_sa_aliases(sa_out, (cur.target.id,))
         elif isinstance(cur, (ast.Import, ast.ImportFrom)):
             imported = _sa.import_aliases(cur)
@@ -651,6 +617,12 @@ def assign_leaf_target(
                 clear_attr_and_sa(aliases, target.id)
             for src_name in rhs_loads - {target.id}:
                 _reroot_attr_aliases(aliases, src_name, target.id)
+            if not (isinstance(rhs, ast.Name) and rhs.id == target.id):
+                fn_pfx = f"{FN_FX_PREFIX}{target.id}:"
+                for key in [k for k in aliases if k.startswith(fn_pfx)]:
+                    aliases.pop(key, None)
+        if isinstance(rhs, ast.Name):
+            _copy_fn_fx_aliases(src_aliases, rhs.id, aliases, target.id)
         if sa_prov == SA_MOD_PREFIX:
             aliases[f"{SA_MOD_PREFIX}{target.id}"] = "sqlalchemy"
         elif sa_prov == SA_TEXT_PREFIX:
@@ -693,7 +665,7 @@ def assign_leaf_target(
             elif (root_name := subscript_root_name(target)) is not None:
                 if rhs is None or (
                     isinstance(rhs, ast.Constant)
-                    or is_isolated_fresh_call(rhs, src_aliases, set())
+                    or _patch.is_isolated_fresh_call(rhs, src_aliases, set())
                 ):
                     clear_attr_prefix(aliases, ast.unparse(target))
                 if alias is not None:
@@ -845,48 +817,57 @@ def apply_call_side_effects(
         return False
     applied = False
     for node in _ast.stmt_nodes(stmt):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and (fx := fn_effects.get(node.func.id))
-        ):
-            applied = True
-            for key, val in fx.items():
-                if key.startswith(SUB_PARAM_PREFIX):
-                    idx_s, p_name = key[len(SUB_PARAM_PREFIX) :].split(":", 1)
-                    for arg_expr in _ast.call_effect_targets(node, int(idx_s), p_name):
-                        merge_target_method(aliases, arg_expr, val)
-                        names = list(target_names(arg_expr))
-                        if isinstance(arg_expr, ast.Dict):
-                            for v in arg_expr.values:
-                                names.extend(target_names(v))
-                        for aname in names:
-                            aliases.pop(f"{FRESH_PREFIX}{aname}", None)
-                            if replay is not None:
-                                replay[0].add(aname)
-                                replay[1].add(aname)
-                elif key.startswith("drop:"):
-                    gname = key.split(":", 1)[1]
-                    if env is not None:
-                        env.pop(gname, None)
-                    if replay is not None and replay[2] is not None:
-                        replay[2].add(gname)
-                else:
-                    merge_aliases(aliases, {key: val})
-                    if replay is not None:
-                        replay[0].add(key)
-                    if ":" not in key:
-                        aliases.pop(f"{FRESH_PREFIX}{key}", None)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            fx_targets: list[str] = [node.func.id] if node.func.id in fn_effects else []
+            fn_pfx = f"{FN_FX_PREFIX}{node.func.id}:"
+            for k in list(aliases):
+                if (
+                    k.startswith(fn_pfx)
+                    and (tname := k[len(fn_pfx) :]) in fn_effects
+                    and tname not in fx_targets
+                ):
+                    fx_targets.append(tname)
+            for fx_name in fx_targets:
+                fx = fn_effects[fx_name]
+                applied = True
+                for key, val in fx.items():
+                    if key.startswith(SUB_PARAM_PREFIX):
+                        idx_s, p_name = key[len(SUB_PARAM_PREFIX) :].split(":", 1)
+                        for arg_expr in _ast.call_effect_targets(
+                            node, int(idx_s), p_name
+                        ):
+                            merge_target_method(aliases, arg_expr, val)
+                            names = list(target_names(arg_expr))
+                            if isinstance(arg_expr, ast.Dict):
+                                for v in arg_expr.values:
+                                    names.extend(target_names(v))
+                            for aname in names:
+                                aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                                if replay is not None:
+                                    replay[0].add(aname)
+                                    replay[1].add(aname)
+                    elif key.startswith("drop:"):
+                        gname = key.split(":", 1)[1]
                         if env is not None:
-                            env.pop(key, None)
-                    elif key.startswith(("attr:", "attr*:", ANY_ATTR_PREFIX)):
-                        root = (
-                            key.split(":", 1)[1]
-                            if key.startswith(ANY_ATTR_PREFIX)
-                            else attr_key_root(key)
-                        )
-                        if root is not None:
-                            aliases.pop(f"{FRESH_PREFIX}{root}", None)
+                            env.pop(gname, None)
+                        if replay is not None and replay[2] is not None:
+                            replay[2].add(gname)
+                    else:
+                        merge_aliases(aliases, {key: val})
+                        if replay is not None:
+                            replay[0].add(key)
+                        if ":" not in key:
+                            aliases.pop(f"{FRESH_PREFIX}{key}", None)
+                            if env is not None:
+                                env.pop(key, None)
+                        elif key.startswith(("attr:", "attr*:", ANY_ATTR_PREFIX)):
+                            root = (
+                                key.split(":", 1)[1]
+                                if key.startswith(ANY_ATTR_PREFIX)
+                                else attr_key_root(key)
+                            )
+                            if root is not None:
+                                aliases.pop(f"{FRESH_PREFIX}{root}", None)
     return applied
 
 
@@ -908,6 +889,8 @@ def apply_one_named_expr(
             aliases[wnode.target.id] = alias
     elif alias:
         merge_aliases(aliases, {wnode.target.id: alias})
+    if isinstance(wnode.value, ast.Name):
+        _copy_fn_fx_aliases(src, wnode.value.id, aliases, wnode.target.id)
 
 
 def apply_named_exprs(
