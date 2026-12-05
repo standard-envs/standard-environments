@@ -42,10 +42,11 @@ function renderSource(serverOverrides: Partial<typeof sampleServer> = {}, fileBo
   const server = { ...sampleServer, ...serverOverrides };
   vi.stubGlobal(
     "fetch",
-    vi.fn(/** Serve MCP server metadata, source tree, and file text. */ async (url: string) => {
-      if (url.endsWith("/tree")) return Response.json(sampleTree);
-      if (url.includes("/file?")) return new Response(fileBody);
-      return Response.json(server);
+    vi.fn(/** Serve exact M1 MCP server metadata, source tree, and file URLs. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) return new Response(fileBody);
+      if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(server);
+      return Response.json({ detail: "Not found" }, { status: 404 });
     }),
   );
   return render(

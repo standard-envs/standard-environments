@@ -74,7 +74,6 @@ export function McpLibrary() {
               aria-label="Search MCP servers"
               placeholder="Search MCP servers…"
               value={query}
-              maxLength={200}
               onChange={/** Update the client-side MCP search query. */ (event) => setQuery(event.target.value)}
               className="ml-auto rounded-lg border border-border bg-bg px-3 py-2 text-sm"
             />
@@ -120,7 +119,7 @@ export function McpLibrary() {
                         <td className="px-4 py-3 font-medium">
                           <Link
                             href={`/mcp/${encodeURIComponent(server.slug)}`}
-                            className="text-accent hover:underline"
+                            className="inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60"
                           >
                             {server.name}
                           </Link>

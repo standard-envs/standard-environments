@@ -53,7 +53,10 @@ const servers = [
 beforeEach(/** Reset fetch before each test. */ () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(/** Serve the bare M1 MCP server list. */ async () => Response.json(servers)),
+    vi.fn(/** Serve only the exact M1 MCP catalogue list route. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog") return Response.json(servers);
+      return Response.json({ detail: "Not found" }, { status: 404 });
+    }),
   );
 });
 
@@ -72,6 +75,8 @@ it("owns its scroll container and renders the MCP catalogue columns", /** Verify
   const { container } = renderLibrary();
   expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
   expect(await screen.findByRole("link", { name: "GitHub" })).toHaveAttribute("href", "/mcp/github-mcp");
+  expect(screen.getByRole("link", { name: "GitHub" })).toHaveClass("border", "bg-panel");
+  expect(screen.getByRole("searchbox", { name: "Search MCP servers" })).not.toHaveAttribute("maxLength");
   expect(screen.getByText("modelcontextprotocol/servers")).toBeVisible();
   expect(screen.getByText("typescript")).toBeVisible();
   expect(screen.getByText("stdio")).toBeVisible();
