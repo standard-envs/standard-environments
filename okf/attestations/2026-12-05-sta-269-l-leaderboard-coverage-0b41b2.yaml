@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-269-l-leaderboard-coverage"
+  at: "2026-12-05T12:52:30.820917Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard_model_refresh_decisions, leaderboard_evidence_parts_decisions, held score marks and stale build snapshots; the note was not otherwise read."
+  details: "Analyze-board changed only to cite database-free tests and describe their coverage."

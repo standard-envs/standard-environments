@@ -34,6 +34,10 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/tests/test_leaderboard_settings_decisions.py"
+  - "services/api/tests/test_leaderboard_group_decisions.py"
+  - "services/api/tests/test_leaderboard_model_group_decisions.py"
+  - "services/api/tests/test_public_benchmark_decisions.py"
   - "services/api/src/ge_api/services/round_completion.py"
   - "services/api/src/ge_api/routers/round_completion_http.py"
   - "web/src/components/round-completion.tsx"
@@ -428,6 +432,9 @@ grant takes effect (a writing role), so a lab account's Edit grant offers no lau
 landing site's benchmark number.
 
 ### The public site's listing
+
+`test_public_benchmark_decisions.py` checks run grouping, best-trial selection,
+stable task chunks and incremental document writes with database-free inputs.
 
 An admin puts a published, live benchmark on the public site with `POST /custom-benchmarks/{id}/list` (the
 detail page's "List on public site") and takes it off with `POST .../unlist`. Any number can be listed. `set_listed`
@@ -1789,6 +1796,9 @@ rows through `group_owners.GroupOwner`. The `PUT` still replaces the whole list 
 benchmark lock: it updates kept rows, adds new ones and deletes the rest. SQL never queries
 a definition's fields: it is a validated document stored whole, like the existing
 configuration documents.
+
+The database-free settings and group decision tests cover omitted versus empty task
+selections, stale saves, visible evidence choices and following current members.
 
 The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button remembers
 it for that viewer and benchmark in the browser's storage

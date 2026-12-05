@@ -26,6 +26,8 @@ covers:
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/tests/test_leaderboard_model_refresh_decisions.py"
+  - "services/api/tests/test_leaderboard_evidence_parts_decisions.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
   - "services/api/src/ge_api/services/pass_timing.py"
@@ -86,6 +88,9 @@ browser calculates nothing and runs nothing in a container. SE Analyze (the agen
 report) is separate and unchanged.
 
 ## Model-group leaderboard refresh
+
+The database-free refresh and evidence-part tests check held score marks, stale
+build snapshots, evidence identity and digest validation before a page is restored.
 
 Each saved model setup is stored on Standard's stored-page path (2026-11-02), one row per
 setup keyed by `settings_id`: a benchmark's in `analyze_model_stats`, a dataset's (public
