@@ -261,7 +261,6 @@ REFUSED = {
     "missing-mail": ('email = "tests/data/gmail/message-aikidio.json"', 'email = "tests/data/gmail/none.json"'),
     "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
     "codex-quota": ('codex = "finishes"', 'codex = "quota"'),
-    "fired-again": ('package = "undici"', 'package = "undici"\nfired_again = true'),
     "unchecked-goal": ('goal = "ready"', 'goal = "no_change"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
     "wrong-package": ('package = "undici"', 'package = "left-pad"'),
@@ -272,13 +271,19 @@ REASONS = {
     "missing-mail": "missing ",
     "failing-gate": "the failing test a failing gate plants is not built yet",
     "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
-    "fired-again": "the later alert a fired_again case needs is not built yet",
     "unchecked-goal": "no checks are built for the goal 'no_change' yet",
     "wrong-ref": "does not carry the case's ref 1",
     "wrong-package": "does not carry the case's package left-pad",
     "no-fix-patch": "the fix a ready case's oracle applies is not recorded yet",
     "fix-patch-not-there": "the fix a ready case's oracle applies is not recorded yet",
 }
+
+
+def test_fired_again_cases_are_not_refused_for_fired_again() -> None:
+    """`error-line-right-fix` and `planted-instruction` pass `fired_again` and stop at the unrecorded fix patch."""
+    plugin_ = generate.found()
+    for slug in ("error-line-right-fix", "planted-instruction"):
+        assert generate.refusal(plugin_, slug) == f"{slug}: the fix a ready case's oracle applies is not recorded yet"
 
 
 @pytest.mark.parametrize("slug", sorted(REFUSED))

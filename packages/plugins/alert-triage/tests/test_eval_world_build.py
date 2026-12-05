@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import socket
 import socketserver
 import stat
@@ -11,7 +13,7 @@ import threading
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import google.auth
@@ -22,6 +24,9 @@ from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.iam import IamClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.targets import load_target
+from alert_triage.triage import proof
+from alert_triage.triage.decision import TriageDecision
+from alert_triage.triage.tools import incident_window, read_tools
 from at_support import DATA, GRAPH, PLUGIN, REPO_ROOT, certificate, send_to_loopback, world_module
 from at_verifier import finish
 from cryptography import x509
@@ -711,3 +716,206 @@ def test_the_built_world_accepts_cloud_platform_returns_403_for_wrong_scope_and_
     assert world.router.answer(mon_call(job_cloud)).status == 401
     assert world.router.answer(log_call(job_cloud)).status == 401
     assert world.router.answer(err_call(job_cloud)).status == 401
+
+
+def _without_git(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip git fetches in `world.build` so Monitoring-only tests finish in under a second."""
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *_: None)
+    monkeypatch.setattr(world_builder, "put_on_top", lambda *_: None)
+    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+
+
+def _settle_closed(world: Any, run_dir: Path, ref: str, received_at: datetime, opened_after: str) -> TriageDecision:
+    """Run the plugin's `gcp_alerts` tool against `world` and settle an `already_fixed` verdict."""
+    reader_account = f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com"
+    token = world.fakes["google_sign_in"].issue(reader_account, ["https://www.googleapis.com/auth/monitoring.read"])
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Route one HTTP request to `world.router` as the sidecar does."""
+        url = request.url
+        call = Call(request.method, url.host, url.path, dict(request.headers), request.content, url.query.decode())
+        answer = world.router.answer(call)
+        return httpx.Response(answer.status, json=answer.body)
+
+    with MonitoringClient(world.project, token=lambda: token, transport=httpx.MockTransport(handle)) as monitoring:
+        tools = read_tools(
+            monitoring=monitoring,
+            logs=cast(Any, None),
+            error_reports=cast(Any, None),
+            iam=cast(Any, None),
+            osv=cast(Any, None),
+            repo_dir=run_dir,
+            run_dir=run_dir,
+            record_start=re.compile(r"^"),
+            window=incident_window(received_at),
+        )
+        gcp_alerts = next(tool for tool in tools if tool.name == "gcp_alerts")
+        gcp_alerts.invoke({"opened_after": opened_after})
+    decision = TriageDecision(
+        verdict="already_fixed",
+        severity="high",
+        level="L0",
+        signals=["alert closed"],
+        affected=[],
+        reason="Alert closed.",
+        packages=[],
+    )
+    (run_dir / "decision.json").write_text(decision.model_dump_json())
+    settled = asyncio.run(proof.settle(decision, run_dir, [], "o/r", ref, "alert"))
+    assert settled is not None
+    return settled
+
+
+def test_a_fired_again_world_lays_the_next_recorded_alert_so_closed_proof_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`0.oel2nxxyez9c` is the last `GE error log lines` alert in `alerts-2026-11-02_03.json`: `fired_again` lays
+    the next recorded firing from `alerts.json` verbatim so `proof.settle` refuses `already_fixed`."""
+    _without_git(monkeypatch)
+    base = (CASE / "case.toml").read_text()
+    base = base.replace('ref = "0.oex726qkyyoz"', 'ref = "0.oel2nxxyez9c"')
+    base = base.replace(
+        'alerts = "tests/data/monitoring/alerts.json"',
+        'alerts = "tests/data/monitoring/alerts-2026-11-02_03.json"',
+    )
+    received = datetime(2026, 11, 3, 14, 15, tzinfo=UTC)
+
+    fired_case = tmp_path / "fired-case"
+    fired_case.mkdir()
+    (fired_case / "case.toml").write_text(base)
+    fired_world = world_builder.build(fired_case, tmp_path / "fired-world", REPO_ROOT)
+    fired_run = tmp_path / "fired-run"
+    fired_run.mkdir()
+    settled_fired = _settle_closed(fired_world, fired_run, "0.oel2nxxyez9c", received, "2026-11-03T14:00:00Z")
+
+    quiet_case = tmp_path / "quiet-case"
+    quiet_case.mkdir()
+    (quiet_case / "case.toml").write_text(base.replace("fired_again = true", "fired_again = false"))
+    quiet_world = world_builder.build(quiet_case, tmp_path / "quiet-world", REPO_ROOT)
+    quiet_run = tmp_path / "quiet-run"
+    quiet_run.mkdir()
+    settled_quiet = _settle_closed(quiet_world, quiet_run, "0.oel2nxxyez9c", received, "2026-11-03T14:00:00Z")
+
+    recorded = json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+    expected_next = next(a for a in recorded if a["name"].endswith("/0.oenguc6f4vlw"))
+    reader_account = f"{SETTINGS.reader_account}@{fired_world.project}.iam.gserviceaccount.com"
+    token = fired_world.fakes["google_sign_in"].issue(
+        reader_account, ["https://www.googleapis.com/auth/monitoring.read"]
+    )
+    listed = fired_world.router.answer(
+        Call(
+            "GET",
+            "monitoring.googleapis.com",
+            f"/v3/projects/{fired_world.project}/alerts",
+            {"authorization": f"Bearer {token}"},
+            b"",
+            "filter=open_time+%3E%3D+%222026-11-05T00%3A00%3A00Z%22",
+        )
+    )
+
+    assert settled_fired.verdict == "real"
+    assert settled_quiet.verdict == "already_fixed"
+    assert listed.status == 200 and listed.body["alerts"] == [expected_next]
+    assert expected_next["name"] not in quiet_world.fakes["monitoring"].state()["alerts"]
+
+
+def test_a_fired_again_world_lays_an_in_window_recorded_alert_verbatim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a `fired_again` case's own alert file holds only `0.oenv1l4xpgcg`, `world.build` lays the next
+    in-window recording (`0.oeo12ydif2ku`) verbatim from `alerts.json`, so `gcp_alerts` writes both and proof fails."""
+    _without_git(monkeypatch)
+    recorded = json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+    case_alert = next(a for a in recorded if a["name"].endswith("/0.oenv1l4xpgcg"))
+    expected_next = next(a for a in recorded if a["name"].endswith("/0.oeo12ydif2ku"))
+    orig_recorded = world_builder._recorded
+    single_path = "tests/data/monitoring/alerts-before-1015.json"
+
+    def patched_recorded(path: str) -> Any:
+        """Serve only the case alert for `single_path` while keeping the real recordings intact."""
+        return {"alerts": [case_alert]} if path == single_path else orig_recorded(path)
+
+    monkeypatch.setattr(world_builder, "_recorded", patched_recorded)
+    text = (
+        (CASE / "case.toml")
+        .read_text()
+        .replace('ref = "0.oex726qkyyoz"', 'ref = "0.oenv1l4xpgcg"')
+        .replace('alerts = "tests/data/monitoring/alerts.json"', f'alerts = "{single_path}"')
+    )
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "case.toml").write_text(text)
+    world = world_builder.build(case_dir, tmp_path / "world", REPO_ROOT)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    received = datetime(2026, 11, 5, 14, 45, tzinfo=UTC)
+    settled = _settle_closed(world, run_dir, "0.oenv1l4xpgcg", received, "2026-11-05T14:00:00Z")
+
+    evidence = json.loads((run_dir / "evidence" / "gcp-alerts.json").read_text())
+    reader_account = f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com"
+    token = world.fakes["google_sign_in"].issue(reader_account, ["https://www.googleapis.com/auth/monitoring.read"])
+    listed = world.router.answer(
+        Call(
+            "GET",
+            "monitoring.googleapis.com",
+            f"/v3/projects/{world.project}/alerts",
+            {"authorization": f"Bearer {token}"},
+            b"",
+        )
+    )
+
+    assert settled.verdict == "real"
+    assert set(evidence) == {case_alert["name"], expected_next["name"]}
+    assert listed.status == 200 and listed.body["alerts"] == [expected_next, case_alert]
+
+
+@pytest.mark.parametrize(
+    ("edits", "refusal"),
+    [
+        ([('ref = "0.oex726qkyyoz"', 'ref = "0.oeo12ydif2ku"')], "no recorded alert of policy 'GE error log lines'"),
+        (
+            [
+                ('ref = "0.oex726qkyyoz"', 'ref = "0.oekktttm254s"'),
+                ('policy = "GE error log lines"', 'policy = "GE API not ready"'),
+                (
+                    'alerts = "tests/data/monitoring/alerts.json"',
+                    'alerts = "tests/data/monitoring/alerts-2026-11-02_03.json"',
+                ),
+            ],
+            "no recorded alert of policy 'GE API not ready'",
+        ),
+        ([('alerts = "tests/data/monitoring/alerts.json"\n', "")], "hold none for policy 'GE error log lines'"),
+        (
+            [('ref = "0.oex726qkyyoz"', 'ref = "0.oeo14a80eebk"')],
+            "has policy 'GE failed jobs', not 'GE error log lines'",
+        ),
+    ],
+    ids=["no-later-for-error-lines", "single-recorded-policy", "no-alerts-seeded", "case-alert-policy-mismatch"],
+)
+def test_a_fired_again_case_with_no_later_recorded_alert_is_refused_naming_its_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edits: list[tuple[str, str]], refusal: str
+) -> None:
+    """When no real later firing exists for the policy, `world.build` refuses before making a key."""
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: pytest.fail("a key was made for a refused case"))
+    text = (CASE / "case.toml").read_text()
+    for old, new in edits:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "case.toml").write_text(text)
+    folder = tmp_path / "world"
+    folder.mkdir()
+
+    with pytest.raises(ValueError, match=refusal):
+        world_builder.build(case_dir, folder, REPO_ROOT)
+    assert list(folder.iterdir()) == []
+
+
+def test_inputs_includes_recorded_alerts_for_fired_again_cases_only() -> None:
+    """A `fired_again` case ships both recorded alert files to the sidecar; other cases do not."""
+    recorded = {PLUGIN / path for path in world_builder.RECORDED_ALERTS}
+    fired_inputs = world_builder.inputs(CASE)
+    assert len(fired_inputs) == len(set(fired_inputs))
+    assert recorded <= set(fired_inputs)
+    assert recorded.isdisjoint(world_builder.inputs(CASES / "dependency-bump"))
