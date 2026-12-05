@@ -19,3 +19,10 @@
   status: pass
   method: "Pre-push review finding: reread trace_conversions.py launch (the lost :run note at the jobs.run call, row.execution written after it) and finish (cancels only a named execution); added the uncancelled-execution clause. Did not reread the lane, masking or CAS sections."
   details: "A launch cut short after Cloud Run accepted :run leaves an execution no row names; it runs until _CONVERSION_TIMEOUT_SECONDS (STA-451 review)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-451-trace-conversion-restart"
+  at: "2026-12-05T20:43:00.728326Z"
+  kind: reread
+  status: pass
+  method: "Sonnet pre-push review findings: reread trace_conversions.py finish (delete_prefix and root retirement run before a leaked execution writes; close_cloud_run with an empty name) and metering.close_cloud_run (no view closes NEVER_STARTED); corrected the leaked-execution clause. Did not reread the lane, masking or CAS sections."
+  details: "A leaked execution runs to completion or its timeout, its usage closes never started, and what it writes after finish is not reclaimed (STA-451 review)."

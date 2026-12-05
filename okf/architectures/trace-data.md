@@ -140,8 +140,9 @@ Cloud Run execution (`GE_TRACE_CONVERT_ORDER`) and waits without timers until
 execution, so a launch a worker restart cuts short fails, and
 `trace_conversion_finish` files the group as failed. An execution that Cloud Run
 accepted before such a restart, but that no row names yet, is not cancelled. It
-runs until its own `_CONVERSION_TIMEOUT_SECONDS`, the lost-`:run` case
-`trace_conversions.py` records at the launch.
+runs to completion or to its own `_CONVERSION_TIMEOUT_SECONDS`, its usage closes
+as never started, and nothing reclaims what it writes after finish has run. This
+is the lost-`:run` case `trace_conversions.py` records at the launch.
 
 Inside `ge-plugin-run`, the trusted parent stages each validated lane from
 `upload_manifest_digest` into an isolated input directory and runs Harbor
