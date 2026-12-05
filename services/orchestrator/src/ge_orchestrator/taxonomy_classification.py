@@ -141,6 +141,7 @@ def evidence_from_task(
     dataset: Mapping[str, object],
     task: Mapping[str, object],
 ) -> TaxonomyEvidence:
+    """Build one manifest task's taxonomy evidence from its bundle and the dataset."""
     bundle = _safe_bundle_path(envelope_root, task.get("bundle_path"))
     runtime: list[tuple[str, str]] = []
     topology = task.get("topology")
@@ -157,14 +158,9 @@ def evidence_from_task(
     if not isinstance(harbor_name, str) or not isinstance(source_task_id, str):
         raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
     description = dataset.get("description")
-    source_labels = tuple(
-        (key, value)
-        for key, value in (
-            ("dataset_name", dataset.get("name")),
-            ("dataset_version", dataset.get("version")),
-        )
-        if isinstance(value, str)
-    )
+    # No dataset version: a republished, unchanged task must keep its cached digest.
+    name = dataset.get("name")
+    source_labels = (("dataset_name", name),) if isinstance(name, str) else ()
     try:
         return taxonomy_evidence_from_bundle(
             bundle,
@@ -361,6 +357,8 @@ def _result_of(
 
 
 def _clears_bar(stored: TaskTaxonomyResult, confidence_bar: float) -> bool:
+    # Review (STA-437): a best guess is reused in later versions on purpose; the same
+    # evidence asks Jev the same question, and a low-confidence Jev answer is kept.
     if stored.fallback_reason == FallbackReason.LOW_CONFIDENCE_BEST_GUESS.value:
         return True
     return all(
@@ -689,6 +687,24 @@ def remove_progress(path: Path) -> None:
         pass
 
 
+def report_evidence_is_current(
+    envelope_root: Path, manifest: Mapping[str, object], report: TaxonomyReport
+) -> bool:
+    """Whether each report row's evidence digest is still the one its task derives."""
+    dataset = manifest.get("dataset")
+    tasks = manifest.get("tasks")
+    if not isinstance(dataset, Mapping) or not isinstance(tasks, list):
+        raise TaxonomyClassificationRefused("taxonomy_manifest_invalid")
+    if len(tasks) != len(report.tasks):
+        return False
+    return all(
+        isinstance(task, Mapping)
+        and evidence_digest(evidence_from_task(envelope_root, dataset, task))
+        == stored.evidence_digest
+        for task, stored in zip(tasks, report.tasks, strict=True)
+    )
+
+
 def require_report_matches_manifest(
     report: TaxonomyReport, manifest: Mapping[str, object]
 ) -> None:
@@ -717,6 +733,7 @@ __all__ = [
     "read_progress_results",
     "read_report",
     "remove_progress",
+    "report_evidence_is_current",
     "require_report_matches_manifest",
     "write_report",
     "write_progress",

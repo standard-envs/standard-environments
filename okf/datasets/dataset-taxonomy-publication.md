@@ -208,7 +208,10 @@ The community list of custom benchmarks filters on a benchmark's own labels and 
 
 New dataset publications classify a shared, bounded task record after curation
 and before publication. The record is the exact model-visible input and its
-canonical JSON bytes define the evidence digest. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root
+canonical JSON bytes define the evidence digest. Its source labels name the dataset
+but not its version, so an unchanged task keeps its digest across published versions
+while the dataset's description stays the same (STA-437, 2026-12-05). The summary curation
+writes for a dataset without a description counts its tasks, so it changes with the count. The instruction text is the first sorted declared step's `steps/<name>/instruction.md` for a task that declares `[[steps]]`, else the root
 `instruction.md`.
 Evidence extraction tolerates
 non-UTF-8 prose by using a deterministic replacement character, and
@@ -308,14 +311,21 @@ remain terminal. Each completed batch is stored as an
 immutable progress record, keeping checkpoint writes linear and preventing a
 concurrent shorter attempt from replacing a longer prefix. A retry re-extracts
 and validates its task prefix and evidence digests before resuming, so only the
-current batch can be replayed. Each classified task is
+current batch can be replayed. A finished report found on retry is checked the same way:
+when a row's evidence digest no longer matches its task, as for a report written before
+STA-437, the report is deleted and the tasks are classified again (a stale report an
+overlapping attempt wrote first fails the attempt as retryable `taxonomy_report_stale`), so publication does not
+refuse it as `taxonomy_report_invalid`. A saved report from before STA-437 passed to
+`--taxonomy-report` is still refused; classify the dataset again. Each classified task is
 stored the moment it completes as a per-digest row in a durable cache beside the
 envelopes, `<dataset_envelope_root>/.taxonomy-cache/<first 32 hex characters of the sha256 of the dataset name>/<first 32 hex characters of the sha256 of
 classifier identity>/.cache-<evidence digest>.json`. The identity is the taxonomy
 version, classifier version, provider, both model ids and both confidence bars, so
 a run that changes any of them starts a fresh directory. A retry, or a new run of the
-same dataset after a failed one, reuses every row whose evidence digest matches and
-calls the provider only for new or changed tasks. Each batch reads only the rows for its own digests, so history does not cost memory, and it also reads per-digest rows a run stored in its own envelope before the durable cache existed. A reused row is read through the
+same dataset after a failed one, or a later version of the dataset, reuses every row whose
+evidence digest matches and calls the provider only for new or changed tasks. Rows stored
+before this change also hashed the dataset version, so each dataset's first publish after
+it classifies its tasks once more. Each batch reads only the rows for its own digests, so history does not cost memory, and it also reads per-digest rows a run stored in its own envelope before the durable cache existed. A reused row is read through the
 strict report validator and must also clear the run's primary bar (a
 `low_confidence_best_guess` row is exempt), else it is classified again. A record
 that no longer reads, such as one from an older classifier version, is replaced.

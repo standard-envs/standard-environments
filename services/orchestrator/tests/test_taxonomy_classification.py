@@ -16,6 +16,16 @@ from temporalio.exceptions import ApplicationError
 
 import ge_orchestrator.dataset_activities as activities_module
 import ge_orchestrator.taxonomy_classification as taxonomy_module
+from ge_api.services.harbor_dataset_import import (
+    ConversionRecord,
+    DatasetRecord,
+    SourceRevision,
+    TaskRecord,
+    TaskResources,
+    TopologyRecord,
+    ValidationRecord,
+    taxonomy_evidence_expectation,
+)
 from ge_api.settings import ApiSettings
 from ge_core.adapters.openrouter_taxonomy import (
     TAXONOMY_REQUEST_ATTEMPTS,
@@ -47,6 +57,8 @@ from ge_orchestrator.taxonomy_classification import (
     TaxonomyReport,
     build_report,
     cache_path,
+    evidence_digest,
+    evidence_from_task,
     read_progress,
     read_progress_results,
     read_report,
@@ -1539,6 +1551,105 @@ async def test_reuse_counts_cover_the_tasks_a_prior_run_classified(
     assert (tally.fresh, tally.reused) == (1, 1)
 
 
+def test_a_task_keeps_its_evidence_digest_across_dataset_versions(
+    tmp_path: Path,
+) -> None:
+    """An unchanged task hashes to the same digest in a republished dataset."""
+    _write_bundles(tmp_path)
+    manifest = _manifest()
+    first = manifest["dataset"]
+    republished = {**first, "version": "1.0.1"}
+    task = manifest["tasks"][0]
+
+    assert evidence_digest(
+        evidence_from_task(tmp_path, republished, task)
+    ) == evidence_digest(evidence_from_task(tmp_path, first, task))
+
+
+@pytest.mark.asyncio
+async def test_a_republish_reuses_the_rows_the_previous_version_stored(
+    tmp_path: Path,
+) -> None:
+    """A new version of a dataset calls the classifier only for tasks that changed."""
+    _write_bundles(tmp_path)
+    paid = await build_report(
+        tmp_path,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    cache = tmp_path / "taxonomy-cache"
+    write_progress_results(cache, paid.tasks)
+    republished = _manifest()
+    republished["dataset"] = {**republished["dataset"], "version": "1.0.1"}
+    primary = FakeClassifier(_accepted_response())
+    tally = ClassificationTally()
+
+    async def load_results(digests):
+        """Read the durable rows the way the classify activity does."""
+        return read_progress_results(cache, digests)
+
+    report = await build_report(
+        tmp_path,
+        republished,
+        primary,
+        FakeClassifier(_accepted_response()),
+        load_results=load_results,
+        tally=tally,
+    )
+
+    assert primary.calls == 0
+    assert (tally.fresh, tally.reused) == (0, 2)
+    assert report.tasks == paid.tasks
+
+
+def test_publication_expects_the_evidence_digest_classification_stored(
+    tmp_path: Path,
+) -> None:
+    """The publish check and the classifier derive one digest from the manifest."""
+    _write_bundles(tmp_path)
+    task = TaskRecord(
+        ordinal=0,
+        source_task_id="incident-1",
+        harbor_name="enterpriseops/incident-1",
+        bundle_path="tasks/incident-1",
+        bundle_digest=f"sha256:{'5' * 64}",
+        bundle_manifest_digest=f"sha256:{'6' * 64}",
+        resources=TaskResources(file_count=3, logical_bytes=1, max_file_bytes=1),
+        conversion=ConversionRecord(status="converted", source_record_digest=None),
+        validation=ValidationRecord(
+            status="passed",
+            validator="fixture-validator",
+            validator_version="1.0.0",
+            evidence_digest=f"sha256:{'7' * 64}",
+        ),
+        topology=TopologyRecord(
+            step_count=3,
+            verifier_environment_mode="separate",
+            environment_type="non_docker",
+            criterion_count=1,
+            dimensions=["resolution"],
+        ),
+        app_identities=["servicenow"],
+    )
+    dataset = DatasetRecord(
+        name="enterpriseops/enterpriseops",
+        version="1.0.1",
+        description="Operational browser workflows.",
+        source_revision=SourceRevision(kind="release", value="v1.0.1"),
+    )
+
+    stored = evidence_digest(
+        evidence_from_task(
+            tmp_path, dataset.model_dump(mode="json"), task.model_dump(mode="json")
+        )
+    )
+
+    assert stored == taxonomy_evidence_expectation(
+        task, tmp_path / task.bundle_path, dataset
+    )
+
+
 @pytest.mark.asyncio
 async def test_each_classification_is_persisted_as_it_completes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1787,6 +1898,70 @@ async def test_cache_rows_are_loaded_for_the_current_batch_only(
     )
 
     assert asked == [1, 1]
+
+
+@pytest.mark.asyncio
+async def test_classify_rebuilds_a_report_whose_evidence_digests_are_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report from before an evidence change is classified again, not refused."""
+    primary = FakeClassifier(_accepted_response())
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+    envelope = tmp_path / request.run_id
+    stale = await build_report(
+        envelope,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    write_report(envelope / REPORT_NAME, stale)
+    (tmp_path / "tasks" / "incident-1" / "README.md").write_text("Use the CLI.")
+
+    await activities.classify(request)
+
+    rebuilt = read_report(envelope / REPORT_NAME, task_total=2)
+    manifest = _manifest()
+    assert primary.calls == 2
+    assert [row.evidence_digest for row in rebuilt.tasks] == [
+        evidence_digest(evidence_from_task(envelope, manifest["dataset"], task))
+        for task in manifest["tasks"]
+    ]
+    assert rebuilt.tasks[0].evidence_digest != stale.tasks[0].evidence_digest
+
+
+@pytest.mark.asyncio
+async def test_classify_retries_when_a_stale_report_lands_before_its_own_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stale report another attempt wrote first is never passed on to publication."""
+    primary = FakeClassifier(_accepted_response())
+    activities, request = _activity_with_cache(tmp_path, monkeypatch, primary)
+    _envelope_for(tmp_path, request.run_id)
+    envelope = tmp_path / request.run_id
+    readme = tmp_path / "tasks" / "incident-1" / "README.md"
+    readme.write_text("Use the API.")
+    stale = await build_report(
+        envelope,
+        _manifest(),
+        FakeClassifier(_accepted_response()),
+        FakeClassifier(_accepted_response()),
+    )
+    readme.write_text("Use the CLI.")
+
+    def write_after_stale(path: Path, report: TaxonomyReport) -> None:
+        """Land the stale report first, as an overlapping attempt would."""
+        if path.name == REPORT_NAME:
+            write_report(path, stale)
+        write_report(path, report)
+
+    monkeypatch.setattr(activities_module, "write_report", write_after_stale)
+
+    with pytest.raises(ApplicationError) as raised:
+        await activities.classify(request)
+
+    assert raised.value.type == "taxonomy_report_stale"
+    assert not raised.value.non_retryable
 
 
 @pytest.mark.asyncio
