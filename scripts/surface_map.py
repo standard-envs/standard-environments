@@ -1084,7 +1084,7 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
         found: dict[str, str] = {}
         unknown = (
             _unknown_importers(current, change.path)
-            if not change.whole and (change.behaves_differently or change.adds_code)
+            if change.behaves_differently or change.adds_code
             else {}
         )
         if change.behaves_differently:

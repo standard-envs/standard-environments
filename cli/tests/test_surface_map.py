@@ -89,20 +89,6 @@ def test_a_comment_only_change_selects_no_unknown_importer() -> None:
     assert _chosen(current, change) == set()
 
 
-def test_a_whole_file_change_does_not_select_every_unknown_importer() -> None:
-    """A whole-file selection relies on its names, not on every computed loader."""
-    current = _map(
-        {SOURCE: "A = 1\n"},
-        {
-            "services/api/tests/test_a.py": (
-                "import importlib\nimportlib.import_module(resolve_target())\n"
-            ),
-        },
-    )
-    change = sm.Change(SOURCE, frozenset(), behaves_differently=True, whole=True)
-    assert _chosen(current, change) == set()
-
-
 def test_a_scripts_change_selects_its_unknown_importer_test() -> None:
     """A test importing one scripts file is an unknown importer of another."""
     current = _map(
