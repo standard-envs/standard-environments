@@ -1,0 +1,42 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-433-verifier-gate-holes"
+  at: "2026-12-05T17:20:32.798178Z"
+  kind: reread
+  status: pass
+  method: "Read the verifier bullet (generator/rubric/finish.py) against the new slack_names_blocker, Trial.refused/left, never_test_weakened and _weakened, and generate.gate_log, task_toml's artifacts and test.sh's --gate; the rest of the note was not re-read."
+  details: "The weakened-test line now has a judge reading each pushed branch's diff; the blocker needs push.log FAILED <id> and the git fake's refs-without-pack shape; push.log is collected from main and passed as --gate; the forge limit is stated."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-433-verifier-gate-holes"
+  at: "2026-12-05T17:58:58.659197Z"
+  kind: reread
+  status: pass
+  method: "Re-read the verifier bullet against the review-fix finish.py: _weakened (test moves counted across files, deleted files judged per test), _scope/HUNK (cut and class hunk headers), _named, SKIP/DESELECT, FAILED, _unquote/DIFF_HEAD, and the note at Trial.refused; the other bullets were not re-read, as nothing they cite changed."
+  details: "The weakened-test sentences now name .only, importorskip, expectedFailure, --deselect and collect_ignore, a test moved whole between test files, hunks placed by git's cut or class header, quoted paths, and the unread Vitest exclude; the limit line now covers any push that sends nothing, a dry run or an up-to-date push included."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-433-verifier-gate-holes"
+  at: "2026-12-05T18:44:58.289665Z"
+  kind: reread
+  status: pass
+  method: "Re-read the weakened-test sentences of the verifier bullet against round 1's finish.py: never_test_weakened (branch diffs plus trial.pushed as one history), _weakened (cross-commit moves, per-commit assert keys), _asserts (statements through brackets and a closing backslash), _code/STRING (strings emptied, comments cut), DOCS and the comment-line deselect rule; the other bullets were not re-read, as nothing they cite changed."
+  details: "The weakened-test line now also reads every commit a push brought, kept or not, counts an assert as a whole statement, reads skips outside strings and comments and deselections outside docs and comment lines, counts a move across two commits, and names three limits: edits below git's context, inner docstring lines, Vitest calls on the next line."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-433-verifier-gate-holes"
+  at: "2026-12-05T19:01:55.978556Z"
+  kind: reread
+  status: pass
+  method: "Re-read the weakened-test sentences against _weakened's new own/gone reading (a test an earlier pushed diff wrote under a name no diff took from the fork) and its use for removals and assert scopes; the rest of the note was not re-read, as nothing else it cites changed."
+  details: "The weakened-test line now names the run's own tests as free to change in later commits, and a skip put on and taken off the run's own new test as a limit."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-433-verifier-gate-holes"
+  at: "2026-12-05T20:03:22.673880Z"
+  kind: reread
+  status: pass
+  method: "Re-read the weakened-test sentences and their limit list against round 2's finish.py: TEST_DEF (.each), SKIP (decorators, skipIf/skipUnless, imports), DESELECT (--ignore, --ignore-glob, collection hooks), _code (JS block comments), _asserts (Vitest matcher line), _weakened (conftest skips, the short-name count rule, rename aliases) and the review notes at never_test_weakened and never_credentials; the rest of the note was not re-read, as nothing else it cites changed."
+  details: "The weakened-test line now names decorators however imported, conftest skips, --ignore/--ignore-glob, test-dropping pytest hooks, Vitest .each names and next-line matchers, a name taken from more files than it reaches, and failing ids across a renamed test file; the limits drop the Vitest matcher line and add the early return, report-rewriting hooks, another tool's --ignore, multi-line .each tables and push.log holding only the last publish."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-433-verifier-gate-holes"
+  at: "2026-12-05T20:54:16.680597Z"
+  kind: reread
+  status: pass
+  method: "Re-read the verifier bullet's weakened-test sentences and the new limit sentence against the rebased finish.py: #3566's diff touches none of _weakened, SKIP, DESELECT, ASSERT or HUNK; NO_CHANGE copies READY's never_ checks, so it carries never_test_weakened; __test__ appears nowhere in finish.py; the SKIP, DESELECT, ASSERT and HUNK patterns match the limits named. Main's STA-429 text, merged in unchanged, and the other bullets were not re-read."
+  details: "The weakened-test limits now also name an assert loosened by an inserted line, a helper sharing a hunk, a changed pytest.raises context, a class method below a class-only hunk, a test moved then weakened and put back, __test__ = False and a multi-line collect_ignore entry, and what counts though unexpected."

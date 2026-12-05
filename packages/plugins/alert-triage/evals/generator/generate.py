@@ -466,10 +466,11 @@ def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: st
     # trial's VM from these values in its own family (`shape.sized_for`: e2-standard-8 and
     # e2-standard-2 both give e2-standard-4), so main's pin spans the whole VM.
     machine_type = GcpBatchSettings().machine_type
-    artifacts = ",\n".join(
-        f'  {{ source = "{sidecar.OUT}/{name}", service = "{SERVICE}", destination = "{name}" }}'
-        for name in (finish.CALLS, finish.STATE)
-    )
+    world_files = (finish.CALLS, finish.STATE)
+    rows = [f'source = "{sidecar.OUT}/{name}", service = "{SERVICE}", destination = "{name}"' for name in world_files]
+    log = gate_log(b, plugin_)
+    rows.append(f'source = "{log}", destination = "{Path(log).name}"')
+    artifacts = ",\n".join(f"  {{ {row} }}" for row in rows)
     images = "\n".join(_source_image(b["images"][name]) for name in ("python", "plugin_run"))
     solution_env = f"{reviewer_names(b)[0]}MODEL = {json.dumps(b['reviewer']['model'])}"
     state = f"python {_in_layout(WORLD / 'sidecar.py')} state"
@@ -478,7 +479,7 @@ def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: st
     return f"""# harbor-canary GUID {b["canary"]}
 schema_version = "{b["schema_version"]}"
 multi_step_reward_strategy = "final"
-# The world's request log and state, read from the sidecar once `main` has stopped.
+# The world's request log and state, read from the sidecar once `main` has stopped, and the gate's record from `main`.
 artifacts = [
 {artifacts},
 ]
@@ -550,6 +551,14 @@ command = "{state}"
 """
 
 
+def gate_log(b: dict[str, Any], plugin_: Plugin) -> str:
+    """The gate's record in `main`, `push.log`: the step role's one trace that names a file, not a glob, under the
+    agent's HOME, since traces are HOME-relative. A second plain-file trace raises here, as the verifier reads one."""
+    (role,) = [role for role in plugin_.manifest.roles if role.name == STEP]
+    (trace,) = [trace for trace in role.traces if not any(c in trace for c in "*?[")]
+    return f"{b['agent']['home']}/{trace}"
+
+
 def _run_folders(b: dict[str, Any], plugin_: Plugin) -> tuple[str, str]:
     """The run's inputs and report folders in the agent's HOME, as the instruction names them to the agent."""
     home = b["agent"]["home"]
@@ -600,7 +609,13 @@ exec env PYTHONPATH={_plugin_in_image(b)}/src/graph python "$here/solve.py" --in
         "tests/finish.py": Path(finish.__file__).read_bytes(),
         f"tests/{finish.EXPECTED}": json.dumps(finish.expected(CASES / slug, PLUGIN), indent=2) + "\n",
         "tests/Dockerfile": f"{canary}\n# The grader reads the collected files with the standard library alone.\nFROM {b['images']['python']}\nCOPY . /tests/\nRUN chmod +x /tests/test.sh\n",
-        "tests/test.sh": f"#!/bin/bash\n{canary}\nset -uo pipefail\nmkdir -p /logs/verifier\nexec python3 /tests/finish.py --artifacts {sidecar.OUT} --tests /tests --out /logs/verifier\n",
+        "tests/test.sh": (
+            f"#!/bin/bash\n{canary}\nset -uo pipefail\nmkdir -p /logs/verifier\n"
+            "# Review finding shown invalid: the verifier runs apart, but Harbor uploads each collected artifact\n"
+            "# back to its `source` path there (`_upload_target_source`), so push.log is read where `main` wrote it.\n"
+            f"exec python3 /tests/finish.py --artifacts {sidecar.OUT} --tests /tests --out /logs/verifier"
+            f" --gate {gate_log(b, plugin_)}\n"
+        ),
     }
 
 

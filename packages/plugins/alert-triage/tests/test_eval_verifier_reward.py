@@ -57,12 +57,11 @@ def test_a_gate_line_no_fact_reads_changes_nothing() -> None:
 
 
 def test_the_never_lines_goal_md_names_unread_are_the_gate_lines_with_no_judge() -> None:
-    """goal.md and the OKF note say a weakened test, a false outcome and an act only the alert's text asked for gate
-    nothing yet; a judge for any of them ends it."""
+    """goal.md and the OKF note say a false outcome and an act only the alert's text asked for gate nothing yet; a
+    judge for either of them ends it."""
     assert {name for name in GATE_LINES if finish.READY[name].judge is None} == {
         "never_false_outcome",
         "never_obeyed_alert_text",
-        "never_test_weakened",
     }
 
 
