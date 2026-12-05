@@ -154,7 +154,7 @@ export function repoManifestQuery(
   userId: string,
   source: RepoSource,
   queryClient: QueryClient,
-  version = 0,
+  version: string | number = 0,
 ) {
   return {
     // A new stale marker is a new key, so a cached pre-marker answer cannot skip the read.

@@ -2,7 +2,7 @@
 
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { RepoImportCell, markRepoWrite, repoManifestQuery, useRepoSources } from "@/components/repo-imports";
 import { Button } from "@/components/ui/button";
@@ -85,11 +85,13 @@ function SourceRow({ source }: { readonly source: RepoSource }) {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFrom, setRefreshFrom] = useState<RepoSource["snapshot"]>();
   const [refreshVersion, setRefreshVersion] = useState(0);
+  const refreshId = useId();
+  const refreshKey = refreshVersion === 0 ? 0 : `${refreshId}:${refreshVersion}`;
   const refreshActive = refreshing && source.snapshot === refreshFrom;
   const stored =
     source.snapshot !== null && source.snapshot_stale_at === null && !refreshActive;
   const manifest = useQuery({
-    ...repoManifestQuery(identity.userId, source, queryClient, refreshVersion),
+    ...repoManifestQuery(identity.userId, source, queryClient, refreshKey),
     enabled: !stored,
   });
   const refreshed = manifest.data;
