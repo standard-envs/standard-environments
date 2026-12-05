@@ -820,8 +820,8 @@ function MemberTable({
     onCountsFallback,
   });
   const gradedTaskIds = pageRows
-    .filter((row) => (row.gradedTrialCount ?? 0) > 0)
-    .map((row) => row.task.id);
+    .filter(/** Keep visible rows that have at least one graded trial. */ (row) => (row.gradedTrialCount ?? 0) > 0)
+    .map(/** Extract task id for graded-run expansion tracking. */ (row) => row.task.id);
   const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
   const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 

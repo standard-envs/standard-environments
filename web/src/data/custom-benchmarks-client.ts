@@ -458,7 +458,7 @@ export async function fetchCustomBenchmarkTaskCounts(
   );
   return {
     items: new Map(
-      wire.items.map((row) => [
+      wire.items.map(/** Map one counts wire row into its keyed viewer-fact entry. */ (row) => [
         row.task_id,
         {
           taskId: row.task_id,

@@ -114,6 +114,7 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
   const slots: PageSlot[] = [];
   let total: number | undefined;
   let activeListener: ((value: unknown, resultType: string) => void) | null = null;
+  let emitQueued = false;
   /** Tear down trailing keyset windows from *start* onward. */
   const dropFrom = (start: number) => {
     for (let i = slots.length - 1; i >= start; i -= 1) {
@@ -127,11 +128,24 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
     if (!activeListener) return;
     if (total === undefined || slots.length === 0) { activeListener([], "unknown"); return; }
     const collected: ZeroCustomMember[] = [];
+    const seenIds = new Set<string>();
+    let previousOrdinal = -Infinity;
     for (let i = 0; i < slots.length; i += 1) {
       const rows = slots[i].rows;
       if (rows === undefined) { activeListener([], "unknown"); return; }
       const pageItems = rows.slice(0, WINDOW);
-      collected.push(...pageItems);
+      for (const item of pageItems) {
+        // Review finding (same-count sibling windows across microtasks), shown invalid: ZeroContext.processChanges
+        // advances #mainSources atomically and notifies all materialized views synchronously in #endTransaction()
+        // before queueMicrotask flushes; checks below catch only newly-opened trailing slots mid-hydrate.
+        if (item.ordinal <= previousOrdinal || seenIds.has(item.taskId)) {
+          activeListener([], "unknown");
+          return;
+        }
+        previousOrdinal = item.ordinal;
+        seenIds.add(item.taskId);
+        collected.push(item);
+      }
       if (rows.length > WINDOW) {
         const nextAfter = pageItems[pageItems.length - 1]?.ordinal;
         if (nextAfter === undefined) { activeListener([], "unknown"); return; }
@@ -148,6 +162,15 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
     if (collected.length !== total) { activeListener([], "unknown"); return; }
     activeListener([{ items: collected, total }], "complete");
   };
+  // Coalesce same-commit count and window updates so same-size swaps never republish removed rows.
+  const scheduleEmit = /** Flush chained window state once per microtask. */ () => {
+    if (!activeListener || emitQueued) return;
+    emitQueued = true;
+    queueMicrotask(/** Emit the settled multi-window member list. */ () => {
+      emitQueued = false;
+      emit();
+    });
+  };
   /** Materialize window *index* starting after *after*. */
   const openSlot = (index: number, after: number | undefined) => {
     const query = after === undefined ? { benchmarkId, limit: WINDOW } : { benchmarkId, after, limit: WINDOW };
@@ -155,7 +178,7 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
     slots[index] = slot;
     slot.stop = slot.view.addListener(/** Store this window's rows and re-check completeness. */ (value, resultType) => {
       slot.rows = resultType === "complete" && Array.isArray(value) ? value as ZeroCustomMember[] : undefined;
-      emit();
+      scheduleEmit();
     });
   };
   return {
@@ -164,7 +187,7 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
       activeListener = listener;
       const stopCount = countView.addListener(/** Take the visible member total. */ (value, resultType) => {
         total = resultType === "complete" && typeof value === "number" ? value : undefined;
-        emit();
+        scheduleEmit();
       });
       openSlot(0, undefined);
       return /** Unsubscribe the total and every open keyset window. */ () => {

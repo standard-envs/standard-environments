@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-211-followup"
+  at: "2026-12-05T02:21:16.889842Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for custom-benchmark-members, zero-revocation, memberCounts, customBenchmarkKeys (0 matches); not read in full because STA-211-FU only updates web member revocation-cache masking, openCustomMemberList coalescing, test splits, and JSDoc nits."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-211-followup"
+  at: "2026-12-05T02:21:16.889842Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for custom-benchmark-members, zero-revocation, memberCounts, customBenchmarkKeys (0 matches); not read in full because STA-211-FU only updates web member revocation-cache masking, openCustomMemberList coalescing, test splits, and JSDoc nits."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-211-followup"
+  at: "2026-12-05T02:22:39.798709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for useZeroRevocationGate, custom-benchmark-members, openCustomMemberList (0 matches); not read in full because STA-211-FU only updates web member revocation-cache masking, list coalescing, test splits, and JSDoc nits."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-211-followup"
+  at: "2026-12-05T02:22:39.798709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for useZeroRevocationGate, custom-benchmark-members, openCustomMemberList (0 matches); not read in full because STA-211-FU only updates web member revocation-cache masking, list coalescing, test splits, and JSDoc nits."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent9/sta-211-followup"
+  at: "2026-12-05T02:22:39.798709Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all three notes for useZeroRevocationGate, custom-benchmark-members, openCustomMemberList (0 matches); not read in full because STA-211-FU only updates web member revocation-cache masking, list coalescing, test splits, and JSDoc nits."

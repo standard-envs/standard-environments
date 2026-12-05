@@ -63,7 +63,7 @@ export function useMemberTableCounts({
       ? memberCounts.error
       : null;
   const countsNonAccessFailed = fromZero && memberCounts.error !== null && !countsAccessError;
-  useEffect(() => {
+  useEffect(/** Fall back to REST member walks when batched counts hits a non-access error. */ () => {
     if (countsNonAccessFailed) onCountsFallback?.();
   }, [countsNonAccessFailed, onCountsFallback]);
 
@@ -74,10 +74,13 @@ export function useMemberTableCounts({
     !memberCounts.isFetching;
   const countsReady =
     !readinessPending && (!fromZero || visibleTaskIds.length === 0 || countsSettled);
-  const [countedMembership, setCountedMembership] = useState<ReadonlySet<string>>(() => new Set());
+  const [countedMembership, setCountedMembership] = useState<ReadonlySet<string>>(
+    /** Start with an empty counted-member set until the first counts response settles. */ () => new Set(),
+  );
   if (fromZero && countsSettled) {
     const matchesSaved =
-      saved.length === countedMembership.size && saved.every((id) => countedMembership.has(id));
+      saved.length === countedMembership.size &&
+      saved.every(/** Verify every saved member id was covered by the settled counts read. */ (id) => countedMembership.has(id));
     if (!matchesSaved) setCountedMembership(new Set(saved));
   }
 

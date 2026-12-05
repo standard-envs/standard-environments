@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 
 import { accessFailure } from "@/lib/benchmark-query";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { isZeroRevoked, useZeroCustomMemberList, type ZeroCustomMember } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroCustomMemberList, useZeroReadRevokedAt, type ZeroCustomMember } from "@/lib/zero-reads";
+import { useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import {
@@ -91,6 +92,8 @@ export function useCustomBenchmarkMembers(
 ) {
   const zero = useZeroCustomMemberList(benchmarkId, enabled && !forceRest);
   const zeroRevoked = isZeroRevoked(zero);
+  const providerRevokedAt = useZeroReadRevokedAt();
+  const revokedAt = zeroRevoked ? zero.zeroReadRevokedAt : undefined;
   const zeroList =
     !forceRest && zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked
       ? zero
@@ -121,11 +124,13 @@ export function useCustomBenchmarkMembers(
   const queryClient = useQueryClient();
   const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
   const restEnabled = enabled && (forceRest || zero === undefined || zeroRevoked);
+  const revocationResetting = useZeroRevocationReset(membersKey, revokedAt);
+  const revocationActive = zeroRevoked || providerRevokedAt !== undefined || revocationResetting;
   const rest = useQuery({
     queryKey: membersKey,
-    enabled: restEnabled,
-    // Force a fresh REST read when falling back from Zero so earlier cached REST rows cannot mask it.
-    staleTime: sameRetainedEntry !== undefined ? 0 : undefined,
+    enabled: restEnabled && !revocationResetting,
+    // Force a fresh REST read when falling back from Zero or after revocation.
+    staleTime: sameRetainedEntry !== undefined || revocationActive ? 0 : undefined,
     queryFn: /** Walk REST member pages in order when Zero cannot answer. */ async ({ signal }) => {
       const members: CustomBenchmarkMember[] = [];
       for (;;) {
@@ -138,6 +143,13 @@ export function useCustomBenchmarkMembers(
         if (page.items.length === 0 || members.length >= page.total) return members;
       }
     },
+  });
+  const revocationGate = useZeroRevocationGate({
+    queryKey: membersKey,
+    revokedAt,
+    resetting: revocationResetting,
+    enabled: restEnabled,
+    rest,
   });
   const restDataUpdateCount = queryClient.getQueryState(membersKey)?.dataUpdateCount ?? 0;
   const restFallbackActive = forceRest || (enabled && zero === undefined);
@@ -167,7 +179,7 @@ export function useCustomBenchmarkMembers(
     }
   } else if (
     retainedZero !== null &&
-    (zeroRevoked ||
+    (revocationActive ||
       (restFallbackActive && (restFreshSinceZero || restAccessRefusedSinceZero)) ||
       retainedZero.devUserId !== devUserId ||
       retainedZero.benchmarkId !== benchmarkId)
@@ -176,7 +188,7 @@ export function useCustomBenchmarkMembers(
   }
   const sameRetained = sameRetainedEntry?.members;
   const activeZeroMembers =
-    zeroMembers ?? (!enabled && !forceRest && !zeroRevoked ? sameRetained : undefined);
+    zeroMembers ?? (!enabled && !forceRest && !revocationActive ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
     return {
       ...rest,
@@ -200,7 +212,7 @@ export function useCustomBenchmarkMembers(
   }
   // Keep settled Zero rows mounted during a non-access REST fallback (including non-access REST
   // errors) until fresh REST succeeds or access is revoked, keeping selection gated throughout.
-  if (restFallbackActive && !zeroRevoked && !restFreshSinceZero && sameRetained !== undefined) {
+  if (restFallbackActive && !revocationActive && !restFreshSinceZero && sameRetained !== undefined) {
     return {
       ...rest,
       data: sameRetained,
@@ -210,13 +222,22 @@ export function useCustomBenchmarkMembers(
       restFallbackPending: true as const,
     };
   }
-  if (zeroPending) {
+  if (zeroPending || revocationGate.awaitingFreshRest) {
     return {
       ...rest,
       data: undefined,
       error: null,
       isPending: true,
       isFetching: true,
+      fromZero: false as const,
+      restFallbackPending: false as const,
+    };
+  }
+  if (revocationGate.maskCachedData) {
+    return {
+      ...rest,
+      data: undefined,
+      isPending: false,
       fromZero: false as const,
       restFallbackPending: false as const,
     };
