@@ -13,6 +13,7 @@ const zeroMocks = vi.hoisted(/** Create hoisted Zero member mocks for revocation
   canonicalPage: vi.fn(),
   customList: vi.fn(),
   customPage: vi.fn(),
+  providerRevokedAt: vi.fn<() => number | undefined>(() => undefined),
 }));
 
 vi.mock("@/lib/live-events", /** Stub live-event subscriptions for unit tests. */ async (importOriginal) => {
@@ -36,6 +37,8 @@ vi.mock("@/lib/zero-reads", /** Mock Zero member hooks for revocation gate tests
     useZeroCustomMemberPage: /** Forward custom member page query to the hoisted mock. */ (
       ...args: unknown[]
     ) => zeroMocks.customPage(...args),
+    useZeroReadRevokedAt: /** Forward provider revocation timestamp to the hoisted mock. */ () =>
+      zeroMocks.providerRevokedAt(),
   };
 });
 
@@ -119,6 +122,8 @@ beforeEach(/** Reset mocks before each revocation gate test. */ () => {
   zeroMocks.canonicalPage.mockReset();
   zeroMocks.customList.mockReset();
   zeroMocks.customPage.mockReset();
+  zeroMocks.providerRevokedAt.mockReset();
+  zeroMocks.providerRevokedAt.mockReturnValue(undefined);
 });
 
 afterEach(/** Unmount rendered trees after each test. */ () => {
@@ -418,4 +423,116 @@ it("wipes pre-revocation REST cache so Zero reconnect and disconnect cannot resu
   );
   expect(screen.getByTestId("state")).toHaveTextContent("rows:0");
   expect(client.getQueryData(corpusTasksKey("alice", query))).toBeUndefined();
+});
+
+it("wipes pre-revocation REST cache on sibling pages when provider revocation is active across reconnect and disconnect", /** Provider revocation clears sibling-page cached REST rows even if the reconnected client answers before disconnecting. */ async () => {
+  const siblingQuery = { datasetId: DATASET_ID, limit: 50, offset: 50 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  client.setQueryData(corpusTasksKey("alice", siblingQuery), makeCanonicalPage("stale-sibling-page"));
+
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockImplementationOnce(/** Keep post-disconnect REST pending so any leaked cache would render. */ () => new Promise(() => {}));
+
+  // A sibling page mounts after a provider revocation on a reconnected Zero client delivering rows.
+  zeroMocks.providerRevokedAt.mockReturnValue(Date.now());
+  zeroMocks.canonicalPage.mockReturnValue({ items: [], total: 0, next: null });
+
+  /** Render sibling canonical page state. */
+  function Probe() {
+    const page = useCanonicalTaskPage("alice", siblingQuery, true, false);
+    return (
+      <span data-testid="state">{`pending:${page.isPending}|rows:${page.data?.items.length ?? 0}|names:${page.data?.items.map(/** Select name. */ (t) => t.name).join(",") ?? ""}`}</span>
+    );
+  }
+
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+
+  // Provider revocation wipes the sibling page's pre-revocation cache even while Zero serves rows.
+  await waitFor(/** Confirm sibling page's pre-revocation cache was cleared. */ () =>
+    expect(client.getQueryData(corpusTasksKey("alice", siblingQuery))).toBeUndefined(),
+  );
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  // Reconnected Zero client disconnects without returning a revocation marker.
+  zeroMocks.canonicalPage.mockReturnValue(undefined);
+  rerender(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm fresh REST fetch starts with zero pre-revocation rows shown. */ () =>
+    expect(fetchSpy).toHaveBeenCalledTimes(1),
+  );
+  expect(screen.getByTestId("state")).toHaveTextContent("pending:true|rows:0|names:");
+});
+
+it("keeps refused canonical rows hidden across unmount and remount after 200 -> 403 -> 503 until a fresh 200 succeeds", /** Persisted QueryClient refusal state stops remounts from revealing stale cached canonical rows. */ async () => {
+  const query = { datasetId: DATASET_ID, limit: 50, offset: 0 };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  zeroMocks.canonicalPage.mockReturnValue(undefined);
+  vi.spyOn(datasetApi, "fetchBenchmarkTaskCounts").mockResolvedValue([
+    { taskId: "44444444-4444-4444-8444-444444444441", runCount: 0, gradedTrialCount: 0 },
+  ]);
+  let resolveReauthorized!: (page: datasetApi.CorpusTaskPage) => void;
+  const fetchSpy = vi
+    .spyOn(datasetApi, "fetchCorpusTaskPage")
+    .mockResolvedValueOnce(makeCanonicalPage("initially-authorized"))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
+    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("503 Service Unavailable", 503))
+    .mockImplementationOnce(
+      /** Hold remount refetch open so refused rows stay hidden until the fresh 200 settles. */
+      () => new Promise((resolve) => { resolveReauthorized = resolve; }),
+    );
+
+  /** Render canonical rows and error state. */
+  function Probe() {
+    const page = useCanonicalTaskPage("alice", query, true, false);
+    return (
+      <span data-testid="state">{`rows:${page.data?.items.length ?? 0}|names:${page.data?.items.map(/** Select name. */ (t) => t.name).join(",") ?? ""}|err:${page.error?.message ?? "none"}`}</span>
+    );
+  }
+
+  const first = render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(/** Confirm initial 200 renders rows. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:initially-authorized|err:none"),
+  );
+
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", query) });
+  await waitFor(/** Confirm 403 hides rows. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:0|names:|err:403 Forbidden"),
+  );
+
+  await client.refetchQueries({ queryKey: corpusTasksKey("alice", query) });
+  await waitFor(/** Confirm 503 keeps refused rows hidden. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:0|names:|err:503 Service Unavailable"),
+  );
+
+  // Unmount and remount while QueryClient still retains the pre-403 data alongside the 503 error.
+  first.unmount();
+  render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  await waitFor(/** Confirm remount starts a fresh fetch while keeping refused rows hidden. */ () =>
+    expect(fetchSpy).toHaveBeenCalledTimes(4),
+  );
+  expect(screen.getByTestId("state")).toHaveTextContent("rows:0|names:|err:503 Service Unavailable");
+
+  // Fresh 200 clears the persisted refusal and displays the new rows.
+  resolveReauthorized(makeCanonicalPage("reauthorized-fresh"));
+  await waitFor(/** Confirm fresh 200 restores authorized rows after remount. */ () =>
+    expect(screen.getByTestId("state")).toHaveTextContent("rows:1|names:reauthorized-fresh|err:none"),
+  );
 });

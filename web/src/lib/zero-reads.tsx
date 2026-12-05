@@ -233,6 +233,11 @@ export function useZeroKeyPrefix(): string | undefined {
   return useContext(ZeroReadKeyPrefixContext);
 }
 
+/** Timestamp of the latest provider-level Zero read revocation for the current viewer, if any. */
+export function useZeroReadRevokedAt(): number | undefined {
+  return useContext(ZeroReadRevocationContext);
+}
+
 /** The generation the viewer's stored permission list last moved to while this tab was open, or undefined: a rule read over REST
  *  has no row that leaves the replica, so the read that checks access is asked again at each generation. */
 export function useZeroListChange(): number | undefined {
