@@ -63,6 +63,9 @@ def _tokenize_query(query: str) -> list[tuple[str, bool]]:
             raw.append(part)
     except ValueError:  # GitHub reads what follows a quote that never closes as words and qualifiers
         raw += lexer.token[1:].split()  # `token` holds the quote and the rest of the query (shlex docs)
+    # Review (bot, 2026-12-05), not changed: a quote inside a word, as in `author:"octo`, stays in the value. GitHub
+    # keeps it too: its graph search found no pull request for `repo:cli/cli is:pr author:"williammartin` on
+    # 2026-12-05, where `author:williammartin` found 279.
     tokens: list[tuple[str, bool]] = []
     for part in raw:
         unquoted = _unquote(part)

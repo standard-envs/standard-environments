@@ -208,6 +208,9 @@ def _static(document: DocumentNode, error: GraphQLError) -> dict[str, Any] | Non
     graphql-core's; None for the one GitHub lets through, an alias whose only conflicts are its fields' types."""
     # GitHub answered `... on PullRequest { s: number } ... on Issue { s: title }` (Int!, String!) with data, and
     # refused `y: login` beside `y: url` though a sibling `x` differed only in `!`, on 2026-12-05.
+    # Review (bot, 2026-12-05), not changed: no check that the parents are exclusive is needed. Where two parents can
+    # overlap, graphql-core reports different fields or arguments before it compares types. So `x: description
+    # x: nameWithOwner` on one `Repository` is refused as different fields and never reaches this waiver.
     if "conflicting types" in error.message and not re.search(r"are different fields|they have ", error.message):
         return None  # `gh pr view`'s own query selects `User.name` (String) beside `Team.name` (String!)
     field = error.nodes[0] if error.nodes else None
@@ -317,6 +320,9 @@ class Gh:
         sent = body if isinstance(body, dict) else {}
         query, variables, name = sent.get("query"), sent.get("variables"), sent.get("operationName")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
+        # Review (bot, 2026-12-05), not changed: one call's `_viewer`, `_said` and `_undo` are kept on the shared
+        # instance, yet no two calls interleave. `GithubRest.answer` holds its lock through `_route`, this method's
+        # only caller.
         before, self._undo, self._shown, self._viewer, self._said = set(self._pulls), [], set(), viewer, {}
         self.refresh()
         # Each `gh` call starts Codex's reviews on a head it finds; the verifier's `state()` starts none.

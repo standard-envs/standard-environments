@@ -80,6 +80,9 @@ def _position(cursor: str) -> int:
     # Review (bot, 2026-12-04), not changed: a readable cursor past the last node is not refused. GitHub answered the
     # `files` and `commits` of cli/cli#12000 after position 999 with an empty page and no error on 2026-12-04, and
     # `page` answers the same (`test_a_cursor_past_the_last_node_reads_an_empty_page`).
+    # Review (bot, 2026-12-05), not changed: position 0 is read, not refused. On 2026-12-05 cli/cli#12000's
+    # `files(first: 2, after: "MA")` (GitHub's cursor for 0) began at the first file and `commits(first: 2, before:
+    # "MA")` was empty. Here `after` 0 is the whole list and `before` 0 is nothing.
     try:
         kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
         if kind == "cursor" and at.isascii() and at.isdigit():  # `²` is a digit to `isdigit` but not to `int`
