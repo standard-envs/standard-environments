@@ -18,6 +18,18 @@ _AST_OP_NODES = (ast.expr_context, ast.operator, ast.unaryop, ast.cmpop, ast.boo
 AST_LEAF_NODES = (ast.Name, ast.Constant, *_AST_OP_NODES)
 _SKIP_STMT_EXPR = (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef, *_AST_OP_NODES)
 _SKIP_STMT_CALL = (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef, *AST_LEAF_NODES)
+COMP_CONTAINER_NODES = (
+    ast.If,
+    ast.Try,
+    ast.TryStar,
+    ast.While,
+    ast.Match,
+    ast.ExceptHandler,
+    ast.match_case,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+)
 
 MUTATING_METHODS = frozenset(
     {
@@ -190,10 +202,82 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
             shadows.add(node.arg)
         elif (
             isinstance(node, ast.Name)
-            and isinstance(node.ctx, ast.Store)
+            and isinstance(node.ctx, (ast.Store, ast.Del))
             and node.id in watched
         ):
             shadows.add(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(
+            node.ctx, (ast.Store, ast.Del)
+        ):
+            if node.attr == "SimpleNamespace":
+                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
+            elif (
+                isinstance(node.value, ast.Name)
+                and node.value.id == "types"
+                and "types" in watched
+            ):
+                shadows.add("types")
+        elif isinstance(node, ast.Subscript) and isinstance(
+            node.ctx, (ast.Store, ast.Del)
+        ):
+            val = node.value
+            is_types_dict = (
+                isinstance(val, ast.Attribute)
+                and isinstance(val.value, ast.Name)
+                and (
+                    (val.value.id == "types" and val.attr == "__dict__")
+                    or (val.value.id == "sys" and val.attr == "modules")
+                )
+            ) or (
+                isinstance(val, ast.Call)
+                and isinstance(val.func, ast.Name)
+                and val.func.id == "vars"
+                and val.args
+                and isinstance(val.args[0], ast.Name)
+                and val.args[0].id == "types"
+            )
+            if is_types_dict:
+                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id == "setattr" and len(node.args) >= 2:
+                tgt_arg, attr_arg = node.args[0], node.args[1]
+                if (isinstance(tgt_arg, ast.Name) and tgt_arg.id == "types") or (
+                    isinstance(attr_arg, ast.Constant)
+                    and attr_arg.value == "SimpleNamespace"
+                ):
+                    shadows.update(
+                        k for k in ("types", "SimpleNamespace") if k in watched
+                    )
+            elif (
+                isinstance(fn, ast.Attribute)
+                and fn.attr in MUTATING_METHODS | {"__setitem__", "__delitem__"}
+                and (
+                    (
+                        isinstance(fn.value, ast.Attribute)
+                        and isinstance(fn.value.value, ast.Name)
+                        and (
+                            (
+                                fn.value.value.id == "types"
+                                and fn.value.attr == "__dict__"
+                            )
+                            or (
+                                fn.value.value.id == "sys"
+                                and fn.value.attr == "modules"
+                            )
+                        )
+                    )
+                    or (
+                        isinstance(fn.value, ast.Call)
+                        and isinstance(fn.value.func, ast.Name)
+                        and fn.value.func.id == "vars"
+                        and fn.value.args
+                        and isinstance(fn.value.args[0], ast.Name)
+                        and fn.value.args[0].id == "types"
+                    )
+                )
+            ):
+                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
         elif isinstance(node, ast.MatchMapping) and node.rest in watched:
             shadows.add(node.rest)
     return frozenset(shadows)

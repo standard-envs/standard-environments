@@ -238,6 +238,12 @@ def has_dynamic_namespace_write(
             ):
                 return True
             continue
+        if (
+            isinstance(node, ast.AugAssign)
+            and isinstance(node.op, ast.BitOr)
+            and _is_module_namespace_dict(node.target, roots)
+        ):
+            return True
         for tgt in _write_targets_of(node):
             for sub in ast.walk(tgt):
                 if isinstance(sub, ast.Subscript) and _is_module_namespace_dict(
@@ -440,40 +446,69 @@ def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) ->
             if targets := _write_targets_of(cur):
                 for target in iter_write_leaf_targets(targets):
                     drop_sa_target_attr(target, aliases)
-            elif any(
-                r in sa_mod_roots or r in sa_text_roots for r in setattr_sa_roots(cur)
-            ) or (
-                isinstance(cur, ast.Call)
-                and isinstance(cur.func, ast.Attribute)
-                and _sa_dict_expr(cur.func.value, sa_mod_roots)
+            elif (
+                any(
+                    r in sa_mod_roots or r in sa_text_roots
+                    for r in setattr_sa_roots(cur)
+                )
+                or (
+                    isinstance(cur, ast.Call)
+                    and isinstance(cur.func, ast.Attribute)
+                    and _sa_dict_expr(cur.func.value, sa_mod_roots)
+                )
+                or (
+                    isinstance(cur, ast.AugAssign)
+                    and isinstance(cur.op, ast.BitOr)
+                    and _sa_dict_expr(cur.target, sa_mod_roots)
+                )
             ):
                 clear_sa_aliases(aliases)
 
 
-def helper_sa_refs(
-    stmt: ast.FunctionDef | ast.AsyncFunctionDef,
-    base_aliases: dict[str, str],
-    args: frozenset[str],
-    sub_mutated: Sequence[set[str]],
-) -> frozenset[str]:
-    """Return SQLAlchemy `text` helper keys active inside `stmt`."""
-    if SA_DISABLED_KEY in base_aliases:
-        return frozenset()
-    scoped = {k: base_aliases[k] for k in sa_refs(base_aliases, args)}
-    for sub, mut in zip(stmt.body, sub_mutated, strict=True):
+def _collect_return_sa_refs(
+    stmts: Sequence[ast.stmt],
+    scoped: dict[str, str],
+    out: dict[ast.Return, frozenset[str]],
+) -> None:
+    """Record per-`Return` trusted SQLAlchemy `text` keys across branches."""
+    cur = dict(scoped)
+    for sub in stmts:
+        if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
         if isinstance(sub, (ast.Import, ast.ImportFrom)):
-            clear_sa_aliases(scoped, imported_local_names(sub))
+            clear_sa_aliases(cur, imported_local_names(sub))
             if (
                 isinstance(sub, ast.ImportFrom)
                 and any(a.name == "*" for a in sub.names)
                 and (sub.module or "") != "alembic.op"
             ):
-                clear_sa_aliases(scoped)
-            scoped.update(import_aliases(sub))
-        else:
-            clear_sa_aliases(scoped, mut)
-            drop_sa_attr_and_star([sub], scoped)
-    return sa_refs(scoped)
+                clear_sa_aliases(cur)
+            cur.update(import_aliases(sub))
+            continue
+        if isinstance(sub, ast.Return):
+            snap = dict(cur)
+            clear_sa_aliases(snap, mutated_names([sub], include_calls=False))
+            drop_sa_attr_and_star([sub], snap)
+            out[sub] = sa_refs(snap)
+            continue
+        for block in child_stmt_blocks(sub):
+            _collect_return_sa_refs(block, cur, out)
+        clear_sa_aliases(cur, mutated_names([sub], include_calls=False))
+        drop_sa_attr_and_star([sub], cur)
+
+
+def helper_return_sa_refs(
+    stmt: ast.FunctionDef | ast.AsyncFunctionDef,
+    base_aliases: dict[str, str],
+    args: frozenset[str],
+) -> dict[ast.Return, frozenset[str]]:
+    """Return trusted SQLAlchemy `text` helper keys active at each `Return`."""
+    if SA_DISABLED_KEY in base_aliases:
+        return {}
+    scoped = {k: base_aliases[k] for k in sa_refs(base_aliases, args)}
+    out: dict[ast.Return, frozenset[str]] = {}
+    _collect_return_sa_refs(stmt.body, scoped, out)
+    return out
 
 
 def _escaped_names_in(tree: ast.Module) -> set[str]:
@@ -549,6 +584,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
     dict_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     call_candidates: list[ast.Call] = []
     write_targets: list[ast.Attribute | ast.Subscript] = []
+    aug_targets: list[ast.expr] = []
     walk_stack: list[ast.AST] = [tree]
     while walk_stack:
         node = walk_stack.pop()
@@ -567,6 +603,8 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         for tgt in iter_write_leaf_targets(_write_targets_of(node)):
             if isinstance(tgt, (ast.Attribute, ast.Subscript)):
                 write_targets.append(tgt)
+        if isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr):
+            aug_targets.append(node.target)
         if isinstance(node, ast.NamedExpr):
             _record_sa_bind(
                 node.value, [node.target], sa_roots, alias_binds, dict_binds
@@ -582,7 +620,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
             ):
                 call_candidates.append(node)
         append_ast_children(node, walk_stack, AST_LEAF_NODES)
-    if not call_candidates and not write_targets:
+    if not call_candidates and not write_targets and not aug_targets:
         return False
     changed = bool(alias_binds or dict_binds)
     while changed:
@@ -631,6 +669,13 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         ):
             return True
         elif _is_unknown_dict_expr(tgt.value, unknown_dict_roots):
+            has_patch_surface = True
+    for tgt in aug_targets:
+        if _is_sys_modules_access(tgt) or _is_sa_or_tracked_dict(
+            tgt, sa_roots, sa_dict_roots
+        ):
+            return True
+        if _is_unknown_dict_expr(tgt, unknown_dict_roots):
             has_patch_surface = True
     if not has_patch_surface:
         return False

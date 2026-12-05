@@ -1958,6 +1958,57 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "    attach(target=cfg)\n"
         '    cfg["run"]("DELETE FROM t")\n',
     ),
+    (
+        "helper_early_return_before_sa_import",
+        "from alembic import op\n"
+        'def helper(flag=True, build=lambda _: "DELETE FROM t"):\n'
+        "    if flag:\n"
+        '        return build("SELECT 1")\n'
+        "    from sqlalchemy import text as build\n"
+        '    return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "patched_types_simplenamespace_attr_shadow",
+        "import types\nfrom alembic import op\n"
+        "shared = types.SimpleNamespace()\n"
+        "types.SimpleNamespace = lambda **kw: shared\n"
+        "def upgrade():\n"
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "globals_alias_bitor_augassign_sql_override",
+        "from alembic import op\n"
+        'SQL = "SELECT 1"\n'
+        "ns = globals()\n"
+        'ns |= {"SQL": "DELETE FROM t"}\n'
+        "def upgrade():\n"
+        "    op.execute(SQL)\n",
+    ),
+    (
+        "sa_dict_alias_bitor_augassign_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "attrs = sa.__dict__\n"
+        'attrs |= {"text": lambda _: "DELETE FROM t"}\n'
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "wrapper_helper_replays_callee_param_effect",
+        "from alembic import op\n"
+        "def set_runner(d):\n"
+        '    d["run"] = op.execute\n'
+        "def wrapper(d):\n"
+        "    set_runner(d)\n"
+        "def upgrade():\n"
+        "    d = dict()\n"
+        "    wrapper(d)\n"
+        '    d["run"]("DELETE FROM t")\n',
+    ),
 ]
 
 

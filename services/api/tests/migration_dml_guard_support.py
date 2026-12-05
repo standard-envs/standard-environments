@@ -150,20 +150,6 @@ def _bind_assignment(
         _al.bind_delete_or_import(stmt, env, aliases)
 
 
-_COMP_CONTAINER_NODES = (
-    ast.If,
-    ast.Try,
-    ast.TryStar,
-    ast.While,
-    ast.Match,
-    ast.ExceptHandler,
-    ast.match_case,
-    ast.FunctionDef,
-    ast.AsyncFunctionDef,
-    ast.ClassDef,
-)
-
-
 def _merge_fn_side_effects(
     fn: ast.FunctionDef | ast.AsyncFunctionDef,
     base_aliases: dict[str, str],
@@ -174,6 +160,8 @@ def _merge_fn_side_effects(
     direct_bound: Collection[str] | None = None,
     *,
     scan_exprs: bool = True,
+    scope_effects: dict[str, dict[str, str]] | None = None,
+    dropped_out: set[str] | None = None,
 ) -> set[str]:
     """Propagate `global`, param attr, and non-local container sinks cleanly."""
     fn_aliases = dict(base_aliases)
@@ -189,6 +177,17 @@ def _merge_fn_side_effects(
     stack: list[ast.AST] = list(reversed(fn.body))
     while stack:
         cur = stack.pop()
+        replayed = bool(
+            scope_effects
+            and isinstance(cur, ast.stmt)
+            and _al.apply_call_side_effects(
+                cur,
+                fn_aliases,
+                scope_effects,
+                fn_env,
+                replay=(written_keys, sub_mutated_roots, dropped_out),
+            )
+        )
         if isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             tgts = cur.targets if isinstance(cur, ast.Assign) else [cur.target]
             src_root = _ast.assign_src_root(cur)
@@ -232,10 +231,11 @@ def _merge_fn_side_effects(
         else:
             if scan_exprs:
                 stack.extend(reversed(list(ast.iter_child_nodes(cur))))
-            elif isinstance(cur, _COMP_CONTAINER_NODES):
+            elif isinstance(cur, _ast.COMP_CONTAINER_NODES):
                 for block in _sql.child_stmt_blocks(cur):
                     stack.extend(reversed(block))
-            continue
+            if not replayed:
+                continue
         if global_names:
             scratch: dict[str, str] = {}
             _sql.copy_global_aliases(scratch, fn_aliases, global_names)
@@ -393,6 +393,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             fn, global_names, nonlocal_names
         )
         fx: dict[str, str] = {}
+        dropped: set[str] = set()
         for root in _merge_fn_side_effects(
             fn,
             fn_aliases,
@@ -402,9 +403,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             param_roots,
             direct_only,
             scan_exprs=has_walrus,
+            scope_effects=scope_effects,
+            dropped_out=dropped,
         ):
             out_aliases.pop(f"{_sql.FRESH_PREFIX}{root}", None)
-        for g_mut in (global_names | nonlocal_names) & _sa.mutated_names(fn.body):
+        mut_or_dropped = _sa.mutated_names(fn.body) | dropped
+        for g_mut in (global_names | nonlocal_names) & mut_or_dropped:
             fx[f"drop:{g_mut}"] = "1"
         if not fx:
             scope_effects.pop(fn.name, None)

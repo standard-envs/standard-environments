@@ -826,7 +826,7 @@ def collect_helper_returns(
             for name in shadowed:
                 fn_env.pop(name, None)
             sub_mut = [_sa.mutated_names([s], include_calls=False) for s in stmt.body]
-            refs = _sa.helper_sa_refs(stmt, aliases, frozenset(args), sub_mut)
+            ret_refs = _sa.helper_return_sa_refs(stmt, aliases, frozenset(args))
             returns = [
                 n for n in helper_direct_nodes(stmt) if isinstance(n, ast.Return)
             ]
@@ -848,7 +848,9 @@ def collect_helper_returns(
             if not returns:
                 continue
             evals = [
-                None if ret.value is None else eval_sql_expr(ret.value, fn_env, refs)
+                None
+                if ret.value is None
+                else eval_sql_expr(ret.value, fn_env, ret_refs.get(ret, frozenset()))
                 for ret in returns
             ]
             if len(evals) == 1 and evals[0] is not None:
@@ -863,32 +865,43 @@ def apply_call_side_effects(
     aliases: dict[str, str],
     fn_effects: dict[str, dict[str, str]],
     env: SqlEnv | None = None,
-) -> None:
+    replay: tuple[set[str], set[str], set[str] | None] | None = None,
+) -> bool:
     """Replay saved closure/helper side effects at calls inside `stmt`."""
     if not fn_effects:
-        return
+        return False
+    applied = False
     for node in _ast.stmt_nodes(stmt):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and (fx := fn_effects.get(node.func.id))
         ):
+            applied = True
             for key, val in fx.items():
                 if key.startswith(SUB_PARAM_PREFIX):
                     idx_s, p_name = key[len(SUB_PARAM_PREFIX) :].split(":", 1)
                     for arg_expr in _ast.call_effect_targets(node, int(idx_s), p_name):
                         merge_target_method(aliases, arg_expr, val)
-                        for aname in target_names(arg_expr):
-                            aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                        names = list(target_names(arg_expr))
                         if isinstance(arg_expr, ast.Dict):
                             for v in arg_expr.values:
-                                for aname in target_names(v):
-                                    aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                                names.extend(target_names(v))
+                        for aname in names:
+                            aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                            if replay is not None:
+                                replay[0].add(aname)
+                                replay[1].add(aname)
                 elif key.startswith("drop:"):
+                    gname = key.split(":", 1)[1]
                     if env is not None:
-                        env.pop(key.split(":", 1)[1], None)
+                        env.pop(gname, None)
+                    if replay is not None and replay[2] is not None:
+                        replay[2].add(gname)
                 else:
                     merge_aliases(aliases, {key: val})
+                    if replay is not None:
+                        replay[0].add(key)
                     if ":" not in key:
                         aliases.pop(f"{FRESH_PREFIX}{key}", None)
                         if env is not None:
@@ -901,6 +914,7 @@ def apply_call_side_effects(
                         )
                         if root is not None:
                             aliases.pop(f"{FRESH_PREFIX}{root}", None)
+    return applied
 
 
 def apply_named_exprs(

@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 4 PR #3524 online review findings red-first (pre-clear walrus RHS alias lookup in apply_named_exprs, captured/non-discarded method-call and assign-target call freshness invalidation in escaped_load_roots/invalidate_fresh_loads, unpacked Tuple/List/Starred and For/With write-target inspection via iter_write_leaf_targets in migration_dml_guard_sa.py, and variadic **kwarg/*vararg slot encoding via param_effect_slot and call_effect_targets in migration_dml_guard_ast.py); verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (328 passed in 4.21s and 4.03s, all calls <1s), all guard modules <=995 lines, and ge-okf validate (150 files, 0 errors), impact, and freshness."
   details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T16:55:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 5 new PR #3524 online review findings red-first (per-Return SQLAlchemy provenance via helper_return_sa_refs, types/SimpleNamespace attribute/setattr/__dict__/vars/sys.modules shadow detection in collect_fresh_shadows, BitOr AugAssign |= tracking in has_dynamic_namespace_write and is_sa_monkeypatched, and transitive callee side-effect replay inside _merge_fn_side_effects/summarize_fn_effects); verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (333 passed in 4.01s and 4.58s, all calls <1s), all guard modules <=999 lines, and ge-okf validate (150 files, 0 errors), impact, and freshness."
+  details: "No changes required to approved-database-migrations.md covers or scope."
