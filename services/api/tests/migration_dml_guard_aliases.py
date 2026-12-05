@@ -6,96 +6,60 @@ import ast
 from collections.abc import Collection, Iterable, Sequence
 
 from migration_dml_guard_sa import (
+    AST_LEAF_NODES,
     INTROSPECT_CALLS,
-    SA_DISABLED_KEY,
-    SA_MOD_PREFIX,
-    SA_TEXT_PREFIX,
-    arg_names,
-    attr_root_name,
-    clear_sa_aliases,
     drop_sa_attr_and_star,
     drop_sa_target_attr,
     helper_sa_refs,
     import_aliases,
-    imported_local_names,
     mutated_names,
-    non_sa_mutated_names,
-    param_default_pairs,
-    subscript_root_name,
-    target_names,
+    mutating_call_target,
+    sa_expr_provenance,
+    sa_refs,
+    setattr_sa_roots,
+    stmt_nodes,
 )
 from migration_dml_guard_sql import (
-    ALWAYS_BOUNDED_METHODS,
+    ANY_ATTR_PREFIX,
     CHECKED_METHODS,
+    FRESH_PREFIX,
+    FRESH_SHADOW_PREFIX,
+    KEY_ALIAS_PREFIX,
+    SA_DISABLED_KEY,
+    SA_MOD_PREFIX,
+    SA_TEXT_PREFIX,
+    SINK_RET_PREFIX,
+    SUB_PARAM_PREFIX,
     SqlEnv,
+    add_sql_vals,
+    arg_names,
+    attr_alias_key,
+    attr_key_root,
+    attr_prefixes,
+    attr_root_name,
+    child_stmt_blocks,
+    clear_alias_name,
+    clear_attr_and_sa,
+    clear_attr_prefix,
+    clear_sa_aliases,
+    combine_sink_methods,
     drop_names,
     eval_sql_expr,
     flatten_sql_vals,
     helper_direct_returns,
     helper_direct_yields,
+    imported_local_names,
+    is_plain_seq_pair,
+    merge_aliases,
+    norm_attr_expr,
+    obj_dict_target,
+    param_default_pairs,
+    set_name_alias,
+    subscript_root_name,
+    target_names,
 )
 
-KEY_ALIAS_PREFIX = "keys:"
-FRESH_PREFIX = "fresh:"
-ANY_ATTR_PREFIX = "anyattr:"
-SINK_RET_PREFIX = "ret:"
-
-
-def is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
-    """True when `lhs` and `rhs` are equal-length non-starred tuple/list nodes."""
-    return (
-        isinstance(lhs, (ast.Tuple, ast.List))
-        and isinstance(rhs, (ast.Tuple, ast.List))
-        and len(lhs.elts) == len(rhs.elts)
-        and not any(isinstance(e, ast.Starred) for e in (*lhs.elts, *rhs.elts))
-    )
-
-
-def combine_sink_methods(first: str | None, second: str | None) -> str | None:
-    """Preserve strongest DB sink marker requirement across alternatives."""
-    if first is None:
-        return second
-    if second is None:
-        return first
-    if first in ALWAYS_BOUNDED_METHODS or second in ALWAYS_BOUNDED_METHODS:
-        return "bulk_insert"
-    return first if first == second else "execute"
-
-
-def _norm_attr_expr(node: ast.AST) -> str:
-    """Normalize subscript slices to `[*]` along an attribute receiver chain."""
-    if isinstance(node, ast.Attribute):
-        return f"{_norm_attr_expr(node.value)}.{node.attr}"
-    if isinstance(node, ast.Subscript):
-        return f"{_norm_attr_expr(node.value)}[*]"
-    return ast.unparse(node)
-
-
-def _has_dynamic_subscript(node: ast.AST) -> bool:
-    """True when an attribute receiver chain indexes with a non-constant slice."""
-    cur: ast.AST = node
-    while isinstance(cur, (ast.Attribute, ast.Subscript)):
-        if isinstance(cur, ast.Subscript) and not isinstance(cur.slice, ast.Constant):
-            return True
-        cur = cur.value
-    return False
-
-
-def attr_alias_key(node: ast.Attribute) -> str:
-    """Return receiver alias key (path, `attr*:...`, or `attr:.<attr>` fallback)."""
-    if attr_root_name(node) is None:
-        return f"attr:.{node.attr}"
-    if _has_dynamic_subscript(node):
-        return f"attr*:{_norm_attr_expr(node)}"
-    return f"attr:{ast.unparse(node)}"
-
-
-def attr_key_root(key: str) -> str | None:
-    """Return base receiver variable name from an `attr:` or `attr*:` key."""
-    body = key.split(":", 1)[1]
-    if body.startswith("."):
-        return None
-    return body.split("[", 1)[0].split(".", 1)[0]
+ISOLATED_CTOR_NAMES = frozenset({"SimpleNamespace", "dict", "list", "set", "tuple"})
 
 
 def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | None:
@@ -115,9 +79,9 @@ def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | N
                 combined = combine_sink_methods(combined, method)
         return combined
     combined = combine_sink_methods(combined, aliases.get(f"{ANY_ATTR_PREFIX}{root}"))
-    pat_suffix = _norm_attr_expr(node)
+    pat_suffix = norm_attr_expr(node)
     combined = combine_sink_methods(combined, aliases.get(f"attr*:{pat_suffix}"))
-    if _has_dynamic_subscript(node):
+    if any(isinstance(sub, ast.Subscript) for sub in ast.walk(node)):
         prefix = f"attr:{root}"
         for key, method in aliases.items():
             if key.startswith(prefix) and "[" in key:
@@ -125,7 +89,7 @@ def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | N
                     parsed = ast.parse(key[5:], mode="eval").body
                 except SyntaxError:
                     continue
-                if _norm_attr_expr(parsed) == pat_suffix:
+                if norm_attr_expr(parsed) == pat_suffix:
                     combined = combine_sink_methods(combined, method)
     if f"{FRESH_PREFIX}{root}" not in aliases:
         attr_suffix = f".{node.attr}"
@@ -144,10 +108,19 @@ def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | N
     return combined
 
 
-def _getattr_method(attr: ast.AST) -> str | None:
-    """Resolve `getattr`/`__getattribute__` attr arg to method or fail closed."""
+def _getattr_method(
+    attr: ast.AST,
+    receiver: ast.expr | None = None,
+    aliases: dict[str, str] | None = None,
+) -> str | None:
+    """Resolve `getattr`/`__getattribute__`/dict attr lookup or fail closed."""
     if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
-        return attr.value if attr.value in CHECKED_METHODS else None
+        if attr.value in CHECKED_METHODS:
+            return attr.value
+        if receiver is not None and aliases is not None:
+            synth = ast.Attribute(value=receiver, attr=attr.value, ctx=ast.Load())
+            return _attr_lookup_method(synth, aliases)
+        return None
     return "execute"
 
 
@@ -195,7 +168,11 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return _attr_lookup_method(node, aliases)
     if isinstance(node, ast.Name) and node.id in aliases:
         return aliases[node.id]
-    if isinstance(node, (ast.NamedExpr, ast.Starred, ast.Subscript)):
+    if isinstance(node, ast.Subscript):
+        if (dict_obj := obj_dict_target(node.value)) is not None:
+            return _getattr_method(node.slice, dict_obj, aliases)
+        return exec_alias_method(node.value, aliases)
+    if isinstance(node, (ast.NamedExpr, ast.Starred)):
         return exec_alias_method(node.value, aliases)
     if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
         items = node.values if isinstance(node, ast.Dict) else node.elts
@@ -222,16 +199,23 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         comp_a = _comp_aliases(node, aliases)
         elem = node.value if isinstance(node, ast.DictComp) else node.elt
         return exec_alias_method(elem, comp_a)
+    if isinstance(node, ast.BinOp) and isinstance(
+        node.op, (ast.Add, ast.BitOr, ast.Mult)
+    ):
+        return combine_sink_methods(
+            exec_alias_method(node.left, aliases),
+            exec_alias_method(node.right, aliases),
+        )
     if isinstance(node, ast.Call):
         fn = node.func
         if isinstance(fn, ast.Name) and fn.id == "getattr" and len(node.args) >= 2:
-            return _getattr_method(node.args[1])
+            return _getattr_method(node.args[1], node.args[0], aliases)
         if (
             isinstance(fn, ast.Attribute)
             and fn.attr in {"__getattribute__", "__getattr__"}
             and node.args
         ):
-            return _getattr_method(node.args[0])
+            return _getattr_method(node.args[0], fn.value, aliases)
         if isinstance(fn, ast.Name) and f"{SINK_RET_PREFIX}{fn.id}" in aliases:
             return aliases[f"{SINK_RET_PREFIX}{fn.id}"]
         if isinstance(fn, ast.Attribute) and (
@@ -249,7 +233,8 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
                 (isinstance(inner, ast.Name) and inner.id == "attrgetter")
                 or (isinstance(inner, ast.Attribute) and inner.attr == "attrgetter")
             ) and fn.args:
-                return _getattr_method(fn.args[0])
+                recv = node.args[0] if node.args else None
+                return _getattr_method(fn.args[0], recv, aliases)
         if isinstance(fn, ast.Lambda):
             return _lambda_sink_return(fn, aliases)
         if (
@@ -263,7 +248,11 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
                     res, exec_alias_method(node.args[1], aliases)
                 )
             return res
-        if isinstance(fn, ast.Attribute) and fn.attr == "values" and not node.args:
+        if (
+            isinstance(fn, ast.Attribute)
+            and fn.attr in {"values", "copy"}
+            and not node.args
+        ):
             return exec_alias_method(fn.value, aliases)
         if isinstance(fn, ast.Attribute) and fn.attr == "keys" and not node.args:
             return dict_key_alias_method(fn.value, aliases)
@@ -286,38 +275,6 @@ def _lambda_sink_return(fn: ast.Lambda, aliases: dict[str, str]) -> str | None:
         if dm := exec_alias_method(default, aliases):
             lam_aliases[param] = dm
     return exec_alias_method(fn.body, lam_aliases)
-
-
-def _attr_prefixes(target_prefix: str) -> tuple[str, ...]:
-    """Return all exact/wildcard attribute key prefixes rooted at `target_prefix`."""
-    return (
-        f"attr:{target_prefix}.",
-        f"attr:{target_prefix}[",
-        f"attr*:{target_prefix}.",
-        f"attr*:{target_prefix}[",
-    )
-
-
-def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
-    """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
-    prefixes = _attr_prefixes(target_prefix)
-    for key in [k for k in aliases if k.startswith(prefixes)]:
-        aliases.pop(key, None)
-
-
-def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
-    """Drop attribute and SQLAlchemy text bindings anchored on receiver `name`."""
-    clear_sa_aliases(aliases, (name,))
-    clear_attr_prefix(aliases, name)
-
-
-def clear_alias_name(aliases: dict[str, str], name: str) -> None:
-    """Drop value, dict-key, fresh, return, attribute, and SA bindings for `name`."""
-    aliases.pop(name, None)
-    aliases.pop(f"{KEY_ALIAS_PREFIX}{name}", None)
-    aliases.pop(f"{FRESH_PREFIX}{name}", None)
-    aliases.pop(f"{SINK_RET_PREFIX}{name}", None)
-    clear_attr_and_sa(aliases, name)
 
 
 def dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
@@ -348,28 +305,19 @@ def dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
                 combined_k, dict_key_alias_method(val, aliases)
             )
         return combined_k
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return combine_sink_methods(
+            dict_key_alias_method(node.left, aliases),
+            dict_key_alias_method(node.right, aliases),
+        )
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "copy"
+        and not node.args
+    ):
+        return dict_key_alias_method(node.func.value, aliases)
     return None
-
-
-def merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
-    """Keep all possible DB sink aliases across control-flow merges."""
-    for name, method in src.items():
-        if name.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX, FRESH_PREFIX, "meta:")):
-            continue
-        if name not in dst:
-            dst[name] = method
-        elif (merged := combine_sink_methods(dst[name], method)) is not None:
-            dst[name] = merged
-
-
-def set_name_alias(
-    aliases: dict[str, str], key: str, method: str | None, clear: bool
-) -> None:
-    """Assign `aliases[key]` or clear it when `clear` is True."""
-    if method is not None:
-        aliases[key] = method
-    elif clear:
-        aliases.pop(key, None)
 
 
 def merge_target_method(
@@ -481,15 +429,19 @@ def bind_for_aliases(
     merge_target_method(aliases, target, combined)
 
 
-_ISOLATED_CTOR_NAMES = frozenset({"SimpleNamespace", "dict", "list", "set", "tuple"})
-
-
-def _is_known_fresh_ctor(func: ast.AST) -> bool:
-    """True only for known side-effect-free fresh container constructors."""
+def _is_known_fresh_ctor(func: ast.AST, aliases: dict[str, str]) -> bool:
+    """True only for unshadowed side-effect-free fresh container constructors."""
+    if SA_DISABLED_KEY in aliases:
+        return False
     if isinstance(func, ast.Name):
-        return func.id in _ISOLATED_CTOR_NAMES
+        return (
+            func.id in ISOLATED_CTOR_NAMES
+            and f"{FRESH_SHADOW_PREFIX}{func.id}" not in aliases
+        )
     return (
-        isinstance(func, ast.Attribute) and ast.unparse(func) == "types.SimpleNamespace"
+        isinstance(func, ast.Attribute)
+        and ast.unparse(func) == "types.SimpleNamespace"
+        and f"{FRESH_SHADOW_PREFIX}types" not in aliases
     )
 
 
@@ -497,7 +449,7 @@ def is_isolated_fresh_call(
     node: ast.AST | None, aliases: dict[str, str], mutated: set[str]
 ) -> bool:
     """True when `node` constructs fresh containers from constants/fresh calls only."""
-    if not isinstance(node, ast.Call) or not _is_known_fresh_ctor(node.func):
+    if not isinstance(node, ast.Call) or not _is_known_fresh_ctor(node.func, aliases):
         return False
     stack: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
     while stack:
@@ -512,7 +464,7 @@ def is_isolated_fresh_call(
             ):
                 return False
             continue
-        if isinstance(cur, ast.Call) and _is_known_fresh_ctor(cur.func):
+        if isinstance(cur, ast.Call) and _is_known_fresh_ctor(cur.func, aliases):
             stack.extend(cur.args)
             stack.extend(kw.value for kw in cur.keywords)
             continue
@@ -537,7 +489,7 @@ def _escaped_load_roots(expr: ast.AST) -> Iterable[str]:
         elif isinstance(cur, ast.Call):
             if not isinstance(cur.func, ast.Attribute):
                 stack.append(cur.func)
-            elif (dict_tgt := _obj_dict_target(cur.func.value)) is not None:
+            elif (dict_tgt := obj_dict_target(cur.func.value)) is not None:
                 stack.append(dict_tgt)
             stack.extend(cur.args)
             stack.extend(kw.value for kw in cur.keywords)
@@ -589,45 +541,6 @@ def bind_class_attrs(
             merge_aliases(
                 dst, {f"{SINK_RET_PREFIX}{cls_stmt.name}.{attr_name}": method}
             )
-
-
-def copy_global_aliases(
-    fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
-) -> None:
-    """Restore module-level sink, attr, and SA aliases for `global` declarations."""
-    for gname in global_names:
-        sa_keys = (f"{SA_MOD_PREFIX}{gname}", f"{SA_TEXT_PREFIX}{gname}")
-        direct_keys = (
-            gname,
-            f"{KEY_ALIAS_PREFIX}{gname}",
-            f"{FRESH_PREFIX}{gname}",
-            *sa_keys,
-        )
-        for direct in direct_keys:
-            fn_aliases.pop(direct, None)
-            if direct in mod_aliases:
-                fn_aliases[direct] = mod_aliases[direct]
-        clear_attr_prefix(fn_aliases, gname)
-        prefixes = _attr_prefixes(gname)
-        for key, val in mod_aliases.items():
-            if key.startswith(prefixes):
-                fn_aliases[key] = val
-
-
-def copy_aliases_dropping_sa(
-    aliases: dict[str, str],
-    drop_names: Iterable[str],
-    nodes: Sequence[ast.stmt] = (),
-    drop_fresh: Iterable[str] = (),
-) -> dict[str, str]:
-    """Copy `aliases` and clear SA/fresh provenance for mutated/rebound names."""
-    copied = dict(aliases)
-    clear_sa_aliases(copied, drop_names)
-    for name in drop_fresh:
-        copied.pop(f"{FRESH_PREFIX}{name}", None)
-    if nodes:
-        drop_sa_attr_and_star(nodes, copied)
-    return copied
 
 
 def later_aliases(
@@ -694,31 +607,11 @@ def later_aliases(
                 for k, v in imported.items():
                     if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX)):
                         sa_out[k] = v
-        for child in reversed(list(ast.iter_child_nodes(cur))):
-            stack.append((child, False))
+        if not isinstance(cur, AST_LEAF_NODES):
+            for child in reversed(list(ast.iter_child_nodes(cur))):
+                stack.append((child, False))
     out.update(sa_out)
     return out
-
-
-def merge_later_sa_aliases(
-    fn_aliases: dict[str, str],
-    later_found: dict[str, str],
-    later_stmts: list[ast.stmt],
-    excluded_names: Iterable[str],
-) -> None:
-    """Apply surviving SA import bindings from `later_stmts` into `fn_aliases`."""
-    if SA_DISABLED_KEY in fn_aliases:
-        return
-    sa_only = {
-        k: v
-        for k, v in later_found.items()
-        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
-    }
-    if not sa_only:
-        return
-    clear_sa_aliases(sa_only, set(excluded_names) | non_sa_mutated_names(later_stmts))
-    drop_sa_attr_and_star(later_stmts, sa_only)
-    fn_aliases.update(sa_only)
 
 
 def fn_sink_return(
@@ -737,24 +630,10 @@ def fn_sink_return(
     return combined
 
 
-def _obj_dict_target(node: ast.AST) -> ast.expr | None:
-    """Return `<obj>` when `node` is `<obj>.__dict__` or `vars(<obj>)`."""
-    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
-        return node.value
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "vars"
-        and node.args
-    ):
-        return node.args[0]
-    return None
-
-
 def _reroot_attr_aliases(aliases: dict[str, str], src_name: str, dst_name: str) -> None:
     """Copy attribute sink bindings from `src_name` to `dst_name` on alias rebind."""
     for old_p, new_p in zip(
-        _attr_prefixes(src_name), _attr_prefixes(dst_name), strict=True
+        attr_prefixes(src_name), attr_prefixes(dst_name), strict=True
     ):
         for key, val in list(aliases.items()):
             if key.startswith(old_p):
@@ -774,6 +653,11 @@ def assign_leaf_target(
 ) -> None:
     """Update sink and provenance bindings for one non-sequence assignment target."""
     if isinstance(target, ast.Name):
+        sa_prov = (
+            None
+            if SA_DISABLED_KEY in aliases
+            else sa_expr_provenance(rhs, src_aliases)
+        )
         if clear:
             rhs_loads = (
                 {
@@ -791,6 +675,10 @@ def assign_leaf_target(
                 clear_attr_and_sa(aliases, target.id)
             for src_name in rhs_loads - {target.id}:
                 _reroot_attr_aliases(aliases, src_name, target.id)
+        if sa_prov == SA_MOD_PREFIX:
+            aliases[f"{SA_MOD_PREFIX}{target.id}"] = "sqlalchemy"
+        elif sa_prov == SA_TEXT_PREFIX:
+            aliases[f"{SA_TEXT_PREFIX}{target.id}"] = "text"
         set_name_alias(aliases, target.id, alias, clear)
         set_name_alias(aliases, f"{KEY_ALIAS_PREFIX}{target.id}", key_alias, clear)
         lam_ret = (
@@ -808,7 +696,7 @@ def assign_leaf_target(
             else:
                 set_name_alias(aliases, attr_alias_key(target), alias, clear=True)
         elif isinstance(target, ast.Subscript):
-            if (dict_obj := _obj_dict_target(target.value)) is not None:
+            if (dict_obj := obj_dict_target(target.value)) is not None:
                 if isinstance(dict_obj, ast.Name):
                     aliases.pop(f"{FRESH_PREFIX}{dict_obj.id}", None)
                 if alias is not None:
@@ -955,3 +843,144 @@ def collect_helper_returns(
             elif (flat := flatten_sql_vals(evals)) is not None:
                 out[stmt.name] = flat
     return out
+
+
+def apply_call_side_effects(
+    stmt: ast.AST,
+    aliases: dict[str, str],
+    fn_effects: dict[str, dict[str, str]],
+    env: SqlEnv | None = None,
+) -> None:
+    """Replay saved closure/helper side effects at calls inside `stmt`."""
+    if not fn_effects:
+        return
+    for node in stmt_nodes(stmt):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and (fx := fn_effects.get(node.func.id))
+        ):
+            for key, val in fx.items():
+                if key.startswith(SUB_PARAM_PREFIX):
+                    idx_s, p_name = key[len(SUB_PARAM_PREFIX) :].split(":", 1)
+                    idx = int(idx_s)
+                    targets: list[ast.expr] = [
+                        kw.value for kw in node.keywords if kw.arg == p_name
+                    ]
+                    if 0 <= idx < len(node.args):
+                        targets.append(node.args[idx])
+                    elif not targets:
+                        targets.extend(node.args)
+                    for arg_expr in targets:
+                        merge_target_method(aliases, arg_expr, val)
+                        for aname in target_names(arg_expr):
+                            aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                else:
+                    merge_aliases(aliases, {key: val})
+                    if ":" not in key:
+                        aliases.pop(f"{FRESH_PREFIX}{key}", None)
+                        if env is not None:
+                            env.pop(key, None)
+                    elif key.startswith(("attr:", "attr*:", ANY_ATTR_PREFIX)):
+                        root = (
+                            key.split(":", 1)[1]
+                            if key.startswith(ANY_ATTR_PREFIX)
+                            else attr_key_root(key)
+                        )
+                        if root is not None:
+                            aliases.pop(f"{FRESH_PREFIX}{root}", None)
+
+
+def apply_named_exprs(
+    stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str], *, scan: bool = True
+) -> None:
+    """Invalidate `:=`, `setattr`, and mutating calls before checking calls."""
+    if not env and not scan:
+        return
+    for node in stmt_nodes(stmt):
+        if isinstance(node, ast.NamedExpr):
+            env.pop(node.target.id, None)
+            clear_alias_name(aliases, node.target.id)
+            if alias := exec_alias_method(node.value, aliases):
+                aliases[node.target.id] = alias
+        elif sa_roots := setattr_sa_roots(node):
+            clear_sa_aliases(aliases, sa_roots)
+        elif (mut_target := mutating_call_target(node)) is not None:
+            env.pop(mut_target, None)
+
+
+def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -> None:
+    """Update or invalidate SQL and sink bindings for an `AugAssign` statement."""
+    prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
+    is_add = isinstance(stmt.op, ast.Add)
+    keep_container = isinstance(stmt.op, (ast.Add, ast.BitOr, ast.Mult))
+    merge_rhs = isinstance(stmt.op, (ast.Add, ast.BitOr))
+    prev_method = (
+        aliases.get(stmt.target.id)
+        if isinstance(stmt.target, ast.Name) and keep_container
+        else None
+    )
+    prev_key = (
+        aliases.get(f"{KEY_ALIAS_PREFIX}{stmt.target.id}")
+        if isinstance(stmt.target, ast.Name) and keep_container
+        else None
+    )
+    rhs = eval_sql_expr(stmt.value, env, sa_refs(aliases)) if is_add else None
+    rhs_method = exec_alias_method(stmt.value, aliases) if merge_rhs else None
+    rhs_key = dict_key_alias_method(stmt.value, aliases) if merge_rhs else None
+    drop_names(env, target_names(stmt.target))
+    drop_sa_target_attr(stmt.target, aliases)
+    if isinstance(stmt.target, ast.Name):
+        if (combined := add_sql_vals(prev, rhs)) is not None:
+            env[stmt.target.id] = combined
+        clear_alias_name(aliases, stmt.target.id)
+        for method in (prev_method, rhs_method):
+            if method is not None:
+                merge_aliases(aliases, {stmt.target.id: method})
+        for km in (prev_key, rhs_key):
+            if km is not None:
+                merge_aliases(aliases, {f"{KEY_ALIAS_PREFIX}{stmt.target.id}": km})
+    elif rhs_method is not None and merge_rhs:
+        merge_target_method(aliases, stmt.target, rhs_method)
+
+
+def bind_delete_or_import(
+    stmt: ast.Delete | ast.Import | ast.ImportFrom, env: SqlEnv, aliases: dict[str, str]
+) -> None:
+    """Update SQL and alias bindings for `del` and `import` statements."""
+    if isinstance(stmt, ast.Delete):
+        for target in stmt.targets:
+            drop_names(env, target_names(target))
+            drop_sa_target_attr(target, aliases)
+            for name in target_names(target):
+                clear_alias_name(aliases, name)
+    else:
+        for name in imported_local_names(stmt):
+            env.pop(name, None)
+            clear_alias_name(aliases, name)
+        if (
+            isinstance(stmt, ast.ImportFrom)
+            and any(a.name == "*" for a in stmt.names)
+            and (stmt.module or "") != "alembic.op"
+        ):
+            env.clear()
+            clear_sa_aliases(aliases)
+        aliases.update(import_aliases(stmt))
+
+
+def top_callable_defs(
+    stmts: Sequence[ast.stmt],
+) -> set[ast.FunctionDef | ast.AsyncFunctionDef]:
+    """Return functions/class methods reachable without entering function bodies."""
+    found: set[ast.FunctionDef | ast.AsyncFunctionDef] = set()
+    stack: list[ast.stmt] = list(stmts)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.add(cur)
+        elif isinstance(cur, ast.ClassDef):
+            stack.extend(cur.body)
+        else:
+            for block in child_stmt_blocks(cur):
+                stack.extend(block)
+    return found

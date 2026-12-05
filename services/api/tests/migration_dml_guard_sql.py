@@ -6,12 +6,23 @@ import ast
 import io
 import re
 import tokenize
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import cache
 from itertools import product
+from weakref import WeakKeyDictionary
 
 SqlVal = str | tuple[str, ...]
 SqlEnv = dict[str, SqlVal]
+
+SA_MOD_PREFIX = "sa_mod:"
+SA_TEXT_PREFIX = "sa_text:"
+SA_DISABLED_KEY = "meta:sa_disabled"
+KEY_ALIAS_PREFIX = "keys:"
+FRESH_PREFIX = "fresh:"
+FRESH_SHADOW_PREFIX = "meta:fresh_shadow:"
+ANY_ATTR_PREFIX = "anyattr:"
+SINK_RET_PREFIX = "ret:"
+SUB_PARAM_PREFIX = "sub_param:"
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 ALWAYS_BOUNDED_METHODS = frozenset(
@@ -671,3 +682,301 @@ def bind_target_names(
     elif isinstance(target, (ast.Tuple, ast.List)):
         for elt in target.elts:
             bind_target_names(elt, loop_sql, env, None)
+
+
+def subscript_root_name(node: ast.AST) -> str | None:
+    """Return base variable name for nested `obj[k]` subscript targets."""
+    cur = node
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def target_names(target: ast.AST) -> set[str]:
+    """Return variable names written directly or via subscript by `target`."""
+    names: set[str] = set()
+    stack = [target]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name):
+            names.add(cur.id)
+        elif isinstance(cur, ast.Subscript) and (root := subscript_root_name(cur)):
+            names.add(root)
+        elif isinstance(cur, ast.Starred):
+            stack.append(cur.value)
+        elif isinstance(cur, (ast.Tuple, ast.List)):
+            stack.extend(cur.elts)
+    return names
+
+
+def attr_root_name(node: ast.Attribute) -> str | None:
+    """Return root `Name.id` of an attribute/subscript path, else None."""
+    cur: ast.AST = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
+    """Return local names bound by an `import` or `from ... import ...` statement."""
+    if isinstance(stmt, ast.Import):
+        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
+    if any(alias.name == "*" for alias in stmt.names):
+        return [*CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
+    return [alias.asname or alias.name for alias in stmt.names]
+
+
+def arg_names(args: ast.arguments) -> set[str]:
+    """Return every parameter name declared on a function signature."""
+    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
+    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+
+
+def param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
+    """Yield `(param_name, default_expr)` pairs declared on `args`."""
+    pos = [*args.posonlyargs, *args.args]
+    if args.defaults:
+        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
+            yield arg.arg, default
+    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        if kw_default is not None:
+            yield arg.arg, kw_default
+
+
+def pattern_bound_names(pattern: ast.pattern) -> set[str]:
+    """Return variable names bound by a structural `match` pattern."""
+    names: set[str] = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
+    """Yield every nested statement list owned by any compound statement."""
+    for _, field_val in ast.iter_fields(stmt):
+        if isinstance(field_val, list):
+            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
+                yield field_val
+            for item in field_val:
+                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
+                    for _, nested in ast.iter_fields(item):
+                        if (
+                            isinstance(nested, list)
+                            and nested
+                            and all(isinstance(x, ast.stmt) for x in nested)
+                        ):
+                            yield nested
+
+
+def iter_def_scopes(
+    stmts: Sequence[ast.stmt], *, include_classes: bool = False
+) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """Yield function (and optionally class) definitions by walking statement blocks."""
+    stack: list[ast.stmt] = list(reversed(stmts))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield cur
+            stack.extend(reversed(cur.body))
+        elif isinstance(cur, ast.ClassDef):
+            if include_classes:
+                yield cur
+            stack.extend(reversed(cur.body))
+        else:
+            for block in reversed(list(child_stmt_blocks(cur))):
+                stack.extend(reversed(block))
+
+
+_DECL_CACHE: WeakKeyDictionary[ast.AST, tuple[frozenset[str], frozenset[str]]] = (
+    WeakKeyDictionary()
+)
+
+
+def decl_names(
+    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
+) -> set[str]:
+    """Return variable names declared via `global` / `nonlocal` inside `tree`."""
+    if not enabled:
+        return set()
+    cached = _DECL_CACHE.get(tree)
+    if cached is None:
+        g_names: set[str] = set()
+        n_names: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Global):
+                g_names.update(node.names)
+            elif isinstance(node, ast.Nonlocal):
+                n_names.update(node.names)
+        cached = (frozenset(g_names), frozenset(n_names))
+        _DECL_CACHE[tree] = cached
+    out: set[str] = set()
+    if ast.Global in kinds:
+        out.update(cached[0])
+    if ast.Nonlocal in kinds:
+        out.update(cached[1])
+    return out
+
+
+def is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
+    """True when `lhs` and `rhs` are equal-length non-starred tuple/list nodes."""
+    return (
+        isinstance(lhs, (ast.Tuple, ast.List))
+        and isinstance(rhs, (ast.Tuple, ast.List))
+        and len(lhs.elts) == len(rhs.elts)
+        and not any(isinstance(e, ast.Starred) for e in (*lhs.elts, *rhs.elts))
+    )
+
+
+def combine_sink_methods(first: str | None, second: str | None) -> str | None:
+    """Preserve strongest DB sink marker requirement across alternatives."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    if first in ALWAYS_BOUNDED_METHODS or second in ALWAYS_BOUNDED_METHODS:
+        return "bulk_insert"
+    return first if first == second else "execute"
+
+
+def norm_attr_expr(node: ast.AST) -> str:
+    """Normalize subscript slices to `[*]` along an attribute receiver chain."""
+    if isinstance(node, ast.Attribute):
+        return f"{norm_attr_expr(node.value)}.{node.attr}"
+    if isinstance(node, ast.Subscript):
+        return f"{norm_attr_expr(node.value)}[*]"
+    return ast.unparse(node)
+
+
+def _has_dynamic_subscript(node: ast.AST) -> bool:
+    """True when an attribute receiver chain indexes with a non-constant slice."""
+    cur: ast.AST = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        if isinstance(cur, ast.Subscript) and not isinstance(cur.slice, ast.Constant):
+            return True
+        cur = cur.value
+    return False
+
+
+def attr_alias_key(node: ast.Attribute) -> str:
+    """Return receiver alias key (path, `attr*:...`, or `attr:.<attr>` fallback)."""
+    if attr_root_name(node) is None:
+        return f"attr:.{node.attr}"
+    if _has_dynamic_subscript(node):
+        return f"attr*:{norm_attr_expr(node)}"
+    return f"attr:{ast.unparse(node)}"
+
+
+def attr_key_root(key: str) -> str | None:
+    """Return base receiver variable name from an `attr:` or `attr*:` key."""
+    body = key.split(":", 1)[1]
+    if body.startswith("."):
+        return None
+    return body.split("[", 1)[0].split(".", 1)[0]
+
+
+def obj_dict_target(node: ast.AST) -> ast.expr | None:
+    """Return `<obj>` when `node` is `<obj>.__dict__` or `vars(<obj>)`."""
+    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vars"
+        and node.args
+    ):
+        return node.args[0]
+    return None
+
+
+def clear_sa_aliases(
+    aliases: dict[str, str], names: Iterable[str] | None = None
+) -> None:
+    """Drop SQLAlchemy `sa_mod:`/`sa_text:` provenance for `names` or all keys."""
+    if names is None:
+        for key in [
+            k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+        ]:
+            aliases.pop(key, None)
+        return
+    for name in names:
+        aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
+        aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
+
+
+def attr_prefixes(target_prefix: str) -> tuple[str, ...]:
+    """Return all exact/wildcard attribute key prefixes rooted at `target_prefix`."""
+    return (
+        f"attr:{target_prefix}.",
+        f"attr:{target_prefix}[",
+        f"attr*:{target_prefix}.",
+        f"attr*:{target_prefix}[",
+    )
+
+
+def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
+    """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
+    prefixes = attr_prefixes(target_prefix)
+    for key in [k for k in aliases if k.startswith(prefixes)]:
+        aliases.pop(key, None)
+
+
+def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
+    """Drop attribute and SQLAlchemy text bindings anchored on receiver `name`."""
+    clear_sa_aliases(aliases, (name,))
+    clear_attr_prefix(aliases, name)
+
+
+def clear_alias_name(aliases: dict[str, str], name: str) -> None:
+    """Drop value, dict-key, fresh, return, attribute, and SA bindings for `name`."""
+    aliases.pop(name, None)
+    aliases.pop(f"{KEY_ALIAS_PREFIX}{name}", None)
+    aliases.pop(f"{FRESH_PREFIX}{name}", None)
+    aliases.pop(f"{SINK_RET_PREFIX}{name}", None)
+    clear_attr_and_sa(aliases, name)
+
+
+def merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
+    """Keep all possible DB sink aliases across control-flow merges."""
+    for name, method in src.items():
+        if name.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX, FRESH_PREFIX, "meta:")):
+            continue
+        if name not in dst:
+            dst[name] = method
+        elif (merged := combine_sink_methods(dst[name], method)) is not None:
+            dst[name] = merged
+
+
+def set_name_alias(
+    aliases: dict[str, str], key: str, method: str | None, clear: bool
+) -> None:
+    """Assign `aliases[key]` or clear it when `clear` is True."""
+    if method is not None:
+        aliases[key] = method
+    elif clear:
+        aliases.pop(key, None)
+
+
+def copy_global_aliases(
+    fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
+) -> None:
+    """Restore module-level sink, attr, and SA aliases for `global` declarations."""
+    for gname in global_names:
+        sa_keys = (f"{SA_MOD_PREFIX}{gname}", f"{SA_TEXT_PREFIX}{gname}")
+        direct_keys = (
+            gname,
+            f"{KEY_ALIAS_PREFIX}{gname}",
+            f"{FRESH_PREFIX}{gname}",
+            *sa_keys,
+        )
+        for direct in direct_keys:
+            fn_aliases.pop(direct, None)
+            if direct in mod_aliases:
+                fn_aliases[direct] = mod_aliases[direct]
+        clear_attr_prefix(fn_aliases, gname)
+        prefixes = attr_prefixes(gname)
+        for key, val in mod_aliases.items():
+            if key.startswith(prefixes):
+                fn_aliases[key] = val

@@ -1667,6 +1667,118 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def patch(): exec(\"SQL = 'DELETE FROM t'\")\n"
         "def upgrade():\n    patch()\n    op.execute(SQL)\n",
     ),
+    (
+        "shadowed_fresh_simplenamespace_def",
+        "from alembic import op\n"
+        "class N:\n    pass\n"
+        "SHARED = N()\n"
+        "def SimpleNamespace(): return SHARED\n"
+        "def upgrade():\n"
+        "    SHARED.z = op.execute\n"
+        "    n = SimpleNamespace()\n"
+        '    n.z("DELETE FROM t")\n',
+    ),
+    (
+        "shadowed_fresh_dict_lambda",
+        "from alembic import op\n"
+        "SHARED = object()\n"
+        "dict = lambda: SHARED\n"
+        "def upgrade():\n"
+        "    SHARED.z = op.execute\n"
+        "    n = dict()\n"
+        '    n.z("DELETE FROM t")\n',
+    ),
+    (
+        "shadowed_fresh_types_class",
+        "from alembic import op\n"
+        "SHARED = object()\n"
+        "class types:\n"
+        "    @staticmethod\n"
+        "    def SimpleNamespace(): return SHARED\n"
+        "def upgrade():\n"
+        "    SHARED.z = op.execute\n"
+        "    n = types.SimpleNamespace()\n"
+        '    n.z("DELETE FROM t")\n',
+    ),
+    (
+        "param_subscript_sink_helper",
+        "from alembic import op\n"
+        'def s(d):\n    d["e"] = op.execute\n'
+        'def upgrade():\n    d = {}\n    s(d)\n    d["e"]("DELETE FROM t")\n',
+    ),
+    (
+        "closure_side_effect_after_receiver_rebind",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def s():\n        n.z = op.execute\n"
+        "    n = object()\n"
+        "    s()\n"
+        '    n.z("DELETE FROM t")\n',
+    ),
+    (
+        "module_level_helper_return_sink",
+        "from alembic import op\n"
+        "def g(): return op.execute\n"
+        'g()("DELETE FROM t")\n'
+        "def upgrade(): pass\n",
+    ),
+    (
+        "module_level_global_sink_helper",
+        "from alembic import op\n"
+        "f = None\n"
+        "def s():\n    global f\n    f = op.execute\n"
+        's()\nf("DELETE FROM t")\n'
+        "def upgrade(): pass\n",
+    ),
+    (
+        "reflective_getattr_custom_attr_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    n = object()\n"
+        "    n.e = op.execute\n"
+        '    getattr(n, "e")("DELETE FROM t")\n',
+    ),
+    (
+        "reflective_dunder_dict_custom_attr_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    n = object()\n"
+        "    n.e = op.execute\n"
+        '    n.__dict__["e"]("DELETE FROM t")\n',
+    ),
+    (
+        "reflective_vars_op_execute_sink",
+        "from alembic import op\n"
+        'def upgrade(): vars(op)["execute"]("DELETE FROM t")\n',
+    ),
+    (
+        "reflective_attrgetter_instance_attr_sink",
+        "from operator import attrgetter\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    n = object()\n"
+        "    n.e = op.execute\n"
+        '    attrgetter("e")(n)("DELETE FROM t")\n',
+    ),
+    (
+        "binop_list_concat_sink",
+        "from alembic import op\ndef upgrade():\n"
+        '    a = [op.execute]\n    b = [] + a\n    b[0]("DELETE FROM t")\n',
+    ),
+    (
+        "binop_dict_union_sink",
+        "from alembic import op\n"
+        'def upgrade():\n    b = {} | {"e": op.execute}\n    b["e"]("DELETE FROM t")\n',
+    ),
+    (
+        "binop_list_mult_sink",
+        "from alembic import op\n"
+        'def upgrade():\n    a = [op.execute] * 2\n    a[0]("DELETE FROM t")\n',
+    ),
+    (
+        "container_copy_sink",
+        "from alembic import op\n"
+        'def upgrade():\n    a = [op.execute]\n    a.copy()[0]("DELETE FROM t")\n',
+    ),
 ]
 
 
@@ -2028,6 +2140,18 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    d = {}\n    d["k"] = 1\n    cols = [sa]\n'
         '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
     )
+    rebound_sa_alias_ddl_safe = (
+        "import sqlalchemy\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa = sqlalchemy\n"
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
+    rebound_sa_text_alias_ddl_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    T = sa.text\n"
+        '    op.execute(T("CREATE INDEX i ON t (x)"))\n'
+    )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
     assert migration_dml_violations(above_marked, "m.py") == []
@@ -2067,5 +2191,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         migration_dml_violations(regular_dict_with_escaped_text_sa_safe, "m.py") == []
     )
     assert migration_dml_violations(regular_dict_with_sa_list_safe, "m.py") == []
+    assert migration_dml_violations(rebound_sa_alias_ddl_safe, "m.py") == []
+    assert migration_dml_violations(rebound_sa_text_alias_ddl_safe, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md after fixing all 10 round-12 /review high findings red-first (non-SA mutation exclusion in merge_later_sa_aliases and module top_defs, class/instance ret:<cls>.<attr> sink lookup, module helper param default sink binding, BoolOp/comprehension/DictComp/next/Yield/YieldFrom sink propagation, local alias root tracking in _merge_fn_side_effects, global-rebound helper SQL skip, globals/sys.modules/exec SQL invalidation, scoped unknown_dict_roots patch-surface detection to stop d['k']=1 false positives) plus WeakKeyDictionary decl_names and cached mutated_container_globals optimizations; verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (290 passed in 4.06s, allowlist call <1s), all guard modules <=996 lines, and ge-okf validate."
   details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T14:14:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing all 7 round-13 /review high findings red-first (fresh constructor shadowing detection via collect_fresh_shadows, rebound SA alias/text assignment provenance in assign_leaf_target, param subscript sink sub_param: replay, closure/helper side-effect replay via apply_call_side_effects and written_keys tracking, Pass 1 module-level helper return/effect parity, reflective getattr/__getattribute__/attrgetter/__dict__/vars reads, BinOp +/|/* and .copy() sink propagation) plus AST_LEAF_NODES/top_callable_defs cleanups; verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (305 passed in 4.06s, allowlist call <1s twice), all guard modules <=987 lines, and ge-okf validate."
+  details: "No changes required to approved-database-migrations.md covers or scope."

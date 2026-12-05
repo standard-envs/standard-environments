@@ -3,58 +3,40 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from weakref import WeakKeyDictionary
 
-from migration_dml_guard_sql import CHECKED_METHODS, SqlEnv, drop_names
+from migration_dml_guard_sql import (
+    CHECKED_METHODS,
+    FRESH_PREFIX,
+    SA_DISABLED_KEY,
+    SA_MOD_PREFIX,
+    SA_TEXT_PREFIX,
+    SqlEnv,
+    arg_names,
+    attr_root_name,
+    child_stmt_blocks,
+    clear_sa_aliases,
+    decl_names,
+    drop_names,
+    imported_local_names,
+    iter_def_scopes,
+    param_default_pairs,
+    subscript_root_name,
+    target_names,
+)
 
-SA_MOD_PREFIX = "sa_mod:"
-SA_TEXT_PREFIX = "sa_text:"
-SA_DISABLED_KEY = "meta:sa_disabled"
 DEFAULT_SA_ROOTS = frozenset({"sqlalchemy", "sql", "expression"})
 _SA_PATCH_ATTRS = frozenset({"text", "sql", "expression"})
-
-
-def subscript_root_name(node: ast.AST) -> str | None:
-    """Return base variable name for nested `obj[k]` subscript targets."""
-    cur = node
-    while isinstance(cur, ast.Subscript):
-        cur = cur.value
-    return cur.id if isinstance(cur, ast.Name) else None
-
-
-def target_names(target: ast.AST) -> set[str]:
-    """Return variable names written directly or via subscript by `target`."""
-    names: set[str] = set()
-    stack = [target]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, ast.Name):
-            names.add(cur.id)
-        elif isinstance(cur, ast.Subscript) and (root := subscript_root_name(cur)):
-            names.add(root)
-        elif isinstance(cur, ast.Starred):
-            stack.append(cur.value)
-        elif isinstance(cur, (ast.Tuple, ast.List)):
-            stack.extend(cur.elts)
-    return names
-
-
-def attr_root_name(node: ast.Attribute) -> str | None:
-    """Return root `Name.id` of an attribute/subscript path, else None."""
-    cur: ast.AST = node
-    while isinstance(cur, (ast.Attribute, ast.Subscript)):
-        cur = cur.value
-    return cur.id if isinstance(cur, ast.Name) else None
-
-
-def imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
-    """Return local names bound by an `import` or `from ... import ...` statement."""
-    if isinstance(stmt, ast.Import):
-        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
-    if any(alias.name == "*" for alias in stmt.names):
-        return [*CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
-    return [alias.asname or alias.name for alias in stmt.names]
+AST_LEAF_NODES = (
+    ast.Name,
+    ast.Constant,
+    ast.expr_context,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
 
 
 def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
@@ -83,21 +65,6 @@ def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
                 out[f"{SA_MOD_PREFIX}{a.asname or a.name}"] = "sqlalchemy"
         return out
     return {}
-
-
-def clear_sa_aliases(
-    aliases: dict[str, str], names: Iterable[str] | None = None
-) -> None:
-    """Drop SQLAlchemy `sa_mod:`/`sa_text:` provenance for `names` or all keys."""
-    if names is None:
-        for key in [
-            k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
-        ]:
-            aliases.pop(key, None)
-        return
-    for name in names:
-        aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
-        aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
 
 
 def sa_refs(
@@ -396,7 +363,8 @@ def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) ->
             and _sa_dict_expr(cur.func.value, sa_mod_roots)
         ):
             clear_sa_aliases(aliases)
-        stack.extend(ast.iter_child_nodes(cur))
+        if not isinstance(cur, AST_LEAF_NODES):
+            stack.extend(ast.iter_child_nodes(cur))
 
 
 def helper_sa_refs(
@@ -625,37 +593,89 @@ def mutating_call_target(node: ast.AST) -> str | None:
     return None
 
 
-def pattern_bound_names(pattern: ast.pattern) -> set[str]:
-    """Return variable names bound by a structural `match` pattern."""
-    names: set[str] = set()
-    for node in ast.walk(pattern):
-        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
-            names.add(node.name)
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            names.add(node.rest)
-    return names
-
-
-def arg_names(args: ast.arguments) -> set[str]:
-    """Return every parameter name declared on a function signature."""
-    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
-    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-
-
-def param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
-    """Yield `(param_name, default_expr)` pairs declared on `args`."""
-    pos = [*args.posonlyargs, *args.args]
-    if args.defaults:
-        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
-            yield arg.arg, default
-    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
-        if kw_default is not None:
-            yield arg.arg, kw_default
-
-
 _LamScope = tuple[str, frozenset[str], tuple[tuple[str, ast.AST], ...]]
 _CompScope = tuple[str, ast.expr, ast.expr]
 _ExprScope = _LamScope | _CompScope
+
+
+def sa_expr_provenance(node: ast.AST | None, aliases: dict[str, str]) -> str | None:
+    """Return `SA_MOD_PREFIX` or `SA_TEXT_PREFIX` if `node` aliases proven SA obj."""
+    if node is None:
+        return None
+    attrs: list[str] = []
+    cur: ast.AST = node
+    while isinstance(cur, ast.Attribute):
+        attrs.append(cur.attr)
+        cur = cur.value
+    if not isinstance(cur, ast.Name):
+        return None
+    if not attrs:
+        if f"{SA_MOD_PREFIX}{cur.id}" in aliases:
+            return SA_MOD_PREFIX
+        return SA_TEXT_PREFIX if f"{SA_TEXT_PREFIX}{cur.id}" in aliases else None
+    if f"{SA_MOD_PREFIX}{cur.id}" not in aliases:
+        return None
+    chain = list(reversed(attrs))
+    if chain[-1] == "text" and all(
+        part in {"sql", "expression"} for part in chain[:-1]
+    ):
+        return SA_TEXT_PREFIX
+    if all(part in {"sql", "expression"} for part in chain):
+        return SA_MOD_PREFIX
+    return None
+
+
+def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset[str]:
+    """Return tracked fresh constructor/module names bound or shadowed in `tree`."""
+    watched = frozenset(names)
+    shadows: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local = alias.asname or alias.name.split(".")[0]
+                if local in watched and not (
+                    alias.name == "types" and alias.asname is None
+                ):
+                    shadows.add(local)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    if mod != "alembic.op":
+                        shadows.update(watched)
+                else:
+                    local = alias.asname or alias.name
+                    if local in watched and not (
+                        mod == "types"
+                        and alias.name == "SimpleNamespace"
+                        and alias.asname is None
+                    ):
+                        shadows.add(local)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            if node.name in watched:
+                shadows.add(node.name)
+        elif isinstance(node, ast.arg) and node.arg in watched:
+            shadows.add(node.arg)
+        elif (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Store)
+            and node.id in watched
+        ):
+            shadows.add(node.id)
+        elif (
+            isinstance(node, ast.ExceptHandler)
+            and node.name in watched
+            or (
+                isinstance(node, (ast.MatchAs, ast.MatchStar))
+                and node.name is not None
+                and node.name in watched
+            )
+        ):
+            assert node.name is not None
+            shadows.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest in watched:
+            shadows.add(node.rest)
+    return frozenset(shadows)
 
 
 def stmt_nodes_scoped(
@@ -668,7 +688,7 @@ def stmt_nodes_scoped(
     while stack:
         current, shadows, expr_scopes = stack.pop()
         yield current, shadows, expr_scopes
-        if isinstance(current, (ast.Name, ast.Constant, ast.expr_context)):
+        if isinstance(current, AST_LEAF_NODES):
             continue
         if isinstance(current, ast.Lambda):
             for d in [*current.args.defaults, *current.args.kw_defaults]:
@@ -708,72 +728,6 @@ def stmt_nodes_scoped(
 def stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
     """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
     return (child for child, _, _ in stmt_nodes_scoped(node))
-
-
-_DECL_CACHE: WeakKeyDictionary[ast.AST, tuple[frozenset[str], frozenset[str]]] = (
-    WeakKeyDictionary()
-)
-
-
-def decl_names(
-    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
-) -> set[str]:
-    """Return variable names declared via `global` / `nonlocal` inside `tree`."""
-    if not enabled:
-        return set()
-    cached = _DECL_CACHE.get(tree)
-    if cached is None:
-        g_names: set[str] = set()
-        n_names: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Global):
-                g_names.update(node.names)
-            elif isinstance(node, ast.Nonlocal):
-                n_names.update(node.names)
-        cached = (frozenset(g_names), frozenset(n_names))
-        _DECL_CACHE[tree] = cached
-    out: set[str] = set()
-    if ast.Global in kinds:
-        out.update(cached[0])
-    if ast.Nonlocal in kinds:
-        out.update(cached[1])
-    return out
-
-
-def child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
-    """Yield every nested statement list owned by any compound statement."""
-    for _, field_val in ast.iter_fields(stmt):
-        if isinstance(field_val, list):
-            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
-                yield field_val
-            for item in field_val:
-                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
-                    for _, nested in ast.iter_fields(item):
-                        if (
-                            isinstance(nested, list)
-                            and nested
-                            and all(isinstance(x, ast.stmt) for x in nested)
-                        ):
-                            yield nested
-
-
-def iter_def_scopes(
-    stmts: Sequence[ast.stmt], *, include_classes: bool = False
-) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
-    """Yield function (and optionally class) definitions by walking statement blocks."""
-    stack: list[ast.stmt] = list(reversed(stmts))
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            yield cur
-            stack.extend(reversed(cur.body))
-        elif isinstance(cur, ast.ClassDef):
-            if include_classes:
-                yield cur
-            stack.extend(reversed(cur.body))
-        else:
-            for block in reversed(list(child_stmt_blocks(cur))):
-                stack.extend(reversed(block))
 
 
 _MUTATED_CACHE: WeakKeyDictionary[
@@ -856,7 +810,7 @@ def _stmt_mutated_quad(
             non_sa.add(cur.rest)
         elif (mut_target := mutating_call_target(cur)) is not None:
             calls_only.add(mut_target)
-        if isinstance(cur, (ast.Name, ast.Constant, ast.expr_context)):
+        if isinstance(cur, AST_LEAF_NODES):
             continue
         stack.extend(ast.iter_child_nodes(cur))
     quad = (
@@ -994,3 +948,40 @@ def guaranteed_try_imports(stmt: ast.Try) -> dict[str, str]:
         for k, v in imported.items()
         if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
     }
+
+
+def copy_aliases_dropping_sa(
+    aliases: dict[str, str],
+    drop_vars: Iterable[str],
+    nodes: Sequence[ast.stmt] = (),
+    drop_fresh: Iterable[str] = (),
+) -> dict[str, str]:
+    """Copy `aliases` and clear SA/fresh provenance for mutated/rebound names."""
+    copied = dict(aliases)
+    clear_sa_aliases(copied, drop_vars)
+    for name in drop_fresh:
+        copied.pop(f"{FRESH_PREFIX}{name}", None)
+    if nodes:
+        drop_sa_attr_and_star(nodes, copied)
+    return copied
+
+
+def merge_later_sa_aliases(
+    fn_aliases: dict[str, str],
+    later_found: dict[str, str],
+    later_stmts: list[ast.stmt],
+    excluded_names: Iterable[str],
+) -> None:
+    """Apply surviving SA import bindings from `later_stmts` into `fn_aliases`."""
+    if SA_DISABLED_KEY in fn_aliases:
+        return
+    sa_only = {
+        k: v
+        for k, v in later_found.items()
+        if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))
+    }
+    if not sa_only:
+        return
+    clear_sa_aliases(sa_only, set(excluded_names) | non_sa_mutated_names(later_stmts))
+    drop_sa_attr_and_star(later_stmts, sa_only)
+    fn_aliases.update(sa_only)
