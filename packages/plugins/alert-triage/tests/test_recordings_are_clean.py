@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -57,3 +58,11 @@ def test_the_guard_reads_every_line_of_a_json_lines_log(tmp_path):
 def test_a_recording_holds_no_credential(path):
     """A recording holds no credential."""
     assert not any(leaks(doc) for doc in _recordings(path)), "clean it with scripts/redact_recording.py"
+
+
+@pytest.mark.parametrize("name", ["message-gcp-0.oex726qkyyoz.json", "message-gcp-0.oeyzh6b8vbkd.json"])
+def test_sta407_gmail_recordings_scrub_verp_bounce_addresses(name: str) -> None:
+    """Google Cloud Alerting VERP bounce local-parts encode the recipient and must be scrubbed in new recordings."""
+    text = (CASES / "gmail" / name).read_text(encoding="utf-8")
+    bounces = re.findall(r"([A-Za-z0-9._%+-]+)@alertmanager-cloud-prod\.bounces\.google\.com", text, flags=re.I)
+    assert bounces and all(local.startswith("scrubbed-bounce-") for local in bounces), bounces
