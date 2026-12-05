@@ -226,6 +226,8 @@ def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
         return aliases[node.id]
     if isinstance(node, ast.NamedExpr):
         return _exec_alias_method(node.value, aliases)
+    if isinstance(node, ast.Starred):
+        return _exec_alias_method(node.value, aliases)
     if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
         items = node.values if isinstance(node, ast.Dict) else node.elts
         combined: str | None = None
@@ -350,15 +352,9 @@ def _assign_targets(
             elif value is not None:
                 aliases.pop(target.id, None)
         elif value is not None:
-            seq_alias: str | None = None
-            if isinstance(value, (ast.Tuple, ast.List)):
-                for elt in value.elts:
-                    seq_alias = _combine_sink_methods(
-                        seq_alias, _exec_alias_method(elt, src_aliases)
-                    )
             for name in _target_names(target):
-                if seq_alias is not None:
-                    aliases[name] = seq_alias
+                if alias is not None:
+                    aliases[name] = alias
                 else:
                     aliases.pop(name, None)
 
@@ -414,10 +410,13 @@ def _bind_for_aliases(
     aliases: dict[str, str],
     eval_aliases: dict[str, str] | None = None,
 ) -> None:
-    """Propagate DB sink aliases from static tuple/list loop iterables to `target`."""
-    if not isinstance(iter_node, (ast.Tuple, ast.List)):
-        return
+    """Propagate DB sink aliases from static iterables or containers to `target`."""
     src = aliases if eval_aliases is None else eval_aliases
+    if not isinstance(iter_node, (ast.Tuple, ast.List)):
+        if (method := _exec_alias_method(iter_node, src)) is not None:
+            for name in _target_names(target):
+                _merge_aliases(aliases, {name: method})
+        return
     if (
         isinstance(target, (ast.Tuple, ast.List))
         and iter_node.elts
@@ -439,11 +438,7 @@ def _bind_for_aliases(
         return
     combined: str | None = None
     for elt in iter_node.elts:
-        method = _exec_alias_method(elt, src)
-        if method is None and isinstance(elt, (ast.Tuple, ast.List)):
-            for sub in elt.elts:
-                method = _combine_sink_methods(method, _exec_alias_method(sub, src))
-        combined = _combine_sink_methods(combined, method)
+        combined = _combine_sink_methods(combined, _exec_alias_method(elt, src))
     if combined is not None:
         for name in _target_names(target):
             _merge_aliases(aliases, {name: combined})
@@ -691,9 +686,13 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         local_dicts = set(dict_vars or ())
 
         def walk_block(
-            block: list[ast.stmt], block_env: SqlEnv, block_aliases: dict[str, str]
+            block: list[ast.stmt],
+            block_env: SqlEnv,
+            block_aliases: dict[str, str],
+            rebound: set[str] | None = None,
         ) -> None:
             """Walk a nested block inheriting dict bindings and merge aliases."""
+            block_dicts = local_dicts - rebound if rebound else local_dicts
             _merge_aliases(
                 local_aliases,
                 walk_stmts(
@@ -701,11 +700,13 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     block_env,
                     block_aliases,
                     enclosing_env=enclosing_env,
-                    dict_vars=local_dicts,
+                    dict_vars=block_dicts,
                     scope_shadows=scope_shadows,
                     closure_shadows=closure_shadows,
                 ),
             )
+            if rebound:
+                local_dicts.intersection_update(block_dicts | rebound)
 
         for idx, stmt in enumerate(stmts):
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -794,7 +795,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 for name in target_names:
                     for_aliases.pop(name, None)
                 _bind_for_aliases(stmt.target, stmt.iter, for_aliases, local_aliases)
-                walk_block(stmt.body, for_env, for_aliases)
+                walk_block(stmt.body, for_env, for_aliases, target_names)
                 orelse_env = dict(local_env)
                 _invalidate_sql_target(stmt.target, orelse_env)
                 for name in _mutated_names(stmt.body):
@@ -805,8 +806,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 _merge_aliases(seen_aliases, local_aliases)
             elif isinstance(stmt, ast.Match):
                 for case in stmt.cases:
+                    case_names = _pattern_bound_names(case.pattern)
                     case_env = dict(local_env)
-                    for name in _pattern_bound_names(case.pattern):
+                    for name in case_names:
                         case_env.pop(name, None)
                     if case.guard is not None:
                         check_expr_calls(
@@ -816,7 +818,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                             local_aliases,
                             scope_shadows,
                         )
-                    walk_block(case.body, case_env, dict(local_aliases))
+                    walk_block(case.body, case_env, dict(local_aliases), case_names)
                 for name in _mutated_names([stmt]):
                     local_env.pop(name, None)
                 _merge_aliases(seen_aliases, local_aliases)
@@ -825,12 +827,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 try_mutated = _mutated_names(stmt.body)
                 handler_stmts: list[ast.stmt] = []
                 for handler in stmt.handlers:
+                    h_names = {handler.name} if handler.name else set()
                     h_env = dict(local_env)
-                    for name in try_mutated | (
-                        {handler.name} if handler.name else set()
-                    ):
+                    for name in try_mutated | h_names:
                         h_env.pop(name, None)
-                    walk_block(handler.body, h_env, dict(local_aliases))
+                    walk_block(handler.body, h_env, dict(local_aliases), h_names)
                     handler_stmts.extend(handler.body)
                 else_env = dict(local_env)
                 for name in try_mutated:

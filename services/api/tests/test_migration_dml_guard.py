@@ -70,6 +70,7 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("matview_dml", 'op.execute("CREATE MATERIALIZED VIEW mv AS SELECT * FROM items")'),
     ("select_into", 'op.execute("SELECT * INTO copy_t FROM src")'),
     ("select_fn", 'op.execute("SELECT refresh_user_permissions()")'),
+    ("unicode_select_fn", 'op.execute("SELECT ñ_backfill()")'),
     ("paren_select_fn", 'op.execute("(SELECT refresh_user_permissions())")'),
     ("quoted_fn_call", "op.execute('SELECT \"refresh_permissions\"()')"),
     ("values_fn", "op.execute(\"VALUES (setval('seq', 1, false))\")"),
@@ -448,6 +449,17 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
     ),
     (
+        "named_container_for_iter",
+        "from alembic import op\ndef upgrade():\n"
+        "    runners = (op.execute,)\n"
+        '    for run in runners:\n        run("DELETE FROM t")\n',
+    ),
+    (
+        "starred_for_iter_alias",
+        "from alembic import op\ndef upgrade():\n"
+        '    for run in (*[op.execute],):\n        run("DELETE FROM t")\n',
+    ),
+    (
         "self_shadowed_loop_alias",
         "from alembic import op\ndef upgrade():\n"
         '    run = op.execute\n    for run in (run,):\n        run("DELETE FROM t")\n',
@@ -456,6 +468,14 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "container_subscript_alias",
         "from alembic import op\ndef upgrade():\n"
         '    runners = (op.execute,)\n    runners[0]("DELETE FROM t")\n',
+    ),
+    (
+        "named_container_unpack_alias",
+        "from alembic import op\ndef upgrade():\n"
+        "    run = op.execute\n"
+        "    runners = (run, None)\n"
+        "    run, unused = runners\n"
+        '    run("DELETE FROM t")\n',
     ),
     (
         "walrus_direct_call",
@@ -640,6 +660,8 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    for ix in ("a", "b"):\n'
         '        op.execute(sa.text(f"CREATE INDEX ix_{ix} ON t ({ix})"))\n'
         '        op.execute(f"  CREATE INDEX ix_{ix}_s ON t ({ix})  ".strip())\n'
+        '    op.execute("SELECT id FROM t WHERE id IN (SELECT id FROM u)")\n'
+        '    op.execute("SELECT EXISTS (SELECT 1)")\n'
     )
     def_time_safe = (
         'SQL = "SELECT 1"\n'
@@ -669,6 +691,14 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         '    sql = "DELETE FROM t"\n'
         "    op.execute(sa.text(sql))  # bounded: clears one seed row\n"
     )
+    rebound_dict_loop_target = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    statements = {"SELECT 0": "unused"}\n'
+        '    for statements in ("SELECT 1",):\n'
+        "        sql = statements\n"
+        "        op.execute(sql)\n"
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -686,6 +716,7 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(scoped_introspect, "m.py") == []
     assert migration_dml_violations(shadowed_loop_alias, "m.py") == []
     assert migration_dml_violations(unrelated_alias_line_count, "m.py") == []
+    assert migration_dml_violations(rebound_dict_loop_target, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "

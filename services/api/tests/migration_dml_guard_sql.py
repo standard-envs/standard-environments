@@ -59,6 +59,11 @@ class LoopRows(tuple[str, ...]):
         return obj
 
 
+_FN_CALL_PAT = (
+    r"\b(?!(?:IN|EXISTS|ANY|ALL|SOME|VALUES|CASE|WHEN|THEN|ELSE|END|AND|OR|NOT"
+    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|BY|AS|OVER|FILTER|DISTINCT)\b)"
+    r"[^\W\d]\w*\s*\("
+)
 _TOP_LEVEL_DML = re.compile(
     r"^[(\s]*(?:(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DO|CALL|CLUSTER"
     r"|VACUUM\s+FULL|REFRESH\s+MATERIALIZED)\b"
@@ -67,12 +72,11 @@ _TOP_LEVEL_DML = re.compile(
     r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
     r".*\bAS\s+\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
-    r"|SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()"
-    r"|VALUES\b.*\b[A-Za-z_]\w*\s*\("
+    rf"|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})"
+    rf"|VALUES\b.*{_FN_CALL_PAT}"
     r"|EXPLAIN\b.*\bANALYZE\b"
     r"|PREPARE\b|EXECUTE\b"
-    r"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|"
-    r"SELECT\b.*(?:\bINTO\b|\b[A-Za-z_]\w*\s*\()))",
+    rf"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})))",
     re.IGNORECASE | re.DOTALL,
 )
 _DOLLAR_TAG = re.compile(r"\$(?:[^\W\d]\w*)?\$")
