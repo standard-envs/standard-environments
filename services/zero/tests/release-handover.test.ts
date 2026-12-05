@@ -3,7 +3,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import test from 'node:test';
+import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
 import {NEW, OLD, REGISTRY, THIRD, composed, script, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
 
@@ -184,23 +184,40 @@ test('a logged backup with no folder is not replaced by another new folder',
     assert.equal(zero.lineage('active'), 'unknown');
   });
 
+/** A green VM whose swap crashed before retiring blue, with an extra copy a prune could delete. */
+function deferredPrune(t: TestContext) {
+  const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'green');
+  t.after(zero.clean);
+  writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
+  writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+  for (const id of [OLDEST, SOURCE, BACKUP, RESTARTED]) zero.seedLineage(id);
+  writeFileSync(join(zero.config, 'previous-lineage'), `${SOURCE}\n`);
+  writeFileSync(join(zero.config, 'active-lineage'), `${BACKUP}\n`);
+  writeFileSync(join(zero.config, 'pending-retire'), `green|blue|${OLD}|${BACKUP}\n`);
+  return zero;
+}
+
 test('a deferred prune spares the copy a restarted Zero now writes',
   /** Verify a later poll deletes nothing once the serving Zero has moved to a new copy. */
   t => {
-    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), undefined, 'green');
-    t.after(zero.clean);
-    writeFileSync(join(zero.config, '.env'), `GE_ZERO_BLUE_IMAGE=${OLD}\nGE_ZERO_GREEN_IMAGE=${NEW}\n`);
-    writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
-    for (const id of [OLDEST, SOURCE, BACKUP, RESTARTED]) zero.seedLineage(id);
-    writeFileSync(join(zero.config, 'previous-lineage'), `${SOURCE}\n`);
-    writeFileSync(join(zero.config, 'active-lineage'), `${BACKUP}\n`);
-    writeFileSync(join(zero.config, 'pending-retire'), `green|blue|${OLD}|${BACKUP}\n`);
+    const zero = deferredPrune(t);
     zero.logMessages('zero-green', restoring(SOURCE), settingUp(BACKUP), settingUp(RESTARTED));
     const result = zero.run();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.dataExists(`litestream/${RESTARTED}`), true);
     assert.deepEqual(kept(zero), [true, true, true]);
     assert.match(result.stderr, /zero-green now writes lineage 1796434999999, not 1796434255136; litestream prune skipped/);
+  });
+
+test('a deferred prune deletes nothing when the serving Zero log cannot be read',
+  /** Verify an unreadable log skips the prune, since the copy being written is unknown. */
+  t => {
+    const zero = deferredPrune(t);
+    writeFileSync(join(zero.directory, 'logs-fails-zero-green'), '');
+    const result = zero.run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual([OLDEST, RESTARTED].map(id => zero.dataExists(`litestream/${id}`)), [true, true]);
+    assert.match(result.stderr, /zero-green log could not be read; litestream prune skipped this release/);
   });
 
 test('a reworded log keeps the new-folder rule and says the prune is skipped',

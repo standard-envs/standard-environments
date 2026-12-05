@@ -118,9 +118,11 @@ list_new_lineages() {
 }
 
 # Print the lineage messages in zero-<slot>'s compose log, one "<message> file:///data/litestream/<id>" a line.
+# Fails only when the log cannot be read; a log naming no lineage is success.
 slot_log_lineages() {
   compose_with_images "$1" "$2" "$3" logs --no-color "zero-$1" 2>&1 \
     | grep -oE '(setting up backup to|restoring replica from) file:///data/litestream/[A-Za-z0-9_-]+'
+  [ "${PIPESTATUS[0]}" = 0 ]
 }
 
 # Print the ids log text $1 gives after message $2, in log order.
@@ -136,14 +138,18 @@ lineage_known() { [ -n "$1" ] && [ "$1" != unknown ]; }
 prune_lineages() {
   # Retain active + previous lineages (max 2): 2026-11-16 20 GiB disk-fill incident (Deploy 43978726847)
   # and 2026-12-01 compressed backup sizing (~1-2.3 GiB/lineage on /var/lib/ge-zero).
-  local verified_new="$1" slot="$2" image="$3" other_image="$4" writing=""
+  local verified_new="$1" slot="$2" image="$3" other_image="$4" named="" writing=""
   local keep_active="" keep_retired="" keep_lineages=2
   [ -n "$verified_new" ] || return 0
   keep_active="$(cat "$config_dir/active-lineage" 2>/dev/null || true)"
   keep_retired="$(cat "$config_dir/previous-lineage" 2>/dev/null || true)"
   lineage_known "$keep_active" && lineage_known "$keep_retired" || return 0
   # Zero writes a new copy after each restart, which the names recorded at the swap do not cover.
-  writing="$(lineages_after "$(slot_log_lineages "$slot" "$image" "$other_image")" 'setting up backup to' | tail -n 1)"
+  if ! named="$(slot_log_lineages "$slot" "$image" "$other_image")"; then
+    echo "ge-zero-release: zero-$slot log could not be read; litestream prune skipped this release" >&2
+    return 0
+  fi
+  writing="$(lineages_after "$named" 'setting up backup to' | tail -n 1)"
   if [ -n "$writing" ] && [ "$writing" != "$keep_active" ]; then
     echo "ge-zero-release: zero-$slot now writes lineage $writing, not $keep_active; litestream prune skipped this release" >&2
     return 0

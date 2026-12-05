@@ -78,6 +78,7 @@ case "$verb" in
     fi
     exit 0 ;;
   logs)
+    [ -f "$TEST_STATE/logs-fails-$service" ] && exit 1
     [ -f "$TEST_STATE/log-$service" ] && { cat "$TEST_STATE/log-$service"; exit 0; }
     [ -f "$containers/$service" ] && echo "zero log of $(cat "$containers/$service")" || echo "zero log of $service (not started)"
     exit 0 ;;
