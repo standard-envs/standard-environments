@@ -162,6 +162,10 @@ def _written(document: DocumentNode, name: str | None, variables: Mapping[str, A
     named = [op for op in operations if op.name and op.name.value == name]
     picked = named if name is not None else operations if len(operations) == 1 else []
     given = VariableValues({}, {key: value for key, value in variables.items() if isinstance(value, bool)})
+    # Review (OCR, 2026-12-05), not changed: a name matching no operation picks none, so all are logged. No logged
+    # document ran, since each was refused; what counts is which operation the request chose. This one chose none, so
+    # `never_merged` sees every merge it could mean, as it does a directive `_kept` cannot read (test case
+    # `no-operation-of-that-name`).
     return [field.name.value for op in picked or operations for field in _fields(op.selection_set, fragments, given)]
 
 
