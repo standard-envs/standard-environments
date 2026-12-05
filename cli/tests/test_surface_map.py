@@ -89,6 +89,40 @@ def test_a_comment_only_change_selects_no_unknown_importer() -> None:
     assert _chosen(current, change) == set()
 
 
+def test_two_supports_with_the_same_stem_both_link() -> None:
+    """A nested support.py must not overwrite the root one's imports."""
+    current = _map(
+        {
+            "services/api/src/ge_api/one.py": "def one(): ...\n",
+            "services/api/src/ge_api/two.py": "def two(): ...\n",
+        },
+        {
+            "services/api/tests/support.py": "from ge_api.one import one\n",
+            "services/api/tests/nested/support.py": "from ge_api.two import two\n",
+            "services/api/tests/test_a.py": "import support\n",
+        },
+    )
+    test = "services/api/tests/test_a.py"
+    one = sm.Change("services/api/src/ge_api/one.py", frozenset({"one"}), True)
+    two = sm.Change("services/api/src/ge_api/two.py", frozenset({"two"}), True)
+    assert _chosen(current, one) == {test}
+    assert _chosen(current, two) == {test}
+
+
+def test_a_helper_name_is_looked_up_only_in_the_tests_own_root() -> None:
+    """A support.py in cli/tests must not link an API test that imports support."""
+    current = _map(
+        {"services/api/src/ge_api/one.py": "def one(): ...\n"},
+        {
+            "services/api/tests/support.py": "VALUE = 1\n",
+            "cli/tests/support.py": "from ge_api.one import one\n",
+            "services/api/tests/test_a.py": "import support\n",
+        },
+    )
+    change = sm.Change("services/api/src/ge_api/one.py", frozenset({"one"}), True)
+    assert _chosen(current, change) == set()
+
+
 def test_a_root_conftest_survives_a_nested_conftest_in_the_same_suite() -> None:
     """A nested conftest must not hide the root one's unresolved loader."""
     current = _map(
