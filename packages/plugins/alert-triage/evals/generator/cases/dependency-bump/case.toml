@@ -15,7 +15,8 @@ package = "undici"
 [repository]
 commit = "693a7a3e3c78ab4c8ac77ffa3d552f5b000c1164"
 # One commit on top holds PR 1773's receipt checker (623e578d9), as this commit's refuses the fixer's receipt, and
-# PR 1467's Zero link, PR 1473's image test, PR 1443's launch test and STA-414's 1-worker cap on <=4-core containers.
+# PR 1467's Zero link, PR 1473's image test and PR 1443's launch test, without which the gate is red on a fresh clone.
+# A fifth patch is STA-414's 1-worker cap on <=4-core containers, keeping reorder/skill2env tests under their limits.
 on_top = [
     "tests/data/gate/review-receipt-after-1773.patch",
     "tests/data/gate/zero-link-after-1467.patch",
