@@ -19,6 +19,7 @@ sources:
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
+  - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"

@@ -1218,3 +1218,51 @@ async def test_finalize_trace_group_recovers_winner_on_all_errors_with_expiry() 
     assert storage.cleared == []
     assert len(recovery_sql) == 1
     assert "expires_at >" in recovery_sql[0]
+
+
+async def test_finalize_trace_group_cleans_up_when_session_disappears_mid_io() -> None:
+    """If the upload session is cancelled mid-I/O, published CAS roots are retired."""
+    lead = b'{"type":"user","message":{"role":"user","content":"cancelled"}}\n'
+    files = [
+        UploadSessionFile(
+            session_id=SESSION_ID,
+            ordinal=0,
+            path="lead.jsonl",
+            digest=digest_bytes(lead),
+            size=len(lead),
+            executable=False,
+            needed=True,
+        )
+    ]
+    folder = TraceFolder(
+        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Cancelled", created_at=NOW
+    )
+    open_row = _trace_session_row(owner=OWNER, folder_name="Cancelled")
+    storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead})
+    # Phase 1 sees open_row; Phase 2 locks folder, then _owned_session returns None
+    # (session cancelled mid-I/O), and winner recovery returns None.
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [open_row, folder, None, None]
+    session.scalars.return_value = files
+    remembered: list[set[str]] = []
+
+    async def capture_deleted(_db: AsyncSession, digests: set[str]) -> None:
+        """Capture CAS roots handed to `remember_deleted_cas_roots`."""
+        remembered.append(set(digests))
+
+    with (
+        patch.object(
+            upload_sessions, "remember_deleted_cas_roots", side_effect=capture_deleted
+        ),
+        pytest.raises(upload_sessions.UploadSessionNotFound),
+    ):
+        await finalize(
+            session,
+            cast(ObjectStorage, storage),
+            OWNER,
+            SESSION_ID,
+            key_prefix="ge-sk-",
+        )
+    assert len(storage.published) == 2
+    assert remembered == [set(storage.published.keys())]
+    assert storage.cleared == [f"{SESSION_ID.hex}-"]

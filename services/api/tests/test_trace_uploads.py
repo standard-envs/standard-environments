@@ -775,8 +775,17 @@ async def test_trace_layout_validation_runs_off_event_loop() -> None:
     open_db.add_all.side_effect = added.extend
     storage = _MemoryStorage()
 
-    with patch.object(
-        upload_sessions, "validate_trace_group_paths", side_effect=spy_validate
+    from ge_api.services import trace_upload_finalize
+
+    with (
+        patch.object(
+            upload_sessions, "validate_trace_group_paths", side_effect=spy_validate
+        ),
+        patch.object(
+            trace_upload_finalize,
+            "validate_trace_group_paths",
+            side_effect=spy_validate,
+        ),
     ):
         await open_session(open_db, cast(ObjectStorage, storage), OWNER, body)
         session_row = next(r for r in added if isinstance(r, UploadSession))
