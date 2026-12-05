@@ -14,7 +14,7 @@ from urllib.parse import parse_qs
 import jwt
 from exchange import Access, Answer, Call, Log, auth_credential, path_number, stamp
 from fake_github_gh import SCOPES, Gh, Git, Unserved, new_pull
-from fake_github_rounds import INVALID, WRITES, Reviewer, Rounds, rest_account
+from fake_github_rounds import INVALID, WRITES, CodexOutcome, Reviewer, Rounds, rest_account
 from fake_github_search import matches, parse_query, sort_key, updated_at
 
 # Review (headless, 2026-11-14), not changed: this is no cap of ours. It is GitHub's rule for an
@@ -119,11 +119,11 @@ class GithubRest:
         users: Mapping[str, Mapping[str, Any]],
         clock: Callable[[], float] = time.time,
         git: Git | None = None,
-        reviews: bool = False,
+        codex: CodexOutcome | None = None,
         read_only: Sequence[str] = (),
     ) -> None:
         """Hold the App's public key, each installation's repositories and each sign-in's account. `git` (the git
-        server's reads) makes it answer `gh`, `reviews` has Codex review each head, a sign-in reads `read_only`."""
+        server's reads) makes it answer `gh`, `codex` names its outcome, a sign-in reads `read_only`."""
         self._log = log
         self._read_only = frozenset(read_only)
         self._app_id = app_id
@@ -144,7 +144,7 @@ class GithubRest:
         self._repos = frozenset(repos)
         self._git = git
         self._rounds = Rounds(self._pulls, self._users, clock)
-        reviewer = Reviewer(self._pulls, clock, self._comment) if reviews else None
+        reviewer = Reviewer(self._pulls, clock, self._comment, codex=codex) if codex is not None else None
         served = git or Unserved()
         self._gh = Gh(self._pulls, self._users, repos, served, clock, self._rounds, self._comment, reviewer)
 

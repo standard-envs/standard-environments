@@ -600,9 +600,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
     error_events = _recorded(wanted["error_events"])["events"] if "error_events" in wanted else {}
     names = _needed(wanted, "secrets", case)
     policy = _recorded(_needed(wanted, "policy", case))
-    # Review (headless, 2026-12-02), not changed: only "finishes" reaches here, since `test_eval_world.py` holds
-    # each case's codex to finishes or quota and the generator refuses quota by name.
-    reviews = _needed(wanted, "codex", case) == "finishes"
+    codex = _needed(wanted, "codex", case)
     settings = _toml(PLUGIN / "src" / "config" / "settings.toml")
     target = _target()
     senders = _toml(PLUGIN / "src" / "intake" / "senders.toml")["senders"]
@@ -719,7 +717,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         installations={INSTALLATION: [repo]},
         users=users,
         git=git,
-        reviews=reviews,
+        codex=codex,
         read_only=list(pins),
     )
     slack = Slack(log, token=bot, channels=[settings["slack"]["channel"]])

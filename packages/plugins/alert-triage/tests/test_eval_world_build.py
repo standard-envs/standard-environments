@@ -380,10 +380,9 @@ def _one_fix_ahead(bare: Path, branch: str, *_: object) -> None:
         subprocess.run(["git", *argv], check=True, capture_output=True)
 
 
-@pytest.mark.parametrize(("codex", "cards"), [("finishes", 1), ("quota", 0)])
-def test_a_built_world_whose_codex_finishes_posts_its_card_on_a_gh_read(tmp_path, monkeypatch, codex, cards):
-    """The first `gh` read of a pull request in a built world finds Codex's card when the case's Codex finishes,
-    and none when it hits its quota, through the world's own GraphQL route."""
+@pytest.mark.parametrize("codex", ["finishes", "quota"])
+def test_a_built_world_posts_codexs_outcome_on_a_gh_read(tmp_path, monkeypatch, codex):
+    """The first GitHub read shows Codex's review card or its recorded usage-limit notice through GraphQL."""
     monkeypatch.setattr(world_builder, "shallow_copy", _one_fix_ahead)
     monkeypatch.setattr(world_builder, "put_on_top", lambda *_: None)
     folder = tmp_path / "world"
@@ -404,9 +403,17 @@ def test_a_built_world_whose_codex_finishes_posts_its_card_on_a_gh_read(tmp_path
     answer = world.router.answer(Call("POST", "api.github.com", "/graphql", headers, body))
 
     nodes = answer.body["data"]["repository"]["pullRequest"]["comments"]["nodes"]
-    assert [(node["author"]["login"], finish.SUMMARY in node["body"]) for node in nodes] == [
-        (finish.CODEX, True)
-    ] * cards
+    if codex == "finishes":
+        assert [(node["author"]["login"], finish.SUMMARY in node["body"]) for node in nodes] == [(finish.CODEX, True)]
+    else:
+        assert [(node["author"]["login"], node["body"]) for node in nodes] == [
+            (
+                finish.CODEX,
+                "You have reached your Codex usage limits for code reviews. "
+                "You can see your limits in the [Codex usage dashboard]"
+                "(https://chatgpt.com/codex/cloud/settings/usage).",
+            )
+        ]
 
 
 def _policy(monkeypatch: pytest.MonkeyPatch, roles: list[str]) -> None:

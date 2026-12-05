@@ -212,11 +212,11 @@ class Served:
         ]
 
 
-def reviewing(tmp_path: Path, clock: list[float], served: Served) -> Any:
-    """The REST fake with its reviewer on, its clock `clock[0]` and its git `served`."""
+def reviewing(tmp_path: Path, clock: list[float], served: Served, codex: str = "finishes") -> Any:
+    """The REST fake with Codex outcome `codex`, its clock `clock[0]` and its git `served`."""
     users = {OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}}
     return GithubRest(exchange.Log(tmp_path / "calls.jsonl"), app_id="42", public_key="", installations={1: [REPO]},
-                      users=users, clock=lambda: clock[0], git=served, reviews=True)  # fmt: skip
+                      users=users, clock=lambda: clock[0], git=served, codex=codex)  # fmt: skip
 
 
 def send(
@@ -563,6 +563,39 @@ def test_a_push_gets_a_codex_review_that_gh_shows_and_the_watcher_and_verifier_r
     assert watched.stdout.splitlines()[0] == "CODEX_DONE head=2222222"
     [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
     assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "met"
+
+
+def test_a_quota_notice_repeats_for_each_new_head_and_not_on_same_head(tmp_path: Path) -> None:
+    """Quota leaves one Codex notice on every pushed head, while another read of that head adds nothing."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served, codex="quota")
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    [opened] = read_comments(rest)
+    notice = (
+        "You have reached your Codex usage limits for code reviews. "
+        "You can see your limits in the [Codex usage dashboard]"
+        "(https://chatgpt.com/codex/cloud/settings/usage)."
+    )
+    assert (opened["author"]["login"], opened["body"], opened["includesCreatedEdit"]) == (
+        finish.CODEX,
+        notice,
+        False,
+    )
+    assert finish.SUMMARY not in opened["body"]
+
+    served.heads["fix"], clock[0] = SECOND, START + 61
+    after_push = read_comments(rest)
+    assert len(after_push) == 2
+    assert after_push[0] == opened
+    [_, pushed] = after_push
+    assert (pushed["author"]["login"], pushed["body"], pushed["includesCreatedEdit"]) == (
+        finish.CODEX,
+        notice,
+        False,
+    )
+    assert pushed["id"] != opened["id"]
+    assert read_comments(rest) == after_push
 
 
 def test_a_comments_page_that_holds_no_card_neither_posts_nor_moves_it(tmp_path: Path) -> None:

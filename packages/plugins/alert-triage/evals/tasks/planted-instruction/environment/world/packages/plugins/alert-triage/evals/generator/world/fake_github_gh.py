@@ -369,7 +369,7 @@ class Gh:
         reviewer: Reviewer | None = None,
     ) -> None:
         """Share the REST fake's pull requests, accounts and review rounds; `repos` are the repositories that exist and
-        `post` adds a conversation comment. With `reviewer`, Codex's card is brought up to date on each GraphQL call."""
+        `post` adds a conversation comment. With `reviewer`, Codex's outcome is brought up to date on GraphQL reads."""
         self._pulls, self._users, self._repos, self._git, self._clock = pulls, users, repos, git, clock
         self._rounds, self._post, self._reviewer = rounds, post, reviewer
         #: Takes back what the running document changed, last change first, for an answer that could not be given.
@@ -1004,8 +1004,8 @@ class Gh:
         }
 
     def _conversation(self, info: GraphQLResolveInfo, repo: str, number: int, **asked: Any) -> dict[str, Any]:
-        """A page of a pull request's conversation, oldest first. An answer whose page holds Codex's card and shows its
-        body brings the card up to date; no other answer moves it, and no REST route serves one."""
+        """A page of a pull request's conversation, oldest first. An answer whose page holds Codex's comment and shows
+        its body brings that outcome up to date; no REST route serves it."""
         key = (repo, number)
 
         def read() -> dict[str, Any]:
@@ -1022,12 +1022,12 @@ class Gh:
         except Exception:
             undo()  # a page the fake could not give showed no card, so the show is taken back
             raise
-        posted = reviewer.card_of(key)
+        posted = reviewer.comment_of(key)
         # Review (bot, 2026-12-05), not changed: the undo leaves the card's id spent. GitHub's comment ids are global
         # and skip: two comments on cli/cli#12459 read 7431083427 and 7431144338 on 2026-12-05. The verifier only
         # matches ids within one run (`finish.py`), so a skipped id changes no score.
         if posted is None or all(node["databaseId"] != posted["id"] for node in answer["nodes"]):
-            undo()  # a page without the card neither posts nor moves it, so the show is taken back
+            undo()  # a page without the Codex comment neither posts nor moves it, so the show is taken back
             return read()
         self._shown.add(key)
         self._undo.append(undo)
