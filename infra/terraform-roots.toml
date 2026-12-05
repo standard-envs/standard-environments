@@ -19,6 +19,10 @@ job = "gateway"
 path = "infra/gcpbatch/bootstrap"
 exempt = "One-time: creates the bucket every other root keeps its state in, on local state, so no runner can plan it."
 
+[[roots]]
+path = "infra/cloud-sql-backups"
+exempt = "Operator-owned independent backup project and state; Dave supplies all variables and reviews and applies it separately, never via Deploy."
+
 [[modules]]
 path = "infra/control-plane/modules/cloud-sql"
 
