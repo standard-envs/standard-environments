@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-269-l-part2"
+  at: "2026-12-05T13:13:47.204962Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard_totals_decisions, stored-owner and creator gaps, and first failure; the note was not otherwise read."
+  details: "Analyze-board changed only to cite database-free totals tests and describe their coverage."
