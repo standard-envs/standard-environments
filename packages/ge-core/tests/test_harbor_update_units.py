@@ -23,8 +23,13 @@ def _record(commit: str, subject: str, *trailers: str) -> str:
     return f"{commit}\x1f{subject}\x1f{body}\x1e"
 
 
-def _stack(monkeypatch: pytest.MonkeyPatch, records: str, files: dict[str, str]):
-    """Read a stack from mocked git output, with a registry that has no rows."""
+def _stack(
+    monkeypatch: pytest.MonkeyPatch,
+    records: str,
+    files: dict[str, str],
+    registry: dict[str, dict[str, str]] | None = None,
+):
+    """Read a stack from mocked git output and an optional registry."""
 
     def git(_repo: Path, *args: str) -> str:
         """Answer log and diff-tree reads from the supplied records."""
@@ -35,7 +40,7 @@ def _stack(monkeypatch: pytest.MonkeyPatch, records: str, files: dict[str, str])
         raise AssertionError(args)
 
     monkeypatch.setattr(mod, "git_output", git)
-    monkeypatch.setattr(mod, "registry_trailers", lambda _path: {})
+    monkeypatch.setattr(mod, "registry_trailers", lambda _path: registry or {})
     return mod.read_stack(Path("/fork"), "v1", "patched/v1")
 
 
@@ -109,6 +114,36 @@ def test_read_stack_refuses_an_undescribed_commit(
     records = _record(COMMIT, "drive-by edit", "Patch: alpha")
     with pytest.raises(mod.UpdateError, match=COMMIT[:12]):
         _stack(monkeypatch, records, {COMMIT: "a.py"})
+
+
+def test_read_stack_does_not_let_a_row_hide_missing_trailers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit with one trailer is missing the rest even when a row describes it."""
+    records = _record(COMMIT, "partial", "Patch: alpha")
+    with pytest.raises(mod.UpdateError, match="no Why, Proof"):
+        _stack(
+            monkeypatch,
+            records,
+            {COMMIT: "a.py"},
+            {COMMIT: {"Patch": "alpha", "Why": "w", "Proof": "p"}},
+        )
+
+
+def test_breaking_changes_keeps_the_previous_heading_when_one_is_removed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A removed heading line does not relabel the entry that follows it."""
+    diff = (
+        "diff --git a/CHANGELOG.md b/CHANGELOG.md\n"
+        "@@ -1 +1 @@\n"
+        "-## Removed\n"
+        "+**Breaking:** patch order changed\n"
+    )
+    monkeypatch.setattr(mod, "git_output", lambda *_args: diff)
+    assert mod.breaking_changes(Path("/fork"), "a", "b") == [
+        ": **Breaking:** patch order changed"
+    ]
 
 
 def test_report_names_each_patch_fate_and_drop() -> None:

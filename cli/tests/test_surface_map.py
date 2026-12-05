@@ -1099,6 +1099,22 @@ def test_a_moved_file_counts_as_changed_throughout(
     assert sm.pick(tmp_path, "BASE", [SOURCE]).chosen[SOURCE] == {}
 
 
+def test_a_rename_changes_both_its_old_and_new_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename's new name must join the changed paths, not only its old one."""
+
+    class Done:
+        """Stand in for a completed git read."""
+
+        stdout = b"R\0old.py\0new.py\0"
+
+    monkeypatch.setattr(sm.subprocess, "run", lambda *_args, **_kwargs: Done())
+    _start, paths, moved = sm.changed_since(tmp_path, "base")
+    assert paths == ["old.py", "new.py"]
+    assert moved == ["new.py"]
+
+
 def test_a_push_of_no_source_files_builds_no_map(tmp_path: Path) -> None:
     """A docs-only push asks git for nothing, even outside a repository."""
     picked = sm.pick(tmp_path, None, ["README.md"])

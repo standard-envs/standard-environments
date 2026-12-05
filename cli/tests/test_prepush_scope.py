@@ -1369,6 +1369,8 @@ def _empty_map(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "_pytest_plugin_importers", lambda _tree: {})
     monkeypatch.setattr(gate, "_pytest_plugin_readers", lambda _path: [])
     monkeypatch.setattr(gate, "_module_present", lambda *_args: True)
+    monkeypatch.setattr(gate, "launchers_starting", lambda _path: [])
+    monkeypatch.setattr(gate, "launchers_reading", lambda _path: [])
 
 
 def test_a_new_migration_selects_the_check_of_the_head_constant(
