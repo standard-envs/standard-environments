@@ -18,10 +18,12 @@ DIGEST = "sha256:" + "a" * 64
 
 
 def _workflow(path: Path) -> dict:
+    """Parse one workflow file."""
     return yaml.safe_load(path.read_text())
 
 
 def _load_deploy_decide():
+    """Load deploy_decide for its deployable-path registry."""
     spec = importlib.util.spec_from_file_location(
         "deploy_decide", ROOT / "scripts" / "deploy_decide.py"
     )

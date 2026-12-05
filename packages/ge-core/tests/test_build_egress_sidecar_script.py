@@ -10,6 +10,7 @@ SCRIPT = ROOT / "scripts" / "build_egress_sidecar_image.py"
 
 
 def _module():
+    """Load the builder module from its script path."""
     spec = importlib.util.spec_from_file_location("build_egress_sidecar_image", SCRIPT)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -25,9 +26,11 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
     calls: list[list[str]] = []
 
     def copy(source: Path, target: Path) -> None:
+        """Stand in for the sidecar context copy."""
         target.mkdir(parents=True)
 
     def run(command: list[str], **kwargs: object) -> int:
+        """Record the Docker command and report success."""
         calls.append(command)
         return 0
 
