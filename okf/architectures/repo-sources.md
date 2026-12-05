@@ -67,7 +67,8 @@ branch writes it and clears `snapshot_stale_at` only when neither that marker no
 snapshot moved meanwhile; a write that lost that race publishes nothing, and an explicit
 `?ref=` read never writes either column. Every reason is cut to 2,000 characters as it is read, so neither the
 report list nor JSONB holds more. A snapshot whose compact JSON exceeds 1 MiB is not stored;
-its marker stays stale for a later read. The manifest route remains for explicit refs and API
+a clean row is marked stale once, and an already-stale marker is left unchanged so a
+fallback read cannot retrigger itself. The manifest route remains for explicit refs and API
 reads. Zero publishes the snapshot and `snapshot_stale_at` on the owner's `repoSources` row;
 the Repositories page renders the snapshot's sets while the marker is null, and falls back to
 the GitHub-backed manifest read only when the snapshot is absent or stale. A current snapshot

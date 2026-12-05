@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the Initial guides section against services/api/src/ge_api/docs_seed/settings-repositories.json: the guide now says each row shows the last default-branch read, a push/repository event refreshes it, and Refresh rereads it now. The rest of the note was not re-read."
   details: "The Repositories guide describes the stored snapshot's refresh behavior."
+- note: "okf/architectures/repo-sources.md"
+  by: "pi/sta-216-prb-zero-snapshot"
+  at: "2026-12-05T05:26:19.356597Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-snapshot paragraph against services/repo_sources.py after the oversized-marker review: a refused oversized read marks only a clean row, and leaves an existing stale marker unchanged. The rest of the note was not re-read."
+  details: "An oversized fallback does not move an already-stale marker."
