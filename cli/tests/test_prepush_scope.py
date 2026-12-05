@@ -2598,15 +2598,12 @@ def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it(
     """A folder no partition holds is no root, but the test that names the fixture
     still runs, so a change is never silently unselected."""
     parts = ("cli", "example", "gateway-smoke-hello", "tests", "test.sh")
+    # The real reader's own text, so a refactor that stops naming the verifier shows up.
+    smoke = (ROOT / "cli/tests/test_gateway_smoke.py").read_text()
     _fixture(
         monkeypatch,
         tmp_path,
-        {
-            "/".join(parts): "#!/bin/sh\n",
-            "cli/tests/test_gateway_smoke.py": (
-                'VERIFY = ROOT / "cli/example/gateway-smoke-hello/tests/test.sh"\n'
-            ),
-        },
+        {"/".join(parts): "#!/bin/sh\n", "cli/tests/test_gateway_smoke.py": smoke},
     )
     _no_pick(monkeypatch)
     roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
