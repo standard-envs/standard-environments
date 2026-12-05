@@ -5,6 +5,9 @@ import Header from "../components/Header.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
+// Review note (PR 3170): this page names what is recorded and promises no filtering of it. The
+// recorder replaces only a literal provider key of eight or more characters
+// (infra/litellm/callbacks/ge_call_records.py `encode`); the API keys guide states that limit.
 ---
 <Base title={`Privacy policy · ${SITE_NAME}`} description={`How ${SITE_NAME} records information sent through the service and contact form.`}>
   <Header />
@@ -15,7 +18,7 @@ import "../styles/blog.css";
     </div>
     <div class="prose">
       <p>Effective date: December 3, 2026</p>
-      <p>Standard Environments LLC is a Florida limited liability company. The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results. For calls routed through the hosted gateway, when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records. By using Standard Environments, you agree to this data handling. If you are not comfortable with this data handling, please do not use the service.</p>
+      <p>Standard Environments LLC is a Florida limited liability company. The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results. For calls routed through the hosted gateway, when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records from the first call after the gateway has the change. By using Standard Environments, you agree to this data handling. If you are not comfortable with this data handling, please do not use the service.</p>
 
       <p>When you sign in, the service receives an account identifier from your identity provider and stores it to recognize your account. It also stores your email address when provided for account display. Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them.</p>
 

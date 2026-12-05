@@ -22,7 +22,7 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
   assert.match(html, /<h1[^>]*>Privacy policy<\/h1>/);
   for (const detail of [
     "The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results",
-    "when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records",
+    "when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records from the first call after the gateway has the change",
     "the service receives an account identifier from your identity provider and stores it to recognize your account",
     "It also stores your email address when provided for account display",
     "Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them",
@@ -45,6 +45,9 @@ test("the privacy policy renders its disclosures at /privacy/", /** Checks polic
   ]) {
     assert.ok(html.includes(detail), `rendered privacy page is missing: ${detail}`);
   }
+  const contact = html.match(/<h2[^>]*>Contact us<\/h2>([\s\S]*?)<\/div>/)?.[1] ?? "";
+  assert.match(contact, /<a href="mailto:info@standardenvs\.com">info@standardenvs\.com<\/a>/, "Contact us has no mailto link to the configured address");
+  assert.ok(contact.includes("407 Lincoln Rd., Suite 6H PMB 1161, Miami Beach, FL 33139"), "Contact us does not show the mailing address");
 });
 
 test("the security policy is built at /security-policy/ with its sections and report address", /** Checks the public policy route and its navigation targets. */ () => {

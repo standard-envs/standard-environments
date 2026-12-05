@@ -11,7 +11,7 @@ const brand = readFileSync(new URL("../src/lib/brand.ts", import.meta.url), "utf
 test("privacy policy states how the service handles information", /** Checks the agreed privacy disclosures and public navigation. */ () => {
   assert.match(privacy, /<h1>Privacy policy<\/h1>/);
   assert.match(privacy, /The service records evaluation runs and their outputs/);
-  assert.match(privacy, /when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records/);
+  assert.match(privacy, /when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records from the first call after the gateway has the change/);
   assert.match(privacy, /the service receives an account identifier from your identity provider and stores it to recognize your account/);
   assert.match(privacy, /It also stores your email address when provided for account display/);
   assert.match(privacy, /Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them/);
@@ -22,8 +22,6 @@ test("privacy policy states how the service handles information", /** Checks the
   assert.match(privacy, /Organization is optional/);
   assert.match(privacy, /Cloudflare Turnstile/);
   assert.match(privacy, /Google Workspace/);
-  assert.match(privacy, /CONTACT_EMAIL/);
-  assert.match(privacy, /MAILING_ADDRESS/);
   assert.match(brand, /407 Lincoln Rd\., Suite 6H PMB 1161, Miami Beach, FL 33139/);
   assert.match(privacy, /We do not choose a model provider for you or send information to one on our own/);
   assert.match(privacy, /bring your own key/);
@@ -41,4 +39,11 @@ test("privacy policy states how the service handles information", /** Checks the
   assert.doesNotMatch(terms, /<a\b(?=[^>]*\bclass="button")[^>]*>/s);
   assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
   assert.doesNotMatch(siteFooter, /class="button"/);
+});
+
+test("a detector exception explains itself without naming the pull request that added it", /** Keeps one-time pull request facts out of the saved detector config. */ () => {
+  const config = JSON.parse(readFileSync(new URL("../../.impeccable/config.json", import.meta.url), "utf8"));
+  for (const entry of config.detector.ignoreValues) {
+    assert.doesNotMatch(entry.reason, /\bPR\b/, `the ${entry.rule} exception reason names a pull request`);
+  }
 });
