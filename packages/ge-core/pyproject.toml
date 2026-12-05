@@ -83,9 +83,9 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    # Pinned at harbor-patches#120/#122/#123: NET_RAW drop + fail-closed egress-proxy + opt-in blocked_hosts.
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@38fc06e731c0572439afca6151f71e5c262e709b",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@38fc06e731c0572439afca6151f71e5c262e709b#subdirectory=packages/rewardkit",
+    # Pinned at harbor-patches#125: a spent LLM budget is graded on the one-machine trial (STA-345).
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@a3dc04104c487902438ffe051921954447b67092",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@a3dc04104c487902438ffe051921954447b67092#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     # The benchmark-builder eval worlds keep pydantic 2.13.4 on purpose: bundle.toml renders them as
