@@ -178,6 +178,31 @@ it("drops a folder row whose detail answers 404, as it does once the folder is d
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("drops a shared folder and the groups it showed when a later re-read answers 404, as after an unshare", async () => {
+  launchSwitch(null);
+  const shared = { ...FOLDER, owner_id: "u0000000-0000-4000-8000-0000000000aa", name: "Shared with me" };
+  let revoked = false;
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => {
+    if (revoked) throw new DatasetRequestError("Trace not found", 404);
+    return detail([group("ready", { group_id: "g-1", label: "session" })]);
+  });
+
+  renderSection();
+  expect(await screen.findByRole("listitem", { name: "session" })).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${shared.folder_id}`));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  revoked = true;
+  act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${shared.folder_id}`]));
+
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Shared with me" })).toBeNull());
+  expect(screen.queryByRole("listitem", { name: "session" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
 it("re-reads a folder when its trace_folder subject changes, so a status moves without a reload", async () => {
   launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
