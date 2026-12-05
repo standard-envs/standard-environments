@@ -23,6 +23,7 @@ from ge_core.trace_convert import (
     ConvertedLane,
     TraceConvertOrder,
     TraceConvertResult,
+    checkpoint_name,
     convert_sandbox_dir,
     result_name,
     run_conversion,
@@ -92,7 +93,9 @@ class _MemoryNamedStore:
         self.writes: list[bytes] = []
 
     async def write(self, name: str, data: bytes) -> None:
-        """Write *data* under *name*."""
+        """Write *data* under *name*, rejecting overwrites like GCS objectCreator."""
+        if name in self.files:
+            raise PermissionError(f"create-only store refused overwrite of {name}")
         self.files[name] = data
         self.writes.append(data)
 
@@ -232,11 +235,11 @@ async def test_claude_code_converts_lead_and_subagent_separately_and_masks(
     assert egress_flags == [False]
     assert timeouts == [float(plugin_exec.STAGE_RESERVE_SEC)]
     assert result_name(GROUP_ID).startswith("plugin-runs/")
-    # One incremental checkpoint per lane plus the final ok=True result write.
+    # Create-only per-lane checkpoints plus one final result.json (no overwrites).
     assert len(named.writes) == 3
-    first_ckpt = TraceConvertResult.model_validate_json(named.writes[0])
-    assert first_ckpt.ok is False
-    assert len(first_ckpt.published_digests) == 2
+    assert checkpoint_name(GROUP_ID, 0) in named.files
+    assert checkpoint_name(GROUP_ID, 1) in named.files
+    assert len(json.loads(named.files[checkpoint_name(GROUP_ID, 0)])) == 2
     assert len(result.lanes) == 2
     assert len(seen_calls) == 2
     assert all(agent == "claude-code" for agent, _, _ in seen_calls)
@@ -495,7 +498,7 @@ async def test_harbor_passthrough_and_atif_limit_keeps_masked_native(
     limited_result = await run_conversion(
         order,
         storage=cast(ObjectStorage, cas),
-        named=named,
+        named=_MemoryNamedStore(),
         work=tmp_path / "limited",
         launcher=Path("/bin/true"),
     )

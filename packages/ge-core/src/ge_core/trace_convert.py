@@ -91,9 +91,19 @@ def trace_conversion_workflow_id(group_id: UUID | str) -> str:
     return f"trace-conversion/{group_id}"
 
 
+def result_prefix(group_id: UUID | str) -> str:
+    """Named-store prefix under the worker's `plugin-runs/` cleanup grant."""
+    return f"plugin-runs/trace-conversions/{group_id}/"
+
+
 def result_name(group_id: UUID | str) -> str:
-    """Named-store object path under the worker's `plugin-runs/` cleanup prefix."""
-    return f"plugin-runs/trace-conversions/{group_id}/result.json"
+    """Create-only result object holding one conversion's `TraceConvertResult` JSON."""
+    return f"{result_prefix(group_id)}result.json"
+
+
+def checkpoint_name(group_id: UUID | str, lane_index: int) -> str:
+    """Create-only per-lane checkpoint object recording published CAS digests."""
+    return f"{result_prefix(group_id)}published-{lane_index}.json"
 
 
 class TraceConvertOrder(BaseModel):
@@ -683,6 +693,7 @@ async def run_conversion(
                 content_type="application/octet-stream",
             )
             published.append(native_obj.digest)
+            lane_digests = [native_obj.digest]
             atif_digest: str | None = None
             if info.get("has_atif"):
                 atif_bytes = await asyncio.to_thread(
@@ -697,17 +708,12 @@ async def run_conversion(
                     atif_bytes, content_type="application/json"
                 )
                 published.append(atif_obj.digest)
+                lane_digests.append(atif_obj.digest)
                 atif_digest = atif_obj.digest
-            # Checkpoint published CAS digests so finish retires them even on SIGKILL.
+            # Write a create-only checkpoint per lane so Cloud Run never overwrites.
             await named.write(
-                result_name(order.group_id),
-                TraceConvertResult(
-                    ok=False,
-                    error="trace conversion interrupted during publish",
-                    published_digests=list(published),
-                )
-                .model_dump_json()
-                .encode("utf-8"),
+                checkpoint_name(order.group_id, lane.index),
+                json.dumps(lane_digests).encode("utf-8"),
             )
             converted_lanes.append(
                 ConvertedLane(

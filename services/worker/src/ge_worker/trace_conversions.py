@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 from uuid import UUID
@@ -20,6 +21,7 @@ from ge_api.db.tables import (
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
 from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.plugin_exec import FINISH_RESERVE_SEC, STAGE_RESERVE_SEC
 from ge_core.scrubber import scrub
 from ge_core.trace_convert import (
@@ -28,6 +30,7 @@ from ge_core.trace_convert import (
     TraceConvertOrder,
     TraceConvertResult,
     result_name,
+    result_prefix,
     trace_conversion_workflow_id,
     tree_depths,
 )
@@ -55,6 +58,23 @@ def _lane_digests(result: TraceConvertResult | None) -> set[str]:
         for digest in (lane.native_digest, lane.atif_digest)
         if digest
     )
+    return digests
+
+
+async def _checkpoint_digests(named: NamedObjectStore, group_id: UUID) -> set[str]:
+    """Read create-only per-lane `published-*.json` checkpoints for CAS retirement."""
+    prefix = result_prefix(group_id)
+    digests: set[str] = set()
+    async for name in named.names(prefix):
+        tail = name.rsplit("/", 1)[-1]
+        if not (tail.startswith("published-") and tail.endswith(".json")):
+            continue
+        try:
+            items = json.loads(await named.read(name))
+        except (FileNotFoundError, ValueError):
+            continue
+        if isinstance(items, list):
+            digests.update(item for item in items if isinstance(item, str) and item)
     return digests
 
 
@@ -221,7 +241,8 @@ class TraceConversionActivities:
                 row = await db.get(TraceGroup, gid, with_for_update=True)
                 if row is None or row.status != TraceGroupStatus.CONVERTING:
                     await deps.jobs.cancel(execution)
-                    return ""
+                    # Return execution so workflow finish confirms stop and cleans up.
+                    return execution
                 row.execution = execution
         except BaseException:
             await deps.jobs.cancel(execution)
@@ -272,6 +293,7 @@ class TraceConversionActivities:
                     "trace conversion execution is still stopping; retry finish"
                 )
         object_name = result_name(gid)
+        prefix = result_prefix(gid)
         result: TraceConvertResult | None = None
         read_error: str | None = None
         try:
@@ -281,11 +303,12 @@ class TraceConversionActivities:
             read_error = seen.message or "trace conversion produced no result"
         except ValueError as exc:
             read_error = f"invalid trace conversion result: {exc}"
+        checkpointed = await _checkpoint_digests(deps.named, gid)
 
         async with deps.sessions() as db, db.begin():
             row = await db.get(TraceGroup, gid, with_for_update=True)
             if row is None or row.status != TraceGroupStatus.CONVERTING:
-                published = _lane_digests(result)
+                published = _lane_digests(result) | checkpointed
                 if published and (row is None or row.status != TraceGroupStatus.READY):
                     await remember_deleted_cas_roots(db, published)
             else:
@@ -331,7 +354,7 @@ class TraceConversionActivities:
                 except (ValueError, sa.exc.IntegrityError, sa.exc.DataError) as exc:
                     row.status = TraceGroupStatus.FAILED
                     row.failure = scrub(str(exc))
-                    retire = _lane_digests(result)
+                    retire = _lane_digests(result) | checkpointed
                     if old_manifest:
                         retire.add(old_manifest)
                     if retire:
@@ -344,7 +367,7 @@ class TraceConversionActivities:
                         await remember_deleted_cas_roots(db, {old_manifest})
                 await notify_trace_folder(db, row.folder_id)
 
-        await deps.named.delete_prefix(object_name)
+        await deps.named.delete_prefix(prefix)
         if exec_name:
             await close_cloud_run(
                 deps.sessions,

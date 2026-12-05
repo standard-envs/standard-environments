@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,7 +33,9 @@ from ge_core.trace_convert import (
     ConvertedLane,
     TraceConvertOrder,
     TraceConvertResult,
+    checkpoint_name,
     result_name,
+    result_prefix,
     trace_conversion_workflow_id,
 )
 from ge_worker.activities import TRACE_CONVERSIONS, WAKE_TABLES
@@ -121,6 +124,15 @@ class _FakeNamed:
             raise FileNotFoundError(name)
         return self.files[name]
 
+    async def names(
+        self, prefix: str, *, after: str = "", limit: int | None = None
+    ) -> Any:
+        """Yield sorted object names starting with *prefix*."""
+        del after, limit
+        for key in sorted(self.files):
+            if key.startswith(prefix):
+                yield key
+
     async def delete_prefix(self, prefix: str) -> int:
         """Delete objects matching *prefix* and record cleanup."""
         matched = [key for key in self.files if key.startswith(prefix)]
@@ -208,10 +220,11 @@ async def test_launch_starts_cloud_run_execution_and_cancels_on_db_error() -> No
     assert order.upload_manifest_digest == MANIFEST_DIGEST
     assert order.cas_bucket == "test-bucket"
 
-    # If the group vanished before execution was persisted, launch cancels the job.
+    # If the group vanished before execution was persisted, launch cancels and returns
+    # the execution so workflow finish confirms stop, retires CAS, and closes metering.
     jobs.cancel.reset_mock()
     session.get.side_effect = [group, folder, None]
-    assert await activities.launch(str(GROUP_ID)) == ""
+    assert await activities.launch(str(GROUP_ID)) == EXECUTION
     jobs.cancel.assert_awaited_once_with(EXECUTION)
 
 
@@ -767,3 +780,42 @@ async def test_mark_cloud_run_looks_includes_converting_trace_groups() -> None:
     update_sql = _sql(session.execute.await_args_list[-1].args[0])
     assert "UPDATE trace_groups" in update_sql
     assert "look_at" in update_sql
+
+
+async def test_finish_retires_create_only_checkpoint_digests_without_result_json() -> (
+    None
+):
+    """If the job dies before writing result.json, finish retires checkpoint digests."""
+    ckpt = checkpoint_name(GROUP_ID, 0)
+    named = _FakeNamed({ckpt: json.dumps([NATIVE_1, ATIF_1]).encode("utf-8")})
+    group = _group(status=TraceGroupStatus.CONVERTING, execution=EXECUTION)
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(return_value=_session_factory(session)())
+    session.get.return_value = group
+    jobs = AsyncMock()
+    jobs.get.return_value = ExecutionView(name=EXECUTION, state=ExecutionState.FAILED)
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=named,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots",
+            new=AsyncMock(),
+        ) as remember_roots,
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()),
+    ):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.FAILED, message="oom"), EXECUTION
+        )
+    assert group.status == TraceGroupStatus.FAILED
+    assert remember_roots.await_args is not None
+    assert remember_roots.await_args.args[1] == {MANIFEST_DIGEST, NATIVE_1, ATIF_1}
+    assert named.deleted == [result_prefix(GROUP_ID)]
+    assert named.files == {}
