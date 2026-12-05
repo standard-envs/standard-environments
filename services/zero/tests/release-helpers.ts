@@ -163,11 +163,6 @@ case "$verb" in
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
     [ ! -f "$TEST_STATE/up-errors" ] || [ "$image" != "$(cat "$TEST_STATE/up-errors")" ] || exit 1
-    if [ -f "$TEST_STATE/probe-swap-lock" ]; then
-      probed=0
-      python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$(cat "$TEST_STATE/probe-swap-lock")" || probed=$?
-      printf '%s\n' "$probed" >"$TEST_STATE/probe-swap-lock-status"
-    fi
     if [ -p "$TEST_STATE/up-gate-$service" ]; then
       echo "HOOK_UP_$service"
       read -r _ <"$TEST_STATE/up-gate-$service" || true
