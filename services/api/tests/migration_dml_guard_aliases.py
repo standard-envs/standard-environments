@@ -395,21 +395,11 @@ def bind_for_aliases(
         return
     if (
         isinstance(target, (ast.Tuple, ast.List))
-        and iter_node.elts
         and not any(isinstance(elt, ast.Starred) for elt in target.elts)
-        and all(
-            isinstance(row, (ast.Tuple, ast.List))
-            and not any(isinstance(e, ast.Starred) for e in row.elts)
-            and len(row.elts) == len(target.elts)
-            for row in iter_node.elts
-        )
+        and (cols := _ast.uniform_tuple_columns(iter_node, len(target.elts)))
+        is not None
     ):
-        for col_idx, sub_target in enumerate(target.elts):
-            col_nodes = [
-                row.elts[col_idx]
-                for row in iter_node.elts
-                if isinstance(row, (ast.Tuple, ast.List))
-            ]
+        for sub_target, col_nodes in zip(target.elts, cols, strict=True):
             bind_for_aliases(sub_target, ast.Tuple(elts=col_nodes), aliases, src)
         return
     combined: str | None = None
@@ -504,16 +494,7 @@ def bind_class_attrs(
     cls_stmt: ast.ClassDef, cls_aliases: dict[str, str], dst: dict[str, str]
 ) -> None:
     """Record direct class-body attribute, property, and `__getattr__` sinks."""
-    prop_names = {
-        s.name
-        for s in cls_stmt.body
-        if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and any(
-            (isinstance(d, ast.Name) and d.id == "property")
-            or (isinstance(d, ast.Attribute) and d.attr == "property")
-            for d in s.decorator_list
-        )
-    }
+    prop_names = _ast.class_property_names(cls_stmt)
     bound = later_aliases(cls_stmt.body, cls_aliases)
     for name, method in bound.items():
         if ":" not in name:
@@ -909,30 +890,49 @@ def apply_call_side_effects(
     return applied
 
 
-def apply_named_exprs(
-    stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str], *, scan: bool = True
+def apply_one_named_expr(
+    wnode: ast.NamedExpr,
+    env: SqlEnv,
+    aliases: dict[str, str],
+    *,
+    uncond: bool = True,
+    eval_aliases: dict[str, str] | None = None,
 ) -> None:
-    """Invalidate `:=`, `setattr`, and mutating calls before checking calls."""
-    if not env and not scan:
-        return
+    """Update `env` and `aliases` for one `NamedExpr` evaluation."""
+    src = aliases if eval_aliases is None else eval_aliases
+    alias = exec_alias_method(wnode.value, src)
+    env.pop(wnode.target.id, None)
+    if uncond:
+        clear_alias_name(aliases, wnode.target.id)
+        if alias:
+            aliases[wnode.target.id] = alias
+    elif alias:
+        merge_aliases(aliases, {wnode.target.id: alias})
+
+
+def apply_named_exprs(
+    stmt: ast.AST,
+    env: SqlEnv,
+    aliases: dict[str, str],
+    *,
+    scan: bool = True,
+    apply_walrus: bool = True,
+    apply_calls: bool = True,
+) -> None:
+    """Invalidate `:=`, `setattr`, and mutating calls around checking calls."""
     if not scan:
-        if calls_only := _sa.stmt_call_mutated_names(stmt):
-            drop_names(env, calls_only)
+        if env and apply_calls and (calls := _sa.stmt_call_mutated_names(stmt)):
+            drop_names(env, calls)
         return
-    for wnode, uncond in _ast.stmt_named_exprs(stmt):
-        alias = exec_alias_method(wnode.value, aliases)
-        env.pop(wnode.target.id, None)
-        if uncond:
-            clear_alias_name(aliases, wnode.target.id)
-            if alias:
-                aliases[wnode.target.id] = alias
-        elif alias:
-            merge_aliases(aliases, {wnode.target.id: alias})
-    for node in _ast.stmt_nodes(stmt):
-        if sa_roots := _sa.setattr_sa_roots(node):
-            clear_sa_aliases(aliases, sa_roots)
-        elif (mut_target := _ast.mutating_call_target(node)) is not None:
-            env.pop(mut_target, None)
+    if apply_walrus:
+        for wnode, uncond in _ast.stmt_named_exprs(stmt):
+            apply_one_named_expr(wnode, env, aliases, uncond=uncond)
+    if apply_calls:
+        for node in _ast.stmt_nodes(stmt):
+            if sa_roots := _sa.setattr_sa_roots(node):
+                clear_sa_aliases(aliases, sa_roots)
+            elif (mut_target := _ast.mutating_call_target(node)) is not None:
+                env.pop(mut_target, None)
 
 
 def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -> None:

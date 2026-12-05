@@ -9,11 +9,14 @@ from weakref import WeakKeyDictionary
 from migration_dml_guard_ast import (
     AST_LEAF_NODES,
     INTROSPECT_CALLS,
+    add_target_names,
     append_ast_children,
     call_param_binds,
+    compound_entry_bound_names,
     escaped_names_in,
     iter_write_leaf_targets,
     mutating_call_target,
+    record_target_names,
     stmt_nodes,
 )
 from migration_dml_guard_sql import (
@@ -29,6 +32,7 @@ from migration_dml_guard_sql import (
     decl_names,
     imported_local_names,
     iter_def_scopes,
+    param_default_pairs,
     subscript_root_name,
     target_names,
 )
@@ -200,7 +204,7 @@ def dynamic_namespace_roots(tree: ast.AST) -> frozenset[str]:
         changed = False
         for val, tgts in binds:
             if _is_module_namespace_dict(val, ns_roots):
-                changed |= _add_target_names(tgts, ns_roots)
+                changed |= add_target_names(tgts, ns_roots)
     return frozenset(ns_roots)
 
 
@@ -480,6 +484,7 @@ def _collect_return_sa_refs(
     cur = dict(scoped)
     for sub in stmts:
         if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            clear_sa_aliases(cur, (sub.name,))
             continue
         if isinstance(sub, (ast.Import, ast.ImportFrom)):
             clear_sa_aliases(cur, imported_local_names(sub))
@@ -497,8 +502,40 @@ def _collect_return_sa_refs(
             drop_sa_attr_and_star([sub], snap)
             out[sub] = sa_refs(snap)
             continue
-        for block in child_stmt_blocks(sub):
-            _collect_return_sa_refs(block, cur, out)
+        if isinstance(sub, (ast.Try, ast.TryStar)):
+            _collect_return_sa_refs(sub.body, cur, out)
+            post = dict(cur)
+            clear_sa_aliases(post, mutated_names(sub.body, include_calls=False))
+            drop_sa_attr_and_star(sub.body, post)
+            h_names = {h.name for h in sub.handlers if h.name}
+            for block, h_nm in [
+                *((h.body, h.name) for h in sub.handlers),
+                (sub.orelse, None),
+            ]:
+                if block:
+                    b_cur = dict(post)
+                    if h_nm:
+                        clear_sa_aliases(b_cur, (h_nm,))
+                    _collect_return_sa_refs(block, b_cur, out)
+            if sub.finalbody:
+                pre_fin = [
+                    s
+                    for blk in child_stmt_blocks(sub)
+                    if blk is not sub.finalbody
+                    for s in blk
+                ]
+                fin_cur = dict(cur)
+                clear_sa_aliases(
+                    fin_cur, mutated_names(pre_fin, include_calls=False) | h_names
+                )
+                drop_sa_attr_and_star(pre_fin, fin_cur)
+                _collect_return_sa_refs(sub.finalbody, fin_cur, out)
+        else:
+            block_cur = dict(cur)
+            if entry := compound_entry_bound_names(sub):
+                clear_sa_aliases(block_cur, entry)
+            for block in child_stmt_blocks(sub):
+                _collect_return_sa_refs(block, block_cur, out)
         pre = dict(cur)
         clear_sa_aliases(cur, mutated_names([sub], include_calls=False))
         drop_sa_attr_and_star([sub], cur)
@@ -563,22 +600,6 @@ def _is_sa_or_tracked_dict(
     )
 
 
-def _add_target_names(
-    targets: list[ast.expr], dest: set[str], also: set[str] | None = None
-) -> bool:
-    """Add target names to `dest` (and optionally `also`); return True if changed."""
-    changed = False
-    for tgt in targets:
-        for name in target_names(tgt):
-            if name not in dest:
-                dest.add(name)
-                changed = True
-            if also is not None and name not in also:
-                also.add(name)
-                changed = True
-    return changed
-
-
 def is_sa_monkeypatched(tree: ast.Module) -> bool:
     """True when `sqlalchemy` mod/submod/`text`/alias/dict/`sys.modules` is patched."""
     sa_roots, imported_sa_roots = set(DEFAULT_SA_ROOTS), {"sqlalchemy"}
@@ -597,6 +618,10 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         node = walk_stack.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             fn_args_by_name.setdefault(node.name, []).append(node.args)
+            for p_name, d_expr in param_default_pairs(node.args):
+                _record_sa_bind(
+                    d_expr, [ast.Name(id=p_name)], sa_roots, alias_binds, dict_binds
+                )
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for key in import_aliases(node):
                 if key.startswith(SA_MOD_PREFIX):
@@ -655,17 +680,17 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
             )
             if src_root in sa_roots:
                 if isinstance(val, ast.Attribute) and val.attr == "text":
-                    changed |= _add_target_names(targets, sa_text_roots)
+                    changed |= add_target_names(targets, sa_text_roots)
                 else:
                     also = imported_sa_roots if src_root in imported_sa_roots else None
-                    changed |= _add_target_names(targets, sa_roots, also)
+                    changed |= add_target_names(targets, sa_roots, also)
             elif src_root in sa_text_roots:
-                changed |= _add_target_names(targets, sa_text_roots)
+                changed |= add_target_names(targets, sa_text_roots)
         for val, targets in dict_binds:
             is_sa_dict = _is_sa_or_tracked_dict(val, sa_roots, sa_dict_roots)
             if is_sa_dict or _is_unknown_dict_expr(val, unknown_dict_roots):
                 dest = sa_dict_roots if is_sa_dict else unknown_dict_roots
-                changed |= _add_target_names(targets, dest)
+                changed |= add_target_names(targets, dest)
     has_patch_surface = False
     for call in call_candidates:
         roots = setattr_sa_roots(call)
@@ -736,23 +761,6 @@ _MUTATED_CACHE: WeakKeyDictionary[
 ] = WeakKeyDictionary()
 
 
-def _record_target_names(
-    target: ast.AST, no_calls: set[str], direct: set[str], non_sa: set[str]
-) -> None:
-    """Update non-call, non-SA, and direct variable target sets."""
-    names = target_names(target)
-    no_calls.update(names)
-    non_sa.update(names)
-    if isinstance(target, ast.Name):
-        direct.add(target.id)
-    elif isinstance(target, (ast.Tuple, ast.List)):
-        direct.update(
-            e.id
-            for e in ast.walk(target)
-            if isinstance(e, ast.Name) and isinstance(e.ctx, ast.Store)
-        )
-
-
 def _stmt_mutated_quad(
     stmt: ast.stmt,
 ) -> tuple[frozenset[str], frozenset[str], frozenset[str], frozenset[str]]:
@@ -774,9 +782,9 @@ def _stmt_mutated_quad(
             continue
         if isinstance(cur, (ast.Assign, ast.Delete)):
             for target in cur.targets:
-                _record_target_names(target, no_calls, direct, non_sa)
+                record_target_names(target, no_calls, direct, non_sa)
         elif isinstance(cur, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
-            _record_target_names(cur.target, no_calls, direct, non_sa)
+            record_target_names(cur.target, no_calls, direct, non_sa)
         elif isinstance(cur, (ast.With, ast.AsyncWith)):
             for item in cur.items:
                 if item.optional_vars is not None:

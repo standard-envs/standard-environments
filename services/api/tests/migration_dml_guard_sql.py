@@ -51,6 +51,7 @@ class LoopAlts(tuple[str, ...]):
     loop_id: int | None
 
     def __new__(cls, items: Iterable[str], loop_id: int | None = None) -> LoopAlts:
+        """Construct a loop-tagged tuple of distinct SQL string alternatives."""
         obj = super().__new__(cls, items)
         obj.loop_id = loop_id
         return obj
@@ -64,6 +65,7 @@ class LoopRows(tuple[str, ...]):
     def __new__(
         cls, items: Iterable[str], rows: tuple[tuple[str, ...], ...]
     ) -> LoopRows:
+        """Construct a row-preserving SQL tuple for unpacked loop targets."""
         obj = super().__new__(cls, items)
         obj.rows = rows
         return obj

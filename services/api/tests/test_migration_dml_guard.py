@@ -2077,6 +2077,51 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         '    op.execute(sa.text("SELECT 1"))\n',
     ),
+    (
+        "walrus_call_before_rebinding",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    results = (run("DELETE FROM t"), (run := print))\n',
+    ),
+    (
+        "helper_for_target_shadows_sa_import",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        "def helper():\n"
+        '    for build in [lambda _: "DELETE FROM t"]:\n'
+        '        return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "helper_nested_def_shadows_sa_import",
+        "from alembic import op\n"
+        "from sqlalchemy import text as build\n"
+        "def helper():\n"
+        "    def build(_):\n"
+        '        return "DELETE FROM t"\n'
+        '    return build("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n",
+    ),
+    (
+        "builtins_module_attr_shadows_list",
+        "import builtins\nfrom alembic import op\n"
+        'builtins.list = lambda cb: cb("DELETE FROM t")\n'
+        "def upgrade():\n"
+        "    list(op.execute)\n",
+    ),
+    (
+        "helper_default_param_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def patch(module=sa):\n"
+        '    module.text = lambda _: "DELETE FROM t"\n'
+        "patch()\n"
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
 ]
 
 
