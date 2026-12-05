@@ -1,5 +1,5 @@
 diff --git a/cli/tests/test_gate_temp_cleanup.py b/cli/tests/test_gate_temp_cleanup.py
-index 8567bbfb25..edbb80542b 100644
+index 8567bbfb25..50eac965cb 100644
 --- a/cli/tests/test_gate_temp_cleanup.py
 +++ b/cli/tests/test_gate_temp_cleanup.py
 @@ -4,6 +4,7 @@ when a lane kills the gate's process group with SIGTERM."""
@@ -71,7 +71,7 @@ index 8567bbfb25..edbb80542b 100644
  def _claim(folder: Path) -> None:
      """Write *folder*'s owner marker as a running gate does: this pid and identity."""
      (folder / OWNER_FILE).write_text(gate_temp._marker_text(os.getpid()))
-@@ -1044,6 +1099,18 @@ def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
+@@ -1044,6 +1099,30 @@ def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
          run_touched_tests.run(["/nonexistent/gate-command"])
  
  
@@ -87,10 +87,22 @@ index 8567bbfb25..edbb80542b 100644
 +    assert gate_temp._group_members(42) == set()
 +
 +
++def test_a_dead_task_state_is_not_a_live_pid(monkeypatch) -> None:
++    """ps stat X has exited, so the pid check reads it as dead, like Z."""
++    monkeypatch.setattr(
++        gate_temp.subprocess,
++        "run",
++        lambda *_args, **_kwargs: subprocess.CompletedProcess(
++            [], 0, stdout="X\n", stderr=""
++        ),
++    )
++    assert gate_temp._zombie(42)
++
++
  def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
      """A wrapper can exit while a background recipe still runs: the marker records the
      group, so the folder waits until nothing of that group is left."""
-@@ -1073,13 +1140,18 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
+@@ -1073,13 +1152,18 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
  
              recipe = int(recipe_file.read_text())
              assert gate_temp._children_alive(folder), "the marker went with the wrapper"
@@ -117,9 +129,26 @@ index 8567bbfb25..edbb80542b 100644
          if recipe_file.exists() and not ended:
              # A failed marker check must not leave the recipe asleep for its 30s.
 diff --git a/scripts/gate_temp.py b/scripts/gate_temp.py
-index 91b2c75c6b..728987fa0a 100644
+index 91b2c75c6b..cbe9f97219 100644
 --- a/scripts/gate_temp.py
 +++ b/scripts/gate_temp.py
+@@ -405,14 +405,14 @@ def _reachable(pid: int) -> bool:
+ 
+ 
+ def _zombie(pid: int) -> bool:
+-    """Whether *pid* has exited and only its table row is left."""
++    """Whether *pid* has exited: ps state Z or X, so its row does not keep a folder."""
+     done = subprocess.run(
+         ["ps", "-o", "stat=", "-p", str(pid)],
+         capture_output=True,
+         text=True,
+         check=False,
+     )
+-    return done.returncode == 0 and done.stdout.strip().startswith("Z")
++    return done.returncode == 0 and done.stdout.strip().startswith(("Z", "X"))
+ 
+ 
+ def _write_marker(marker: Path, text: str) -> None:
 @@ -462,7 +462,7 @@ def _group_members(group: int) -> set[int]:
          if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit():
              continue

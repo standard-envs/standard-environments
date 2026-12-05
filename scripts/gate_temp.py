@@ -405,14 +405,14 @@ def _reachable(pid: int) -> bool:
 
 
 def _zombie(pid: int) -> bool:
-    """Whether *pid* has exited and only its table row is left."""
+    """Whether *pid* has exited: ps state Z or X, so its row does not keep a folder."""
     done = subprocess.run(
         ["ps", "-o", "stat=", "-p", str(pid)],
         capture_output=True,
         text=True,
         check=False,
     )
-    return done.returncode == 0 and done.stdout.strip().startswith("Z")
+    return done.returncode == 0 and done.stdout.strip().startswith(("Z", "X"))
 
 
 def _write_marker(marker: Path, text: str) -> None:

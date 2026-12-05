@@ -1111,6 +1111,18 @@ def test_a_dead_task_state_is_not_a_live_group_member(monkeypatch) -> None:
     assert gate_temp._group_members(42) == set()
 
 
+def test_a_dead_task_state_is_not_a_live_pid(monkeypatch) -> None:
+    """ps stat X has exited, so the pid check reads it as dead, like Z."""
+    monkeypatch.setattr(
+        gate_temp.subprocess,
+        "run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            [], 0, stdout="X\n", stderr=""
+        ),
+    )
+    assert gate_temp._zombie(42)
+
+
 def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
     """A wrapper can exit while a background recipe still runs: the marker records the
     group, so the folder waits until nothing of that group is left."""
