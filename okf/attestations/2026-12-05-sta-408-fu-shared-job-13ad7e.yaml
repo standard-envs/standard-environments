@@ -1,0 +1,84 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:22:32.717632Z"
+  kind: reread
+  status: pass
+  method: "Re-read the shared-job paragraph against benchmark_access.py and run_visibility.py: the set is built once and joined into graded_jobs; family_tasks unions Task and TaskRunReturn parents; trial visibility admits the same shared jobs. The rest of the note was not re-read."
+  details: "STA-418 CTE join and returned-fork family union."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:22:33.975415Z"
+  kind: reread
+  status: pass
+  method: "Re-read the custom-member-counts paragraph and the same-snapshot measurement: signed_in 362 is 22.3 s against evidence 13.5 s, one family 1.65 vs 0.66 s, results identical. The rest of the note was not re-read."
+  details: "STA-418 after timings."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:22:35.438332Z"
+  kind: reread
+  status: pass
+  method: "Re-read the graded-count plan paragraph against run_visibility.py and benchmark_access.py: signed_in uses one family-filtered shared_job CTE joined once, and materialises the returned-fork family union. The rest of the note was not re-read."
+  details: "STA-418 joins the shared-job set once."
+- note: "okf/architectures/campaigns.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/architectures/task-qa.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/runbooks/worker-loop.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "pi/sta-408-fu-shared-job"
+  at: "2026-12-05T10:23:38.166452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md, zero-display-sync.md or custom-benchmarks.md changed their shared-job/count text. Searched each note for STA-418, shared_job, audience_graded_counts and returned fork; none describes the changed query. Not re-read otherwise."
+  details: "STA-418 changes the shared-job count shape, not the documented sharing rule."
