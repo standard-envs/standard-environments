@@ -139,10 +139,11 @@ Cloud Run execution (`GE_TRACE_CONVERT_ORDER`) and waits without timers until
 (`ONE_ATTEMPT`, named in `RESTART_EXEMPT`): a retry would start a second paid
 execution, so a launch a worker restart cuts short fails, and
 `trace_conversion_finish` files the group as failed. An execution that Cloud Run
-accepted before such a restart, but that no row names yet, is not cancelled. It
-runs to completion or to its own `_CONVERSION_TIMEOUT_SECONDS`, its usage closes
-as never started, and nothing reclaims what it writes after finish has run. This
-is the lost-`:run` case `trace_conversions.py` records at the launch.
+accepted before such a restart, or whose `:run` response was lost, has no handle on
+the row, so finish finds it by the attempt key its `:run` env carries, cancels it,
+reads and retires what it wrote, and closes its usage from its own times. Until
+2026-12-05 (STA-456) it ran to its own `_CONVERSION_TIMEOUT_SECONDS`, its usage
+closed as never started, and nothing reclaimed what it wrote after finish had run.
 
 Inside `ge-plugin-run`, the trusted parent stages each validated lane from
 `upload_manifest_digest` into an isolated input directory and runs Harbor

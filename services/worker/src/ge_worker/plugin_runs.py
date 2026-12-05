@@ -567,10 +567,8 @@ class PluginRunActivities:
                 for index, item in enumerate(later, start=1)
             ),
         )
-        # Review (PR 827), edge case: a lost `:run` response leaves an execution nothing
-        # records. Launch is tried once and the failure path deletes the run's secret,
-        # so one that has not read it yet exits with no sign-in; matching executions by
-        # label would add a reconcile path for that rare case.
+        # A lost `:run` response leaves no handle; finish finds that execution by the
+        # attempt key its env carries (`launched_execution`, STA-456) and stops it.
         execution = await deps.jobs.run(
             # A direct run omits the gateway field and a one-role run the roles, so an
             # image older than either (which forbids unknown fields) reads the order.

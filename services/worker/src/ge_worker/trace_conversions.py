@@ -243,9 +243,8 @@ class TraceConversionActivities:
                 cas_bucket=deps.cas_bucket,
                 cas_project=deps.cas_project,
             )
-        # Review (PR 3497), edge case (matches plugin_runs.py PR 827): a lost `:run`
-        # response leaves an execution nothing records; launch is ONE_ATTEMPT and
-        # label-matching reconcile is omitted for that rare HTTP-drop window.
+        # A lost `:run` response leaves no handle; finish finds that execution by the
+        # attempt key its env carries (`launched_execution`, STA-456) and stops it.
         execution = await deps.jobs.run(
             {TRACE_CONVERT_ORDER_ENV: order.model_dump_json(exclude_defaults=True)},
             timeout_seconds=_CONVERSION_TIMEOUT_SECONDS,
