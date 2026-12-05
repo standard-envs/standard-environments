@@ -143,6 +143,10 @@ was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud S
 2026-12-03. A point-in-time clone restored the instance to a chosen minute in 16 min 24 s. The copy was at
 main's Alembic head, and none of its 96 tables with `created_at` held a row newer than that minute
 ([clone drill](../runbooks/cloud-sql-clone-drill.md)).
+Before reopening a restored app database, preserve and reconcile the current
+session revocation set and drain the WorkOS feed from the restored cursor
+([STA-359 procedure](../runbooks/cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359)).
+The December 3 drill did not exercise this step.
 Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
 

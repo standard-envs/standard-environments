@@ -182,6 +182,11 @@ The OIDC principal lookup refuses a signed session ID after its WorkOS revocatio
 recorded. The existing WorkOS webhook and identity reconcile pass ingest the event
 through the Events API. Enable `session.revoked` on the dashboard webhook for delivery
 between reconcile runs. Account suspension is checked from durable state on each request.
+Each revocation records its inserting transaction's start time in `created_at`; the
+migration timestamps older rows at migration time and duplicate events leave
+the timestamp unchanged. Restore operators must
+[reconcile the current denials](cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359)
+and catch up the WorkOS feed before a recovered service accepts requests.
 
 ## WorkOS test application and web configuration
 
