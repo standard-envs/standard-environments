@@ -137,8 +137,9 @@ def test_a_dirty_checkout_is_never_pushed(
 ) -> None:
     """The tag and label name HEAD, so a dirty tree builds only with `--no-push`."""
     seen = _checkout(monkeypatch, tmp_path, f" M {DOCKERFILE}")
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as refused:
         seen.build.main(argv)
+    assert refused.value.code not in (0, None)
     assert seen.docker == [] and seen.wheels == []
 
 
