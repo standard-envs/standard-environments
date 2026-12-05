@@ -1,0 +1,67 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:23.247590Z"
+  kind: reread
+  status: pass
+  method: "Reread the SHARED_GUARD_INPUTS paragraph (the facade pin test sentence and the sentence after it) against the cli/tests/test_litellm_proxy_pin.py row in scripts/run_touched_tests.py and the selection test in cli/tests/test_prepush_scope.py; added the proxy pin test sentence. Did not reread the rest of the note."
+  details: "cli/tests/test_litellm_proxy_pin.py runs for images/litellm-proxy/ and infra/litellm/uv.lock changes (STA-382)."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "claude/sta-382-litellm-proxy-image"
+  at: "2026-12-05T16:38:24.814168Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check through infra/litellm/uv.lock, infra/litellm/pyproject.toml, infra/gcpbatch/README.md, cli/tests/test_aikido_dependency_floors.py. Searched each note for fastapi, litellm-database, litellm_image, litellm-proxy, GHSA-f56c, infra/litellm, starlette and floor (litellm for the last three): the aikido notes record dated advisory work on other packages and the 2026-10-25 note's litellm-database digest is the v1.100.4 history, none states FastAPI 0.136.3, the current litellm_image or the proxy image; aikido-findings.md lists infra/litellm/uv.lock as a lockfile and its steps are unchanged; network-topology, benchmark-onboarding and cloud-sql-clone-drill name the gateway services and the LiteLLM database, not its image or FastAPI. Did not read the notes in full."

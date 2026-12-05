@@ -3,7 +3,7 @@ name = "ge-litellm-gateway"
 version = "0.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
-    "fastapi==0.136.3",
+    "fastapi==0.163.2",
     # Dave waived the 14-day rule for LiteLLM 1.109.0 on 2026-11-20 at 23:30 UTC.
     "litellm[proxy]==1.109.0",
     "prisma==0.15.0",

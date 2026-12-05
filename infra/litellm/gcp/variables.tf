@@ -10,11 +10,11 @@ variable "environment_name" {
   default = "poc"
 }
 
-# Mirrored from ghcr.io/berriai/litellm-database:v1.109.0; Cloud Run pulls only
-# from Artifact Registry, and the digest keeps it exactly what was reviewed.
+# Built from litellm proxy source sha256:70594575ec75c939aac1de131b514af56ba55ea526f3a3d35b5a427fae9ec19b
+# Built by scripts/build_litellm_proxy_image.py on the mirrored litellm-database:v1.109.0 (STA-382).
 variable "litellm_image" {
   type    = string
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-database@sha256:ff314575cdd283ad8385b383c69036ca498cd569a5c3e5c30c29f3fdfb46dee7"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-proxy@sha256:7975c4d388413ef61fbfc955167a5dd4e596af528ebabec8783a48dab757680c"
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.litellm_image))
     error_message = "litellm_image must be digest-pinned."

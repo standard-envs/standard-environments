@@ -444,6 +444,12 @@ uses = 3
 reason = "image build steps: files a layer writes and removes inside the build container"
 
 [[outside]]
+path = "images/litellm-proxy/Dockerfile"
+names = ["/tmp"]
+uses = 6
+reason = "image build steps: bind-mount targets and paths inside the build container"
+
+[[outside]]
 path = "cli/example/demo-computer/environment/Dockerfile"
 names = ["/tmp"]
 uses = 4
@@ -511,6 +517,12 @@ reason = "an image build on the build box: its build context, removed when the b
 
 [[outside]]
 path = "scripts/build_gateway_runtime_image.py"
+names = ["tempfile"]
+uses = 1
+reason = "an image build on the build box: its build context, removed when the build returns"
+
+[[outside]]
+path = "scripts/build_litellm_proxy_image.py"
 names = ["tempfile"]
 uses = 1
 reason = "an image build on the build box: its build context, removed when the build returns"

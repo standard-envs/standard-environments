@@ -8,9 +8,10 @@ cannot resolve, so every gateway-routed gcpbatch trial made zero model calls
 
 What it creates, all in the batch project:
 
-- Cloud Run v2 service `ge-litellm-<env>` running the digest-pinned
-  `litellm-database` image mirrored into the `ge` Artifact Registry repo,
-  `--config /config/config.yaml` from `../config.yaml`, min 1 instance so the
+- Cloud Run v2 service `ge-litellm-<env>` running the digest-pinned `litellm-proxy`
+  image in the `ge` Artifact Registry repo (the mirrored `litellm-database` image with
+  FastAPI replaced by `../uv.lock`'s), `--config /config/config.yaml` from
+  `../config.yaml`, min 1 instance so the
   worker's 10 s control-plane calls never hit a cold start.
 - Cloud Run v2 service `ge-litellm-<env>-runtime` with no secrets or database
   access, min 0 instances: the worker sends it one `/healthz` request when it launches a
@@ -74,7 +75,21 @@ The scheduled sync is idempotent and retires only stale rows marked
 gcloud run jobs execute ge-litellm-<env>-catalog-sync --region <region> --wait
 ```
 
-Mirror a new LiteLLM version before changing `litellm_image`:
+`litellm_image` is our `litellm-proxy` image: the mirrored upstream image, with only
+FastAPI replaced by the version `../uv.lock` locks (GHSA-f56c-v883-vx8r; upstream's own
+lock holds 0.136.3). A change to `images/litellm-proxy/`, the locked FastAPI or the
+LiteLLM pin ships with a new image in the same PR, and
+`cli/tests/test_litellm_proxy_pin.py` fails until it does. On beast, from a clean
+checkout of the PR's commit, build and push it, then put the printed digest in that
+default and the printed source sha256 on the comment line above it:
+
+```bash
+uv run python scripts/build_litellm_proxy_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge
+```
+
+Mirror a new LiteLLM version first, then point `images/litellm-proxy/Dockerfile`'s
+`FROM` at the mirrored digest and rebuild:
 
 ```bash
 docker pull --platform linux/amd64 ghcr.io/berriai/litellm-database:v<ver>
@@ -82,6 +97,17 @@ docker tag ghcr.io/berriai/litellm-database:v<ver> us-east1-docker.pkg.dev/<proj
 docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver>
 gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver> --format="value(image_summary.digest)"  # the AR digest, not the local one
 ```
+
+The build refuses when the base's LiteLLM is not the pin (mirror the pinned tag and update
+the `FROM` digest; that does not retire the overlay), and when the base's FastAPI is
+already the lock's or newer. Only the second means upstream ships the fix: set
+`litellm_image` to the mirror and retire the overlay together, deleting
+`images/litellm-proxy/`, `scripts/build_litellm_proxy_image.py`,
+`cli/tests/test_litellm_proxy_pin.py` with its entries in `scripts/run_touched_tests.py`
+and `cli/tests/test_prepush_scope.py`, its two rows in
+`packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from` comment in
+`variables.tf`. Read upstream's FastAPI first:
+`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
 
 ## Point the platform at it
 
