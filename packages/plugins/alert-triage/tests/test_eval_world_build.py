@@ -693,6 +693,20 @@ def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
     assert x509.oid.ExtendedKeyUsageOID.SERVER_AUTH in served
 
 
+def test_a_folder_and_leaf_key_left_open_by_an_earlier_run_are_made_the_owners_alone(tmp_path):
+    """A rerun into the same folder writes the new private key only after the folder is 0700 and the key 0600."""
+    folder = tmp_path / "tls"
+    folder.mkdir(mode=0o755)
+    folder.chmod(0o755)
+    (folder / "leaf.key").write_bytes(b"an earlier run's key")
+    (folder / "leaf.key").chmod(0o644)
+    certificate(folder, ["one.example"])
+
+    assert stat.S_IMODE(folder.stat().st_mode) == 0o700
+    assert stat.S_IMODE((folder / "leaf.key").stat().st_mode) == 0o600
+    assert b"PRIVATE KEY" in (folder / "leaf.key").read_bytes()
+
+
 # Review (headless, 2026-12-04), not changed: monkeypatching `shallow_copy`, `put_on_top` and `pinned`
 # skips git fetches, so this built-world wiring test runs in <0.1 s (pytest total 0.80 s).
 def test_the_built_world_accepts_cloud_platform_returns_403_for_wrong_scope_and_serves_secret_version_1(

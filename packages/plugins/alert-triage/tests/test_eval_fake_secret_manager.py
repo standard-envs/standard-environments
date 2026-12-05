@@ -248,6 +248,21 @@ def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, bo
     assert [(line["method"], line["status"]) for line in wired.logged()] == [("addVersion", 400)]
 
 
+def test_a_version_of_bytes_that_are_not_utf8_reads_back_whole_and_shows_them_as_u_fffd_in_state(wired):
+    """A payload is any bytes: a read returns the bytes that were sent, and state shows the odd ones as U+FFFD."""
+    sent = b"\xff\xfebinary"
+    host, path = "secretmanager.googleapis.com", f"/v1/projects/{PROJECT}/secrets/{store.GMAIL_TOKEN_SECRET}"
+    headers = {"authorization": f"Bearer {WIDE}"}
+    body = json.dumps({"payload": {"data": base64.b64encode(sent).decode()}}).encode()
+
+    added = wired.fake.answer(Call("POST", host, f"{path}:addVersion", headers, body))
+    read = wired.fake.answer(Call("GET", host, f"{path}/versions/latest:access", headers, b""))
+
+    assert added.status == 200
+    assert base64.b64decode(read.body["payload"]["data"]) == sent
+    assert wired.fake.state()["secrets"][store.GMAIL_TOKEN_SECRET] == ["1//old-refresh", "��binary"]
+
+
 ACCESS_PATH = f"/v1/projects/{PROJECT}/secrets/{store.SLACK_TOKEN_SECRET}/versions/latest:access"
 
 

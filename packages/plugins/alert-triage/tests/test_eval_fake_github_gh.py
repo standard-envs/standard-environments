@@ -583,6 +583,19 @@ def test_a_head_forced_back_onto_its_base_lists_no_commits(world):
     assert pull["headRefOid"] == base and commits == []
 
 
+def test_a_head_forced_onto_a_base_rewritten_elsewhere_lists_no_commits(world):
+    """A head that did not grow from its last tip lists no commits, even with its base forced to the head's new tip."""
+    world.fake.open_pull(REPO, 1859, head=HEAD, base=BASE, title="t")
+    elsewhere = git(world.work, "commit-tree", "main^{tree}", "-p", "main", "-m", "Fix: somewhere else")
+    moved = (f"{elsewhere}:refs/heads/{BASE}", f"{elsewhere}:refs/heads/{HEAD}")
+    git(world.work, "push", "-q", "--force", str(world.bare), *moved)
+
+    pull = world.replay("view-head", pr_number=1859)["data"]["repository"]["pullRequest"]
+    commits = world.replay("view-commits", pr_number=1859)["data"]["repository"]["pullRequest"]["commits"]["nodes"]
+
+    assert pull["headRefOid"] == elsewhere and commits == []
+
+
 def test_a_head_that_grew_and_was_merged_before_anyone_looked_lists_all_its_commits(world):
     """A push and a merge with no read in between: the pull request shows the old commit and the new one."""
     world.fake.open_pull(REPO, 1859, head=HEAD, base=BASE, title="t")

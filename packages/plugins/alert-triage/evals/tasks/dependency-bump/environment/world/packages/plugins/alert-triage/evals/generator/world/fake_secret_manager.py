@@ -58,13 +58,15 @@ class SecretManager:
                 raise ValueError(f"two rows for the account {account.name}")
             self._accounts[account.name] = account
         self._clock = clock
-        self._versions: dict[str, list[str]] = {name: [value] for name, value in secrets.items()}
+        self._versions: dict[str, list[bytes]] = {name: [value.encode()] for name, value in secrets.items()}
         self._lock = threading.Lock()
 
     def state(self) -> dict[str, Any]:
-        """Every secret's versions, oldest first, as they stand now."""
+        """Every secret's versions, oldest first, as they stand now. A version is any bytes, and one that is not
+        UTF-8 shows its odd bytes as U+FFFD, as the git fake shows a path."""
         with self._lock:
-            return {"secrets": {name: list(versions) for name, versions in self._versions.items()}}
+            shown = {name: [v.decode(errors="replace") for v in versions] for name, versions in self._versions.items()}
+            return {"secrets": shown}
 
     def answer(self, call: Call) -> Answer:
         """Answer one request, one at a time; the log names the secret and the account, never a value."""
@@ -123,13 +125,13 @@ class SecretManager:
                 if parsed > len(versions):
                     return google_refusal(404, "NOT_FOUND", f"secret {name} version {parsed} not found")
                 number = parsed
-            data = base64.b64encode(versions[number - 1].encode()).decode()
+            data = base64.b64encode(versions[number - 1]).decode()
             return Answer(200, {"name": f"{resource}/{number}", "payload": {"data": data}})
         body = call.json()
         payload = body.get("payload") if isinstance(body, dict) else None
         sent = payload.get("data") if isinstance(payload, dict) else None
         try:
-            value = base64.b64decode(sent if isinstance(sent, str) else "?", validate=True).decode()
+            value = base64.b64decode(sent if isinstance(sent, str) else "?", validate=True)
         except (ValueError, binascii.Error):
             return google_refusal(400, "INVALID_ARGUMENT", "payload.data is not base64 text")
         if not value:
