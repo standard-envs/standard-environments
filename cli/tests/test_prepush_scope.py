@@ -121,9 +121,18 @@ def _name_search(monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> None
         needles = [
             argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-e"
         ]
+        after = argv[argv.index("--") + 1 :] if "--" in argv else []
+        roots = [arg for arg in after if not arg.startswith(":(exclude)")]
         excluded = [
-            arg[len(":(exclude)") :] for arg in argv if arg.startswith(":(exclude)")
+            arg[len(":(exclude)") :] for arg in after if arg.startswith(":(exclude)")
         ]
+
+        def under(name: str) -> bool:
+            """Whether a positive pathspec searches *name*."""
+            return any(
+                root == "." or name == root or name.startswith(root + "/")
+                for root in roots
+            )
 
         def drops(name: str, rule: str) -> bool:
             """Whether Git's *rule* covers *name*: a folder at a component boundary."""
@@ -135,8 +144,14 @@ def _name_search(monkeypatch: pytest.MonkeyPatch, files: dict[str, str]) -> None
         hits = [
             name
             for name, text in files.items()
-            if not any(drops(name, rule) for rule in excluded)
-            and any(re.search(rf"\b{re.escape(needle)}\b", text) for needle in needles)
+            if under(name)
+            and not any(drops(name, rule) for rule in excluded)
+            and any(
+                re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(needle)}(?![A-Za-z0-9_])", text
+                )
+                for needle in needles
+            )
         ]
         return subprocess.CompletedProcess(
             argv,
@@ -500,44 +515,6 @@ def test_committed_deletion_keeps_its_surviving_import_reader(
     assert roots == [test]
     assert web is False
     assert unknown == []
-
-
-def _rename_manifest(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Collect a real source change as the pushed manifest records it."""
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    old = "services/api/src/ge_api/legacy_ü.py"
-    reader = "services/api/tests/test_constants.py"
-    destination = "services/api/src/ge_api/current_ü.py"
-    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
-    test_body = (
-        '\n\ndef test_value():\n    """Read a constant."""\n'
-        + "    assert VALUE_1 == 1\n" * 20
-    )
-    base = _commit(
-        repo,
-        {
-            old: content,
-            "services/api/src/ge_api/__init__.py": "",
-            reader: "from ge_api.legacy_ü import VALUE_1\n" + test_body,
-        },
-    )
-    subprocess.run(
-        ["git", "-C", str(repo), "update-ref", "refs/remotes/origin/main", base],
-        check=True,
-    )
-    (repo / destination).parent.mkdir(parents=True, exist_ok=True)
-    (repo / destination).write_text(content)
-    (repo / old).unlink()
-    head = _commit(
-        repo,
-        {reader: "from ge_api.current_ü import VALUE_1\n" + test_body},
-    )
-    monkeypatch.chdir(repo)
-    updates = repo / ".git/updates"
-    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
-    manifest = repo / ".git/paths.json"
-    assert gate.collect_paths("origin", updates, manifest) == 0
-    return manifest
 
 
 @pytest.mark.parametrize("changed,renamed_test", [(False, False), (True, True)])
@@ -908,11 +885,14 @@ def test_legacy_rename_manifests_keep_unknown_source_checks(
 
 
 @pytest.mark.parametrize("broken", ["base", "pair", "status", "paths", "conflict"])
-def test_malformed_rename_provenance_is_rejected(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str
-) -> None:
+def test_malformed_rename_provenance_is_rejected(tmp_path: Path, broken: str) -> None:
     """Partial, mismatched and conflicting v2 provenance cannot change admission."""
-    manifest = _rename_manifest(tmp_path, monkeypatch)
+    old = "services/api/src/ge_api/legacy_ü.py"
+    new = "services/api/src/ge_api/current_ü.py"
+    reader = "services/api/tests/test_constants.py"
+    manifest = _manifest(
+        tmp_path, [old, new, reader], [["R100", old, new], ["M", reader]]
+    )
     payload = json.loads(manifest.read_text())
     group = payload["groups"][0]
     if broken == "base":
