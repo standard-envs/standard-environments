@@ -1,0 +1,7 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-443-publication-scan"
+  at: "2026-12-05T19:54:22.428373Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Catalog query work' stored shared ranking paragraph against publication_ranking.py (publication_shared_counts_select, _counts_from_scored_jobs, _write_locked_counts, refresh_publication_run_counts locking in dataset_id order with FOR UPDATE, refresh_all_publication_run_counts) and grepped its callers in score_projection.py, harbor_dataset_publish.py and cli_run_import.py; did not re-read the rest of the note (taxonomy, Zero reads, facets, pipelines)."
+  details: "The startup drift scan now recounts from the scored jobs (STA-443); the targeted refresh keeps the member-first shape; added publication_ranking.py to sources."

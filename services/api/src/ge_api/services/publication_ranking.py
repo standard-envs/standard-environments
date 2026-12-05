@@ -40,18 +40,52 @@ def shared_scored_run_conditions() -> tuple[sa.ColumnElement[bool], ...]:
     )
 
 
+def _counts_from_scored_jobs() -> sa.Select[tuple[UUID, int, int]]:
+    """Count each publication from its scored jobs, matched by index to members pinned
+    at or above the job's version; STA-443 replaced an 18+ minute member-pair scan."""
+    ran = run_family("ran")
+    scored = (
+        sa.select(
+            JobSubmission.job_id,
+            ran.c.org,
+            ran.c.name,
+            ran.c.version,
+            visitor_task_clause().label("public"),
+        )
+        .join(ran, ran.c.task_id == JobSubmission.task_id)
+        .where(*shared_scored_run_conditions())
+        .cte("scored_runs")
+        .prefix_with("MATERIALIZED")
+    )
+    pinned = sa.orm.aliased(Task)
+    return (
+        sa.select(
+            CanonicalDatasetTask.dataset_id,
+            sa.func.count(sa.distinct(scored.c.job_id)).label("signed_in_count"),
+            sa.func.count(sa.distinct(scored.c.job_id))
+            .filter(scored.c.public)
+            .label("public_count"),
+        )
+        .select_from(scored)
+        .join(pinned, pinned_version_of(scored.c, pinned))
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == pinned.task_id)
+        .group_by(CanonicalDatasetTask.dataset_id)
+    )
+
+
 def publication_shared_counts_select(
     target_dataset_ids: sa.ColumnElement[Any] | None = None,
 ) -> sa.Select[tuple[UUID, int, int]]:
-    """Compute (dataset_id, signed_in_count, public_count) in one statement."""
-    members = sa.select(
-        CanonicalDatasetTask.dataset_id, CanonicalDatasetTask.task_id
-    ).distinct()
-    if target_dataset_ids is not None:
-        members = members.where(
-            CanonicalDatasetTask.dataset_id == sa.any_(target_dataset_ids)
-        )
-    members_sq = members.subquery("target_members")
+    """Compute (dataset_id, signed_in_count, public_count) in one statement; targets
+    start from their members, and with no target it starts from the scored jobs."""
+    if target_dataset_ids is None:
+        return _counts_from_scored_jobs()
+    members_sq = (
+        sa.select(CanonicalDatasetTask.dataset_id, CanonicalDatasetTask.task_id)
+        .where(CanonicalDatasetTask.dataset_id == sa.any_(target_dataset_ids))
+        .distinct()
+        .subquery("target_members")
+    )
     ran = run_family("ran")
     pinned = sa.orm.aliased(Task)
     matched_tasks = (
