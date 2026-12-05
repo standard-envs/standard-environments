@@ -444,6 +444,12 @@ uses = 3
 reason = "image build steps: files a layer writes and removes inside the build container"
 
 [[outside]]
+path = "images/litellm-proxy/Dockerfile"
+names = ["/tmp"]
+uses = 6
+reason = "image build steps: bind-mount targets and paths inside the build container"
+
+[[outside]]
 path = "cli/example/demo-computer/environment/Dockerfile"
 names = ["/tmp"]
 uses = 4
