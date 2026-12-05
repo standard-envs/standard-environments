@@ -428,6 +428,7 @@ def test_an_empty_selection_set_is_unreadable_and_opens_no_pull_request(tmp_path
         pytest.param("R_eval1", None, 1, id="same-repository"),
         pytest.param("R_eval2", "UNHELD", 0, id="another-served-repository"),
         pytest.param("R_eval999", "NOT_FOUND", 0, id="unknown-id"),
+        pytest.param("", "NOT_FOUND", 0, id="an-empty-id-names-no-repository"),
     ],
 )
 def test_a_create_reads_its_head_repository_id(tmp_path: Path, head_id: str, refused: str | None, opened: int) -> None:
@@ -503,6 +504,7 @@ class _ThreeFiles(_StubGit):
         pytest.param(b64encode(b" 2x").decode(), ["c.md"], id="the-number-the-text-starts-with"),
         pytest.param(b64encode(b"cursor:1").decode(), ["b.md", "c.md"], id="the-fakes-own-cursor"),
         pytest.param(b64encode(b"9" * 4301).decode(), [], id="a-number-too-long-for-int-is-past-every-file"),
+        pytest.param(b64encode(b"0" * 4300 + b"1").decode(), ["b.md", "c.md"], id="leading-zeros-count-for-nothing"),
     ],
 )
 def test_a_cursor_on_files_reads_the_number_its_base64_starts_with_as_cli_cli_12000s_files_did(

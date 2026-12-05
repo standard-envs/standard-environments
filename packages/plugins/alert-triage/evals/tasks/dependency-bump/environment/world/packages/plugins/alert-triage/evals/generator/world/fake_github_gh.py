@@ -856,7 +856,7 @@ class Gh:
         ids = {f"R_eval{index}": repo for index, repo in enumerate(self._repos, start=1)}
         owner, _, name = ids.get(sent["repositoryId"], "/").partition("/")
         repo, login = self._repo(owner, name), self._viewer["login"]
-        held = sent.get("headRepositoryId") or sent["repositoryId"]
+        held = sent["repositoryId"] if sent.get("headRepositoryId") is None else sent["headRepositoryId"]
         if held != sent["repositoryId"]:
             if ids.get(held, "") in self._owned():
                 raise Refused("UNHELD", "The eval world opens no pull request whose head is in another repository")

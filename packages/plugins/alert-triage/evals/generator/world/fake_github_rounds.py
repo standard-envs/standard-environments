@@ -126,10 +126,10 @@ def _index(cursor: str) -> int:
         text = b64decode(cursor + pad, altchars=b"-_", validate=True)
     except ValueError:
         raise Refused(None, f'Invalid input: "{cursor}"') from None
-    number = re.match(rb"\s*(\d+)", text)
+    number = re.match(rb"\s*0*(\d+)", text)
     try:
         return int(number.group(1)) if number else 0
-    except ValueError:  # a number over 4,300 digits, past every node
+    except ValueError:  # a number over 4,300 digits once its leading zeros are gone, past every node
         return sys.maxsize
 
 

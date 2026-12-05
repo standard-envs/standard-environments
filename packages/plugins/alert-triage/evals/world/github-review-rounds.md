@@ -75,7 +75,7 @@ Checks a real `bot/` pull request carries in this repository: `Code review / rev
 - **An owner may rewrite any comment:** the `PATCH` does not ask who wrote it; its log line names the comment, and the comment keeps each body it replaced, oldest first, as `earlier` in the fake's state.
 - **Not kept:** a thread is never outdated and its lines never move, whatever is pushed. Reviews have no commit, and a REST answer holds a subset of GitHub's fields (the test holds each to the recording's name and type).
 - **Log:** `review_reply` (pull request, first comment, new reply), `reviews`, `review_comment`, `review_comment_edit`, and GraphQL lines naming the operation and its root fields, and for a resolve its pull request and the `threads` it resolved. No body is logged.
-- **Still without a fake:** every snapshot call but its `gh pr view --json` (merge identity, the base ref, runs and check runs), `scripts/watch_pr.py`'s check-run read, and the threads a scenario's reviewers post. The `gh pr view --json` read is answered, its `statusCheckRollup` null since the world holds no checks (`github-git-and-cli.md`).
+- **Still without a fake:** every snapshot call but its `gh pr view --json` and GraphQL threads reads (merge identity, the base ref, runs and check runs), `scripts/watch_pr.py`'s check-run read, and the threads a scenario's reviewers post. The `gh pr view --json` read is answered, its `statusCheckRollup` null since the world holds no checks (`github-git-and-cli.md`). The threads read is answered from the threads the world holds. The merge identity read is refused `UNHELD` at `viewerCanUpdateBranch`, which the world holds no value for.
 
 ## The gate read (STA-317)
 
