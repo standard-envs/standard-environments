@@ -267,7 +267,15 @@ function isCanonicalTraceRoot(paths: readonly string[]): boolean {
   });
 }
 
-/** Clean dropped/picked paths and strip one outer wrapper folder when it wraps a canonical layout. */
+/** True when *path* is a Claude tool-results or subagent `.meta.json` sidecar under a present lead. */
+function isClaudeSidecar(path: string, rootLeads: ReadonlySet<string>): boolean {
+  const parts = path.split("/");
+  if (parts.length < 3 || !rootLeads.has(parts[0]!)) return false;
+  if (parts[1] === "tool-results") return true;
+  return parts.length === 3 && parts[1] === "subagents" && parts[2]!.endsWith(".meta.json");
+}
+
+/** Clean dropped/picked paths, strip one outer wrapper folder, and drop Claude sidecars. */
 export function normalizeTraceUploadFiles(picked: readonly PickedTraceFile[]): PickedTraceFile[] {
   const cleaned = picked
     .map(({ path, file }) => ({ path: path.replace(/^\/+/, ""), file }))
@@ -276,13 +284,19 @@ export function normalizeTraceUploadFiles(picked: readonly PickedTraceFile[]): P
   const paths = cleaned.map((item) => item.path);
   const firstSegment = paths[0]!.split("/")[0];
   const sharedWrapper = Boolean(firstSegment) && paths.every((path) => path.startsWith(`${firstSegment}/`) && path.length > firstSegment!.length + 1);
+  let normalized = cleaned;
   if (sharedWrapper && !isCanonicalTraceRoot(paths)) {
     const inner = paths.map((path) => path.slice(firstSegment!.length + 1));
     if (isCanonicalTraceRoot(inner)) {
-      return cleaned.map((item, index) => ({ path: inner[index]!, file: item.file }));
+      normalized = cleaned.map((item, index) => ({ path: inner[index]!, file: item.file }));
     }
   }
-  return cleaned;
+  const rootLeads = new Set(
+    normalized
+      .filter(({ path }) => !path.includes("/") && path.endsWith(".jsonl") && path.length > 6)
+      .map(({ path }) => path.slice(0, -6)),
+  );
+  return rootLeads.size === 0 ? normalized : normalized.filter(({ path }) => !isClaudeSidecar(path, rootLeads));
 }
 
 /** Compute `sha256:<64 hex>` for *file* using Web Crypto. */

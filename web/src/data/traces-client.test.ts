@@ -77,6 +77,25 @@ it("normalizes wrapper folders across trace layouts without stripping Harbor tri
   ]).map((item) => item.path)).toEqual(["sess-1.jsonl"]);
 });
 
+it("filters recognized Claude sidecars beneath an existing lead while keeping unexpected files", () => {
+  const b = new Blob(["{}"]);
+  expect(normalizeTraceUploadFiles([
+    { path: "demo/lead.jsonl", file: b },
+    { path: "demo/lead/subagents/a.jsonl", file: b },
+    { path: "demo/lead/subagents/a.meta.json", file: b },
+    { path: "demo/lead/tool-results/result.txt", file: b },
+    { path: "demo/lead/tool-results/nested/out.txt", file: b },
+  ]).map((item) => item.path)).toEqual(["lead.jsonl", "lead/subagents/a.jsonl"]);
+
+  expect(normalizeTraceUploadFiles([
+    { path: "lead.jsonl", file: b },
+    { path: "lead/subagents/a.meta.json", file: b },
+    { path: "lead/tool-results/result.txt", file: b },
+    { path: "lead/notes.txt", file: b },
+    { path: "orphan/tool-results/result.txt", file: b },
+  ]).map((item) => item.path)).toEqual(["lead.jsonl", "lead/notes.txt", "orphan/tool-results/result.txt"]);
+});
+
 it("uploads a trace group through POST /uploads, paginated signed-put targets with length header, and finalize", async () => {
   const lead = new Blob(['{"lead":1}\n']);
   const lane = new Blob(['{"lane":2}\n']);

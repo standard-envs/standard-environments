@@ -500,3 +500,72 @@ it("keeps both directory entries and plain file items on a mixed drop instead of
     ],
   })));
 });
+
+it("captures all dropped entries synchronously before awaiting filesystem reads", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-sync", label: "lead" }));
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  const lead = new File(['{"lead":1}\n'], "lead.jsonl");
+  const lane = new File(['{"lane":2}\n'], "a.jsonl");
+
+  let storeClosed = false;
+  const leadEntry = {
+    isFile: true,
+    isDirectory: false,
+    fullPath: "/lead.jsonl",
+    file: (cb: (f: File) => void) => {
+      queueMicrotask(() => {
+        storeClosed = true;
+        cb(lead);
+      });
+    },
+  };
+  const subDirEntry = {
+    isFile: false,
+    isDirectory: true,
+    fullPath: "/lead",
+    createReader: () => {
+      let done = false;
+      return {
+        readEntries: (cb: (entries: unknown[]) => void) => {
+          cb(done ? [] : [{
+            isFile: false,
+            isDirectory: true,
+            fullPath: "/lead/subagents",
+            createReader: () => {
+              let subDone = false;
+              return {
+                readEntries: (subCb: (entries: unknown[]) => void) => {
+                  subCb(subDone ? [] : [{ isFile: true, isDirectory: false, fullPath: "/lead/subagents/a.jsonl", file: (fCb: (f: File) => void) => fCb(lane) }]);
+                  subDone = true;
+                },
+              };
+            },
+          }]);
+          done = true;
+        },
+      };
+    },
+  };
+
+  fireEvent.drop(dropZone, {
+    dataTransfer: {
+      items: [
+        { kind: "file", webkitGetAsEntry: () => (storeClosed ? null : leadEntry), getAsFile: () => null },
+        { kind: "file", webkitGetAsEntry: () => (storeClosed ? null : subDirEntry), getAsFile: () => null },
+      ],
+      files: [],
+    },
+  });
+
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    files: [
+      { path: "lead.jsonl", file: lead },
+      { path: "lead/subagents/a.jsonl", file: lane },
+    ],
+  })));
+});

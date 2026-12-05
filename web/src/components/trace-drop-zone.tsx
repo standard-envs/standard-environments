@@ -49,32 +49,43 @@ async function collectEntryFiles(entry: DroppedEntry, out: PickedTraceFile[]): P
   }
 }
 
-/** Extract files from a browser drop event, traversing dropped directories when supported. */
-async function readDroppedTraceFiles(dataTransfer: DataTransfer): Promise<PickedTraceFile[]> {
+/** Synchronously captured drop entry or fallback file before the drag data store closes. */
+type CapturedDropItem =
+  | { readonly kind: "entry"; readonly entry: DroppedEntry }
+  | { readonly kind: "file"; readonly picked: PickedTraceFile };
+
+/** Snapshot every dropped entry or file synchronously before awaiting filesystem reads. */
+function captureDroppedItems(dataTransfer: DataTransfer): CapturedDropItem[] {
   const items = (Array.from(dataTransfer.items ?? []) as EntryTransferItem[]).filter(
     (item) => item.kind === undefined || item.kind === "file",
   );
   if (items.length > 0) {
-    const out: PickedTraceFile[] = [];
-    for (const item of items) {
+    return items.map((item) => {
       const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
-      if (entry) {
-        await collectEntryFiles(entry, out);
-        continue;
-      }
+      if (entry) return { kind: "entry", entry };
       const file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
-      if (file) {
-        out.push({ path: file.webkitRelativePath || file.name, file });
-        continue;
-      }
+      if (file) return { kind: "file", picked: { path: file.webkitRelativePath || file.name, file } };
       throw new Error("Could not read one of the dropped items; choose the trace folder instead.");
-    }
-    return out;
+    });
   }
   return Array.from(dataTransfer.files ?? [], (file) => ({
-    path: file.webkitRelativePath || file.name,
-    file,
+    kind: "file",
+    picked: { path: file.webkitRelativePath || file.name, file },
   }));
+}
+
+/** Extract files from a browser drop event, traversing dropped directories when supported. */
+async function readDroppedTraceFiles(dataTransfer: DataTransfer): Promise<PickedTraceFile[]> {
+  const captured = captureDroppedItems(dataTransfer);
+  const out: PickedTraceFile[] = [];
+  for (const item of captured) {
+    if (item.kind === "entry") {
+      await collectEntryFiles(item.entry, out);
+    } else {
+      out.push(item.picked);
+    }
+  }
+  return out;
 }
 
 /** Resolve the active folder selector value against the caller's current owned folders. */

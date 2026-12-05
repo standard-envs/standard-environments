@@ -209,11 +209,13 @@ upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the folder lis
 The target folder selector includes only folders the caller owns (`owner_id === userId`)
 plus a "New folder…" option (or a direct "New folder name" field when the caller owns
 none), keeping shared folders read-only; a blank new folder name shows an inline alert
-and sends nothing. Dropping files or directories (`webkitGetAsEntry`) or using the
+and sends nothing. Dropping files or directories (capturing every `webkitGetAsEntry` / `getAsFile` item synchronously before awaiting filesystem reads) or using the
 button-styled "Choose trace files" / "Choose trace folder" pickers uploads immediately
 through `uploadTraceGroup` (`web/src/data/traces-client.ts`): it strips one shared outer
 wrapper folder when the inner paths begin at a canonical harness root (preserving
 `.system_generated` for Antigravity and delegating full layout checks to `POST /uploads`),
+drops recognized Claude session sidecars (`<session>/tool-results/**` and
+`<session>/subagents/*.meta.json` when `<session>.jsonl` is present),
 refuses bare root Codex, Antigravity, Cursor, or Harbor files so directory-dependent
 formats are never uploaded as Claude Code, hashes each file sequentially with Web Crypto
 SHA-256, opens a `kind: "trace_group"` upload session, pages `GET /uploads/{id}/targets`,
