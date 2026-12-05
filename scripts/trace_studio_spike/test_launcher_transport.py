@@ -148,6 +148,8 @@ def test_dashboard_adapter_uses_fixed_upstream_and_maps_failures(
     )
     connection.close.assert_called_once_with()
     assert result["status"] == (502 if outcome == "unavailable" else 202)
+    if outcome == "unavailable":
+        assert result["error"] == "write_outcome_unknown"
     assert result["headers"] == (
         {}
         if outcome == "unavailable"
