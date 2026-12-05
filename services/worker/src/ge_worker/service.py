@@ -5248,7 +5248,7 @@ class JobService:
                 )
 
         try:
-            # The gateway records the job's outcome, so a timeout 0 is promoted first.
+            # The gateway records the job's outcome, so budget zeros are promoted first.
             current = await self._promote_graded_agent_errors(session, job, current)
             await self._reconcile_model_usage(
                 session,

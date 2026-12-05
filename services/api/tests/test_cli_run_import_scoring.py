@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from ge_api.services import cli_run_import
-from ge_api.services.results import _TrialEvidence
+from ge_api.services.cli_run_artifacts import _validate_completed_grade
+from ge_api.services.results import _TrialCandidate, _TrialEvidence
 from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
 from ge_core.ports.runner import RunStatus
 
@@ -82,3 +83,79 @@ def test_import_scores_a_split_budget_error_only_with_readable_grader_evidence(
     )
 
     assert cli_run_import._status(grader, evidence=evidence) == status
+
+
+@pytest.mark.parametrize(
+    "exception_type",
+    ["ContextWindowExceededError", "OutputLengthExceededError"],
+)
+def test_completed_grade_accepts_rewardless_budget_error_with_checked_batch_sidecars(
+    exception_type: str,
+) -> None:
+    """Checked Batch grader sidecars admit a synthetic zero for exhausted budget."""
+    candidate = _rewardless_budget_candidate(
+        exception_type,
+        _TrialEvidence(
+            authority="batch_attested",
+            batch_tree=True,
+            reward_details_present=True,
+        ),
+    )
+
+    _validate_completed_grade(candidate)
+
+
+@pytest.mark.parametrize(
+    "exception_type",
+    ["ContextWindowExceededError", "OutputLengthExceededError"],
+)
+@pytest.mark.parametrize(
+    ("authority", "reason", "sidecars_present"),
+    [
+        pytest.param("legacy_unverified", None, False, id="unreadable-sidecars"),
+        pytest.param(
+            "invalid", "batch_task_digest_mismatch", True, id="invalid-batch-binding"
+        ),
+    ],
+)
+def test_completed_grade_rejects_rewardless_budget_error_without_checked_batch_sidecars(
+    exception_type: str,
+    authority: EvidenceAuthority,
+    reason: EvidenceReason | None,
+    sidecars_present: bool,
+) -> None:
+    """Unreadable or invalid Batch grading evidence cannot admit a synthetic zero."""
+    candidate = _rewardless_budget_candidate(
+        exception_type,
+        _TrialEvidence(
+            authority=authority,
+            reason=reason,
+            batch_tree=True,
+            reward_details_present=sidecars_present,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="trial failed or has no result"):
+        _validate_completed_grade(candidate)
+
+
+def _rewardless_budget_candidate(
+    exception_type: str, evidence: _TrialEvidence
+) -> _TrialCandidate:
+    """Build the completed, rewardless trial shape a Batch reader would admit."""
+    finished = "2026-10-07T13:00:00Z"
+    return _TrialCandidate(
+        result={
+            "finished_at": finished,
+            "exception_info": {"exception_type": exception_type},
+            "agent_execution": {"finished_at": finished},
+            "agent_result": {
+                "n_input_tokens": 5,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+            "verifier": {"started_at": "2026-10-07T12:59:00Z"},
+            "verifier_result": None,
+        },
+        evidence=evidence,
+    )

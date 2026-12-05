@@ -63,6 +63,8 @@ The Custom benchmarks guide explains how Community search and filters narrow pub
 The Custom benchmarks guide's See more entry says that under a picked term a tile hides only when none of its measures has figures, and otherwise the tile says so in one line (2026-12-04, STA-334).
 The Read a trial guide's failure table explains when provider rejections and exhausted
 budgets count as zero and names the current one-machine Harbor grading gap (STA-345).
+Its budget evidence paragraph names readable Batch sidecars, the source-trial, task-digest
+and artifact-manifest checks, and the checked grader-only regrade case.
 The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides name each detail page's back button and where it returns to (2026-12-03, STA-291).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and

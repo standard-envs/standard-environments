@@ -419,16 +419,23 @@ def graded_agent_error(
 
 
 def _successful_grade(
-    trial_result: Mapping[str, Any], reward_errors: Mapping[str, Any] | None
+    trial_result: Mapping[str, Any],
+    reward_errors: Mapping[str, Any] | None,
+    *,
+    reward_parent: Mapping[str, Any] | None = None,
 ) -> bool:
     """The grade a counted agent error keeps: the primary `reward`, finite dimensions,
-    and a reward-error sidecar (None: none read) of aggregate scored rows only."""
+    and aggregate errors matching its parent namespace (None: no sidecar read)."""
     verifier = trial_result.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     if not isinstance(rewards, Mapping) or PREFERRED_REWARD_DIMENSION not in rewards:
         return False
     try:
-        dimensions, _ = collect_reward_dimensions(trial_result)
+        dimensions, _ = collect_reward_dimensions(
+            reward_parent
+            if reward_errors is not None and reward_parent is not None
+            else trial_result
+        )
     except ValueError:
         return False
     if reward_errors is None:
@@ -607,6 +614,7 @@ def classify_step_failures(
         and (
             failure := _step_failure(
                 step,
+                reward_parent=record,
                 graded=graded,
                 grading_only=grading_only,
                 reward_errors=reward_errors,
@@ -641,6 +649,7 @@ def _cancelled(info: object) -> bool:
 def _step_failure(
     step: Mapping[str, Any],
     *,
+    reward_parent: Mapping[str, Any],
     graded: bool,
     grading_only: bool,
     reward_errors: Mapping[str, Any] | None,
@@ -652,7 +661,7 @@ def _step_failure(
     counted = isinstance(kind, str) and reward_counts(kind)
     if not isinstance(info, Mapping) or (counted and graded):
         return None
-    if counted and _successful_grade(step, reward_errors):
+    if counted and _successful_grade(step, reward_errors, reward_parent=reward_parent):
         return None
     if _cancelled(info):
         return None
