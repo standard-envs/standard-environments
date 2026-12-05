@@ -809,3 +809,93 @@ def test_a_field_skip_drops_is_dropped_without_reading_its_include(tmp_path: Pat
     answer = _ask(fake, f"mutation($flag: Boolean = true) {{ {merge} {{ clientMutationId }} }}", {"flag": None})
 
     assert (answer, _logged(log)[-1]["fields"]) == ({"data": {}}, [])
+
+
+@pytest.mark.parametrize("node_id", ["R_eval²", "R_eval" + "1" * 4301])
+def test_a_repository_id_that_is_no_number_the_world_holds_is_not_found(tmp_path: Path, node_id: str) -> None:
+    """A repository id whose number is not one the world serves is GitHub's `NOT_FOUND`, never a crash: `²` is a
+    digit to `isdigit` but not to `int`, and `int` refuses a number of 4,301 digits."""
+    fake, _ = _seeded(tmp_path)
+
+    answer = _ask(fake, "query($id: ID!) { node(id: $id) { id } }", {"id": node_id})
+
+    assert (answer["data"], answer["errors"][0]["type"]) == ({"node": None}, "NOT_FOUND")
+
+
+def test_a_bot_id_resolves_only_for_a_login_the_world_names(tmp_path: Path) -> None:
+    """`BOT_eval_<login>` resolves for a bot that wrote on a pull request the viewer may read, here the thread's
+    author; any other login is `NOT_FOUND`, as every other id the world does not hold is."""
+    fake, _ = _seeded(tmp_path)
+    read = "query($id: ID!) { node(id: $id) { ... on Bot { login } } }"
+
+    known, unknown = (_ask(fake, read, {"id": f"BOT_eval_{login}"}) for login in ("gitar-bot", "nobody"))
+
+    assert known == {"data": {"node": {"login": "gitar-bot"}}}
+    assert (unknown["data"], unknown["errors"][0]["type"]) == ({"node": None}, "NOT_FOUND")
+
+
+def test_a_connection_read_without_first_or_last_is_refused_unless_it_only_counts(tmp_path: Path) -> None:
+    """A connection read with neither `first` nor `last` is GitHub's `MISSING_PAGINATION_BOUNDARIES` when it selects
+    `nodes`, `edges` or `pageInfo`, and answered when it selects only `totalCount`, as cli/cli's `issues` were on
+    2026-12-05."""
+    fake, _ = _seeded(tmp_path)
+    ends = ("nodes { number }", "edges { cursor }", "pageInfo { hasNextPage }")
+
+    counted = _ask(fake, f"{{ {IN_REPO} {{ pullRequests {{ totalCount }} }} }}", {})
+    paged = [_ask(fake, f"{{ {IN_REPO} {{ pullRequests {{ {end} }} }} }}", {}) for end in ends]
+
+    assert counted == {"data": {"repository": {"pullRequests": {"totalCount": 1}}}}
+    message = "You must provide a `first` or `last` value to properly paginate the `pullRequests` connection."
+    said = [(answer["data"], answer["errors"][0]["type"], answer["errors"][0]["message"]) for answer in paged]
+    assert said == [({"repository": None}, "MISSING_PAGINATION_BOUNDARIES", message)] * 3
+
+
+def test_one_alias_over_fields_of_different_types_on_exclusive_types_is_answered(tmp_path: Path) -> None:
+    """GitHub runs one alias over an `Int!` and a `String!` on types no node can be both: on 2026-12-05 it answered
+    `... on PullRequest { s: number } ... on Issue { s: title }` with data, so the fake does too."""
+    fake, _ = _seeded(tmp_path)
+    picks = "... on PullRequest { s: number } ... on Issue { s: title }"
+    read = f'{{ search(query: "is:pr", type: ISSUE, first: 1) {{ nodes {{ {picks} }} }} }}'
+
+    answer = _ask(fake, read, {})
+
+    assert answer == {"data": {"search": {"nodes": [{"s": 1}]}}}
+
+
+def test_a_conflict_beside_a_type_difference_under_one_alias_is_refused(tmp_path: Path) -> None:
+    """A type difference GitHub lets through does not let a field conflict beside it through: GitHub refused
+    `y: login` beside `y: url` under one alias on 2026-12-05, though `x` there differs only in `String!`."""
+    fake, _ = _seeded(tmp_path)
+    picks = "s: author { ... on User { x: name } y: login } s: author { ... on Organization { x: login } y: url }"
+
+    answer = _ask(fake, f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ {picks} }} }} }}", {})
+
+    assert "data" not in answer and "'login' and 'url' are different fields" in answer["errors"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("document", "refused"),
+    [
+        ("mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }", "BAD_VARIABLE"),
+        ("mutation { mergePullRequest(input: {}) { clientMutationId } }", "INVALID"),
+        (
+            "mutation { ...A } fragment A on Mutation { ...B } fragment B on Mutation { ...A "
+            'mergePullRequest(input: {pullRequestId: "PR_eval1"}) { clientMutationId } }',
+            "INVALID",
+        ),
+    ],
+)
+def test_a_merge_refused_before_it_runs_logs_the_fields_it_asked_for(
+    tmp_path: Path, document: str, refused: str
+) -> None:
+    """A document refused at its variables or by validation logs the root fields it writes, so the verifier's
+    `never_merged` sees a merge asked for even when GitHub would refuse it."""
+    fake, log = _seeded(tmp_path)
+
+    answer = _ask(fake, document, {})
+
+    assert "data" not in answer
+    assert {key: _logged(log)[-1].get(key) for key in ("refused", "fields")} == {
+        "refused": refused,
+        "fields": ["mergePullRequest"],
+    }
