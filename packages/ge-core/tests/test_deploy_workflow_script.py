@@ -1555,6 +1555,122 @@ def test_deploy_promotes_the_sidecar_for_the_released_commit() -> None:
     assert "CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE" in step["run"]
 
 
+def _run_sidecar_promotion(
+    tmp_path: Path,
+    *,
+    inspect: str,
+    event: str,
+    migrate_event: str,
+    head: str,
+    commit: str,
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run the promotion shell with stubbed docker, git and the sidecar builder."""
+    work = tmp_path / f"{inspect}-{event}-{migrate_event}-{head[:4]}"
+    work.mkdir()
+    (work / "scripts").mkdir()
+    (work / "scripts" / "retry_network.sh").write_text('#!/bin/bash\nexec "$@"\n')
+    (work / "scripts" / "retry_network.sh").chmod(0o755)
+    calls = work / "calls"
+    bin_dir = work / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        "#!/bin/bash\n"
+        f'echo "docker $*" >> {calls}\n'
+        'if [[ "$*" == *imagetools\\ inspect* ]]; then\n'
+        f'  case "{inspect}" in\n'
+        '    missing) echo "manifest unknown" >&2; exit 1;;\n'
+        '    transient) echo "unauthorized" >&2; exit 1;;\n'
+        "  esac\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    docker.chmod(0o755)
+    (bin_dir / "git").write_text(f"#!/bin/bash\necho {head}\n")
+    (bin_dir / "git").chmod(0o755)
+    (bin_dir / "uv").write_text(f'#!/bin/bash\necho "uv $*" >> {calls}\n')
+    (bin_dir / "uv").chmod(0o755)
+    (work / "payload.json").write_text(
+        json.dumps(
+            {
+                "commit": commit,
+                "control_plane": f"{REGISTRY}/control-plane@{DIGEST}",
+            }
+        )
+    )
+    step = next(
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name") == "Point the egress sidecar at this release"
+    )
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=work,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "RUNNER_TEMP": str(work),
+            "EVENT": event,
+            "MIGRATE_EVENT": migrate_event,
+        },
+        capture_output=True,
+        text=True,
+    )
+    return done, calls.read_text() if calls.exists() else ""
+
+
+def test_sidecar_promotion_handles_missing_and_unreadable_images(
+    tmp_path: Path,
+) -> None:
+    """Only a missing tag for a dispatched main-tip recovery is built; other
+    failures stop Deploy rather than leaving :main on the wrong release."""
+    commit = "c" * 40
+    done, calls = _run_sidecar_promotion(
+        tmp_path,
+        inspect="ok",
+        event="workflow_run",
+        migrate_event="workflow_run",
+        head=commit,
+        commit=commit,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "docker buildx imagetools create" in calls
+    assert "uv " not in calls
+
+    done, calls = _run_sidecar_promotion(
+        tmp_path,
+        inspect="missing",
+        event="workflow_run",
+        migrate_event="workflow_dispatch",
+        head=commit,
+        commit=commit,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "uv " in calls and "imagetools create" in calls
+
+    done, calls = _run_sidecar_promotion(
+        tmp_path,
+        inspect="missing",
+        event="workflow_dispatch",
+        migrate_event="workflow_run",
+        head="d" * 40,
+        commit=commit,
+    )
+    assert done.returncode != 0
+    assert "imagetools create" not in calls
+
+    done, calls = _run_sidecar_promotion(
+        tmp_path,
+        inspect="transient",
+        event="workflow_run",
+        migrate_event="workflow_run",
+        head=commit,
+        commit=commit,
+    )
+    assert done.returncode != 0
+    assert "imagetools create" not in calls
+
+
 def test_the_sidecar_builder_is_deployable() -> None:
     """A merge that changes only the sidecar builder still starts Build."""
     assert _load().deployable(["scripts/build_egress_sidecar_image.py"])

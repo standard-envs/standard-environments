@@ -90,11 +90,11 @@ nightly window this ADR first set.
    worktree pinned to the released commit.
 6. **Every merge builds, migrates and releases.** Build images makes the release images
    (control-plane and web, plus plugin-run since 2026-10-11) and an immutable
-   egress sidecar tagged by commit; Deploy moves `:main` only after the VM reports
-   the release healthy, and triggers Migrate database, which triggers Deploy.
+   egress sidecar tagged by commit. It triggers Migrate database, which triggers Deploy.
    Deploy reuses the merge's images by digest and releases the commit Migrate decided
-   on, so production's code and schema change with the same merge. Dispatching Migrate
-   from the Mac makes the same decision by hand.
+   on, so production's code and schema change with the same merge; it moves the
+   sidecar `:main` tag only after the VM reports that release healthy. Dispatching
+   Migrate from the Mac makes the same decision by hand.
 7. **The VM pulls its release.** Deploy writes `release.json` (commit, digests, Alembic
    head) to a private bucket with a generation precondition. The VM polls it every 30 s
    with its own read-only identity and reports the generation it applied as a guest

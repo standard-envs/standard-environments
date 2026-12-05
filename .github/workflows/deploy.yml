@@ -267,12 +267,11 @@ jobs:
         if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
-      # Terraform ignores the job's template: its provider has no sandbox launcher field,
-      # so each release sets the image and the launcher together. An older rollback has none.
       - name: Point the egress sidecar at this release
         if: env.SUPERSEDED != 'true'
         env:
           EVENT: ${{ github.event_name }}
+          MIGRATE_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
@@ -281,18 +280,26 @@ jobs:
           repository="${registry}/harbor-egress-sidecar"
           source="${repository}:sha-${commit}"
           unset_creds=(env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS)
-          if ! "${unset_creds[@]}" docker buildx imagetools inspect "$source" >/dev/null 2>&1; then
-            if [ "$EVENT" = workflow_dispatch ] && [ "$commit" = "$(git rev-parse HEAD)" ]; then
-              "${unset_creds[@]}" scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${commit}"
-            elif [ "$EVENT" = workflow_dispatch ]; then
-              echo "::warning title=Egress sidecar not promoted::no sidecar image for ${commit}; :main is unchanged"
-              exit 0
+          outcome=0
+          output="$("${unset_creds[@]}" scripts/retry_network.sh docker buildx imagetools inspect "$source" 2>&1)" || outcome=$?
+          if [ "$outcome" -ne 0 ]; then
+            if grep -qiE 'manifest unknown|not found|no such manifest' <<<"$output"; then
+              if { [ "$EVENT" = workflow_dispatch ] || [ "$MIGRATE_EVENT" = workflow_dispatch ]; } \
+                && [ "$commit" = "$(git rev-parse HEAD)" ]; then
+                "${unset_creds[@]}" scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${commit}"
+              else
+                echo "::error title=Egress sidecar missing::no sidecar image for ${commit}"
+                exit 1
+              fi
             else
-              echo "::error title=Egress sidecar missing::Build published no sidecar for ${commit}"
+              echo "$output" >&2
+              echo "::error title=Egress sidecar unreadable::cannot tell whether ${source} exists"
               exit 1
             fi
           fi
           "${unset_creds[@]}" docker buildx imagetools create --tag "${repository}:main" "$source"
+      # Terraform ignores the job's template: its provider has no sandbox launcher field,
+      # so each release sets the image and the launcher together. An older rollback has none.
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |
