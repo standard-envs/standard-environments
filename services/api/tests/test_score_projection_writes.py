@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 from score_drain_support import _queued
+from score_projection_support import array_binds
 from session_reads_support import _db
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import visitors
@@ -32,6 +33,7 @@ from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
     campaign_cells,
+    canonical_task_counts,
     completed_rounds,
     leaderboard_totals,
     publication_ranking,
@@ -44,12 +46,6 @@ A, B, C, D = (UUID(int=n << 96) for n in (1, 2, 3, 4))
 NAMES = {A: "A", B: "B", C: "C", D: "D"}
 NOON = datetime(2026, 1, 1, 12, tzinfo=UTC)
 DIGESTS = "trial_outcomes.evaluation_config_digest"
-
-
-def _arrays(statement: Any) -> set[tuple[Any, ...]]:
-    """The array binds a statement carries, as tuples, whatever they are named."""
-    params = statement.compile(dialect=postgresql.dialect()).params
-    return {tuple(value) for value in params.values() if isinstance(value, list)}
 
 
 def _unnested(statement: Any) -> dict[str, tuple[Any, ...]]:
@@ -88,6 +84,10 @@ def _row(model: Any, **values: Any) -> dict[str, Any]:
         for column in model.__table__.columns
         if column.name != "projected_at"
     }
+
+
+#: Every table the projection writes, parent before child, each by `_write_projection`.
+WRITTEN = (TrialOutcome, TrialGrade, JobOutcome, TrialMetricValue)
 
 
 def _projection(**fields: Any) -> score_projection.FamilyProjection:
@@ -208,8 +208,8 @@ FAMILY = "trial_outcomes.task_org = 'acme' AND trial_outcomes.task_name = 'task'
 async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_jobs(
     monkeypatch, jobs
 ):
-    """The read and every delete are held to the family and, when jobs are named, to
-    those jobs: the stored-row subqueries, the outcomes and the job rows alike."""
+    """The read and each delete reach only the family and, when jobs are named, those
+    jobs; the job delete still spares the jobs the projection keeps."""
 
     def scoped(table: str) -> str:
         """The job predicate on *table*, empty when no jobs are named."""
@@ -224,7 +224,9 @@ async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_job
         TrialOutcome: f"({family} OR trial_outcomes.trial_id = ANY ([A, B]))",
         JobOutcome: (
             "DELETE FROM job_outcomes WHERE job_outcomes.task_org = 'acme' "
-            "AND job_outcomes.task_name = 'task'" + scoped("job_outcomes")
+            "AND job_outcomes.task_name = 'task'"
+            + scoped("job_outcomes")
+            + " AND job_outcomes.job_id != ALL ([D])"
         ),
     }
     for model, clause in expected.items():
@@ -235,21 +237,22 @@ async def test_the_digest_read_and_each_delete_reach_only_the_family_and_its_job
     )
 
 
-async def test_the_projection_rows_carry_every_column_each_table_is_written_with():
+async def test_the_projection_rows_carry_every_column_each_table_is_written_with(
+    monkeypatch,
+):
     """Each table's rows go through the real writer, so a row missing a column its
     table writes fails here, and the writes run parent table before child."""
     session = _db(scalars={DIGESTS: []})
     session.execute = AsyncMock()
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(score_projection, "lock_families", AsyncMock())
-        patch.setattr(
-            score_projection, "compute_family", AsyncMock(return_value=_projection())
-        )
-        await score_projection.project_family(session, "acme", "task")
-    writes = [call.args[0] for call in session.execute.await_args_list[4:]]
-    models = (TrialOutcome, TrialGrade, JobOutcome, TrialMetricValue)
-    assert [write.table.name for write in writes] == [m.__tablename__ for m in models]
-    for write, model in zip(writes, models, strict=True):
+    monkeypatch.setattr(score_projection, "lock_families", AsyncMock())
+    monkeypatch.setattr(
+        score_projection, "compute_family", AsyncMock(return_value=_projection())
+    )
+    await score_projection.project_family(session, "acme", "task")
+    writes = [call.args[0] for call in session.execute.await_args_list]
+    writes = [write for write in writes if write.is_insert]
+    assert [write.table.name for write in writes] == [m.__tablename__ for m in WRITTEN]
+    for write, model in zip(writes, WRITTEN, strict=True):
         columns = [c.name for c in model.__table__.columns if c.name != "projected_at"]
         assert list(_unnested(write)) == columns, model
 
@@ -261,24 +264,24 @@ async def test_a_job_scoped_projection_binds_its_jobs_where_it_reads_and_deletes
     deletes to them, grades and metric values by the stored outcomes in scope."""
     run = await _project(monkeypatch, _projection(), jobs=[B])
     assert ("compute", "acme", "task", [B]) in run.log
-    assert (B,) in _arrays(run.read)
+    assert (B,) in array_binds(run.read)
     for model in (TrialMetricValue, TrialGrade, TrialOutcome, JobOutcome):
-        assert (B,) in _arrays(run.deletes[model.__tablename__]), model
+        assert (B,) in array_binds(run.deletes[model.__tablename__]), model
 
 
 async def test_a_whole_family_projection_binds_no_job_scope(monkeypatch):
     """With no jobs named, the read and the deletes hold only the projection's keys,
     so a stored row of any job in the family is reached."""
     run = await _project(monkeypatch, _projection(), jobs=None)
-    assert _arrays(run.read) == {(A, B)}
-    assert _arrays(run.deletes[TrialMetricValue.__tablename__]) == {
+    assert array_binds(run.read) == {(A, B)}
+    assert array_binds(run.deletes[TrialMetricValue.__tablename__]) == {
         (A, A),
         ("cost", "time"),
         (A, B),
     }
-    assert _arrays(run.deletes[TrialGrade.__tablename__]) == {(C,)}
-    assert _arrays(run.deletes[TrialOutcome.__tablename__]) == {(A, B)}
-    assert _arrays(run.deletes[JobOutcome.__tablename__]) == {(D,)}
+    assert array_binds(run.deletes[TrialGrade.__tablename__]) == {(C,)}
+    assert array_binds(run.deletes[TrialOutcome.__tablename__]) == {(A, B)}
+    assert array_binds(run.deletes[JobOutcome.__tablename__]) == {(D,)}
 
 
 async def test_writing_no_rows_runs_nothing():
@@ -352,9 +355,128 @@ async def test_a_table_without_a_projection_stamp_writes_all_its_columns():
     }
 
 
+def _keys_and_fields(model: Any) -> tuple[list[str], list[str]]:
+    """A table's key columns and the fields a stored row of it can differ in."""
+    table = model.__table__
+    keys = [column.name for column in table.primary_key]
+    fields = [c.name for c in table.columns if c.name not in {*keys, "projected_at"}]
+    return keys, fields
+
+
+async def _written_sql(model: Any) -> str:
+    """The SQL `_write_projection` sends for one row of *model*."""
+    session = _db()
+    # Review note (STA-371), finding shown invalid: the statement's structure does not
+    # depend on this row's values, so their types change no assertion; the two tests
+    # above that bind rows pin production-typed values column by column.
+    row = _row(model, **{column.name: A for column in model.__table__.primary_key})
+    await score_projection._write_projection(session, model, {A: row})
+    return _sql(session.execute.await_args.args[0])
+
+
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
+async def test_a_write_inserts_only_rows_the_table_does_not_hold_unchanged(model):
+    """The insert keeps only rows with no stored twin: each key `=` and each other
+    column `IS NOT DISTINCT FROM` (NULLs match), all joined by `AND`."""
+    table = model.__tablename__
+    keys, _ = _keys_and_fields(model)
+    sql = await _written_sql(model)
+    same = [
+        f"{table}.{c.name} = anon_1.{c.name}"
+        if c.name in keys
+        else f"{table}.{c.name} IS NOT DISTINCT FROM anon_1.{c.name}"
+        for c in model.__table__.columns
+        if c.name != "projected_at"
+    ]
+    twin = f"EXISTS (SELECT 1 FROM {table} WHERE {' AND '.join(same)})"
+    assert f"WHERE NOT ({twin}) ON CONFLICT" in sql
+
+
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
+async def test_a_conflicting_row_is_updated_only_when_one_of_its_fields_differs(model):
+    """On a key conflict every field is set from the proposal, and the update runs only
+    when some field `IS DISTINCT FROM` it, so an identical row is left alone."""
+    table = model.__tablename__
+    keys, fields = _keys_and_fields(model)
+    sql = await _written_sql(model)
+    assert f"ON CONFLICT ({', '.join(keys)}) DO UPDATE SET " in sql
+    for field in fields:
+        assert f" {field} = excluded.{field}" in sql, field
+    assert sql.endswith(
+        " WHERE "
+        + " OR ".join(
+            f"{table}.{field} IS DISTINCT FROM excluded.{field}" for field in fields
+        )
+    )
+
+
+@pytest.mark.parametrize("model", WRITTEN, ids=lambda model: model.__tablename__)
+async def test_a_changed_row_gets_a_fresh_stamp_only_where_the_table_has_one(model):
+    """A table with a `projected_at` column restamps a changed row from the clock, the
+    stamp the listing fingerprints read; a table without one writes no stamp."""
+    sql = await _written_sql(model)
+    if "projected_at" in model.__table__.c:
+        assert " projected_at = clock_timestamp()" in sql
+    else:
+        assert "projected_at" not in sql
+
+
+#: The kinds of lineage link `_LINKS` unions, each as its query text with whitespace
+#: collapsed to single spaces.
+LINKS = {
+    "a regrade's source": "SELECT j.retry_of_job_id FROM job_submissions j "
+    "WHERE j.job_id = ANY(:jobs)",
+    "a regrade of it": "SELECT j.job_id FROM job_submissions j "
+    "WHERE j.retry_of_job_id = ANY(:jobs)",
+    "an agent job it grades": "SELECT j.source_agent_job_id FROM job_submissions j "
+    "WHERE j.job_id = ANY(:jobs)",
+    "a job grading it": "SELECT j.job_id FROM job_submissions j "
+    "WHERE j.source_agent_job_id = ANY(:jobs)",
+    "its slot's predecessor": "SELECT e.predecessor_job_id "
+    "FROM run_group_attempt_executions e "
+    "WHERE e.job_id = ANY(:jobs) AND e.attempt_number > 0",
+    "its slot's successor": "SELECT e.job_id FROM run_group_attempt_executions e "
+    "WHERE e.predecessor_job_id = ANY(:jobs) AND e.attempt_number > 0",
+    "the job of a trial it retries": "SELECT t.job_id FROM job_submissions j "
+    "JOIN trials t ON t.trial_id = j.retry_of_trial_id WHERE j.job_id = ANY(:jobs)",
+    "a job retrying its trials": "SELECT j.job_id FROM trials t "
+    "JOIN job_submissions j ON j.retry_of_trial_id = t.trial_id "
+    "WHERE t.job_id = ANY(:jobs)",
+    "the job of a stored root": "SELECT r.job_id FROM trial_outcomes o "
+    "JOIN trial_outcomes r ON r.trial_id = o.root_trial_id "
+    "WHERE o.job_id = ANY(:jobs)",
+    "the job of a stored descendant": "SELECT d.job_id FROM trial_outcomes o "
+    "JOIN trial_outcomes d ON d.root_trial_id = o.trial_id "
+    "WHERE o.job_id = ANY(:jobs)",
+    "a stored root agent job": "SELECT o.root_agent_job_id FROM trial_outcomes o "
+    "WHERE o.job_id = ANY(:jobs)",
+    "a job under its root agent job": "SELECT o.job_id FROM trial_outcomes o "
+    "WHERE o.root_agent_job_id = ANY(:jobs)",
+}
+
+
 def _linking(links: list[list[Any]]) -> Any:
     """A session whose successive lineage reads find each list of *links* in turn."""
     return SimpleNamespace(scalars=AsyncMock(side_effect=links))
+
+
+@pytest.mark.parametrize("link", LINKS)
+async def test_a_lineage_read_unions_every_kind_of_link_once(link):
+    """The one lineage query holds each link kind; a slot's predecessor and successor
+    count only from the second attempt on (`attempt_number > 0`)."""
+    session = _linking([[]])
+    await score_projection.lineage_jobs(session, [A])
+    query = " ".join(session.scalars.await_args.args[0].text.split())
+    assert query.count(LINKS[link]) == 1, link
+
+
+async def test_a_lineage_read_joins_its_links_by_union_and_no_other_way():
+    """The query is the `LINKS` branches joined by plain `UNION` and nothing else, so no
+    `UNION ALL`, `EXCEPT` or extra branch passes."""
+    session = _linking([[]])
+    await score_projection.lineage_jobs(session, [A])
+    query = " ".join(session.scalars.await_args.args[0].text.split())
+    assert sorted(query.split(" UNION ")) == sorted(LINKS.values())
 
 
 async def test_a_lineage_is_walked_until_no_new_job_is_found():
@@ -441,6 +563,7 @@ async def test_advancing_moves_the_newest_unmoved_outcome_of_each_job_in_the_fam
     await score_projection._advance_projection_maxima(session, "acme", "t", {A: NOON})
     sql = " ".join(str(session.execute.await_args.args[0]).split())
     for clause in (
+        "SELECT DISTINCT ON (o.job_id) o.trial_id, o.projected_at, p.maximum",
         "unnest(CAST(:jobs AS uuid[])) AS job_id, "
         "unnest(CAST(:maxima AS timestamptz[])) AS maximum",
         "FROM trial_outcomes o JOIN previous p ON p.job_id = o.job_id "
@@ -513,15 +636,14 @@ async def test_changes_project_each_family_in_key_order_and_lineage_scope(monkey
     ]
 
 
-@pytest.mark.parametrize("order", ["job first", "job last"])
-async def test_a_change_naming_no_job_projects_the_whole_family(monkeypatch, order):
-    """A change with no job takes the whole family, whichever order the family's
-    other changes come in, and no lineage is walked."""
-    changes = [("org", "a", A), ("org", "a", None), ("org", "a", C)]
+@pytest.mark.parametrize("at", [0, 1, 2], ids=["first", "middle", "last"])
+async def test_a_change_naming_no_job_projects_the_whole_family(monkeypatch, at):
+    """A change with no job takes the whole family wherever it falls among the family's
+    other changes, and no lineage is walked."""
+    changes: list[tuple[str, str, UUID | None]] = [("org", "a", A), ("org", "a", C)]
+    changes.insert(at, ("org", "a", None))
     log = _changes(monkeypatch, {})
-    await score_projection.project_changes(
-        _db(), changes if order == "job first" else changes[::-1]
-    )
+    await score_projection.project_changes(_db(), changes)
     assert log == [
         ("lock", [("org", "a")]),
         ("maxima", "org", "a", None),
@@ -654,6 +776,21 @@ async def test_an_unscored_family_a_projector_holds_is_left_alone(monkeypatch):
     }
 
 
+async def test_the_free_family_check_tries_the_shared_score_key_without_waiting(
+    monkeypatch,
+):
+    """The check keeps a family only when `pg_try_advisory_xact_lock` of its `score:`
+    key is free, the key `lock_families` takes, so it never waits on a projector."""
+    _unscored(monkeypatch, {("y", "1")}, {("y", "1")})
+    monkeypatch.setattr(score_projection, "reach", Mock())
+    session = _db(chain=[("y", "1")])
+    await score_projection._unlocked_unscored(session, [_queued(1, task_org="y")])
+    assert (
+        "WHERE pg_try_advisory_xact_lock(hashtext("
+        "concat('score:', anon_1.org, '/', anon_1.name)))"
+    ) in _sql(session.execute.await_args.args[0])
+
+
 async def test_no_unscored_family_takes_no_lock(monkeypatch):
     """When no family is unscored, no lock is tried and none is recorded."""
     asked = _unscored(monkeypatch, set())
@@ -673,25 +810,41 @@ ROWS = [
     _queued(2, task_name="a"),
     _queued(3, task_name="b"),
 ]
+#: The canonical members of every queued family are locked before any skip is tried.
+LOCKED = ("lock_canonical_members", (), {"families": {("acme", "a"), ("acme", "b")}})
+#: The savepoint the skip's steps run inside, logged when it opens.
+SAVEPOINT: tuple[str, tuple[Any, ...], dict[str, Any]] = ("begin_nested", (), {})
 
 
 def _skip(
     monkeypatch: pytest.MonkeyPatch,
     skipped: set[Any],
     *,
+    session: Any = None,
     owners: Any = OWNERS,
     fail: dict[str, Exception] | None = None,
 ) -> list[Any]:
     """Stand in for every step a skip takes and log each as (name, args, kwargs) in
-    order; a step named in *fail* raises its error after it logs."""
+    order, with *session*'s savepoint opening; a step in *fail* raises after it logs."""
     log: list[Any] = []
+    if session is not None:
+        opens = session.begin_nested.side_effect
 
-    def step(name: str, result: Any = None) -> Any:
-        """A stand-in step that logs itself, raises its failure, or gives *result*."""
+        def traced() -> Any:
+            """Log the savepoint opening, then open it."""
+            log.append(SAVEPOINT)
+            return opens()
+
+        session.begin_nested.side_effect = traced
+
+    def step(name: str, result: Any = None, *, adds: bool = True) -> Any:
+        """A stand-in step that logs itself, raises its failure, or gives *result*;
+        one inside the savepoint adds a row, which a rollback must take back."""
 
         async def run(_session: Any, *args: Any, **kwargs: Any) -> Any:
-            """Log the call and add a row, then fail or answer."""
-            _session.add(name)
+            """Log the call and add a row if it adds one, then fail or answer."""
+            if adds:
+                _session.add(name)
             log.append((name, args, kwargs))
             if name in (fail or {}):
                 raise (fail or {})[name]
@@ -707,11 +860,17 @@ def _skip(
         score_projection, "_unlocked_unscored", AsyncMock(return_value=skipped)
     )
     monkeypatch.setattr(score_projection, "_dequeue", step("_dequeue"))
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "lock_canonical_members",
+        step("lock_canonical_members", adds=False),
+    )
     for module, name, result in (
         (completed_rounds, "mark_round_registry", None),
         (analyze_stats, "mark_family_boards", owners),
         (leaderboard_totals, "store_task_totals", None),
         (publication_ranking, "refresh_publication_run_counts", None),
+        (canonical_task_counts, "refresh_canonical_task_counts", None),
         (campaign_cells, "follow_queued_jobs", None),
     ):
         monkeypatch.setattr(module, name, step(name, result))
@@ -720,19 +879,22 @@ def _skip(
 
 
 async def test_a_skip_dequeues_and_marks_only_the_skipped_families(monkeypatch):
-    """Only the skipped family's queue rows are dequeued, then its boards marked, its
-    rebuilds requested, its totals and counts refreshed; the rest come back."""
-    log = _skip(monkeypatch, SKIPPED)
+    """Every queued family's canonical members are locked, the savepoint opens, then
+    the skipped families' rows are dequeued, marked, totalled and recounted."""
     session = _db()
+    log = _skip(monkeypatch, SKIPPED, session=session)
     assert await score_projection.skip_unscored(session, ROWS) == [ROWS[2]]
     assert len(session.savepoints) == 1
     assert log == [
+        LOCKED,
+        SAVEPOINT,
         ("_dequeue", ([1, 2],), {}),
         ("mark_round_registry", (SKIPPED,), {}),
         ("mark_family_boards", (SKIPPED,), {}),
         ("request_rebuilds", (OWNERS,), {"cause": "score_data"}),
         ("store_task_totals", (OWNERS, SKIPPED), {}),
         ("refresh_publication_run_counts", (), {"families": SKIPPED}),
+        ("refresh_canonical_task_counts", (), {"families": SKIPPED}),
         ("follow_queued_jobs", ((),), {"families": SKIPPED}),
     ]
 
@@ -750,6 +912,13 @@ async def test_nothing_skipped_leaves_every_row_for_the_projection(monkeypatch):
     """With no family to skip, every queue row goes on and nothing is dequeued."""
     log = _skip(monkeypatch, set())
     assert await score_projection.skip_unscored(_db(), ROWS) == ROWS
+    assert log == [LOCKED]
+
+
+async def test_an_empty_queue_locks_no_canonical_member(monkeypatch):
+    """With no queue row there is no family to lock, so no lock is asked for."""
+    log = _skip(monkeypatch, set())
+    assert await score_projection.skip_unscored(_db(), []) == []
     assert log == []
 
 
@@ -763,7 +932,7 @@ async def test_a_deferred_skip_hands_the_drain_each_skipped_familys_queue_ids(
     deferred: dict[tuple[str, str], list[int]] = {("acme", "a"): [0]}
     assert await score_projection.skip_unscored(_db(), rows, deferred) == [rows[2]]
     assert deferred == {("acme", "a"): [0, 1, 2], ("acme", "c"): [4]}
-    assert log == []
+    assert [name for name, *_ in log] == ["lock_canonical_members"]
 
 
 async def test_a_failed_skip_undoes_itself_and_sends_every_row_on(monkeypatch, caplog):
@@ -775,7 +944,11 @@ async def test_a_failed_skip_undoes_itself_and_sends_every_row_on(monkeypatch, c
     )
     session = _db()
     assert await score_projection.skip_unscored(session, ROWS) == ROWS
-    assert [name for name, *_ in log] == ["_dequeue", "mark_round_registry"]
+    assert [name for name, *_ in log] == [
+        "lock_canonical_members",
+        "_dequeue",
+        "mark_round_registry",
+    ]
     assert session.added == []
     assert "score skip failed type=RuntimeError error=boom" in caplog.text
 
