@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-nonroot-image"
+  at: "2026-12-05T20:44:53.995189Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against fixed image identity and trusted root-path metadata verification, runtime exact UID/GID and actual absence guard, red-first mocked tests; no provider proof"
+  details: "Document build-time root-home removal and runtime refusal without identity transitions"

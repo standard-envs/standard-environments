@@ -65,13 +65,15 @@ launcher uses a separate trusted-parent bearer. The dashboard cookie is Secure,
 HttpOnly and scoped to the session path. A browser that blocks the cross-site
 cookie is not given a fallback that weakens its privacy settings.
 
-The job starts one named sandbox without network egress. Its fixed helper
-checks protected credential paths by existence only, closes inherited extra
-file descriptors, then drops real/effective/saved UID and GID to the existing
-65534 identity with no supplementary groups. Every sandbox action uses this
-boundary; the echo and dashboard children assert that same identity. The
-probe checks non-root, isolated HOME, credential absence, and denied metadata
-and relay connectivity before starting the fixture. The terminal is a fixed byte-echo program inside
+The job starts one named sandbox without network egress. The disposable image
+build verifies protected credential paths are absent and removes the pinned
+base's root home; its final user is 65534:65534. At runtime every fixed sandbox
+action requires real/effective/saved UID and GID 65534 with no supplementary
+groups, checks actual credential-path absence (inaccessible paths refuse), and
+closes inherited extra descriptors. No runtime identity change is attempted.
+The echo and dashboard children assert the same identity. The probe checks
+non-root, isolated HOME, credential absence, and denied metadata and relay
+connectivity before starting the fixture. The terminal is a fixed byte-echo program inside
 private tmux, not an arbitrary command shell. The dashboard request adapter
 accepts only the pinned synthetic dashboard's exact methods and paths over the
 provider command channel. No model or private traces are needed for this test.

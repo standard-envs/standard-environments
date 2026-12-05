@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import errno
 import hashlib
 import importlib.metadata
 import io
 import json
+import os
 import stat
 import subprocess
 import tarfile
@@ -26,6 +28,81 @@ SOURCE_FILES = (
     "prepare_image.py",
     "phase2-assets.json",
 )
+# Exact pinned-base metadata, 2026-12-05; these caches do not serve the fixture.
+ROOT_HOME_LAYOUT = {
+    "/root": {
+        ".bashrc": stat.S_IFREG,
+        ".profile": stat.S_IFREG,
+        ".wget-hsts": stat.S_IFREG,
+        ".cache": stat.S_IFDIR,
+        ".local": stat.S_IFDIR,
+    },
+    "/root/.cache": {
+        "ge-temporal-dev": stat.S_IFDIR,
+        "mise": stat.S_IFDIR,
+        "rosetta": stat.S_IFDIR,
+        "uv": stat.S_IFDIR,
+    },
+    "/root/.local": {"state": stat.S_IFDIR},
+    "/root/.local/state": {"gh": stat.S_IFDIR},
+}
+
+
+def require_absent(path: Path) -> None:
+    """Accept only actual ENOENT metadata without reading credential contents."""
+    try:
+        path.lstat()
+    except FileNotFoundError as error:
+        if error.errno == errno.ENOENT:
+            return
+        raise
+    raise ValueError("protected path is present")
+
+
+def verify_credential_absence() -> None:
+    """Check the runtime's exact shared credential paths plus its fixed HOME."""
+    from scripts.trace_studio_spike.cloud_sandbox import (
+        HOME,
+        PROTECTED_CREDENTIAL_PATHS,
+    )
+
+    for path in (
+        *PROTECTED_CREDENTIAL_PATHS,
+        f"{HOME}/.config/gcloud/application_default_credentials.json",
+    ):
+        require_absent(Path(path))
+
+
+def verify_root_home() -> None:
+    """Authorize only the disposable build's known root-home layout without edits."""
+    if os.geteuid() != 0 or Path(__file__).resolve() != Path(
+        "/context/source/scripts/trace_studio_spike/prepare_image.py"
+    ):
+        raise ValueError("trusted root build required")
+    verify_context(Path("/context"))
+    verify_credential_absence()
+    for directory, expected in ROOT_HOME_LAYOUT.items():
+        path = Path(directory)
+        try:
+            info = path.lstat()
+        except FileNotFoundError as error:
+            if error.errno == errno.ENOENT:
+                continue
+            raise
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("unreviewed root-home directory type")
+        for child in path.iterdir():
+            if (
+                child.name not in expected
+                or stat.S_IFMT(child.lstat().st_mode) != expected[child.name]
+            ):
+                raise ValueError("unreviewed root-home entry")
+
+
+def verify_root_absent() -> None:
+    """Require a genuinely absent root home and all protected credential paths."""
+    require_absent(Path("/root"))
+    verify_credential_absence()
 
 
 def checked_bytes(path: Path, expected: str | None = None) -> bytes:
@@ -153,7 +230,15 @@ def main() -> None:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--verify-context", type=Path)
     parser.add_argument("--verify-installed", action="store_true")
+    parser.add_argument("--verify-root-home", action="store_true")
+    parser.add_argument("--verify-root-absent", action="store_true")
     args = parser.parse_args()
+    if args.verify_root_home:
+        verify_root_home()
+        return
+    if args.verify_root_absent:
+        verify_root_absent()
+        return
     if args.verify_installed:
         verify_installed(
             json.loads(Path(__file__).with_name("phase2-assets.json").read_text())

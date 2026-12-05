@@ -1,16 +1,153 @@
 """Reject provenance drift and accidental context expansion before image builds."""
 
 import base64
+import errno
 import hashlib
 import io
 import json
+import stat
 import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
 from scripts.trace_studio_spike import prepare_image
+
+
+def test_build_credential_checks_require_actual_absence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every exact protected path must produce genuine missing-file metadata."""
+    observed = []
+
+    def metadata(path: Path) -> None:
+        """Observe exact paths while returning actual missing-file metadata."""
+        observed.append(str(path))
+        raise FileNotFoundError(errno.ENOENT, "missing")
+
+    monkeypatch.setattr(Path, "lstat", metadata)
+    prepare_image.verify_credential_absence()
+    assert set(observed) == {
+        "/app/.env",
+        "/.env",
+        "/var/run/secrets",
+        "/root/.config/gcloud/application_default_credentials.json",
+        "/tmp/trace-studio-home/.config/gcloud/application_default_credentials.json",
+    }
+    assert len(observed) == 5
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        PermissionError(errno.EACCES, "denied"),
+        OSError(errno.EIO, "invalid"),
+        FileNotFoundError(errno.EACCES, "denied"),
+    ],
+)
+def test_build_refuses_present_or_inaccessible_credential(
+    monkeypatch: pytest.MonkeyPatch, failure: OSError | None
+) -> None:
+    """A present or inaccessible credential cannot become an absence claim."""
+
+    def metadata(path: Path) -> SimpleNamespace:
+        """Return metadata only for the exact protected root credential path."""
+        if str(path) == "/root/.config/gcloud/application_default_credentials.json":
+            if failure:
+                raise failure
+            return SimpleNamespace(st_mode=stat.S_IFREG | 0o600)
+        raise FileNotFoundError(errno.ENOENT, "missing")
+
+    monkeypatch.setattr(Path, "lstat", metadata)
+    with pytest.raises((ValueError, OSError)):
+        prepare_image.verify_credential_absence()
+
+
+def test_disposable_image_finishes_as_fixed_nonroot_user() -> None:
+    """The final image identity must be mapped nonroot before runtime entry."""
+    dockerfile = Path(__file__).with_name("Dockerfile.phase2").read_text()
+    users = [line for line in dockerfile.splitlines() if line.startswith("USER ")]
+    assert users[-1] == "USER 65534:65534"
+
+
+@pytest.mark.parametrize("unexpected", [False, True])
+def test_root_verifier_accepts_only_known_disposable_root_home(
+    monkeypatch: pytest.MonkeyPatch, unexpected: bool
+) -> None:
+    """Only reviewed root-home metadata permits removal of the exact /root tree."""
+
+    def metadata(path: Path) -> SimpleNamespace:
+        """Describe the disposable root directory and one harmless shell dotfile."""
+        if str(path) == "/root":
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700)
+        if str(path) == "/root/.bashrc":
+            return SimpleNamespace(st_mode=stat.S_IFREG | 0o644)
+        raise FileNotFoundError(errno.ENOENT, "missing")
+
+    def entries(path: Path):
+        """Expose either the reviewed dotfile or an unknown root-home item."""
+        assert str(path) == "/root"
+        return iter([Path("/root/unexpected" if unexpected else "/root/.bashrc")])
+
+    monkeypatch.setattr(prepare_image.os, "geteuid", Mock(return_value=0))
+    monkeypatch.setattr(
+        prepare_image,
+        "__file__",
+        "/context/source/scripts/trace_studio_spike/prepare_image.py",
+    )
+    checked_context = Mock()
+    monkeypatch.setattr(prepare_image, "verify_context", checked_context)
+    monkeypatch.setattr(Path, "lstat", metadata)
+    monkeypatch.setattr(Path, "iterdir", entries)
+    if unexpected:
+        with pytest.raises(ValueError, match="unreviewed root-home"):
+            prepare_image.verify_root_home()
+    else:
+        prepare_image.verify_root_home()
+    checked_context.assert_called_once_with(Path("/context"))
+
+
+@pytest.mark.parametrize("identity", [0, 65534])
+def test_root_verifier_refuses_host_or_nonroot_invocation(
+    monkeypatch: pytest.MonkeyPatch, identity: int
+) -> None:
+    """A host script location or nonroot identity cannot authorize root removal."""
+    monkeypatch.setattr(prepare_image.os, "geteuid", Mock(return_value=identity))
+    if identity:
+        monkeypatch.setattr(
+            prepare_image,
+            "__file__",
+            "/context/source/scripts/trace_studio_spike/prepare_image.py",
+        )
+    with pytest.raises(ValueError, match="trusted root build"):
+        prepare_image.verify_root_home()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        PermissionError(errno.EACCES, "denied"),
+        FileNotFoundError(errno.ENOENT, "missing"),
+    ],
+)
+def test_root_absence_requires_genuine_missing_metadata(
+    monkeypatch: pytest.MonkeyPatch, failure: OSError | None
+) -> None:
+    """Post-removal root existence or inaccessibility cannot pass final validation."""
+    monkeypatch.setattr(
+        Path,
+        "lstat",
+        Mock(side_effect=failure, return_value=SimpleNamespace(st_mode=stat.S_IFDIR)),
+    )
+    if isinstance(failure, FileNotFoundError) and failure.errno == errno.ENOENT:
+        prepare_image.verify_root_absent()
+    else:
+        with pytest.raises((OSError, ValueError)):
+            prepare_image.verify_root_absent()
 
 
 def tar_bytes(name: str, content: bytes, *, symlink: bool = False) -> bytes:

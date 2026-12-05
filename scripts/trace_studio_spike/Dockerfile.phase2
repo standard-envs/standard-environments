@@ -10,7 +10,11 @@ RUN --mount=type=bind,source=.,target=/context \
     && cp -r /context/source/scripts /opt/trace-studio/scripts \
     && cp -r /context/tts /opt/trace-studio/tts \
     && cp -r /context/assets /opt/trace-studio/assets \
-    && cp -r /context/provenance /opt/trace-studio/provenance
+    && cp -r /context/provenance /opt/trace-studio/provenance \
+    && PYTHONPATH=/context/source:/context/tts/src python /context/source/scripts/trace_studio_spike/prepare_image.py --verify-root-home \
+    && rm -rf -- /root \
+    && PYTHONPATH=/context/source:/context/tts/src python /context/source/scripts/trace_studio_spike/prepare_image.py --verify-root-absent
 ENV PYTHONPATH=/opt/trace-studio:/opt/trace-studio/tts/src
+USER 65534:65534
 ENTRYPOINT ["/usr/local/bin/python"]
 CMD ["-c", "import scripts.trace_studio_spike.relay, trace_to_skill.dashboard; print('phase2 image imports verified; supply an approved adapter command to launch')"]
