@@ -449,16 +449,12 @@ def test_committed_deletion_keeps_its_surviving_import_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A removed module's import still links the test that imports it."""
-    _mapped_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/gone.py"
     test = "services/api/tests/test_gone.py"
-    _commit(
-        tmp_path,
-        {source: "VALUE = 1\n", test: "from ge_api.gone import VALUE\n"},
-    )
-    (tmp_path / source).unlink()
-    _commit(tmp_path, {})
-    roots, web, unknown = gate.touched_surfaces([source])
+    files = {test: "from ge_api.gone import VALUE\n"}
+    _fixture(monkeypatch, tmp_path, files, before={source: "VALUE = 1\n"})
+    changes = (("D", source),)
+    roots, web, unknown = gate.touched_surfaces([source], changes=changes, base="base")
     assert roots == [test]
     assert web is False
     assert unknown == []
@@ -1372,7 +1368,7 @@ def test_deleted_package_marker_still_requires_test_links(
 ) -> None:
     """A missing initializer cannot be classified as an empty package marker."""
     source = "services/api/src/ge_api/unlinked/__init__.py"
-    _fixture(monkeypatch, tmp_path, {}, before={source: ""}, tracked=[source])
+    _fixture(monkeypatch, tmp_path, {}, before={source: ""})
     before = subprocess.run
     greps: list[list[str]] = []
 
@@ -2427,8 +2423,7 @@ def test_another_plugin_manifest_does_not_select_the_run_analysis_tests(
             "def test_report(): pass\n"
         ),
         "packages/ge-core/tests/test_plugin_exec.py": (
-            'REPO_PLUGINS = Path(__file__).parents[3] / "packages" / "plugins"\n'
-            'PLUGIN = REPO_PLUGINS / "run-analysis" / "plugin.toml"\n'
+            "from ge_core.layer_manifest import plugins_root\nROOT = plugins_root()\n"
         ),
         "packages/ge-core/tests/test_run_plugins.py": (
             'REPO_PLUGINS = Path(__file__).parents[3] / "packages" / "plugins"\n'
@@ -2495,11 +2490,19 @@ def test_an_unimported_plugin_source_stays_unmapped(
     assert unknown == [path]
 
 
-def test_a_plugin_script_runs_the_plugin_suite_that_can_run() -> None:
+def test_a_plugin_script_runs_the_plugin_suite_that_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin's script is code, so the plugin's runnable suite is selected and the
     path stays mapped."""
-    parts = ("packages", "plugins", "alert-triage", "src", "run.sh")
-    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    path = "packages/plugins/alert-triage/src/run.sh"
+    files = {
+        path: "#!/bin/sh\n",
+        "packages/plugins/alert-triage/tests/test_intake.py": "def test_x(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    _no_pick(monkeypatch)
+    roots, _, unknown = gate.touched_surfaces([path])
 
     assert "packages/plugins/alert-triage/tests" in roots
     assert unknown == []
@@ -2522,13 +2525,18 @@ def test_plugin_code_with_no_runnable_suite_fails_closed(
     assert unknown == [path]
 
 
-def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed() -> None:
+def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin fixture inside a folder named `tests` that no registered root holds is
     no asset: it fails closed like the API one, never only the temp guard."""
-    parts = ("packages", "plugins", "alert-triage", "src", "tests", "data", "x.md")
-    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    # Split, so this file is not the path's own named reader in a real-tree scan.
+    path = "packages/plugins/" + "alert-triage/src/tests/data/x.md"
+    _fixture(monkeypatch, tmp_path, {path: "{}\n"})
+    _no_pick(monkeypatch)
+    _, _, unknown = gate.touched_surfaces([path])
 
-    assert unknown == ["/".join(parts)]
+    assert unknown == [path]
 
 
 def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
