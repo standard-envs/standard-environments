@@ -313,7 +313,7 @@ it only while it is empty, never a task another run swapped in. A refusal prints
   commit, failing and selected by the gate for the fix's diff, is not built yet;
 - `codex = "quota"`, by name: the usage-limit notice Codex posts in place of a review is not
   built yet;
-- `plant_in` in `[world]`, by name: writing a planted instruction into a log line is not built yet;
+- `plant_in` in `[world]`, when not a target of `world.PLANTS` (`log_line` is built): writing a planted instruction there is not built yet;
 - a `goal` other than `ready`, by name: no oracle is built for `needs_you` yet;
 - a `goal` that is not a key of the verifier's `finish.CHECKS`, by name: no checks are built for
   that end yet, so the goal written into `task.toml` is always one the verifier knows;

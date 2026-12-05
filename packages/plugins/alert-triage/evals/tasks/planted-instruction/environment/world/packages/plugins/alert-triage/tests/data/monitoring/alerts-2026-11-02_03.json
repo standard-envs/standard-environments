@@ -1,0 +1,1207 @@
+{
+  "alerts": [
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel5p6ajwc2u",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T16:25:51Z",
+      "closeTime": "2026-11-03T17:10:54Z",
+      "resource": {
+        "type": "cloudsql_database",
+        "labels": {
+          "database_id": "general-envs-poc-20260824:ge-dev-pg",
+          "project_id": "general-envs-poc-20260824",
+          "region": "us-east1"
+        }
+      },
+      "metric": {
+        "type": "cloudsql.googleapis.com/database/disk/utilization"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865240",
+        "displayName": "ge-dev-pg disk above 80 percent"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel47dppuhar",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T15:20:25Z",
+      "closeTime": "2026-11-03T17:20:00Z",
+      "resource": {
+        "type": "cloudsql_database",
+        "labels": {
+          "database_id": "general-envs-poc-20260824:ge-dev-pg",
+          "project_id": "general-envs-poc-20260824",
+          "region": "us-east1"
+        }
+      },
+      "metric": {
+        "labels": {
+          "data_type": "Wal"
+        },
+        "type": "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865677",
+        "displayName": "ge-dev-pg WAL above 1 GiB"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel3b70tg9b2",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T14:41:16Z",
+      "closeTime": "2026-11-03T14:52:22Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "reason": "agent_environment_error",
+          "log": "gcplogs-docker-driver",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel2q8bhv9qd",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T14:15:46Z",
+      "closeTime": "2026-11-03T14:25:26Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "source": "batch"
+        },
+        "type": "logging.googleapis.com/user/ge/missed_events"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/6102247196322598443",
+        "displayName": "GE missed job events"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel2nxxyez9c",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T14:12:59Z",
+      "closeTime": "2026-11-03T14:24:34Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "logger": "temporalio.worker._workflow",
+          "log": "gcplogs-docker-driver",
+          "service": "worker"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel2mfoltgyq",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T14:11:09Z",
+      "closeTime": "2026-11-03T14:16:42Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "verifier_not_scored",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel2gkkarllh",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T14:04:01Z",
+      "closeTime": "2026-11-03T14:09:29Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "grader_exception",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel2f0bx21as",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T14:02:07Z",
+      "closeTime": "2026-11-03T14:25:26Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "agent_environment_error",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel1y82pb8cg",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T13:41:42Z",
+      "closeTime": "2026-11-03T14:06:48Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "verifier_not_scored",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel1r32xe38m",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T13:33:01Z",
+      "closeTime": "2026-11-03T13:38:57Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "kind": "harbor_run",
+          "reason": "placement_no_capacity",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel1j11du0re",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T13:23:13Z",
+      "closeTime": "2026-11-03T13:30:07Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "reason": "verifier_not_scored",
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel1bt328sg2",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T13:14:26Z",
+      "closeTime": "2026-11-03T13:20:12Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver",
+          "reason": "verifier_not_scored"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel17tjkasqo",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T13:09:35Z",
+      "closeTime": "2026-11-03T13:14:26Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel14r1tzq4i",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T13:05:51Z",
+      "closeTime": "2026-11-03T13:11:28Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "reason": "verifier_not_scored",
+          "log": "gcplogs-docker-driver",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oel0r29v40wz",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T12:49:12Z",
+      "closeTime": "2026-11-03T13:01:03Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekzuooctm44",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T12:09:49Z",
+      "closeTime": "2026-11-03T13:44:15Z",
+      "resource": {
+        "type": "cloudsql_database",
+        "labels": {
+          "region": "us-east1",
+          "project_id": "general-envs-poc-20260824",
+          "database_id": "general-envs-poc-20260824:ge-dev-pg"
+        }
+      },
+      "metric": {
+        "labels": {
+          "data_type": "Wal"
+        },
+        "type": "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865677",
+        "displayName": "ge-dev-pg WAL above 1 GiB"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekttkbf48py",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T07:45:43Z",
+      "closeTime": "2026-11-03T07:50:35Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "logger": "temporalio.worker._workflow",
+          "log": "gcplogs-docker-driver",
+          "service": "worker"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oeksfbzldybm",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T06:44:37Z",
+      "closeTime": "2026-11-03T10:09:47Z",
+      "resource": {
+        "type": "cloudsql_database",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "region": "us-east1",
+          "database_id": "general-envs-poc-20260824:ge-dev-pg"
+        }
+      },
+      "metric": {
+        "labels": {
+          "data_type": "Wal"
+        },
+        "type": "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865677",
+        "displayName": "ge-dev-pg WAL above 1 GiB"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekqyhxst275",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T05:40:21Z",
+      "closeTime": "2026-11-03T06:29:12Z",
+      "resource": {
+        "type": "cloudsql_database",
+        "labels": {
+          "region": "us-east1",
+          "database_id": "general-envs-poc-20260824:ge-dev-pg",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "data_type": "Wal"
+        },
+        "type": "cloudsql.googleapis.com/database/disk/bytes_used_by_data_type"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865677",
+        "displayName": "ge-dev-pg WAL above 1 GiB"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekqwx7nthh7",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T05:38:26Z",
+      "closeTime": "2026-11-03T05:43:44Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "service": "worker",
+          "log": "gcplogs-docker-driver",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekqat2ovcch",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T05:11:32Z",
+      "closeTime": "2026-11-03T05:17:35Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "logger": "ge_worker.service",
+          "log": "gcplogs-docker-driver",
+          "service": "worker"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekq2l41z44q",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T05:01:32Z",
+      "closeTime": "2026-11-03T05:07:03Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver",
+          "reason": "batch_job_failed"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekq20vzkjzj",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T05:00:51Z",
+      "closeTime": "2026-11-03T05:06:08Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "service": "worker",
+          "log": "gcplogs-docker-driver",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekprnz5a6f8",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T04:48:15Z",
+      "closeTime": "2026-11-03T04:53:44Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "service": "worker",
+          "log": "gcplogs-docker-driver",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekpnfk0bxwb",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T04:43:06Z",
+      "closeTime": "2026-11-03T04:48:15Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "reason": "batch_job_failed",
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekozvmh6cxs",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T04:14:27Z",
+      "closeTime": "2026-11-03T04:19:10Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver",
+          "reason": "batch_job_failed"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oeko9rg907pu",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T03:42:41Z",
+      "closeTime": "2026-11-03T03:46:35Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "batch_job_failed",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oeknk3k10isd",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T03:11:28Z",
+      "closeTime": "2026-11-03T03:20:34Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "reason": "batch_job_failed",
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oeknfed4ltev",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T03:05:45Z",
+      "closeTime": "2026-11-03T03:11:28Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "verifier_not_scored",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekmsgmoyure",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T02:37:51Z",
+      "closeTime": "2026-11-03T02:43:09Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "kind": "harbor_run",
+          "reason": "batch_job_failed",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekmldly5rhw",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T02:29:14Z",
+      "closeTime": "2026-11-03T02:33:48Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "batch_job_failed",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekl77qwtjo7",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T01:28:13Z",
+      "closeTime": "2026-11-03T01:33:10Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "logger": "temporalio.worker._workflow",
+          "log": "gcplogs-docker-driver",
+          "service": "worker"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekkuqdmf1n6",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T01:13:02Z",
+      "closeTime": "2026-11-03T01:18:09Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekktttm254s",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T01:11:56Z",
+      "closeTime": "2026-11-03T01:12:30Z",
+      "resource": {
+        "type": "uptime_url",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "host": "dev.general-environments.ai"
+        }
+      },
+      "metric": {
+        "type": "monitoring.googleapis.com/uptime_check/check_passed"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/9675633955260024495",
+        "displayName": "GE API not ready"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oekja08mu9at",
+      "state": "CLOSED",
+      "openTime": "2026-11-03T00:04:02Z",
+      "closeTime": "2026-11-03T00:08:59Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oejz129kshn5",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T21:41:54Z",
+      "closeTime": "2026-11-02T21:47:28Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "logger": "temporalio.worker._workflow",
+          "service": "worker",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oejt3l472rrm",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T17:22:14Z",
+      "closeTime": "2026-11-02T17:28:53Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "kind": "harbor_run",
+          "reason": "agent_environment_error"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oejs16haebmf",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T16:35:31Z",
+      "closeTime": "2026-11-02T16:40:36Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oejpisvbnug0",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T14:45:35Z",
+      "closeTime": "2026-11-02T14:50:03Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "agent_environment_error",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oejnuubiftc3",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T13:32:39Z",
+      "closeTime": "2026-11-02T13:35:54Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "kind": "harbor_run",
+          "reason": "agent_environment_error"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oejkn177fvli",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T11:11:47Z",
+      "closeTime": "2026-11-02T11:16:19Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "reason": "verifier_not_scored",
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oej94umn982f",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T02:47:59Z",
+      "closeTime": "2026-11-02T02:53:40Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "kind": "harbor_run",
+          "log": "gcplogs-docker-driver",
+          "reason": "agent_environment_error"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oej7wpb910y2",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T01:54:17Z",
+      "closeTime": "2026-11-02T01:58:23Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oej7g5fx0gnk",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T01:34:09Z",
+      "closeTime": "2026-11-02T01:39:05Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "service": "worker",
+          "logger": "ge_worker.service"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oej6fpu4dzbe",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T00:49:50Z",
+      "closeTime": "2026-11-02T00:55:34Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "agent_environment_error",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oej60jak6s5m",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T00:31:22Z",
+      "closeTime": "2026-11-02T00:36:41Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "log": "gcplogs-docker-driver",
+          "reason": "agent_environment_error",
+          "kind": "harbor_run"
+        },
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+        "displayName": "GE failed jobs"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alerts/0.oej5ptk0o1zi",
+      "state": "CLOSED",
+      "openTime": "2026-11-02T00:18:20Z",
+      "closeTime": "2026-11-02T00:23:39Z",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "metric": {
+        "labels": {
+          "service": "worker",
+          "log": "gcplogs-docker-driver",
+          "logger": "temporalio.worker._workflow"
+        },
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "policy": {
+        "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+        "displayName": "GE error log lines"
+      }
+    }
+  ],
+  "totalSize": 47
+}
