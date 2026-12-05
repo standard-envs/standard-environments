@@ -1004,8 +1004,10 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
 - **Options check.** 0.28's job start runs `EnvironmentFactory.validate_options`, which hands an
   environment's `kwargs` to Docker's strict `DockerOptions`. It refused every GE Docker
   environment because of `enable_ssh`, `requested_docker_stream` and `frozen_images`.
-  `GuardedDockerEnvironment.parse_options` drops the class chain's constructor names first and
-  keeps a name that is also an option (`auto_mounting`).
+  `GuardedDockerEnvironment.parse_options` drops the constructor names GE's own classes
+  declare first (`enable_ssh`, `requested_docker_stream`, `frozen_images`, the source-build
+  names) and keeps an option such as `auto_mounting`. Harbor's own constructor names stay
+  checked, so `override_cpus` or `network_policy` in `kwargs` is still refused.
 - **Trial config.** A 0.28 trial's `config.json` adds `schema_version: 1`,
   `override_error_policy: {}` and `environment.record: false`. `evaluation_config` admits each
   only at that default and reads the Docker SSH kwargs under either name, so a 0.25 trial and a
@@ -1017,6 +1019,9 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
   and proves them. opencode's free-string `variant` is now `reasoning_effort` (alias `variant`,
   flag `--variant`) and stays hidden. Several agents write their run files in 0.28's new
   `configure()` step, which `test_harness_launch_snapshot.py` now runs before `run()`.
+  claude-code installs through Anthropic's `bootstrap.sh` on every image (0.25 used npm on
+  Alpine), so its release row names that script (`install_script`); its versions still come
+  from npm.
 - `HARBOR_READERS` gains `test_local_runner_environments.py` and
   `test_evaluation_config_runner_fields.py`, the two readers that caught the options check and
   the trial-config fields.

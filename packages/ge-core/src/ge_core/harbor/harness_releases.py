@@ -145,6 +145,9 @@ class HarnessRelease:
     digests_kwarg: str | None = None
     #: The pointer is a script that embeds one version, not a file that is the version.
     embeds_version: bool = False
+    #: The vendor script the installer pipes the version to in place of the package
+    #: (claude-code's bootstrap on every image since Harbor 0.28).
+    install_script: str | None = None
 
     def __post_init__(self) -> None:
         if not self.version_kwarg:
@@ -225,6 +228,7 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@anthropic-ai/claude-code",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
+            install_script="https://downloads.claude.ai/claude-code-releases/bootstrap.sh",
         ),
         HarnessRelease(
             harness="codex",

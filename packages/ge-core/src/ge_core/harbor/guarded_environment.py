@@ -51,11 +51,16 @@ class GuardedDockerEnvironment(DockerEnvironment):
     """Apply one authored-Compose guard across plain, pinned and source-built Docker."""
 
     def __init__(
-        self, *args: Any, requested_docker_stream: bool | None = None, **kwargs: Any
+        self,
+        *args: Any,
+        enable_ssh: bool = False,
+        requested_docker_stream: bool | None = None,
+        **kwargs: Any,
     ) -> None:
         """Restore Docker's SSH request after the pinned factory's import check."""
-        if requested_docker_stream is not None:
-            kwargs["enable_ssh"] = requested_docker_stream
+        kwargs["enable_ssh"] = (
+            enable_ssh if requested_docker_stream is None else requested_docker_stream
+        )
         self._service_env = service_channel_env()
         super().__init__(*args, **kwargs)
 
@@ -63,13 +68,13 @@ class GuardedDockerEnvironment(DockerEnvironment):
     def parse_options(
         cls, kwargs: dict[str, Any] | None = None
     ) -> EnvironmentOptions | None:
-        """Docker's options check without a lane's constructor arguments (`enable_ssh`,
-        `frozen_images`); a name that is also an option (`auto_mounting`) stays."""
+        """Docker's options check without the constructor arguments GE's classes declare
+        (`enable_ssh`, `frozen_images`); Harbor's own names and options stay checked."""
         options = set(cls.options_model.model_fields) if cls.options_model else set()
         named = {
             parameter.name
             for klass in cls.__mro__
-            if "__init__" in vars(klass)
+            if "__init__" in vars(klass) and klass.__module__.startswith("ge_core.")
             for parameter in inspect.signature(
                 vars(klass)["__init__"]
             ).parameters.values()

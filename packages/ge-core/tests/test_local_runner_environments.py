@@ -14,6 +14,24 @@ import ge_core.adapters.local_runner as local_runner_module
 from ge_core.adapters.local_runner import LocalHarborRunner
 
 
+@pytest.mark.parametrize("name", ["override_cpus", "network_policy", "persistent_env"])
+@pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])
+def test_harbors_own_constructor_names_stay_refused_as_options(name, runtime):
+    """Only GE's constructor names skip Docker's check; a Harbor one in `kwargs`
+    would replace the value Harbor's factory computes for it."""
+    from harbor.environments.factory import EnvironmentFactory
+    from harbor.models.trial.config import EnvironmentConfig
+
+    import_path = {
+        "plain": "ge_core.harbor.guarded_environment:GuardedDockerEnvironment",
+        "pinned": local_runner_module._PINNED_ENVIRONMENT,
+        "source": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+    }[runtime]
+    config = EnvironmentConfig(import_path=import_path, kwargs={name: None})
+    with pytest.raises(ValueError, match=name):
+        EnvironmentFactory.validate_options(config)
+
+
 @pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])
 @pytest.mark.parametrize("requested_stream", [False, True])
 @pytest.mark.parametrize("role", ["environment", "tests"])

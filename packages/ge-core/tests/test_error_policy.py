@@ -105,6 +105,23 @@ def test_refusal_and_budget_rows_read_from_the_row_shape(
     assert (refused(name), exhausted_budget(name)) == (is_refusal, is_budget)
 
 
+def test_the_budget_and_refusal_rows_are_the_reviewed_sets() -> None:
+    """0.28 names no cause, so a new row that counts and grades would read as a spent
+    budget; a pin move that changes either set fails here until it is reviewed."""
+    rows = harbor_table.ERROR_POLICIES
+    assert {name for name in rows if exhausted_budget(name)} == {
+        "AgentTimeoutError",
+        "ContextLengthExceededError",
+        "ContextWindowExceededError",
+        "OutputLengthExceededError",
+        "OutputTokenExceededError",
+    }
+    assert {name for name in rows if refused(name)} == {
+        "AgentSafetyRefusalError",
+        "ContentPolicyViolationError",
+    }
+
+
 def test_se_image_build_rows_keep_their_retry() -> None:
     """A task image that did not build is not retried; one whose setup failed is."""
     assert retry_can_help("TaskImageBuildError") is False

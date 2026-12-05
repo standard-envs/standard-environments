@@ -982,7 +982,8 @@ every Docker environment it names: `stream` (`enable_ssh` since the Harbor 0.28 
 `requested_docker_stream` and, since the Harbor 0.25 pin, `auto_mounting: true`, which keeps a
 trial's logs mounted on the host while it runs. Harbor 0.28 checks these kwargs against Docker's
 options before the job starts; `GuardedDockerEnvironment.parse_options` drops the constructor
-names (`enable_ssh`, `requested_docker_stream`, `frozen_images`) from that check. A job that froze
+names GE's own classes declare (`enable_ssh`, `requested_docker_stream`, `frozen_images`) from
+that check; Harbor's own names stay checked. A job that froze
 nothing, or only digests named as themselves, keeps Harbor's own environment.
 Before a start's first Compose command the class asks Compose for its resolved
 model (`docker compose config --format json`, over the same files and
