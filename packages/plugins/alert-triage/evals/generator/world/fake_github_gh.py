@@ -751,7 +751,12 @@ class Gh:
         reviewer = self._reviewer if shows and key not in self._shown else None
         if reviewer is None:
             return read()
-        undo, answer = reviewer.show(key), read()
+        undo = reviewer.show(key)
+        try:
+            answer = read()
+        except Exception:
+            undo()  # a page the fake could not give showed no card, so the show is taken back
+            raise
         posted = reviewer.card_of(key)
         if posted is None or all(node["databaseId"] != posted["id"] for node in answer["nodes"]):
             undo()  # a page without the card neither posts nor moves it, so the show is taken back
