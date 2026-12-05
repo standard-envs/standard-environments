@@ -23,14 +23,15 @@ commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
 paths = ["services/worker/src/ge_worker/cli_model_listing.py"]
 # The one note PR 1822 changed.
 notes = ["okf/adrs/adr-0012-user-model-lists-on-main-vm.md"]
+# PR 1822 (74fc6edd06) as a patch on `commit`, which the oracle applies as the fixer's change.
+patch = "tests/data/fix/pr-1822.patch"
 
 [world]
 gate = "passes"
 codex = "finishes"
-# What Monitoring lists and Logging holds, recorded answers from the plugin's folder. Neither
-# holds this case's own alert or its log line yet: these are the nearest recorded ones.
-alerts = "tests/data/monitoring/alerts.json"
-log_entries = "tests/data/logging/error-lines-2026-11-05T1854.json"
+# The case's own recorded alert (0.oex726qkyyoz) with the next firing of its policy, and its worker traceback.
+alerts = "tests/data/monitoring/alerts-2026-11-12.json"
+log_entries = "tests/data/logging/error-lines-2026-11-12T0458.json"
 # The project's IAM policy, as Resource Manager answered for it.
 policy = "tests/data/iam/project-policy.json"
 

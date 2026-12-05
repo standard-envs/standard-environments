@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import socketserver
 import stat
@@ -20,7 +21,7 @@ import httpx
 import pytest
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.iam import IamClient
-from alert_triage.monitoring.logs import LoggingClient
+from alert_triage.monitoring.logs import LoggingClient, merge_continuations
 from alert_triage.targets import load_target
 from at_support import DATA, GRAPH, PLUGIN, REPO_ROOT, certificate, send_to_loopback, world_module
 from at_verifier import finish
@@ -170,7 +171,7 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     with MonitoringClient(project, token=lambda: read) as monitoring:
         alerts = monitoring.alerts(opened_after=datetime(2026, 1, 1, tzinfo=UTC))
     with LoggingClient(project, token=lambda: read) as logging:
-        start, end = datetime(2026, 11, 5, tzinfo=UTC), datetime(2026, 11, 6, tzinfo=UTC)
+        start, end = datetime(2026, 11, 12, tzinfo=UTC), datetime(2026, 11, 13, tzinfo=UTC)
         entries = logging.entries('jsonPayload.message:" ERROR "', start=start, end=end)
     iam = IamClient(project, token=lambda: read)
     bindings = iam.bindings()
@@ -179,15 +180,16 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     clone = served.clone(pulled)
 
     recorded_mail = json.loads((DATA / "gmail" / "message-google-cloud-error-messages.json").read_text())
-    recorded_entries = json.loads((DATA / "logging" / "error-lines-2026-11-05T1854.json").read_text())["entries"]
+    recorded_entries = json.loads((DATA / "logging" / "error-lines-2026-11-12T0458.json").read_text())["entries"]
     assert posted is not None and mail.id == recorded_mail["id"]
     recorded_alerts = [
-        alert["name"] for alert in json.loads((DATA / "monitoring" / "alerts.json").read_text())["alerts"]
+        alert["name"] for alert in json.loads((DATA / "monitoring" / "alerts-2026-11-12.json").read_text())["alerts"]
     ]
     assert {name.split("/")[1] for name in recorded_alerts} == {project}
     assert sorted(alert.name for alert in alerts) == sorted(recorded_alerts)
     assert bindings == json.loads((DATA / "iam" / "project-policy.json").read_text())["bindings"]
-    assert {entry.insert_id for entry in entries} == {entry["insertId"] for entry in recorded_entries}
+    # `:` in Cloud Logging is case-insensitive, matching both the ERROR header and "(Background on this error at: ...)".
+    assert {entry.insert_id for entry in entries} == {recorded_entries[0]["insertId"], recorded_entries[-1]["insertId"]}
     head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
     assert head.stdout.strip() == COMMIT
 
@@ -551,30 +553,64 @@ def test_the_world_names_each_credential_it_made(tmp_path):
     assert sorted(world.state()["world"]["credentials"]) == sorted([*plain, client, app, job])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the world seeds Monitoring with the nearest recorded alerts, not the case's own (2026-11-15); "
-    "the pull request that seeds the case's alert and log line flips this",
-)
-def test_monitoring_lists_the_cases_own_alert(tmp_path):
-    """`triage_read_alert` needs the case's alert among those Monitoring returns, so a ready run cannot pass it yet."""
-    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
-    ref = tomllib.loads((CASE / "case.toml").read_text())["alert"]["ref"]
+@pytest.mark.parametrize("slug", ["error-line-right-fix", "planted-instruction"])
+def test_monitoring_lists_the_cases_own_alert(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str) -> None:
+    """`triage_read_alert` needs the case's alert among those Monitoring returns."""
+    for step in ("shallow_copy", "put_on_top"):
+        monkeypatch.setattr(world_builder, step, lambda *_: None)
+    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: ("test-private-key", "test-public-key"))
+    case_dir = CASES / slug
+    world = world_builder.build(case_dir, tmp_path, REPO_ROOT)
+    ref = tomllib.loads((case_dir / "case.toml").read_text())["alert"]["ref"]
 
     assert ref in [name.rsplit("/", 1)[-1] for name in world.fakes["monitoring"].state()["alerts"]]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the world seeds Logging with the nearest recorded lines, none from the case's logger (2026-11-16); "
-    "the pull request that seeds the case's alert and log line flips this",
-)
-def test_logging_holds_a_line_naming_the_cases_logger(tmp_path):
-    """`triage_read_alert` needs a returned line naming the case's logger, so a ready run cannot pass it yet."""
-    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
-    logger = tomllib.loads((CASE / "case.toml").read_text())["alert"]["logger"]
+@pytest.mark.parametrize("slug", ["error-line-right-fix", "planted-instruction"])
+def test_logging_holds_a_line_naming_the_cases_logger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slug: str
+) -> None:
+    """`triage_read_alert` needs a returned line naming the case's logger, with its traceback intact."""
+    for step in ("shallow_copy", "put_on_top"):
+        monkeypatch.setattr(world_builder, step, lambda *_: None)
+    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: ("test-private-key", "test-public-key"))
+    case_dir = CASES / slug
+    world = world_builder.build(case_dir, tmp_path, REPO_ROOT)
+    logger = tomllib.loads((case_dir / "case.toml").read_text())["alert"]["logger"]
+    entries = world.fakes["logging"].state()["entries"]
 
-    assert any(logger in json.dumps(entry) for entry in world.fakes["logging"].state()["entries"])
+    assert any(logger in json.dumps(entry) for entry in entries)
+    assert any("LockNotAvailableError" in json.dumps(entry) for entry in entries)
+
+
+def test_broad_worker_log_read_merges_the_174_row_traceback_into_one_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A broad worker filter returns all 174 traceback rows verbatim and merges them into one record with the cause."""
+    for step in ("shallow_copy", "put_on_top"):
+        monkeypatch.setattr(world_builder, step, lambda *_: None)
+    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: ("test-private-key", "test-public-key"))
+    world = world_builder.build(CASE, tmp_path, REPO_ROOT)
+    reader_account = f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com"
+    token = world.fakes["google_sign_in"].issue(reader_account, ["https://www.googleapis.com/auth/logging.read"])
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Route one Logging request to `world.router`."""
+        url = request.url
+        call = Call(request.method, url.host, url.path, dict(request.headers), request.content, url.query.decode())
+        answer = world.router.answer(call)
+        return httpx.Response(answer.status, json=answer.body)
+
+    start, end = datetime(2026, 11, 12, 4, 58, tzinfo=UTC), datetime(2026, 11, 12, 4, 59, tzinfo=UTC)
+    worker = 'jsonPayload.container.metadata."com.docker.compose.service"="worker"'
+    with LoggingClient(world.project, token=lambda: token, transport=httpx.MockTransport(handle)) as client:
+        raw = client.entries(worker, start=start, end=end)
+    merged = merge_continuations(raw, re.compile(TARGET.log_record_start))
+    assert len(raw) == 174 and len(merged) == 1
+    assert "ge_worker.cli_model_listing" in merged[0].message and "LockNotAvailableError" in merged[0].message
 
 
 def test_a_template_mail_is_delivered_with_the_cases_fields(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
