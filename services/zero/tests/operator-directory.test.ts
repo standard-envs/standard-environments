@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdir, mkdtemp, readdir, rm, writeFile} from 'node:fs/promises';
+import {chmod, mkdir, mkdtemp, readdir, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
 import test, {type TestContext} from 'node:test';
@@ -33,4 +33,35 @@ test('a replica folder that is not a slot leaves its parent alone', /** One chec
   const made = await makeOperatorDirectory(join(root, 'checkout'));
   assert.deepEqual((await readdir(root)).sort(), ['checkout', 'operators-neighbour']);
   assert.deepEqual(await readdir(join(root, 'checkout')), [basename(made)]);
+});
+
+/** Housekeeping never stops a start: a launcher that failed here would restart-loop. */
+test('a leftover that cannot be deleted is named in one warning and the launch goes on', /** One stuck folder. */ async t => {
+  const data = await tree(t, 'operators-stuck/locked', 'operators-gone', 'green/operators-crashed');
+  const warn = t.mock.method(console, 'warn', /** Keep the test output clean. */ () => {});
+  await chmod(join(data, 'operators-stuck', 'locked'), 0o500);
+  try {
+    const made = await makeOperatorDirectory(join(data, 'green'));
+    assert.deepEqual((await readdir(data)).sort(), ['green', 'operators-stuck']);
+    assert.deepEqual(await readdir(join(data, 'green')), [basename(made)]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.match(String(warn.mock.calls[0].arguments[0]), /operators-stuck.*(EACCES|EPERM)/);
+  } finally {
+    await chmod(join(data, 'operators-stuck', 'locked'), 0o700);
+  }
+});
+
+/** The same for a folder that cannot be listed at all. */
+test('a parent that cannot be listed is named in one warning and the launch goes on', /** An unreadable parent. */ async t => {
+  const data = await tree(t, 'green/operators-crashed');
+  const warn = t.mock.method(console, 'warn', /** Keep the test output clean. */ () => {});
+  await chmod(data, 0o300);
+  try {
+    const made = await makeOperatorDirectory(join(data, 'green'));
+    assert.deepEqual(await readdir(join(data, 'green')), [basename(made)]);
+    assert.equal(warn.mock.callCount(), 1);
+    assert.ok(String(warn.mock.calls[0].arguments[0]).includes(`${data}:`));
+  } finally {
+    await chmod(data, 0o700);
+  }
 });
