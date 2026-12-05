@@ -211,8 +211,7 @@ def check(pr: int, remote: str) -> int:
     if done.returncode:
         return _report("polling policy", done)
     # Review finding shown invalid: these helpers are private, but the scripts ship
-    # together; test_merge_check exercises the merged gate's _diff_changes and the
-    # launcher worktree helpers for real when run_touched_tests.py changes.
+    # together and the check runs the merged tree's gate. STA-453 tracks test coverage.
     # Recorded before entering the pushed tree: deriving it later names that tree.
     gate_tmpdir = gate.make_gate_temp_dir()
     with (

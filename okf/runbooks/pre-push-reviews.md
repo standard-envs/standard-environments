@@ -51,7 +51,6 @@ sources:
   - "scripts/polling_guard/inventory.py"
   - "cli/tests/test_polling_policy.py"
   - "scripts/merge_check.py"
-  - "cli/tests/test_merge_check.py"
   - "images/control-plane/Dockerfile"
 related:
   - "okf/runbooks/pants-pilot.md"
