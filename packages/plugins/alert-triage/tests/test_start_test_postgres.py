@@ -39,9 +39,14 @@ ROOT_STUBS_ONLY = pytest.mark.skipif(
 )
 
 
+def data_path(tmp_path: Path) -> Path:
+    """Where the stub cluster's data dir lives under `tmp_path`, whether or not it exists."""
+    return tmp_path / "pg" / "16" / "main"
+
+
 def make_data_dir(tmp_path: Path) -> Path:
     """The stub cluster's data dir (mode 0700) holding `PG_VERSION` and `base/1/2652`; made on the first call."""
-    data = tmp_path / "pg" / "16" / "main"
+    data = data_path(tmp_path)
     if not data.exists():
         (data / "base" / "1").mkdir(parents=True)
         for relative in ("PG_VERSION", "base/1/2652"):
@@ -94,7 +99,7 @@ def run_script(tmp_path: Path, *bin_dirs: Path, uid: int, psql_exit: int = 0, st
         "STUB_PSQL_EXIT": str(psql_exit),
         "STUB_STATUS_EXIT": str(status_exit),
         "STUB_CALLS": str(calls),
-        "STUB_DATADIR": str(make_data_dir(tmp_path)),
+        "STUB_DATADIR": str(data_path(tmp_path)),
         "STUB_START_INODES": str(tmp_path / "start-inodes.txt"),
     }
     done = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, check=False)
@@ -124,6 +129,7 @@ def test_a_non_root_caller_whose_cluster_does_not_answer_is_told_root_must_start
 @ROOT_STUBS_ONLY
 def test_root_still_starts_a_stopped_cluster_and_creates_the_ge_role(tmp_path, stub_bin):
     """Root's path is as before: start the stopped cluster, then create `ge` as `postgres`, with no probe."""
+    make_data_dir(tmp_path)
     done, calls = run_script(tmp_path, stub_bin, uid=0, status_exit=3)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "start-test-postgres: 16 main up on 5432 with role ge"
@@ -174,6 +180,19 @@ def test_a_copy_left_by_an_interrupted_run_is_replaced_not_nested(tmp_path, stub
     assert [entry.name for entry in data.parent.iterdir()] == ["main"]
 
 
+@ROOT_STUBS_ONLY
+def test_a_swap_killed_between_its_renames_is_recovered_by_the_next_run(tmp_path, stub_bin):
+    """With `main` gone and the original in `main.old`, the next run restores it, then replaces it by a fresh copy."""
+    data = make_data_dir(tmp_path)
+    before = snapshot(data)
+    data.rename(data.parent / "main.old")
+    done, _ = run_script(tmp_path, stub_bin, uid=0, status_exit=3)
+    assert done.returncode == 0, done.stderr
+    assert {path: row[1:] for path, row in snapshot(data).items()} == {path: row[1:] for path, row in before.items()}
+    assert [entry.name for entry in data.parent.iterdir()] == ["main"]
+
+
+# Review finding shown invalid: moving `main` aside before the copy fails this test, because `main` is then missing.
 @ROOT_STUBS_ONLY
 def test_a_failed_copy_leaves_the_data_dir_as_it_was_and_starts_nothing(tmp_path, stub_bin, failing_cp_bin):
     """The swap comes after a complete copy, so a failed copy leaves the original untouched and no start follows."""

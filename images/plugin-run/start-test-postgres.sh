@@ -26,8 +26,12 @@ fi
 if ! pg_ctlcluster $cluster status >/dev/null 2>&1; then
   # overlayfs copies an image file up on its first read-write open, and a signal fails that open with EINTR
   # (trial 4ougkZa, 2026-12-05; STA-357 r3 and r4), so the cluster is copied to a sibling and renamed into place.
+  # Review findings shown invalid: status exits 3 when stopped and 1 when the dir is missing, and then the script stops
+  # before any rename, as `start` did; the repo mounts nothing over this dir; an empty `$data` stops it the same way.
   data=$(pg_lsclusters --no-header | awk 'NR == 1 { print $6 }')
-  rm -rf "$data.new"
+  # A run killed between the two renames left the original in `.old` and no `$data`; put it back first.
+  [ -e "$data" ] || mv "$data.old" "$data"
+  rm -rf "$data.new" "$data.old"
   cp -a "$data" "$data.new"
   mv "$data" "$data.old"
   mv "$data.new" "$data"
