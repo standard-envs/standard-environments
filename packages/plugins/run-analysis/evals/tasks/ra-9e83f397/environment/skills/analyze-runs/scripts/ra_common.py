@@ -13,6 +13,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
@@ -107,15 +108,15 @@ METHOD_LINES = {
         re.compile(r"^- `(\w+)` \(([^,)]+), a (point|flaw) the task should (?:meet|not show)\): ", re.M),
     ),
 }
-#: A line shaped like a tier (bold or not, `Tier3` too), rating or keyed bullet at any indent, marker or spacing,
-#: its key backticked, bare or hyphenated; a line that no pattern above reads is refused, never dropped.
+#: A line shaped like a tier (bold or not, any case, `Tier3` too), rating row (cell padding or none) or keyed item at
+#: any indent, bullet or number marker and spacing, its key backticked, bare or hyphenated; unread is refused.
 # Review note (STA-372): refusing such a line anywhere, examples and prose like `- Note: ...` included, is deliberate:
 # that is a bare owner line's shape, which no pattern can tell from prose, and skipping it would let `ra_check` hold
 # less than the brief shows. So is refusing a second pass-line sentence. A revision that adds one fails by name at
 # plan time; a worked example belongs in a fence, which is never read.
 KEY_LINE_SHAPE = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]+(?:\*\*)?Tier(?![a-z])|\| [^|]*\((?:`[^`]*`|\w+)\) \|"
-    r"|[-*+][ \t]+(?:`[^`]*`|[\w-]+[ \t]*[(:]))",
+    r"^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\*\*)?(?i:tier)(?![A-Za-z])|\|[^|\n]*\((?:`[^`]*`|\w+)\)[ \t]*\|"
+    r"|(?:[-*+]|\d{1,9}[.)])[ \t]+(?:`[^`]*`|[\w-]+[ \t]*[(:]))",
     re.M,
 )
 #: A Markdown code fence: up to three spaces in, then three or more backticks or tildes.
@@ -124,9 +125,14 @@ FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 INDENTED = re.compile(r"^(?: {4}| {0,3}\t)")
 #: A Setext underline: up to three spaces in, then only `=` or only `-`.
 SETEXT = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
-#: A line that cannot be a Setext heading's text: blank, an ATX heading (`#`s, then a space or the line's end), a
-#: list item, a quote or a table row.
-NOT_TITLE = re.compile(r"^[ \t]*$|^ {0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|\d+[.)][ \t]|>|\|)")
+#: An ATX heading: up to three spaces in, one to six `#`s, then a space or the line's end.
+ATX_HEADING = re.compile(r"^ {0,3}#{1,6}(?:[ \t]|$)")
+#: A line that cannot be a Setext heading's text: blank, an ATX heading, a quote or a table row.
+NOT_TITLE = re.compile(rf"^[ \t]*$|{ATX_HEADING.pattern}|^ {{0,3}}(?:>|\|)")
+#: A list item: its marker (a bullet, or one to nine digits and `.` or `)`) and the spaces before its text.
+LIST_ITEM = re.compile(r"^( {0,3}(?:[-*+]|\d{1,9}[.)]))( +|$)")
+#: A word in any quote marks prose uses for a name: straight or curly, double or single, or backticks.
+QUOTED = re.compile(r"[\"“”'‘’`](\w+)[\"“”'‘’`]")
 
 
 def in_fence(lines: list[str]) -> list[bool]:
@@ -143,16 +149,35 @@ def in_fence(lines: list[str]) -> list[bool]:
     return out
 
 
+def underlines_title(above: str, line: str) -> bool:
+    """Whether *line* underlines *above* as a Setext heading; a list item's text takes only an underline indented to
+    that text, as Markdown nests it in the item, and anything less indented is a thematic break."""
+    if NOT_TITLE.match(above) or SETEXT.match(above):
+        return False
+    above, line = above.expandtabs(4), line.expandtabs(4)
+    if not (item := LIST_ITEM.match(above)):
+        return bool(SETEXT.match(line))
+    marker, gap = item.groups()
+    if not above[item.end() :].strip() or len(gap) > 4:
+        return False  # an empty item, or one opening with indented code, has no text to underline
+    width = len(marker) + len(gap)
+    return not line[:width].strip() and bool(SETEXT.match(line[width:]))
+
+
 def refuse_setext(lines: list[str]) -> None:
     """Refuse a Setext heading (a prose line over `=` or `-`), which Markdown shows as a heading but the ATX section
-    bounds here and in the brief would miss; an indented line opens code only after a blank line or other code."""
+    bounds here and in the brief would miss; an indented line opens code after a blank line, a heading or code."""
+    # Review note (STA-372): a `---` inside a raw HTML block (`<div>` ... `</div>`) is refused too, though Markdown
+    # keeps it as HTML. That refusal names the line and the fix. METHOD.md has no HTML, and honouring HTML blocks
+    # would mean adding CommonMark's seven HTML start and end rules to a guard whose only job is refusing headings.
     code = in_fence(lines)
     for at, line in enumerate(lines):
-        if line.strip() and INDENTED.match(line) and (not at or code[at - 1] or not lines[at - 1].strip()):
+        opens = not at or code[at - 1] or not lines[at - 1].strip() or ATX_HEADING.match(lines[at - 1])
+        if line.strip() and INDENTED.match(line) and opens:
             code[at] = True
     for at in range(1, len(lines)):
         above = lines[at - 1]
-        if SETEXT.match(lines[at]) and not (code[at] or code[at - 1] or NOT_TITLE.match(above) or SETEXT.match(above)):
+        if not (code[at] or code[at - 1]) and underlines_title(above, lines[at]):
             raise Fatal(
                 f"METHOD.md line {at + 1} underlines {above.strip()!r} as a Setext heading; write it as an ATX "
                 "`#` heading, or put a blank line above a `---` rule"
@@ -225,7 +250,7 @@ def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
     for at, (*_, floor) in enumerate(found["ratings"]):
         if floor and (not at or float(floor) != cutoffs[at - 1]):
             raise Fatal(f"METHOD.md's rating 'more than {floor}' does not start where the rating above it ends")
-    clauses = {clause: re.findall(r"[\"“](\w+)[\"”]", clause) for clause in found["false_pass"]}
+    clauses = {clause: QUOTED.findall(clause) for clause in found["false_pass"]}
     if bare := [clause for clause, labels in clauses.items() if not labels]:
         raise Fatal(f"METHOD.md's rule 2 clauses {bare} quote no rating to mark `refused_on_false_pass`")
     refused = [label for labels in clauses.values() for label in labels]
@@ -242,17 +267,26 @@ def method_ratings(found: dict[str, list[Any]]) -> dict[str, dict[str, Any]]:
 
 
 def check_score_scale(text: str, found: dict[str, list[Any]], ratings: dict[str, dict[str, Any]]) -> None:
-    """Refuse a pass line past the brief's two decimals, a pass line or rating cutoff above 1 (the top of the score
-    scale), and a rule in *text* restating the pass line as another number (`0.6` and `0.60` agree)."""
-    line = float(found["pass_line"][0])
-    if abs(round(line, 2) - line) > 1e-9:
+    """Refuse a pass line with any nonzero digit past the brief's two decimals or above 1, a rating cutoff of 1 or more
+    (no gap on the 0-1 scale is wider), and a rule in *text* restating the pass line as another number."""
+    line, stated = float(found["pass_line"][0]), Decimal(found["pass_line"][0])
+    if stated != stated.quantize(Decimal("0.01")):
         raise Fatal(
             f"METHOD.md's pass line {found['pass_line'][0]} has more than two decimals, so the brief's "
             f"{line:.2f} and ra_check would differ"
         )
+    if line > 1:
+        raise Fatal(f"METHOD.md's pass line {found['pass_line'][0]} falls outside the 0-1 score scale")
     cutoffs = [row["max_gap"] for row in ratings.values() if row["max_gap"] != math.inf]
-    if outside := [value for value in (line, *cutoffs) if value > 1]:
-        raise Fatal(f"METHOD.md's pass line or rating cutoffs {outside} fall outside the 0-1 score scale")
+    if stuck := [value for value in cutoffs if value >= 1]:
+        raise Fatal(
+            f"METHOD.md's rating cutoffs {stuck} leave the rating after them unreachable, since no gap on the "
+            "0-1 score scale is more than 1"
+        )
+    # Review note (STA-372): only the forms the method itself uses to restate its pass line are read. A wider scan
+    # would refuse the shipped method, whose bad example says "above 0.70 ... at the pass line" (METHOD.md line 146),
+    # or would have to parse English. So "0.70 or lower", or "threshold is 0.70", are prose the brief shows unchecked;
+    # an unrelated "score above 0.70" is refused by value, so move that example into a fence.
     restated = re.findall(r"\b(?:at or below|score (?:is )?above) (-?\d+(?:\.\d+)?)", text)
     if stray := sorted({value for value in restated if float(value) != line}):
         raise Fatal(
@@ -266,7 +300,10 @@ def check_rule_bans(text: str, ratings: dict[str, dict[str, Any]]) -> None:
     another way cannot bind the brief while ra_check misses it."""
     by_name = {name.casefold(): row for key, row in ratings.items() for name in (key, row["label"])}
     _, rules = method_section(text, METHOD_LINES["false_pass"][0])
-    quoted = {word for word in re.findall(r"[\"“](\w+)[\"”]", rules) if word.casefold() in by_name}
+    # Review note (STA-372): only a quoted name counts. Rule 3 of the shipped method names Good, Fair and Poor bare
+    # to explain downgrades (METHOD.md line 160), so reading bare names would refuse it. A quoted name that only
+    # explains is refused too, and the refusal names the rating and the clause form to use.
+    quoted = {word for word in QUOTED.findall(rules) if word.casefold() in by_name}
     if unmarked := sorted(word for word in quoted if not by_name[word.casefold()].get("refused_on_false_pass")):
         raise Fatal(
             f"METHOD.md's Important rules quote ratings {unmarked} that no `you cannot rate its performance as` "
@@ -279,6 +316,10 @@ def diagnosis() -> dict[str, Any]:
     never read in part, when a check it runs finds a line the brief and ra_check would read differently."""
     lines = shared_file("failure-analysis", "METHOD.md").split("\n")
     refuse_setext(lines)
+    # Review note (STA-372): indented code is still read. Blanking it, as fences are, would silently drop a key line
+    # nested in a list, since four spaces after a blank line can be code or list content; read, it is refused by name.
+    # A pass line written only in indented code is the same number in the brief and in ra_check, and a second one
+    # is refused as a repeat.
     text = "\n".join("" if code else line for line, code in zip(lines, in_fence(lines), strict=True))
     found = method_rows(text)
     check_method_names(found)

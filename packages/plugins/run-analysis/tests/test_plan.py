@@ -663,6 +663,10 @@ def test_a_fenced_example_row_is_code_not_a_registry_key(monkeypatch):
             "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |",
             "| Fair (`fair`) | 1.50 or less |\n| Poor (`poor`) | more than 1.50 |",
         ),
+        (
+            "| Fair (`fair`) | 0.15 or less |\n| Poor (`poor`) | more than 0.15 |",
+            "| Fair (`fair`) | 1.00 or less |\n| Poor (`poor`) | more than 1.00 |",
+        ),
     ],
 )
 def test_a_pass_line_or_cutoff_above_the_score_scale_is_refused(monkeypatch, old, new):
@@ -694,10 +698,12 @@ def test_a_rule_restating_another_pass_line_is_refused(monkeypatch, restated):
         ra_common.diagnosis()
 
 
-def test_a_pass_line_past_two_decimals_is_refused(monkeypatch):
-    """The brief shows the pass line to two decimals, so `0.606` would read as `0.61` there but hold as 0.606."""
-    edited_method(monkeypatch, "The pass line is 0.60:", "The pass line is 0.606:")
-    with pytest.raises(ra_common.Fatal, match="pass line 0.606 has more than two decimals"):
+@pytest.mark.parametrize("stated", ["0.606", "0.6000000001", "0.5999999995"])
+def test_a_pass_line_past_two_decimals_is_refused(monkeypatch, stated):
+    """The brief shows the pass line to two decimals, so `0.606` would read as `0.61` there but hold as 0.606,
+    and a digit far past the second one still makes ra_check hold a different line from the brief's."""
+    edited_method(monkeypatch, "The pass line is 0.60:", f"The pass line is {stated}:")
+    with pytest.raises(ra_common.Fatal, match=f"pass line {stated} has more than two decimals"):
         ra_common.diagnosis()
 
 
@@ -721,6 +727,11 @@ def test_a_setext_heading_is_refused_by_the_check_and_the_brief(monkeypatch):
         ra_plan.demoted(["Appendix", "========"])
 
 
+def test_indented_code_right_under_a_heading_is_code_a_rule_follows():
+    """An indented line straight after an ATX heading opens a code block, so the `---` below it is a rule."""
+    assert ra_plan.demoted(["## Example", "    code", "---"]) == ["### Example", "    code", "---"]
+
+
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
     """`---` after a blank line, a list item or indented code is a thematic break, not a Setext underline."""
     lines = ["Text", "", "---", "- item", "---", "", "    code", "", "    more code", "---", "## After"]
@@ -728,11 +739,18 @@ def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refuse
 
 
 @pytest.mark.parametrize(
-    ("lines", "title"), [(["#topic", "---"], "#topic"), (["Title", "    continued", "---"], "continued")]
+    ("lines", "title"),
+    [
+        (["#topic", "---"], "#topic"),
+        (["Title", "    continued", "---"], "continued"),
+        (["1234567890. heading", "---"], "1234567890. heading"),
+        (["- Appendix", "  --------"], "- Appendix"),
+        (["10. Appendix", "    ===="], "10. Appendix"),
+    ],
 )
 def test_hash_text_or_an_indented_continuation_is_a_title_a_rule_underlines(lines, title):
-    """`#topic` (no space) is text, and an indented line right after text continues it, so `---` makes either a
-    Setext heading."""
+    """`#topic` (no space) and a ten-digit number are text, an indented line right after text continues it, and an
+    underline indented to a list item's text sits in the item, so `---` or `===` makes each a Setext heading."""
     with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
         ra_plan.demoted(lines)
 
@@ -757,6 +775,10 @@ def test_a_heading_with_closing_hashes_holds_its_section(monkeypatch):
         ("- `data_error` (", "-\t`data_error` ("),
         ("- `data_error` (", "- data_error  ("),
         ("- `data_error` (", "- data-error ("),
+        ("| Good (`good`) | 0.10 or less |", "|Good (`good`)|0.10 or less|"),
+        ("- **Tier 3:", "- **tier 3:"),
+        ("- **Tier 3:", "1. **Tier 3:"),
+        ("- `data_error` (", "1. `data_error` ("),
     ],
 )
 def test_a_keyed_line_in_a_shape_the_patterns_skip_is_refused_not_dropped(monkeypatch, old, new):
@@ -774,11 +796,14 @@ def test_a_repeated_section_heading_is_refused(monkeypatch):
         ra_common.diagnosis()
 
 
-def test_a_ban_worded_past_the_false_pass_clause_is_refused(monkeypatch):
-    """A rule barring "Good" in other words binds the brief while ra_check would miss it."""
+@pytest.mark.parametrize(
+    ("quoted", "name"), [('"Good"', "Good"), ("'Good'", "Good"), ("‘Good’", "Good"), ("`good`", "good")]
+)
+def test_a_ban_worded_past_the_false_pass_clause_is_refused(monkeypatch, quoted, name):
+    """A rule barring "Good" in other words, in any quote marks, binds the brief while ra_check would miss it."""
     rule = 'you cannot rate its performance as "Great".**'
-    edited_method(monkeypatch, rule, f'{rule} Nor may it be rated "Good".')
-    with pytest.raises(ra_common.Fatal, match=r"\['Good'\]"):
+    edited_method(monkeypatch, rule, f"{rule} Nor may it be rated {quoted}.")
+    with pytest.raises(ra_common.Fatal, match=rf"\['{name}'\]"):
         ra_common.diagnosis()
 
 
