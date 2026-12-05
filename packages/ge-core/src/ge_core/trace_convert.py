@@ -28,7 +28,7 @@ from ge_core import plugin_atif
 from ge_core.bundle import MAX_BUNDLE_DECOMPRESSED_BYTES
 from ge_core.file_scrub import READ_BYTES, scrubbed_text_chunks
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.layer_manifest import LayerEntry, decode_layer_manifest
+from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, digest_bytes
 from ge_core.pinned_clis import PluginRun, pinned_cli
 from ge_core.plugin_exec import (
     ERROR_TAIL_BYTES,
@@ -687,14 +687,8 @@ async def run_conversion(
                 "native.bin",
                 max_bytes=MAX_BUNDLE_DECOMPRESSED_BYTES,
             )
-            native_obj = await storage.put_file(
-                native_path,
-                expected_digest=native_digest,
-                content_type="application/octet-stream",
-            )
-            published.append(native_obj.digest)
-            lane_digests = [native_obj.digest]
-            atif_digest: str | None = None
+            atif_bytes: bytes | None = None
+            lane_digests = [native_digest]
             if info.get("has_atif"):
                 atif_bytes = await asyncio.to_thread(
                     _read_regular_file,
@@ -704,17 +698,25 @@ async def run_conversion(
                     "atif.json",
                     max_bytes=plugin_atif.MAX_ATIF_BYTES,
                 )
-                atif_obj = await storage.put_bytes(
-                    atif_bytes, content_type="application/json"
-                )
-                published.append(atif_obj.digest)
-                lane_digests.append(atif_obj.digest)
-                atif_digest = atif_obj.digest
-            # Write a create-only checkpoint per lane so Cloud Run never overwrites.
+                lane_digests.append(digest_bytes(atif_bytes))
+            # Checkpoint digests before CAS puts so mid-lane cancel stays reclaimable.
             await named.write(
                 checkpoint_name(order.group_id, lane.index),
                 json.dumps(lane_digests).encode("utf-8"),
             )
+            native_obj = await storage.put_file(
+                native_path,
+                expected_digest=native_digest,
+                content_type="application/octet-stream",
+            )
+            published.append(native_obj.digest)
+            atif_digest: str | None = None
+            if atif_bytes is not None:
+                atif_obj = await storage.put_bytes(
+                    atif_bytes, content_type="application/json"
+                )
+                published.append(atif_obj.digest)
+                atif_digest = atif_obj.digest
             converted_lanes.append(
                 ConvertedLane(
                     lane_id=lane.lane_id,

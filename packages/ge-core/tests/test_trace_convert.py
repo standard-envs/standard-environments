@@ -864,3 +864,60 @@ async def test_post_masking_atif_expansion_drops_atif_without_failing_group(
     assert len(result.lanes) == 1
     assert result.lanes[0].atif_digest is None
     assert result.lanes[0].native_digest in cas.objects
+
+
+async def test_checkpoint_is_written_before_cas_puts_so_mid_lane_cancel_reclaims(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Write-ahead checkpoint records native+ATIF digests before CAS puts."""
+    import asyncio
+
+    traj_bytes = json.dumps(_fake_harbor_trajectory(f"secret {RAW_SECRET}")).encode()
+    cas = _MemoryCas()
+    manifest_digest = _upload_manifest(cas, {"trial/trajectory.json": traj_bytes})
+    named = _MemoryNamedStore()
+
+    async def cancel_on_atif(data: bytes, *, content_type: str = "") -> StoredObject:
+        """Simulate cancellation during ATIF put after native already uploaded."""
+        del data, content_type
+        raise asyncio.CancelledError("cancelled during ATIF put")
+
+    monkeypatch.setattr(cas, "put_bytes", cancel_on_atif)
+
+    async def run_local(
+        argv: list[str],
+        *,
+        home: Path,
+        env: dict[str, str],
+        launcher: Any,
+        egress: bool,
+        timeout: float | None = None,
+    ) -> int:
+        """Run sandbox conversion inline."""
+        del home, env, launcher, egress, timeout
+        convert_sandbox_dir(Path(argv[argv.index("--sandbox-convert") + 1]))
+        return 0
+
+    monkeypatch.setattr("ge_core.trace_convert._run_sandboxed", run_local)
+    order = TraceConvertOrder(
+        group_id=GROUP_ID,
+        source="harbor",
+        upload_manifest_digest=manifest_digest,
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    with pytest.raises(asyncio.CancelledError):
+        await run_conversion(
+            order,
+            storage=cast(ObjectStorage, cas),
+            named=named,
+            work=tmp_path / "work",
+            launcher=Path("/bin/true"),
+        )
+    # Native blob was uploaded before ATIF cancel, and checkpoint already recorded it.
+    assert len(cas.put_file_digests) == 1
+    ckpt = checkpoint_name(GROUP_ID, 0)
+    assert ckpt in named.files
+    recorded = json.loads(named.files[ckpt])
+    assert cas.put_file_digests[0] in recorded
+    assert result_name(GROUP_ID) not in named.files
