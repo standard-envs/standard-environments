@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-228-beacon-fallback-fetch"
+  at: "2026-12-04T23:54:42.227052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because gcp-control-plane.md changed (the page-read beacon paragraph). Searched both notes for beacon, page-reads, read_fallback and usage/page-reads: neither describes how a page-read report is sent. compute-usage-metering.md's one match is a page clock's timer, not the report. Not read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-228-beacon-fallback-fetch"
+  at: "2026-12-04T23:54:42.227052Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because gcp-control-plane.md changed (the page-read beacon paragraph). Searched both notes for beacon, page-reads, read_fallback and usage/page-reads: neither describes how a page-read report is sent. compute-usage-metering.md's one match is a page clock's timer, not the report. Not read in full."
