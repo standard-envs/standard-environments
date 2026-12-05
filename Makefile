@@ -242,9 +242,6 @@ test-apex:
 	uv run pytest services/api/tests/test_harbor_dataset_sample.py \
 		services/api/tests/test_z_harbor_dataset_apex.py -q -m apex
 
-# The pooled upload path against the real GCS bucket, on a small synthetic
-# envelope. Needs ADC, GE_STORAGE__* pointing at a bucket, and its own
-# database. Never runs in CI: it writes objects that are never deleted.
 # -- GCP Batch lane (ticket 121) ------------------------------------------
 tf-plan:
 	$(TF_RUN) -chdir=infra/gcpbatch plan -input=false

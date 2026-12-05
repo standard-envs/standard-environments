@@ -1,4 +1,4 @@
-"""The HTTP control plane does not require the optional execution binary."""
+"""API start-up pieces that need no database: restless requests, settings, cleanup."""
 
 import asyncio
 import gc
@@ -23,7 +23,7 @@ from ge_core.config import get_settings
 
 @pytest.fixture(autouse=True)
 def _a_named_database(monkeypatch) -> None:
-    """Use the isolated database and suppress unrelated background probes."""
+    """Give settings a URL that nothing here connects to; mute background probes."""
     monkeypatch.setenv("GE_API_DATABASE_URL", test_database_url())
     monkeypatch.setattr(main_module, "schedule_live_report", lambda *_: [])
     monkeypatch.setattr(main_module.SiteCountsPublisher, "start", lambda *_: None)
