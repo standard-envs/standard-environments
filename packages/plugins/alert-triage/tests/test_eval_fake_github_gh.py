@@ -764,7 +764,7 @@ def test_a_resolve_that_cannot_be_answered_resolves_nothing(world):
     for refused in (stranger, unknown, number):
         assert refused["data"] == {"resolveReviewThread": None} and refused["errors"][0]["type"] == "NOT_FOUND"
     assert (unfilled["data"], unfilled["errors"][0]["type"]) == (None, "UNHELD")
-    assert "threads" not in world.logged()[-2]
+    assert ["threads" in line for line in world.logged()[-4:]] == [False] * 4
     assert [node["isResolved"] for node in world.threads()] == [False]
 
 

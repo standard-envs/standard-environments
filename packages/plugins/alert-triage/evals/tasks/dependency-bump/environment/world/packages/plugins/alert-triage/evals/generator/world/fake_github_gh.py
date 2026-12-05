@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 from exchange import Answer, stamp
 from fake_github_rounds import Post, Refused, Reviewer, Rounds, association, cursor, page, reactions
-from fake_github_search import matches, parse_query, sort_key, updated_at
+from fake_github_search import ORDER_FIELDS, matches, parse_query, sort_key, updated_at
 from graphql import (
     DocumentNode,
     FieldNode,
@@ -119,26 +119,39 @@ def new_pull(
 def _kept(selection: SelectionNode, variables: VariableValues) -> bool:
     """Whether `@skip` and `@include` leave a selection in the answer, as execution decides with `variables`."""
     skip = get_directive_values(GraphQLSkipDirective, selection, variables)
+    if skip and skip["if"]:
+        return False  # graphql-core's `should_include_node` returns here without reading `@include`
     include = get_directive_values(GraphQLIncludeDirective, selection, variables)
-    return not (skip and skip["if"]) and not (include and not include["if"])
+    return not (include and not include["if"])
 
 
 def _fields(
-    selections: SelectionSetNode | None, fragments: Mapping[str, FragmentDefinitionNode], variables: VariableValues
+    selections: SelectionSetNode | None,
+    fragments: Mapping[str, FragmentDefinitionNode],
+    variables: VariableValues | None,
 ) -> list[FieldNode]:
     """The fields a selection set picks, through its inline fragments and fragment spreads, leaving out what `@skip`
-    or `@include` drops."""
+    or `@include` drops with `variables`; with None no directive is read."""
     found: list[FieldNode] = []
     for selection in selections.selections if selections else ():
-        if not _kept(selection, variables):
+        if variables is not None and not _kept(selection, variables):
             continue
         if isinstance(selection, FieldNode):
             found.append(selection)
         elif isinstance(selection, InlineFragmentNode):
             found += _fields(selection.selection_set, fragments, variables)
         elif isinstance(selection, FragmentSpreadNode) and selection.name.value in fragments:
-            found += _fields(fragments[selection.name.value].selection_set, fragments, variables)
+            # a spread never re-enters its own fragment, so a cycle in a document validation refused ends
+            rest = {name: d for name, d in fragments.items() if name != selection.name.value}
+            found += _fields(fragments[selection.name.value].selection_set, rest, variables)
     return found
+
+
+def _written(document: DocumentNode) -> list[str]:
+    """Every root field a document writes, through its fragments, with no directive read: what a refused one asked."""
+    fragments = {d.name.value: d for d in document.definitions if isinstance(d, FragmentDefinitionNode)}
+    operations = [d for d in document.definitions if isinstance(d, OperationDefinitionNode)]
+    return [field.name.value for op in operations for field in _fields(op.selection_set, fragments, None)]
 
 
 def _reaches(info: GraphQLResolveInfo, *names: str) -> bool:
@@ -192,10 +205,13 @@ def _located(error: GraphQLError) -> dict[str, Any]:
 
 def _static(document: DocumentNode, error: GraphQLError) -> dict[str, Any] | None:
     """A validation error as GitHub writes it: the two recorded kinds in GitHub's own words, any other in
-    graphql-core's; None for the one difference GitHub lets through (a field's type with and without `!`)."""
-    # Review (bot, 2026-12-04), not changed: GitHub runs `String` beside `String!` under one alias, not only for
-    # `gh`'s pair. It answered `... on User { x: name } ... on Organization { x: login }` with data on 2026-12-04.
-    if re.search(r"conflicting types '(\w+)' and '\1!'|conflicting types '(\w+)!' and '\2'", error.message):
+    graphql-core's; None for the one GitHub lets through, an alias whose only conflicts are its fields' types."""
+    # GitHub answered `... on PullRequest { s: number } ... on Issue { s: title }` (Int!, String!) with data, and
+    # refused `y: login` beside `y: url` though a sibling `x` differed only in `!`, on 2026-12-05.
+    # Review (bot, 2026-12-05), not changed: no check that the parents are exclusive is needed. Where two parents can
+    # overlap, graphql-core reports different fields or arguments before it compares types. So `x: description
+    # x: nameWithOwner` on one `Repository` is refused as different fields and never reaches this waiver.
+    if "conflicting types" in error.message and not re.search(r"are different fields|they have ", error.message):
         return None  # `gh pr view`'s own query selects `User.name` (String) beside `Team.name` (String!)
     field = error.nodes[0] if error.nodes else None
     missing = re.match(r"Cannot query field '(\w+)' on type '(\w+)'\.", error.message)
@@ -290,6 +306,9 @@ class Gh:
                 # took it in adds what it grew by, and one that moved back holds nothing.
                 if ahead or last != tip:
                     row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
+                if last and last != tip:
+                    # a push moves GitHub's `updated_at`, dated when refresh reads the new tip
+                    row["pushed_at"] = self._clock()
                 row["tip"] = tip
 
     def root(self) -> Answer:
@@ -301,6 +320,9 @@ class Gh:
         sent = body if isinstance(body, dict) else {}
         query, variables, name = sent.get("query"), sent.get("variables"), sent.get("operationName")
         entry: dict[str, Any] = {"call": "graphql", "operation": ""}
+        # Review (bot, 2026-12-05), not changed: one call's `_viewer`, `_said` and `_undo` are kept on the shared
+        # instance, yet no two calls interleave. `GithubRest.answer` holds its lock through `_route`, this method's
+        # only caller.
         before, self._undo, self._shown, self._viewer, self._said = set(self._pulls), [], set(), viewer, {}
         self.refresh()
         # Each `gh` call starts Codex's reviews on a head it finds; the verifier's `state()` starts none.
@@ -311,6 +333,9 @@ class Gh:
             self._reviewer.begin()
         kind, errors, ready = self._prepare(query, variables, name)
         if ready is None:
+            if isinstance(query, str) and kind not in ("BAD_REQUEST", "PARSE"):
+                # a document refused once it parses still names what it asked for, a merge among them
+                entry["fields"] = _written(parse(query))
             return entry | {"refused": kind}, Answer(200, {"errors": errors})
         document, operation, coerced = ready
         root = _fields(
@@ -332,10 +357,11 @@ class Gh:
         if not any(error["type"] == "UNHELD" for error in said):
             refused = {"refused": said[0]["type"]} if said else {}
             return entry | self._said | refused, Answer(200, {"data": done.data} | ({"errors": said} if said else {}))
-        for opened in set(self._pulls) - before:
-            del self._pulls[opened]  # a create whose answer could not be given opened nothing
         for step in reversed(self._undo):
-            step()  # and a resolve, comment, edit or card whose answer could not be given changed nothing
+            step()  # a resolve, comment, edit or card whose answer could not be given changed nothing
+        # and a create opened nothing, taken back last since the undo steps above read its row
+        for opened in set(self._pulls) - before:
+            del self._pulls[opened]
         return entry | {"refused": "UNHELD"}, Answer(200, {"data": None, "errors": said})
 
     def _prepare(
@@ -420,6 +446,12 @@ class Gh:
         """A field's value from the row the world holds; a held callable gets the field's arguments. A field the world
         does not hold gets the empty value its type gives, or is refused when that type has none."""
         name = info.field_name
+        # GitHub refused cli/cli's `issues { nodes { number } }` with no page size but answered its `totalCount`
+        unbounded = asked.get("first") is None and asked.get("last") is None
+        connection = unbounded and get_named_type(info.return_type).name.endswith("Connection")
+        if connection and any(_reaches(info, end) for end in ("nodes", "edges", "pageInfo")):
+            said = f"You must provide a `first` or `last` value to properly paginate the `{name}` connection."
+            raise Refused("MISSING_PAGINATION_BOUNDARIES", said)
         if isinstance(source, Mapping) and name in source:
             value = source[name]
             return value(info, **asked) if callable(value) else value
@@ -543,14 +575,20 @@ class Gh:
         owned = self._owned()
         pulls = [(repo, number) for repo, number in self._pulls if repo in owned]
         found: dict[str, Any] | None = None
-        if kind == "R" and at.isdigit() and 0 < int(at) <= len(self._repos) and self._repos[int(at) - 1] in owned:
-            found = self._repository(self._repos[int(at) - 1])
+        if kind == "R":
+            served = enumerate(self._repos, start=1)
+            found = next((self._repository(repo) for n, repo in served if str(n) == at and repo in owned), None)
         elif kind == "PR":
             found = next((self._pull(*key) for key in pulls if str(key[1]) == at), None)
         elif kind == "U":
             found = next((self._account(u["login"]) for u in self._users.values() if str(u["id"]) == at), None)
-        elif kind == "BOT":
-            found = self._account(at.removeprefix("_")) if at.startswith("_") else None
+        elif kind == "BOT" and at.startswith("_"):
+            rows = [self._pulls[key] for key in pulls]
+            said = [c for row in rows for c in row["comments"] + row["reviews"]]
+            said += [c for row in rows for thread in row["threads"] for c in thread["comments"]]
+            account = self._account(at[1:])  # a bot is known only by what it wrote where the viewer may read
+            named = {row["author"] for row in rows} | {c["author"] for c in said}
+            found = account if account["__typename"] == "Bot" and account["login"] in named else None
         elif kind == "IC":
             held = [(key, c) for key in pulls for c in self._pulls[key]["comments"] if str(c["id"]) == at]
             found = self._issue_comment(*held[0][0], held[0][1]) if held else None
@@ -593,8 +631,8 @@ class Gh:
         ]
         rows = [] if labels else rows
         order = orderBy or {"field": "CREATED_AT", "direction": "ASC"}
-        when = updated_at if order["field"] == "UPDATED_AT" else (lambda row: row["created"])
-        rows.sort(key=lambda pair: (when(pair[1]), pair[0][1]), reverse=order["direction"] == "DESC")
+        field = ORDER_FIELDS[order["field"]]
+        rows.sort(key=lambda pair: (sort_key(field, pair[1]), pair[0][1]), reverse=order["direction"] == "DESC")
         return page(info, [self._pull(*key) for key, _ in rows], **asked)
 
     @staticmethod
@@ -710,14 +748,31 @@ class Gh:
         }
 
     def _conversation(self, info: GraphQLResolveInfo, repo: str, number: int, **asked: Any) -> dict[str, Any]:
-        """A page of a pull request's conversation, oldest first. An answer that shows the comments' bodies brings
-        Codex's card up to date first, since only such an answer shows it; no REST route serves one."""
+        """A page of a pull request's conversation, oldest first. An answer whose page holds Codex's card and shows its
+        body brings the card up to date; no other answer moves it, and no REST route serves one."""
         key = (repo, number)
+
+        def read() -> dict[str, Any]:
+            """The page as the conversation now stands."""
+            return page(info, [self._issue_comment(repo, number, c) for c in self._pulls[key]["comments"]], **asked)
+
         shows = _reaches(info, "nodes", "body") or _reaches(info, "edges", "node", "body")
-        if self._reviewer and shows and key not in self._shown:
-            self._shown.add(key)
-            self._undo.append(self._reviewer.show(key))
-        return page(info, [self._issue_comment(repo, number, c) for c in self._pulls[key]["comments"]], **asked)
+        reviewer = self._reviewer if shows and key not in self._shown else None
+        if reviewer is None:
+            return read()
+        undo = reviewer.show(key)
+        try:
+            answer = read()
+        except Exception:
+            undo()  # a page the fake could not give showed no card, so the show is taken back
+            raise
+        posted = reviewer.card_of(key)
+        if posted is None or all(node["databaseId"] != posted["id"] for node in answer["nodes"]):
+            undo()  # a page without the card neither posts nor moves it, so the show is taken back
+            return read()
+        self._shown.add(key)
+        self._undo.append(undo)
+        return answer
 
     def _merge_state(self, repo: str, row: Mapping[str, Any]) -> str:
         """GitHub's merge state from git's merge test of the head into its base. A merged pull request reads UNKNOWN,

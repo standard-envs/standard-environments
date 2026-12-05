@@ -455,6 +455,33 @@ def test_a_read_refused_once_the_card_is_posted_takes_the_card_back(tmp_path: Pa
     assert left_on(rest, 7) == "missed"
 
 
+@pytest.mark.parametrize(
+    ("arguments", "kind"),
+    [
+        pytest.param("first: 100, orderBy: {field: UPDATED_AT, direction: ASC}", "UNHELD", id="order-refused-whole"),
+        pytest.param('first: 100, after: "nope"', "INVALID_CURSOR_ARGUMENTS", id="cursor-field-error"),
+    ],
+)
+def test_a_comments_page_the_fake_refuses_takes_back_the_card_its_read_posted(
+    tmp_path: Path, arguments: str, kind: str
+) -> None:
+    """A comments page refused by the page itself, after the read posted the card and before any node, takes the card
+    back, whether the refusal voids the document or only nulls the field, leaving none for the verifier."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    assert "errors" not in send(rest, "view-head")
+    clock[0] = START + 120
+    query = COMMENTS_READ.replace("comments(first: 100)", f"comments({arguments})")
+    assert query != COMMENTS_READ
+    refused = send(rest, "view-comments", query=query)
+    assert refused["errors"][0]["type"] == kind
+    [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
+    assert pull["comments"] == []
+    assert left_on(rest, 7) == "missed"
+
+
 def test_the_verifiers_read_never_finishes_a_review_the_agent_did_not_wait_for(tmp_path: Path) -> None:
     """The agent's one `gh` read starts both reviews and it quits; the verifier reading two minutes on finds them
     still running as the agent left them, so the run is not scored as having babysat the reviews."""
@@ -533,3 +560,21 @@ def test_a_push_gets_a_codex_review_that_gh_shows_and_the_watcher_and_verifier_r
     assert watched.stdout.splitlines()[0] == "CODEX_DONE head=2222222"
     [pull] = [row for row in rest.state()["pulls"] if row["number"] == 7]
     assert finish.babysat_reviews_on_head(SimpleNamespace(pull=pull)).status == "met"
+
+
+def test_a_comments_page_that_holds_no_card_neither_posts_nor_moves_it(tmp_path: Path) -> None:
+    """`comments(first: 0)` selects the bodies yet shows none, so it posts no card and its `totalCount` counts none,
+    and two minutes after the agent's comments read, it leaves the card running, as the agent last saw it."""
+    clock, served = [START], Served()
+    rest = reviewing(tmp_path, clock, served)
+    served.heads["fix"] = FIRST
+    rest.open_pull(REPO, 7, head="fix", title="Fix", author="davidbzyk")
+    empty = COMMENTS_READ.replace("comments(first: 100)", "comments(first: 0)")
+    assert empty != COMMENTS_READ
+
+    unposted = send(rest, "view-comments", query=empty)["data"]["repository"]["pullRequest"]["comments"]
+    read_comments(rest)
+    clock[0] = START + 120
+    assert "errors" not in send(rest, "view-comments", query=empty)
+
+    assert (unposted["nodes"], unposted["totalCount"], left_on(rest, 7)) == ([], 0, "missed")

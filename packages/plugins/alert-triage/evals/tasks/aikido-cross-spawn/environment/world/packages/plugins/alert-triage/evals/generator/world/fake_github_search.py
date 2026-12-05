@@ -63,6 +63,9 @@ def _tokenize_query(query: str) -> list[tuple[str, bool]]:
             raw.append(part)
     except ValueError:  # GitHub reads what follows a quote that never closes as words and qualifiers
         raw += lexer.token[1:].split()  # `token` holds the quote and the rest of the query (shlex docs)
+    # Review (bot, 2026-12-05), not changed: a quote inside a word, as in `author:"octo`, stays in the value. GitHub
+    # keeps it too: its graph search found no pull request for `repo:cli/cli is:pr author:"williammartin` on
+    # 2026-12-05, where `author:williammartin` found 279.
     tokens: list[tuple[str, bool]] = []
     for part in raw:
         unquoted = _unquote(part)
@@ -85,10 +88,16 @@ def _parse_sort(val: str) -> tuple[str, bool]:
 
 
 def updated_at(row: Mapping[str, Any]) -> float:
-    """When a pull request last changed: its opening, close or edit, or its latest comment, reply or review."""
+    """When a pull request last changed: its opening, close, edit or head push, or its latest comment, reply or
+    review."""
     said = [c["at"] for c in row["comments"]] + [r["at"] for r in row["reviews"]]
     said += [c["at"] for thread in row["threads"] for c in thread["comments"]]
-    return float(max([row["created"], row.get("closed_at") or 0, row.get("edited_at") or 0, *said]))
+    moved = [row.get("closed_at") or 0, row.get("edited_at") or 0, row.get("pushed_at") or 0]
+    return float(max([row["created"], *moved, *said]))
+
+
+#: The graph's `IssueOrderField` values, as `sort_key` names them.
+ORDER_FIELDS = {"CREATED_AT": "created", "UPDATED_AT": "updated", "COMMENTS": "comments"}
 
 
 def sort_key(field: str, row: Mapping[str, Any]) -> float:
@@ -138,6 +147,9 @@ def parse_query(query: str, me: str | None) -> ParsedQuery:
     terms: list[str] = []
     sort_spec: tuple[str, bool] | None = None
     for token, quoted in _tokenize_query(query):
+        # GitHub reads these as logical operators, never as words (2026-12-04)
+        if not quoted and token in ("AND", "OR", "NOT"):
+            raise ValueError(f"unsupported search operator {token}")
         # `gh search` sends its words inside `( … )`, which GitHub reads as grouping
         if not quoted and token in ("(", ")"):
             continue

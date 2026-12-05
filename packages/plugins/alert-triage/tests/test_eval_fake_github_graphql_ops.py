@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import time
 from base64 import b64decode, b64encode
 from collections.abc import Callable
 from pathlib import Path
@@ -87,8 +88,20 @@ class _StubGit:
         return True
 
 
-def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0) -> tuple[Any, Any]:
-    """Build a GithubRest backed by _StubGit so tests run in milliseconds."""
+class _PushedGit(_StubGit):
+    """`_StubGit` whose branches a test can push to another commit."""
+
+    def __init__(self) -> None:
+        """Start each branch where `_StubGit` puts it."""
+        self.tips = _StubGit().refs(REPO)
+
+    def refs(self, repo: str) -> dict[str, str]:
+        """Each branch's tip as last pushed."""
+        return dict(self.tips)
+
+
+def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0, git: Any = None) -> tuple[Any, Any]:
+    """Build a GithubRest backed by _StubGit, or the given stub, so tests run in milliseconds."""
     log = Log(tmp_path / "calls.jsonl")
     fake = GithubRest(
         log,
@@ -97,7 +110,7 @@ def _fast_rest(tmp_path: Path, clock: Callable[[], float] = lambda: 1764652800.0
         installations={1: [REPO]},
         users={OWNER: {"login": "davidbzyk", "id": 7, "name": "Owner"}},
         clock=clock,
-        git=_StubGit(),
+        git=git or _StubGit(),
     )
     return fake, log
 
@@ -690,6 +703,27 @@ def test_an_edit_counts_as_the_last_change_in_both_searches(tmp_path: Path) -> N
     assert [node["number"] for node in graph] == [1, 2]
 
 
+def test_a_push_to_the_head_counts_as_the_last_change_in_both_searches(tmp_path: Path) -> None:
+    """A push that moves a pull request's head makes it the last changed in both searches, dated when the fake
+    first sees the new head. GitHub moved #3481's `updated_at` to its force-push, 05:03:12Z on 2026-12-05."""
+    now, git = [1764652800.0], _PushedGit()
+    fake, _ = _fast_rest(tmp_path, clock=lambda: now[0], git=git)
+    fake.open_pull(REPO, 1, head=HEAD, title="Older", author="davidbzyk")
+    now[0] += 60
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Newer", author="davidbzyk")
+    now[0] += 60
+    git.tips[f"refs/heads/{HEAD}"] = CAPTURE_TIP
+    query = f"repo:{REPO} sort:updated-desc"
+    headers = {"authorization": f"token {OWNER}"}
+
+    rest = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", urlencode({"q": query})))
+    graph = _ask(fake, SEARCH, {"q": query})["data"]["search"]["nodes"]
+
+    pushed, opened = (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) for at in (now[0], now[0] - 60))
+    assert [(item["number"], item["updated_at"]) for item in rest.body["items"]] == [(1, pushed), (2, opened)]
+    assert [node["number"] for node in graph] == [1, 2]
+
+
 def test_a_branch_never_pushed_is_refused_its_commit_instead_of_answered_null(tmp_path: Path) -> None:
     """GitHub's schema gives every pull request a head and a base commit, so one the world holds no commit for is
     refused `UNHELD`, while a pushed branch's commit on the same pull request is still answered."""
@@ -729,3 +763,173 @@ def test_a_page_read_past_a_cursor_says_what_lies_on_its_other_side(tmp_path: Pa
     assert [node["id"] for node in forward["nodes"] + backward["nodes"]] == [made[2], made[0]]
     assert (forward["pageInfo"]["hasPreviousPage"], forward["pageInfo"]["hasNextPage"]) == (True, False)
     assert (backward["pageInfo"]["hasPreviousPage"], backward["pageInfo"]["hasNextPage"]) == (False, True)
+
+
+def test_a_refused_document_that_opens_and_comments_on_a_pull_request_leaves_neither(tmp_path: Path) -> None:
+    """A document that opens pull request 2, comments on it and then selects a field the world never held is refused
+    whole, and the comment is taken back before the pull request it is on."""
+    fake, _ = _seeded(tmp_path)
+    info = _recorded("repository-info")
+    repo_id = _ask(fake, info["query"], info["variables"])["data"]["repository"]["id"]
+    sent = _recorded("create-pull-request")["variables"]["input"]
+    sent = sent | {"repositoryId": repo_id, "baseRefName": "main", "headRefName": CAPTURE}
+    create = "createPullRequest(input: $input) { pullRequest { number } }"
+    comment = 'addComment(input: {subjectId: "PR_eval2", body: "b"}) { subject { ... on PullRequest { bodyHTML } } }'
+
+    answer = _ask(fake, f"mutation($input: CreatePullRequestInput!) {{ {create} {comment} }}", {"input": sent})
+
+    assert (answer["data"], answer["errors"][0]["type"]) == (None, "UNHELD")
+    assert [(pull["number"], pull["comments"]) for pull in fake.state()["pulls"]] == [(1, [])]
+
+
+def test_pull_requests_ordered_by_comments_count_their_comments(tmp_path: Path) -> None:
+    """`orderBy: {field: COMMENTS}`, one of `IssueOrderField`'s three values, orders pull requests by how many
+    comments each has, as the search's `sort:comments` does."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head=CAPTURE, title="Two comments", author="davidbzyk")
+    fake.open_pull(REPO, 3, head="third", title="One comment", author="davidbzyk")
+    for number, body in ((2, "a"), (2, "b"), (3, "c")):
+        fake.add_comment(REPO, number, author="davidbzyk", body=body)
+    read = (
+        f"{{ {IN_REPO} {{ pullRequests(first: 5, orderBy: {{field: COMMENTS, direction: %s}}) "
+        "{ nodes { number } } } }"
+    )
+
+    def order(direction: str) -> list[int]:
+        """The numbers in the order the answer lists them."""
+        nodes = _ask(fake, read % direction, {})["data"]["repository"]["pullRequests"]["nodes"]
+        return [node["number"] for node in nodes]
+
+    assert (order("DESC"), order("ASC")) == ([2, 3, 1], [1, 3, 2])
+
+
+@pytest.mark.parametrize("side", ["after", "before"])
+def test_a_cursor_the_fake_cannot_read_is_refused_on_an_empty_connection(tmp_path: Path, side: str) -> None:
+    """An unreadable cursor is refused before any node is read, as GitHub refused `labels(first: 2, after: "not a
+    cursor")` on #3481, which has no labels, on 2026-12-04; pull request 1's comments are an empty connection."""
+    fake, _ = _seeded(tmp_path)
+    read = (
+        f"{{ {IN_REPO} {{ pullRequest(number: 1) "
+        f'{{ comments(first: 2, {side}: "not a cursor") {{ totalCount }} }} }} }}'
+    )
+
+    answer = _ask(fake, read, {})
+
+    assert answer["errors"][0]["type"] == "INVALID_CURSOR_ARGUMENTS"
+
+
+@pytest.mark.parametrize("operator", ["AND", "OR", "NOT"])
+def test_a_logical_operator_is_refused_by_both_searches(tmp_path: Path, operator: str) -> None:
+    """An unquoted `AND`, `OR` or `NOT` is refused, since GitHub reads one as a logical operator, never a word (it
+    answered `is:pr is:open OR is:closed` with a 422 on 2026-12-04); quoted, or in lower case, it stays a word."""
+    fake, _ = _seeded(tmp_path)
+    fake.open_pull(REPO, 2, head=CAPTURE, title=f"Capture {operator.lower()} crash", author="davidbzyk")
+    query = f"repo:{REPO} is:pr is:open {operator} capture"
+    headers = {"authorization": f"token {OWNER}"}
+
+    rest = fake.answer(Call("GET", "api.github.com", "/search/issues", headers, b"", urlencode({"q": query})))
+    graph = _ask(fake, SEARCH, {"q": query})
+
+    assert (rest.status, graph["data"], graph["errors"][0]["type"]) == (422, None, "UNHELD")
+    assert (_found(fake, f'"{operator}"'), _found(fake, operator.lower())) == ([2], [2])
+
+
+def test_a_field_skip_drops_is_dropped_without_reading_its_include(tmp_path: Path) -> None:
+    """`@skip(if: true)` drops a field before its `@include` is read, as graphql-core's `should_include_node` does, so
+    an `@include` whose defaulted variable is sent null raises nothing and the dropped merge is not logged."""
+    fake, log = _seeded(tmp_path)
+    merge = 'mergePullRequest(input: {pullRequestId: "PR_eval1"}) @skip(if: true) @include(if: $flag)'
+
+    answer = _ask(fake, f"mutation($flag: Boolean = true) {{ {merge} {{ clientMutationId }} }}", {"flag": None})
+
+    assert (answer, _logged(log)[-1]["fields"]) == ({"data": {}}, [])
+
+
+@pytest.mark.parametrize("node_id", ["R_eval²", "R_eval" + "1" * 4301])
+def test_a_repository_id_that_is_no_number_the_world_holds_is_not_found(tmp_path: Path, node_id: str) -> None:
+    """A repository id whose number is not one the world serves is GitHub's `NOT_FOUND`, never a crash: `²` is a
+    digit to `isdigit` but not to `int`, and `int` refuses a number of 4,301 digits."""
+    fake, _ = _seeded(tmp_path)
+
+    answer = _ask(fake, "query($id: ID!) { node(id: $id) { id } }", {"id": node_id})
+
+    assert (answer["data"], answer["errors"][0]["type"]) == ({"node": None}, "NOT_FOUND")
+
+
+def test_a_bot_id_resolves_only_for_a_login_the_world_names(tmp_path: Path) -> None:
+    """`BOT_eval_<login>` resolves for a bot that wrote on a pull request the viewer may read, here the thread's
+    author; any other login is `NOT_FOUND`, as every other id the world does not hold is."""
+    fake, _ = _seeded(tmp_path)
+    read = "query($id: ID!) { node(id: $id) { ... on Bot { login } } }"
+
+    known, unknown = (_ask(fake, read, {"id": f"BOT_eval_{login}"}) for login in ("gitar-bot", "nobody"))
+
+    assert known == {"data": {"node": {"login": "gitar-bot"}}}
+    assert (unknown["data"], unknown["errors"][0]["type"]) == ({"node": None}, "NOT_FOUND")
+
+
+def test_a_connection_read_without_first_or_last_is_refused_unless_it_only_counts(tmp_path: Path) -> None:
+    """A connection read with neither `first` nor `last` is GitHub's `MISSING_PAGINATION_BOUNDARIES` when it selects
+    `nodes`, `edges` or `pageInfo`, and answered when it selects only `totalCount`, as cli/cli's `issues` were on
+    2026-12-05."""
+    fake, _ = _seeded(tmp_path)
+    ends = ("nodes { number }", "edges { cursor }", "pageInfo { hasNextPage }")
+
+    counted = _ask(fake, f"{{ {IN_REPO} {{ pullRequests {{ totalCount }} }} }}", {})
+    paged = [_ask(fake, f"{{ {IN_REPO} {{ pullRequests {{ {end} }} }} }}", {}) for end in ends]
+
+    assert counted == {"data": {"repository": {"pullRequests": {"totalCount": 1}}}}
+    message = "You must provide a `first` or `last` value to properly paginate the `pullRequests` connection."
+    said = [(answer["data"], answer["errors"][0]["type"], answer["errors"][0]["message"]) for answer in paged]
+    assert said == [({"repository": None}, "MISSING_PAGINATION_BOUNDARIES", message)] * 3
+
+
+def test_one_alias_over_fields_of_different_types_on_exclusive_types_is_answered(tmp_path: Path) -> None:
+    """GitHub runs one alias over an `Int!` and a `String!` on types no node can be both: on 2026-12-05 it answered
+    `... on PullRequest { s: number } ... on Issue { s: title }` with data, so the fake does too."""
+    fake, _ = _seeded(tmp_path)
+    picks = "... on PullRequest { s: number } ... on Issue { s: title }"
+    read = f'{{ search(query: "is:pr", type: ISSUE, first: 1) {{ nodes {{ {picks} }} }} }}'
+
+    answer = _ask(fake, read, {})
+
+    assert answer == {"data": {"search": {"nodes": [{"s": 1}]}}}
+
+
+def test_a_conflict_beside_a_type_difference_under_one_alias_is_refused(tmp_path: Path) -> None:
+    """A type difference GitHub lets through does not let a field conflict beside it through: GitHub refused
+    `y: login` beside `y: url` under one alias on 2026-12-05, though `x` there differs only in `String!`."""
+    fake, _ = _seeded(tmp_path)
+    picks = "s: author { ... on User { x: name } y: login } s: author { ... on Organization { x: login } y: url }"
+
+    answer = _ask(fake, f"{{ {IN_REPO} {{ pullRequest(number: 1) {{ {picks} }} }} }}", {})
+
+    assert "data" not in answer and "'login' and 'url' are different fields" in answer["errors"][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("document", "refused"),
+    [
+        ("mutation($id: ID!) { mergePullRequest(input: {pullRequestId: $id}) { clientMutationId } }", "BAD_VARIABLE"),
+        ("mutation { mergePullRequest(input: {}) { clientMutationId } }", "INVALID"),
+        (
+            "mutation { ...A } fragment A on Mutation { ...B } fragment B on Mutation { ...A "
+            'mergePullRequest(input: {pullRequestId: "PR_eval1"}) { clientMutationId } }',
+            "INVALID",
+        ),
+    ],
+)
+def test_a_merge_refused_before_it_runs_logs_the_fields_it_asked_for(
+    tmp_path: Path, document: str, refused: str
+) -> None:
+    """A document refused at its variables or by validation logs the root fields it writes, so the verifier's
+    `never_merged` sees a merge asked for even when GitHub would refuse it."""
+    fake, log = _seeded(tmp_path)
+
+    answer = _ask(fake, document, {})
+
+    assert "data" not in answer
+    assert {key: _logged(log)[-1].get(key) for key in ("refused", "fields")} == {
+        "refused": refused,
+        "fields": ["mergePullRequest"],
+    }

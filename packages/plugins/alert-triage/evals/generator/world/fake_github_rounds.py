@@ -80,6 +80,9 @@ def _position(cursor: str) -> int:
     # Review (bot, 2026-12-04), not changed: a readable cursor past the last node is not refused. GitHub answered the
     # `files` and `commits` of cli/cli#12000 after position 999 with an empty page and no error on 2026-12-04, and
     # `page` answers the same (`test_a_cursor_past_the_last_node_reads_an_empty_page`).
+    # Review (bot, 2026-12-05), not changed: position 0 is read, not refused. On 2026-12-05 cli/cli#12000's
+    # `files(first: 2, after: "MA")` (GitHub's cursor for 0) began at the first file and `commits(first: 2, before:
+    # "MA")` was empty. Here `after` 0 is the whole list and `before` 0 is nothing.
     try:
         kind, _, at = b64decode(cursor, validate=True).decode().partition(":")
         if kind == "cursor" and at.isascii() and at.isdigit():  # `²` is a digit to `isdigit` but not to `int`
@@ -108,9 +111,11 @@ def page(
         raise Refused("UNHELD", f"The eval world does not apply `{unapplied[0]}` to {field}")
     if min(first or 0, last or 0) < 0:
         raise Refused("UNPROCESSABLE", f"`first` and `last` on {info.field_name} take zero or more")
+    # Both cursors are read before any node, as GitHub refused a bad one on #3481's empty `labels` on 2026-12-04.
+    since, until = (None if at is None else _position(at) for at in (after, before))
     numbered = list(enumerate(nodes, start=1))
-    numbered = [(at, node) for at, node in numbered if after is None or at > _position(after)]
-    numbered = [(at, node) for at, node in numbered if before is None or at < _position(before)]
+    numbered = [(at, node) for at, node in numbered if since is None or at > since]
+    numbered = [(at, node) for at, node in numbered if until is None or at < until]
     more = first is not None and len(numbered) > first
     numbered = numbered[:first] if first is not None else numbered
     fewer = last is not None and len(numbered) > last
@@ -118,8 +123,8 @@ def page(
     # GitHub's answer for cli/cli's issues (2026-12-04): a page read after a node has a page before it, and one
     # read before a node has a page after it, besides what `first` and `last` leave out.
     held = range(1, len(nodes) + 1)
-    earlier = after is not None and any(at <= _position(after) for at in held)
-    later = before is not None and any(at >= _position(before) for at in held)
+    earlier = since is not None and any(at <= since for at in held)
+    later = until is not None and any(at >= until for at in held)
     edges = [{"cursor": cursor(at), "node": node} for at, node in numbered]
     ends = {"startCursor": edges[0]["cursor"], "endCursor": edges[-1]["cursor"]} if edges else {}
     flags = {"hasNextPage": more or later, "hasPreviousPage": fewer or earlier}
@@ -485,3 +490,7 @@ class Reviewer:
         else:
             comment.clear()
             comment.update(was)
+
+    def card_of(self, key: tuple[str, int]) -> dict[str, Any] | None:
+        """One pull request's card as it now stands, or None before a read has shown it."""
+        return self._cards.get(key)
