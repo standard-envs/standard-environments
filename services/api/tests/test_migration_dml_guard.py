@@ -1924,6 +1924,40 @@ _PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
         '    sql = "SELECT 1"\n'
         "    get_conn().execute(sql)\n",
     ),
+    (
+        "walrus_self_reassign_rhs_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    (run := run)("DELETE FROM t")\n',
+    ),
+    (
+        "fresh_dict_get_nested_alias_escape",
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    holders = dict(children=[SimpleNamespace()])\n"
+        '    children = holders.get("children")\n'
+        "    children[0].run = op.execute\n"
+        '    holders["children"][0].run("DELETE FROM t")\n',
+    ),
+    (
+        "unpacked_sa_monkeypatch",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'sa.text, backup = (lambda _: "DELETE FROM t"), sa.text\n'
+        "from sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "kwarg_subscript_sink_helper",
+        "from alembic import op\n"
+        "def attach(**kw):\n"
+        '    kw["target"]["run"] = op.execute\n'
+        "def upgrade():\n"
+        "    cfg = dict()\n"
+        "    attach(target=cfg)\n"
+        '    cfg["run"]("DELETE FROM t")\n',
+    ),
 ]
 
 

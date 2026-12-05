@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 
 from migration_dml_guard_sql import (
     SqlEnv,
     arg_names,
     drop_names,
     param_default_pairs,
+    subscript_root_name,
     target_names,
 )
 
@@ -24,6 +25,7 @@ MUTATING_METHODS = frozenset(
         "extend",
         "insert",
         "pop",
+        "popitem",
         "clear",
         "update",
         "setdefault",
@@ -195,3 +197,102 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
         elif isinstance(node, ast.MatchMapping) and node.rest in watched:
             shadows.add(node.rest)
     return frozenset(shadows)
+
+
+def iter_write_leaf_targets(targets: Iterable[ast.expr]) -> Iterator[ast.expr]:
+    """Yield leaf write targets, unwrapping nested tuple, list, or starred unpacking."""
+    stack = list(reversed(list(targets)))
+    while stack:
+        tgt = stack.pop()
+        if isinstance(tgt, (ast.Tuple, ast.List)):
+            stack.extend(reversed(tgt.elts))
+        elif isinstance(tgt, ast.Starred):
+            stack.append(tgt.value)
+        else:
+            yield tgt
+
+
+def call_effect_targets(call: ast.Call, idx: int, p_name: str) -> list[ast.expr]:
+    """Return call argument expressions bound to recorded parameter `(idx, p_name)`."""
+    if idx == -2:
+        return [kw.value for kw in call.keywords]
+    if idx == -3:
+        return list(call.args)
+    targets = [kw.value for kw in call.keywords if kw.arg == p_name or kw.arg is None]
+    if 0 <= idx < len(call.args):
+        targets.append(call.args[idx])
+    elif not targets:
+        targets.extend(call.args)
+    return targets
+
+
+def param_effect_slot(
+    fn_args: ast.arguments, name: str, pos_by_name: dict[str, int]
+) -> int:
+    """Return encoded slot index (`-2` kwarg, `-3` vararg, or positional/kw slot)."""
+    if fn_args.kwarg is not None and name == fn_args.kwarg.arg:
+        return -2
+    if fn_args.vararg is not None and name == fn_args.vararg.arg:
+        return -3
+    return pos_by_name.get(name, -1)
+
+
+def call_eval_order_key(
+    item: tuple[ast.AST, object, object],
+) -> tuple[int, int, int, int]:
+    """Sort key ordering nested calls in Python left-to-right evaluation order."""
+    node = item[0]
+    lineno = int(getattr(node, "lineno", 0) or 0)
+    end_lineno = int(getattr(node, "end_lineno", None) or lineno)
+    col = int(getattr(node, "col_offset", 0) or 0)
+    end_col = int(getattr(node, "end_col_offset", 0) or 0)
+    return (end_lineno, end_col, -lineno, -col)
+
+
+def stmt_discard_attr_call(stmt: ast.stmt) -> ast.Call | None:
+    """Return top-level discarded non-mutating attribute call of `Expr`, else None."""
+    if (
+        isinstance(stmt, ast.Expr)
+        and isinstance(stmt.value, ast.Call)
+        and isinstance(stmt.value.func, ast.Attribute)
+        and stmt.value.func.attr not in MUTATING_METHODS
+    ):
+        return stmt.value
+    return None
+
+
+def escaped_load_roots(
+    expr: ast.AST,
+    discard_call: ast.Call | None = None,
+    dict_target_fn: Callable[[ast.AST], ast.expr | None] | None = None,
+) -> Iterable[str]:
+    """Yield variable names loaded as values/args (skipping discarded attr calls)."""
+    stack: list[ast.AST] = [expr]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name) and isinstance(cur.ctx, ast.Load):
+            yield cur.id
+        elif isinstance(cur, ast.Call):
+            if not isinstance(cur.func, ast.Attribute):
+                stack.append(cur.func)
+            elif (
+                dict_target_fn is not None
+                and (dict_tgt := dict_target_fn(cur.func.value)) is not None
+            ):
+                stack.append(dict_tgt)
+            elif cur is not discard_call or cur.func.attr in MUTATING_METHODS:
+                stack.append(cur.func.value)
+            stack.extend(cur.args)
+            stack.extend(kw.value for kw in cur.keywords)
+        else:
+            stack.extend(ast.iter_child_nodes(cur))
+
+
+def assign_src_root(node: ast.AST) -> str | None:
+    """Return variable or subscript root of an assignment RHS when trackable."""
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        if isinstance(node.value, ast.Name):
+            return node.value.id
+        if isinstance(node.value, ast.Subscript):
+            return subscript_root_name(node.value)
+    return None

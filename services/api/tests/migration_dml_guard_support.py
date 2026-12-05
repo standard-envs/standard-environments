@@ -191,12 +191,8 @@ def _merge_fn_side_effects(
         cur = stack.pop()
         if isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             tgts = cur.targets if isinstance(cur, ast.Assign) else [cur.target]
-            src_roots = (
-                local_roots.get(cur.value.id, {cur.value.id})
-                if isinstance(cur, (ast.Assign, ast.AnnAssign))
-                and isinstance(cur.value, ast.Name)
-                else None
-            )
+            src_root = _ast.assign_src_root(cur)
+            src_roots = local_roots.get(src_root, {src_root}) if src_root else None
             for tgt in tgts:
                 if isinstance(tgt, ast.Attribute):
                     written_keys.add(_sql.attr_alias_key(tgt))
@@ -252,7 +248,7 @@ def _merge_fn_side_effects(
                     elif key in sub_mutated_roots:
                         for orig in local_roots.get(key, (key,)):
                             if orig in param_roots:
-                                idx = pos_by_name.get(orig, -1)
+                                idx = _ast.param_effect_slot(fn.args, orig, pos_by_name)
                                 _sql.merge_aliases(
                                     out, {f"{_sql.SUB_PARAM_PREFIX}{idx}:{orig}": val}
                                 )
@@ -447,14 +443,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             eff_env = dict(env) if has_fx else env
             eff_aliases = dict(aliases) if has_fx else aliases
             if has_fx and len(scoped) > 1:
-                scoped.sort(
-                    key=lambda item: (
-                        item[0].end_lineno or item[0].lineno,
-                        getattr(item[0], "end_col_offset", 0) or 0,
-                        -item[0].lineno,
-                        -(getattr(item[0], "col_offset", 0)),
-                    )
-                )
+                scoped.sort(key=_ast.call_eval_order_key)
             for node, shadows, expr_scopes in scoped:
                 assert isinstance(node, ast.Call)
                 call_aliases = eff_aliases

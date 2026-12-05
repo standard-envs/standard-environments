@@ -10,6 +10,7 @@ from migration_dml_guard_ast import (
     AST_LEAF_NODES,
     INTROSPECT_CALLS,
     append_ast_children,
+    iter_write_leaf_targets,
     mutating_call_target,
     stmt_nodes,
 )
@@ -165,11 +166,15 @@ def _is_module_namespace_dict(node: ast.AST, ns_roots: Collection[str] = ()) -> 
 
 
 def _write_targets_of(node: ast.AST) -> list[ast.expr]:
-    """Return assignment/delete/aug-assign targets mutated by a statement node."""
+    """Return assignment/delete/aug-assign/loop/with targets mutated by a node."""
     if isinstance(node, (ast.Assign, ast.Delete)):
         return node.targets
-    if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+    if isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
         return [node.target]
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        return [
+            item.optional_vars for item in node.items if item.optional_vars is not None
+        ]
     return []
 
 
@@ -392,7 +397,19 @@ def _stmt_sa_patch_cands(stmt: ast.stmt) -> tuple[ast.AST, ...]:
                 and any(a.name == "*" for a in cur.names)
                 and (cur.module or "") != "alembic.op"
             )
-            or isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.Delete))
+            or isinstance(
+                cur,
+                (
+                    ast.Assign,
+                    ast.AnnAssign,
+                    ast.AugAssign,
+                    ast.Delete,
+                    ast.For,
+                    ast.AsyncFor,
+                    ast.With,
+                    ast.AsyncWith,
+                ),
+            )
             or (isinstance(cur, ast.Call) and bool(setattr_sa_roots(cur)))
             or (
                 isinstance(cur, ast.Call)
@@ -421,7 +438,7 @@ def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) ->
                 clear_sa_aliases(aliases)
                 return
             if targets := _write_targets_of(cur):
-                for target in targets:
+                for target in iter_write_leaf_targets(targets):
                     drop_sa_target_attr(target, aliases)
             elif any(
                 r in sa_mod_roots or r in sa_text_roots for r in setattr_sa_roots(cur)
@@ -547,7 +564,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             _record_sa_bind(node.value, targets, sa_roots, alias_binds, dict_binds)
-        for tgt in _write_targets_of(node):
+        for tgt in iter_write_leaf_targets(_write_targets_of(node)):
             if isinstance(tgt, (ast.Attribute, ast.Subscript)):
                 write_targets.append(tgt)
         if isinstance(node, ast.NamedExpr):
@@ -813,7 +830,7 @@ def mutated_container_globals(tree: ast.AST, *, has_global: bool = True) -> set[
             for block in child_stmt_blocks(sub):
                 stmt_stack.extend(block)
             for node in stmt_nodes(sub):
-                for tgt in _write_targets_of(node):
+                for tgt in iter_write_leaf_targets(_write_targets_of(node)):
                     if (
                         isinstance(tgt, ast.Subscript)
                         and (root := subscript_root_name(tgt)) is not None

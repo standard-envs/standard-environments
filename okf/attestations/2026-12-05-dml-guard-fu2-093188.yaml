@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting shared AST helpers into migration_dml_guard_ast.py and fixing all 3 Open Code Review findings red-first (mutating container method freshness invalidation in _escaped_load_roots via MUTATING_METHODS, transitive globals()/vars()/sys.modules alias tracking via dynamic_namespace_roots and has_dynamic_namespace_write, and evaluation-order closure side-effect replay in check_expr_calls); verified ruff format --check, ruff check, mypy (7 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (324 passed in 5.72s and 4.73s, all calls <1s), all 6 guard modules <=1000 lines, and ge-okf validate (150 files, 0 errors)."
   details: "Added services/api/tests/migration_dml_guard_ast.py to approved-database-migrations.md covers and module list."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T16:12:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 4 PR #3524 online review findings red-first (pre-clear walrus RHS alias lookup in apply_named_exprs, captured/non-discarded method-call and assign-target call freshness invalidation in escaped_load_roots/invalidate_fresh_loads, unpacked Tuple/List/Starred and For/With write-target inspection via iter_write_leaf_targets in migration_dml_guard_sa.py, and variadic **kwarg/*vararg slot encoding via param_effect_slot and call_effect_targets in migration_dml_guard_ast.py); verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (328 passed in 4.21s and 4.03s, all calls <1s), all guard modules <=995 lines, and ge-okf validate (150 files, 0 errors), impact, and freshness."
+  details: "No changes required to approved-database-migrations.md covers or scope."

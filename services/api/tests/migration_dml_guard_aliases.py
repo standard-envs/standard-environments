@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 
 import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
@@ -316,8 +316,10 @@ def merge_target_method(
     stack: list[ast.AST] = [target]
     while stack:
         cur = stack.pop()
-        if isinstance(cur, (ast.Tuple, ast.List)):
+        if isinstance(cur, ast.Tuple | ast.List):
             stack.extend(cur.elts)
+        elif isinstance(cur, ast.Dict):
+            stack.extend(cur.values)
         elif isinstance(cur, ast.Starred):
             stack.append(cur.value)
         elif isinstance(cur, ast.Name):
@@ -466,26 +468,6 @@ def is_isolated_fresh_call(
     return True
 
 
-def _escaped_load_roots(expr: ast.AST) -> Iterable[str]:
-    """Yield variable names loaded as values/args (skipping `x.attr` call chains)."""
-    stack: list[ast.AST] = [expr]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, ast.Name) and isinstance(cur.ctx, ast.Load):
-            yield cur.id
-        elif isinstance(cur, ast.Call):
-            if not isinstance(cur.func, ast.Attribute):
-                stack.append(cur.func)
-            elif (dict_tgt := obj_dict_target(cur.func.value)) is not None:
-                stack.append(dict_tgt)
-            elif cur.func.attr in _ast.MUTATING_METHODS:
-                stack.append(cur.func.value)
-            stack.extend(cur.args)
-            stack.extend(kw.value for kw in cur.keywords)
-        else:
-            stack.extend(ast.iter_child_nodes(cur))
-
-
 def invalidate_fresh_loads(
     stmt: ast.stmt, aliases: dict[str, str], mutated: set[str]
 ) -> None:
@@ -500,6 +482,7 @@ def invalidate_fresh_loads(
                 for name in node.names:
                     aliases.pop(f"{FRESH_PREFIX}{name}", None)
         return
+    discard_call = _ast.stmt_discard_attr_call(stmt)
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
         if not is_isolated_fresh_call(stmt.value, aliases, mutated):
@@ -510,10 +493,13 @@ def invalidate_fresh_loads(
                 ):
                     aliases.pop(f"{FRESH_PREFIX}{root}", None)
         exprs: list[ast.AST] = [stmt.value]
+        exprs.extend(
+            sub for t in targets for sub in ast.walk(t) if isinstance(sub, ast.Call)
+        )
     else:
         exprs = [stmt]
     for root_expr in exprs:
-        for name in _escaped_load_roots(root_expr):
+        for name in _ast.escaped_load_roots(root_expr, discard_call, obj_dict_target):
             aliases.pop(f"{FRESH_PREFIX}{name}", None)
 
 
@@ -746,8 +732,10 @@ def assign_leaf_into_aliases(
     stack: list[ast.AST] = [target]
     while stack:
         cur = stack.pop()
-        if isinstance(cur, (ast.Tuple, ast.List)):
+        if isinstance(cur, ast.Tuple | ast.List):
             stack.extend(cur.elts)
+        elif isinstance(cur, ast.Dict):
+            stack.extend(cur.values)
         elif isinstance(cur, ast.Starred):
             stack.append(cur.value)
         else:
@@ -888,18 +876,14 @@ def apply_call_side_effects(
             for key, val in fx.items():
                 if key.startswith(SUB_PARAM_PREFIX):
                     idx_s, p_name = key[len(SUB_PARAM_PREFIX) :].split(":", 1)
-                    idx = int(idx_s)
-                    targets: list[ast.expr] = [
-                        kw.value for kw in node.keywords if kw.arg == p_name
-                    ]
-                    if 0 <= idx < len(node.args):
-                        targets.append(node.args[idx])
-                    elif not targets:
-                        targets.extend(node.args)
-                    for arg_expr in targets:
+                    for arg_expr in _ast.call_effect_targets(node, int(idx_s), p_name):
                         merge_target_method(aliases, arg_expr, val)
                         for aname in target_names(arg_expr):
                             aliases.pop(f"{FRESH_PREFIX}{aname}", None)
+                        if isinstance(arg_expr, ast.Dict):
+                            for v in arg_expr.values:
+                                for aname in target_names(v):
+                                    aliases.pop(f"{FRESH_PREFIX}{aname}", None)
                 elif key.startswith("drop:"):
                     if env is not None:
                         env.pop(key.split(":", 1)[1], None)
@@ -931,9 +915,10 @@ def apply_named_exprs(
         return
     for node in _ast.stmt_nodes(stmt):
         if isinstance(node, ast.NamedExpr):
+            alias = exec_alias_method(node.value, aliases)
             env.pop(node.target.id, None)
             clear_alias_name(aliases, node.target.id)
-            if alias := exec_alias_method(node.value, aliases):
+            if alias:
                 aliases[node.target.id] = alias
         elif sa_roots := _sa.setattr_sa_roots(node):
             clear_sa_aliases(aliases, sa_roots)
