@@ -115,8 +115,16 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("doubled_double_quote_dml", "op.execute('''SELECT \"a\"\"b\"; DELETE FROM t''')"),
     ("e_string_escape", "op.execute(r\"SELECT E'foo\\'; --bar'; DELETE FROM t\")"),
     (
+        "e_string_escape_lower",
+        "op.execute(r\"SELECT e'foo\\'; --bar'; DELETE FROM t\")",
+    ),
+    (
         "e_string_continued",
         "op.execute(\"SELECT E'a'\\n'b\\\\'; -- c'; DELETE FROM t\")",
+    ),
+    (
+        "e_string_continued_lower",
+        "op.execute(\"SELECT e'a'\\n'b\\\\'; -- c'; DELETE FROM t\")",
     ),
     ("cr_line_comment", 'op.execute("-- note\\rDELETE FROM t")'),
 ]
