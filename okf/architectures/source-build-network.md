@@ -264,6 +264,12 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
   uv run pytest -c pyproject.toml packages/ge-core/tests/test_source_network.py -m docker
 ```
 
+The release chain also runs this script: Build images publishes
+`ge/harbor-egress-sidecar:main` from the pinned Harbor on every deployable merge,
+so the allowlist entrypoint and `egress-proxy` cannot lag the pin. The registry
+defaults to the platform's Artifact Registry; the `--registry` form above is for
+a local rehearsal.
+
 Local Docker proof does not establish GCP VM acceptance. Keep source-build
 rollout pending provider-specific agent/grader metadata-token and private-service
 probes, exact deployed image/config revisions, cancellation evidence, and the

@@ -25,6 +25,7 @@ from ge_core.gcp_batch.egress import sidecar_context_path, sidecar_local_name
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = REPO_ROOT / "images" / "egress-sidecar" / "Dockerfile"
+DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 DEFAULT_REPOSITORY = "harbor-egress-sidecar"
 DEFAULT_IMAGE_VERSION = "main"
 
@@ -67,7 +68,9 @@ def pushed_digest(tag: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--registry", required=True, help="<host>/<project>/<repo>")
+    parser.add_argument(
+        "--registry", default=DEFAULT_REGISTRY, help="<host>/<project>/<repo>"
+    )
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
     parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
     parser.add_argument("--no-push", action="store_true")

@@ -1515,6 +1515,18 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
+def test_build_images_publishes_the_egress_sidecar() -> None:
+    """The release chain must publish the sidecar #122's allowlist fix needs."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
+    (step,) = [
+        step
+        for step in build["jobs"]["build"]["steps"]
+        if step.get("name") == "Build and push the egress sidecar"
+    ]
+    assert "scripts/build_egress_sidecar_image.py" in step["run"]
+    assert "--image-version main" in step["run"]
+
+
 def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
     """Build fetches the ancestry needed to accept a recorded runner source."""
     build = _workflow(WORKFLOWS / "build-images.yml")

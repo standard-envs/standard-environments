@@ -72,6 +72,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/hosted_build_record.py "$RUNNER_TEMP/previous-hosted-image-build.json"
+      - name: Build and push the egress sidecar
+        run: |
+          set -euo pipefail
+          uv run python scripts/build_egress_sidecar_image.py --image-version main
       - name: Build and push the release images for this commit
         env:
           GE_RELEASES_TOKEN: ${{ github.token }}

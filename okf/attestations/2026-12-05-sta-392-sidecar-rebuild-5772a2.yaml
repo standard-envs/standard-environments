@@ -1,0 +1,14 @@
+- note: "okf/architectures/network-topology.md"
+  by: "pi/sta-392-sidecar-rebuild"
+  at: "2026-12-05T20:53:15.304357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/gcpbatch/README.md's egress-sidecar paragraph now says Build images publishes the sidecar. Searched both notes for egress sidecar, build_egress_sidecar_image and Build images; neither documents the manual build path."
+  details: "STA-392 moves the sidecar build into the release chain; network topology and task onboarding are unchanged."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "pi/sta-392-sidecar-rebuild"
+  at: "2026-12-05T20:53:15.304357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/gcpbatch/README.md's egress-sidecar paragraph now says Build images publishes the sidecar. Searched both notes for egress sidecar, build_egress_sidecar_image and Build images; neither documents the manual build path."
+  details: "STA-392 moves the sidecar build into the release chain; network topology and task onboarding are unchanged."
