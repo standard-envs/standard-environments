@@ -13,6 +13,8 @@ async function removeOperatorDirectories(folder: string): Promise<void> {
 /** Make this launch's operator folder, first removing those no running zero-cache owns: one container serves a
  * replica folder, and beside the blue and green slots only the old single container, now gone, wrote. */
 export async function makeOperatorDirectory(dataDirectory: string): Promise<string> {
+  // Review note (2026-12-04): no catch, as in `reconcileReplica`: every leftover is the launcher's own uid, so a
+  // failed delete means a broken volume. Two launches on one folder were already unsupported (one `replica.db`).
   await removeOperatorDirectories(dataDirectory);
   if (['blue', 'green'].includes(basename(dataDirectory))) await removeOperatorDirectories(dirname(dataDirectory));
   return mkdtemp(join(dataDirectory, PREFIX));

@@ -16,15 +16,19 @@ async function tree(t: TestContext, ...folders: string[]): Promise<string> {
   return root;
 }
 
-test('a slot removes its own and the old single container leftovers, and nothing else', async t => {
-  const data = await tree(t, 'operators-single', 'litestream', 'blue/operators-live', 'green/operators-crashed');
-  const made = await makeOperatorDirectory(join(data, 'green'));
-  assert.deepEqual((await readdir(data)).sort(), ['blue', 'green', 'litestream']);
-  assert.deepEqual(await readdir(join(data, 'blue')), ['operators-live']);
-  assert.deepEqual(await readdir(join(data, 'green')), [basename(made)]);
-});
+for (const [slot, other] of [['blue', 'green'], ['green', 'blue']]) {
+  /** The slot's start clears what no zero-cache owns, and leaves the other slot's live folder. */
+  test(`the ${slot} slot removes its own and the old single container leftovers, and nothing else`, /** One slot layout. */ async t => {
+    const data = await tree(t, 'operators-single', 'litestream', `${other}/operators-live`, `${slot}/operators-crashed`);
+    const made = await makeOperatorDirectory(join(data, slot));
+    assert.deepEqual((await readdir(data)).sort(), ['blue', 'green', 'litestream']);
+    assert.deepEqual(await readdir(join(data, other)), ['operators-live']);
+    assert.deepEqual(await readdir(join(data, slot)), [basename(made)]);
+  });
+}
 
-test('a replica folder that is not a slot leaves its parent alone', async t => {
+/** Local development keeps one folder per checkout side by side, so only a slot looks upward. */
+test('a replica folder that is not a slot leaves its parent alone', /** One checkout layout. */ async t => {
   const root = await tree(t, 'operators-neighbour', 'checkout/operators-crashed');
   const made = await makeOperatorDirectory(join(root, 'checkout'));
   assert.deepEqual((await readdir(root)).sort(), ['checkout', 'operators-neighbour']);
