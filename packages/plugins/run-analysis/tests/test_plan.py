@@ -6,6 +6,7 @@ import copy
 import json
 import math
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -800,6 +801,16 @@ def test_two_rules_in_a_row_are_kept_not_read_as_a_setext_heading():
         ["\u00a0|", "-|", "Title", "---"],
         ["a", ":---:", "Title", "---"],
         ["a", "---:", "Title", "---"],
+        ["> intro", " | b |", "> |---|---|", "> Title", "> ---"],
+        ["- intro", " | b |", "  |---|---|", "  Title", "  ---"],
+        ["> intro", "| b |", "> |---|", "> Title", "> ---"],
+        ["x", "  | b |", "|---|", "Title", "---"],
+        ["| b |", "  |---|", "Title", "---"],
+        ["| a | b |", "| --- |\f --- |", "Title", "---"],
+        ["| a | b |", "| --- |\v --- |", "Title", "---"],
+        ["| a | b |", "|---|---|\f", "Title", "---"],
+        ["| a |\f", "|---|", "Title", "---"],
+        ["\f| a |", "|---|---|", "Title", "---"],
     ],
 )
 def test_a_rule_under_another_break_a_list_heading_or_a_table_row_is_kept(lines):
@@ -824,6 +835,7 @@ def test_a_heading_rule_cell_less_line_or_indented_code_ends_a_table(opener):
         ["| a \\| b |", "|---|---|", "Title", "---"],
         ["| `a|b` |", "|---|", "Title", "---"],
         ["\\\\|a", "---|---", "Title", "---"],
+        ["- intro", " | b |", "  |---|", "  Title", "  ---"],
     ],
 )
 def test_a_delimiter_row_whose_cell_count_differs_from_the_row_above_makes_no_table(lines):
@@ -876,6 +888,19 @@ def test_a_non_ascii_digit_a_code_span_or_a_nonbreaking_space_is_paragraph_text(
     and a nonbreaking space is not blank, so in each case the `---` underlines paragraph text as a Setext heading."""
     with pytest.raises(ra_common.Fatal, match=f"'{title}' as a Setext heading"):
         ra_plan.demoted(lines)
+
+
+@pytest.mark.parametrize(
+    ("pattern", "line"),
+    [(ra_common.FENCE, "`" * 100_000 + "x`"), (ra_common.TABLE_DELIMITER, "|---" + " " * 20_000 + "x")],
+    ids=["fence", "delimiter"],
+)
+def test_a_long_line_that_opens_no_block_is_rejected_in_linear_time(pattern, line):
+    """A long backtick run or padding run is scanned once, not once per shorter split of it, so rejecting the line
+    takes milliseconds where the quadratic scan took most of a second."""
+    start = time.perf_counter()
+    assert not pattern.match(line)
+    assert time.perf_counter() - start < 0.1
 
 
 def test_a_rule_after_a_blank_line_list_item_or_indented_code_is_kept_not_refused():
