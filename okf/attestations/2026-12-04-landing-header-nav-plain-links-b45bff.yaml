@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because CLAUDE.md changed (UI rule 1 now names the public header nav links). Searched the note for 'UI rule', 'button' and 'text link': no matches. The rest of the note was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-plain-links"
+  at: "2026-12-05T00:18:53.333339Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (headerNavMarkup exempts the one /#access link and fails unless exactly one exists; buttonClassed; styleBlocks; dividerless) and landing/tests/footer-style.test.mjs (the four header tests), and against landing/src/components/Header.astro (its nav, the Get early access link to /#access). The rest of the note was not reread."
+  details: "Header paragraph: the call to action is exempt by its /#access destination, not its label; the guard fails unless exactly one such link exists; the component's own <style> block is read with the stylesheets."
