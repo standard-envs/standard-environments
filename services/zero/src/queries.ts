@@ -1,6 +1,7 @@
-import {defineQueries, defineQuery, type Query} from '@rocicorp/zero';
+import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole} from './benchmark-flags.ts';
+import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
@@ -56,6 +57,12 @@ const sourceRows = (args: z.output<typeof groupListArgs>, keys: string[] | undef
 const runStatus = z.enum(['pending', 'running', 'succeeded', 'failed', 'cancelled']);
 /** A UUID in the lower case the replica stores, whatever case its caller wrote it in, as REST parses one in any case. */
 const lowerUuid = z.uuid().transform(id => id.toLowerCase());
+/** One existing REST history page, with the extra row that tells the client another page exists. */
+const PLUGIN_HISTORY_WINDOW = PLUGIN_HISTORY_PAGE_SIZE + 1;
+/** Exact plugin selection and an exclusive cursor in the projection's canonical UTC microsecond form. */
+const pluginHistoryArgs = z.strictObject({plugin: z.string().min(1), after: z.strictObject({
+  createdAt: z.iso.datetime({precision: 6}), id: z.guid().transform(/** Match PostgreSQL UUID text without requiring RFC version bits. */ id => id.toLowerCase()),
+}).optional()});
 /** What a runs query narrows to as `GET /runs` does, bar `q` and `all_versions` (which REST resolves from a task id): none widens the viewer's keys. */
 const runScope = z.object({datasetId: lowerUuid.optional(), customBenchmarkId: lowerUuid.optional(), taskId: lowerUuid.optional(),
   grouped: z.boolean().optional()}).strict()
@@ -204,6 +211,19 @@ const viewerCountKeys = (ctx: SyncContext) => {
   if (!ctx.keys) return undefined;
   return ctx.keys.includes('audience:evidence') ? ['audience:evidence', `user:${ctx.userId}`] : [`user:${ctx.userId}`];
 };
+/** Ready fork facts include only the account's origin, still readable through both referenced tasks' keys. */
+function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Schema>['benchmarkMemberForkFacts'] | undefined>, ctx: SyncContext) {
+  return facts.where('ready', true).related('viewerOrigins', /** The server selects one viewer; the client retains only synced rows. */ origins => {
+    const heldKeys = ctx.keys;
+    if (!heldKeys) return origins;
+    if (!ctx.userId) return origins.where(/** No viewer, no origin. */ ({or}) => or());
+    // Ownership alone does not authorize another owner's private task through a benchmark's share key.
+    const keys = heldKeys.filter(key => !key.startsWith('bench:') || !heldKeys.includes(`bench_owner:${key.slice('bench:'.length)}`));
+    return origins.where('viewerId', ctx.userId)
+      .where(({or, cmp, exists}) => or(cmp('originTaskId', 'IS', null), exists('originTaskKeys', held => held.where('key', 'IN', keys))))
+      .where(({or, cmp, exists}) => or(cmp('latestTaskId', 'IS', null), exists('latestTaskKeys', held => held.where('key', 'IN', keys))));
+  });
+}
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -214,6 +234,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
+  'plugins.sharedRuns': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -420,10 +441,11 @@ export const queries = defineQueries({
   },
   canonicalBenchmarks: {
     // The count shares the page argument schema and does not apply its limit.
-    tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts and readiness. */ ({args, ctx}) => {
+    tasks: defineQuery(canonicalTaskArgs, /** One member page with visible counts, readiness and fork facts. */ ({args, ctx}) => {
       const countKeys = viewerCountKeys(ctx);
       return canonicalTaskRows(args, ctx.keys).related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts =>
-        countKeys ? counts.where('key', 'IN', countKeys) : counts).orderBy('ordinal', 'asc').limit(args.limit + 1);
+        countKeys ? counts.where('key', 'IN', countKeys) : counts)
+        .related('forkFacts', facts => readyForkFacts(facts, ctx)).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
   },
@@ -561,12 +583,13 @@ export const queries = defineQueries({
       return row.one();
     }),
     // Keyset member pages, exact visible total, and visible-page documents, each gated by both benchmark and task keys.
-    members: defineQuery(customMemberArgs, /** One keyset member page with the viewer's run keys and count overrides. */ ({args, ctx}) => {
+    members: defineQuery(customMemberArgs, /** One keyset member page with the viewer's run keys, count overrides and fork facts. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const countKeys = viewerCountKeys(ctx);
       return customMemberRows(args, keys)
         .related('runKeys', /** The run keys the viewer holds: any one is `runnable_to`'s yes. */ held => keys ? held.where('key', 'IN', keys) : held)
         .related('viewerCounts', /** Limit viewer count overrides to this viewer's keys. */ counts => countKeys ? counts.where('key', 'IN', countKeys) : counts)
+        .related('forkFacts', facts => readyForkFacts(facts, ctx))
         .orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
@@ -610,6 +633,16 @@ export const queries = defineQueries({
       ? zql.pluginSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginSettings),
     roleSettings: defineQuery(viewerArgs, /** The shared role picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
       ? zql.pluginRoleSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginRoleSettings),
+    sharedRuns: defineQuery(pluginHistoryArgs, /** Shared summaries for admins, with source-scoped diagnostics left to REST. */ ({args, ctx}) => {
+      let rows = zql.pluginHistoryRuns.where('plugin', args.plugin).orderBy('createdAt', 'desc').orderBy('analysisId', 'desc').limit(PLUGIN_HISTORY_WINDOW);
+      if (mayReadAdminRows(ctx) === false) rows = rows.where(/** Deny every non-admin stored role. */ ({or}) => or());
+      return args.after ? rows.start({createdAt: args.after.createdAt, analysisId: args.after.id}, {inclusive: false}) : rows;
+    }),
+    conversations: defineQuery(pluginHistoryArgs, /** Conversation summaries for admins, in the REST list's exact order. */ ({args, ctx}) => {
+      let rows = zql.pluginHistoryConversations.where('plugin', args.plugin).orderBy('createdAt', 'desc').orderBy('sessionId', 'desc').limit(PLUGIN_HISTORY_WINDOW);
+      if (mayReadAdminRows(ctx) === false) rows = rows.where(/** Deny every non-admin stored role. */ ({or}) => or());
+      return args.after ? rows.start({createdAt: args.after.createdAt, sessionId: args.after.id}, {inclusive: false}) : rows;
+    }),
   },
   repoSources: {
     // The viewer's connected repositories, newest first, each with its eval-set links; no limit, since the

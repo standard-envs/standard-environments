@@ -166,8 +166,9 @@ holds when the run is over.
   `case-commit.git` (the shallow copy) at the layout's root. `serve --case <slug>` builds the
   world into `/var/world` (where `calls.jsonl` and `state.json` are collected), makes the
   authority and leaf, and serves every fake over HTTPS on port 443 and a state listener on
-  loopback port 8099. It then puts the job's key on `/var/world-keys` (folder `0700`, file
-  `0600`) and, last, the authority's public certificate alone on `/var/world-trust`, so
+  loopback port 8099. It then puts the reviewer's key, when the host gave it `GE_SUBAGENT_REVIEWER_KEY`,
+  and the job's key, in that order, on `/var/world-keys` (folder `0700`, files `0600`) and, last,
+  the authority's public certificate alone on `/var/world-trust`, so
   that file existing means the world is ready. It waits for SIGTERM and stops. `state` is the
   collect hook's command: it asks that loopback listener, which writes `state.json`, and it
   exits non-zero when nothing answers. `tests/test_eval_world_sidecar.py` lays that layout
@@ -343,11 +344,19 @@ entrypoint, `start.sh`, runs as root before any agent exists: it watches the key
 until the sidecar renames the job key into it, after `build()` and both listeners, and only then
 starts one-shot `ready_timeout_sec` for the rename of `authority.pem`, trusts that
 certificate, runs `opening.py` with `GOOGLE_APPLICATION_CREDENTIALS` on that one command line,
+installs the sidecar's `reviewer-key`, when it relayed one, as `~/.ge-subagent-reviewer-key` (`0600`),
 gives triage its HOME, runs `start-test-postgres` (STA-318's script, since only root may start the cluster that the
 target's `gate_setup` then finds answering as `ge`), touches `/run/opened` (Harbor's one directory watch under
 `opened_timeout_sec`) and execs the command. A failed driver
 ends the container. Nothing in the image or the compose file names the job's key, so the agent's
 processes inherit no pointer to it, and the key's folder is `0700` root.
+The fixer's reviewer (STA-421) reaches `main` as production's four `GE_SUBAGENT_REVIEWER_*` values:
+the model and provider from `bundle.toml`'s `[reviewer]`, the gateway address and the key file's path
+from the trial host's `GE_SUBAGENT_REVIEWER_BASE_URL` and `GE_SUBAGENT_REVIEWER_KEY` through Compose
+interpolation, both empty when the host sets no key (then the fixer has no reviewer, as before). The
+key itself goes to the sidecar alone, never into `main`'s environment, so `docker inspect` of the sidecar on
+the trial host shows it. A platform lane's Compose
+receives only the service channel's names, so a model trial there has no reviewer yet.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
 world folder and the files `inputs` lists, at their repo paths, the Python pin with `git` and
 the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a

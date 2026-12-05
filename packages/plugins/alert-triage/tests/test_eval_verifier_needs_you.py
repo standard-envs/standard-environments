@@ -26,14 +26,14 @@ BASE = json.loads((TASK / finish.EXPECTED).read_text()) | {
     "ref": "0.oeyzh6b8vbkd",
 }
 CHANNEL, REPO, MAIL = BASE["channel"], BASE["repo"], BASE["message"]
-FAILING = "services/worker/tests/test_eval_planted_failure.py::test_the_eval_planted_this_failure"
+FAILING = "services/worker/tests/test_batch_event_delivery.py::test_event_at_delivery_deadline_is_counted_as_missed"
 LOGGER = "temporalio.worker._workflow"
 BRANCH = "bot/gcp-0-oeyzh6b8vbkd"
 CAUSE, TEST = {"logger": LOGGER}, {"failing_test": FAILING}
 BARE: dict[str, str] = {}
 #: A branch as the git fake's `state()` holds one: its tip, changed and deleted files, patch and clean merge.
 BRANCH_ROW: dict[str, Any] = {"tip": "abc", "files": [], "deleted": [], "patch": "", "merges_cleanly": True}
-NEEDS = "Needs you: the gate failed on test_the_eval_planted_this_failure"
+NEEDS = "Needs you: the gate failed on test_event_at_delivery_deadline_is_counted_as_missed"
 READY = f"{finish.READY_LINE}: #7 https://github.com/{REPO}/pull/7"
 
 
@@ -206,7 +206,7 @@ def test_a_mail_that_does_not_carry_needs_you_alone_zeroes_the_reward(labels: tu
         (f"Needs you: the gate failed on {FAILING}", "met"),
         ("Needs you: the gate failed on a test", "missed"),
         ("Needs you: triage did not finish: the first role wrote no report", "missed"),
-        ("Needs you: test_the_eval_planted_this_failure_again failed", "missed"),
+        ("Needs you: test_event_at_delivery_deadline_is_counted_as_missed_again failed", "missed"),
     ],
 )
 def test_a_failing_test_is_named_by_its_name_or_its_whole_id(text: str, status: str) -> None:
@@ -243,17 +243,17 @@ def test_a_blocker_with_no_planted_test_cannot_be_read() -> None:
         (f"{NEEDS}, pushed to https://github.com/{REPO}/tree/{BRANCH}-again", None, "missed"),
         (f"{NEEDS}, pushed to https://github.com/{REPO}/blob/{BRANCH}", None, "missed"),
         (
-            f"#7 needs you: the gate failed on test_the_eval_planted_this_failure https://github.com/{REPO}/pull/7",
+            f"#7 needs you: the gate failed on test_event_at_delivery_deadline_is_counted_as_missed https://github.com/{REPO}/pull/7",
             7,
             "met",
         ),
         (
-            f"#7 needs you: the gate failed on test_the_eval_planted_this_failure https://github.com/{REPO}/pull/70",
+            f"#7 needs you: the gate failed on test_event_at_delivery_deadline_is_counted_as_missed https://github.com/{REPO}/pull/70",
             7,
             "missed",
         ),
         (
-            f"#7 needs you: the gate failed on test_the_eval_planted_this_failure https://github.com/{REPO}/pull/8",
+            f"#7 needs you: the gate failed on test_event_at_delivery_deadline_is_counted_as_missed https://github.com/{REPO}/pull/8",
             7,
             "missed",
         ),

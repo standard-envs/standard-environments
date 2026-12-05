@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from ge_cli._trace_discovery import _validate, discover_groups
+from ge_cli._trace_discovery import _canonical, _validate, discover_groups
 from ge_core.trace_layout import TraceLayoutError
 
 
@@ -62,12 +62,52 @@ def test_explicit_antigravity_order_and_multiple_groups(tmp_path: Path) -> None:
     """Explicit Antigravity conversation order survives separate harness groups."""
     lane = write(tmp_path, "brain/z/.system_generated/logs/transcript_full.jsonl")
     lead = write(tmp_path, "brain/a/.system_generated/logs/transcript.jsonl")
-    harbor = write(tmp_path, "trial/trajectory.json")
+    harbor = write(tmp_path, "trial/trajectory.json", ATIF)
     cursor = write(tmp_path, "projects/demo/agent-transcripts/id/id.jsonl")
     groups = discover_groups([lane, lead, harbor, cursor])
     assert list(groups[0].values()) == [lane, lead]
     assert list(groups[1].values()) == [harbor]
     assert list(groups[2].values()) == [cursor]
+
+
+ATIF = {
+    "schema_version": "ATIF-v1.7",
+    "session_id": "sess-1",
+    "agent": {"name": "codex", "version": "0.147.0", "model_name": "gpt-5.4-mini"},
+    "steps": [],
+}
+
+
+def test_a_harbor_trial_agent_directory_maps_to_the_trial(tmp_path: Path) -> None:
+    """Harbor's <trial>/agent/trajectory.json names the trial, not `agent`."""
+    trajectory = write(tmp_path, "trial/agent/trajectory.json", ATIF)
+    groups = discover_groups([trajectory])
+    assert list(groups[0]) == ["trial/trajectory.json"]
+    assert list(groups[0].values()) == [trajectory]
+
+
+def test_a_harbor_step_trajectory_is_named_for_its_trial(tmp_path: Path) -> None:
+    """A step's agent/trajectory.json is grouped under the trial, not the step."""
+    trajectory = write(tmp_path, "trial/steps/solve/agent/trajectory.json", ATIF)
+    groups = discover_groups([trajectory])
+    assert list(groups[0]) == ["trial/trajectory.json"]
+    assert list(groups[0].values()) == [trajectory]
+
+
+def test_a_root_agent_directory_is_read_as_the_trial() -> None:
+    """A bare /agent/trajectory.json names the trial `agent`, not the root."""
+    assert _canonical(Path("/agent/trajectory.json")) == (
+        "agent/trajectory.json",
+        "harbor",
+    )
+
+
+def test_a_bare_harbor_trajectory_keeps_its_trial_label(tmp_path: Path) -> None:
+    """A bare <trial>/trajectory.json still names the trial it is written in."""
+    trajectory = write(tmp_path, "trial/trajectory.json", ATIF)
+    groups = discover_groups([trajectory])
+    assert list(groups[0]) == ["trial/trajectory.json"]
+    assert list(groups[0].values()) == [trajectory]
 
 
 @pytest.mark.parametrize("kind", ["claude", "harbor", "cursor", "antigravity", "codex"])
@@ -79,10 +119,11 @@ def test_single_group_directory(tmp_path: Path, kind: str) -> None:
         "cursor": "projects/demo/agent-transcripts/id/id.jsonl",
         "antigravity": "brain/id/.system_generated/logs/transcript.jsonl",
     }
+    payload = ATIF if kind == "harbor" else None
     path = (
         rollout(tmp_path, "lead", "root")
         if kind == "codex"
-        else write(tmp_path, names[kind])
+        else write(tmp_path, names[kind], payload)
     )
     assert list(discover_groups([path.parent])[0].values()) == [path]
 

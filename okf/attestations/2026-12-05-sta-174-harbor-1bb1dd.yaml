@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek-flash/sta-174-harbor"
+  at: "2026-12-05T16:31:58.044537Z"
+  kind: reread
+  status: pass
+  method: "Read the upload-layout paragraph and the sources list against cli/src/ge_cli/_trace_discovery._canonical, cli/tests/test_trace_discovery.py and packages/ge-core/src/ge_core/trace_layout._match_harbor; the rest of the note was not re-read."
+  details: "A Harbor trial's <trial>/agent/trajectory.json now uploads as <trial>/trajectory.json, named for the trial above agent/."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek-flash/sta-174-harbor"
+  at: "2026-12-05T16:56:35.127573Z"
+  kind: reread
+  status: pass
+  method: "Read the upload-layout paragraph against cli/src/ge_cli/_trace_discovery._canonical, cli/tests/test_trace_discovery.py, packages/ge-core/src/ge_core/trace_layout._match_harbor and services/api/src/ge_api/services/trial_artifacts (steps/<step>/agent paths); the rest of the note was not re-read."
+  details: "A trial's agent/ and a step's steps/<step>/agent/ trajectory both upload as <trial>/trajectory.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek-flash/sta-174-harbor"
+  at: "2026-12-05T17:11:13.046868Z"
+  kind: reread
+  status: pass
+  method: "Read the CLI guide paragraph against services/api/src/ge_api/docs_seed/cli.json's cli-traces-layout block and cli/src/ge_cli/_trace_discovery._canonical; the rest of the note was not re-read."
+  details: "The CLI guide's traces layout paragraph now names the Harbor agent and step paths and the trial label."

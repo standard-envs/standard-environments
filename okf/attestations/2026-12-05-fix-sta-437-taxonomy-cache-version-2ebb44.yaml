@@ -1,0 +1,14 @@
+- note: "okf/datasets/benchmark-suites.md"
+  by: "claude/fix/sta-437-taxonomy-cache-version"
+  at: "2026-12-05T17:45:23.500764Z"
+  kind: reread
+  status: pass
+  method: "Read each note's whole body against the STA-437 change in harbor_dataset_import.py, which drops the dataset version from taxonomy_evidence_expectation's source labels. Neither note describes the taxonomy evidence or its digest (manifest-v1's evidence_digest is the validation record's); the manifest schema, import refusals and sparse-import text are unchanged by this diff and still match the code."
+  details: "No text change needed: the diff changes only the taxonomy evidence's source labels, which these notes do not describe."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "claude/fix/sta-437-taxonomy-cache-version"
+  at: "2026-12-05T17:45:23.500764Z"
+  kind: reread
+  status: pass
+  method: "Read each note's whole body against the STA-437 change in harbor_dataset_import.py, which drops the dataset version from taxonomy_evidence_expectation's source labels. Neither note describes the taxonomy evidence or its digest (manifest-v1's evidence_digest is the validation record's); the manifest schema, import refusals and sparse-import text are unchanged by this diff and still match the code."
+  details: "No text change needed: the diff changes only the taxonomy evidence's source labels, which these notes do not describe."

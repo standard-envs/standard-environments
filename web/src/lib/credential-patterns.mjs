@@ -7,8 +7,11 @@
  * `ge.dev-identity`, and the same one that had the CLI writing `[ng]` while the
  * server read `[ge]`. A redaction list that drifts leaks the shape it forgot.
  */
+import secretFilenamePolicy from "../../../packages/ge-core/src/ge_core/secret-filename-policy.json" with { type: "json" };
 import sensitiveKeyPolicy from "../../../packages/ge-core/src/ge_core/sensitive-key-policy.json" with { type: "json" };
 
+const SECRET_FILE_NAMES = new RegExp(secretFilenamePolicy.secret_name_pattern);
+const SECRET_TEMPLATE_SUFFIXES = secretFilenamePolicy.template_suffixes;
 const SENSITIVE_KEYS = new Set(sensitiveKeyPolicy.exact);
 const SENSITIVE_KEY_SUFFIXES = sensitiveKeyPolicy.suffixes;
 const SAFE_KEYS = new Set(sensitiveKeyPolicy.safe_exact);
@@ -40,6 +43,24 @@ function normalizedKey(key) {
 
 function isRedactionMarker(value) {
   return /^(?:«redacted:[^»]+»|\[redacted:[^\]]+\])$/.test(value);
+}
+
+/** Whether *path* is a dotenv template (`<any>.env[.<more>].<suffix>`) checked in linear time. */
+function isDotenvTemplateName(path) {
+  const slash = path.lastIndexOf("/");
+  const name = slash >= 0 ? path.slice(slash + 1) : path;
+  for (const suffix of SECRET_TEMPLATE_SUFFIXES) {
+    if (name.endsWith(suffix)) {
+      const stem = name.slice(0, -suffix.length);
+      return stem.endsWith(".env") || stem.slice(0, -1).includes(".env.");
+    }
+  }
+  return false;
+}
+
+/** Whether *path* names a file that only ever holds credentials, matching ge_core.secret_scan.secret_name. */
+export function isSecretFileName(path) {
+  return SECRET_FILE_NAMES.test(path) && !isDotenvTemplateName(path);
 }
 
 /** Whether a field name holds credentials under the key policy: sensitive and not listed safe. */

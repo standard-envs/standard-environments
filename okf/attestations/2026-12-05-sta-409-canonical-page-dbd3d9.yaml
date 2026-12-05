@@ -1,0 +1,112 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:30:41.283569Z"
+  kind: reread
+  status: pass
+  method: "Reread canonical member and viewer key/revocation, prepared reads, and Member counts sections against counted GET router, shared graded_counts, Zero nested facts, counted cache key and fallback."
+  details: "STA-409 web uses complete stored facts; counted GET is authorized and opt-in, names walk derived-only; canonical POST public compatibility."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:30:41.283569Z"
+  kind: reread
+  status: pass
+  method: "Reread canonical member and viewer key/revocation, prepared reads, and Member counts sections against counted GET router, shared graded_counts, Zero nested facts, counted cache key and fallback."
+  details: "STA-409 web uses complete stored facts; counted GET is authorized and opt-in, names walk derived-only; canonical POST public compatibility."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:30:41.283569Z"
+  kind: reread
+  status: pass
+  method: "Reread canonical member and viewer key/revocation, prepared reads, and Member counts sections against counted GET router, shared graded_counts, Zero nested facts, counted cache key and fallback."
+  details: "STA-409 web uses complete stored facts; counted GET is authorized and opt-in, names walk derived-only; canonical POST public compatibility."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:04.879627Z"
+  kind: reread
+  status: pass
+  method: "Read Explicit benchmark grants and task visibility against list_tasks visible_to predicate, dataset membership filter, final page and graded_counts(principal, rows); no task/tree/write authority change."
+  details: "Opt-in member counts reuse existing caller permissions and never count outside authorized page."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:06.397241Z"
+  kind: reread
+  status: pass
+  method: "Read Fork lineage filter and task selection/launcher label paragraphs against GET /tasks unchanged filters/order and opt-in count flag. The uncounted launcher remains unchanged."
+  details: "Only canonical Tasks fallback requests new optional counts; no authoring/workbench UI changes."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:08.197780Z"
+  kind: reread
+  status: pass
+  method: "Read classifier and Call sites rules against regenerated rest-inventory.json: canonical POST row remains, files=[]; only the prior web path literal was removed."
+  details: "Public legacy canonical count route retained, no web caller."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:09.669392Z"
+  kind: reread
+  status: pass
+  method: "Read layer-2 wire shape and roster/vault paragraph; compared client.ts diff, which adds member_counts only to taskReadWireSchema, not endpoint/roster serializers."
+  details: "No relay or load settings contract changes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:11.041601Z"
+  kind: reread
+  status: pass
+  method: "Read task citation/file reauthorization paragraph; inspected client.ts and dataset-client.ts changes limited to optional task-page member counts, and hook export removed only unused canonical count hook."
+  details: "Task QA artifact, task citation, evidence and launch rules unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:12.399591Z"
+  kind: reread
+  status: pass
+  method: "Read member graded-trial eligibility and Browser benchmark reads paragraphs against identical graded_counts helper and useCorpusTasks refusal scope/opt-in GET diff."
+  details: "Run/trial counting semantics and access-failure rule unchanged; canonical fallback combines page facts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:13.742929Z"
+  kind: reread
+  status: pass
+  method: "Read web task wire paragraph against taskReadWireSchema and corpusTaskFromWire; taxonomy/primary keys/readiness copied as before, plus optional counted page field."
+  details: "No taxonomy or dataset filtering semantics change."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:15.158637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for member_counts, include_member_counts, canonical-task-page, benchmark member facts and canonical Tasks; no matching references. Named via run-submission/zero-display-sync dependencies, no campaign/review/Temporal/worker/comparison implementation changed. Did not reread these notes."
+  details: "Dependency notes describe only canonical viewer count transport and fallback."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:15.158637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for member_counts, include_member_counts, canonical-task-page, benchmark member facts and canonical Tasks; no matching references. Named via run-submission/zero-display-sync dependencies, no campaign/review/Temporal/worker/comparison implementation changed. Did not reread these notes."
+  details: "Dependency notes describe only canonical viewer count transport and fallback."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:15.158637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for member_counts, include_member_counts, canonical-task-page, benchmark member facts and canonical Tasks; no matching references. Named via run-submission/zero-display-sync dependencies, no campaign/review/Temporal/worker/comparison implementation changed. Did not reread these notes."
+  details: "Dependency notes describe only canonical viewer count transport and fallback."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:15.158637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for member_counts, include_member_counts, canonical-task-page, benchmark member facts and canonical Tasks; no matching references. Named via run-submission/zero-display-sync dependencies, no campaign/review/Temporal/worker/comparison implementation changed. Did not reread these notes."
+  details: "Dependency notes describe only canonical viewer count transport and fallback."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:38:15.158637Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for member_counts, include_member_counts, canonical-task-page, benchmark member facts and canonical Tasks; no matching references. Named via run-submission/zero-display-sync dependencies, no campaign/review/Temporal/worker/comparison implementation changed. Did not reread these notes."
+  details: "Dependency notes describe only canonical viewer count transport and fallback."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-12-05T16:42:30.437581Z"
+  kind: reread
+  status: pass
+  method: "Read canonical member fallback and revocation section against useQueryScopeAccessRefused opt-in fence, existing exact Query refusal registry, and counted/uncounted stale-generation/cancellation regression."
+  details: "Scope refusal fences each sibling generation and cancels older reads; another variant succeeding does not reopen stale rows."

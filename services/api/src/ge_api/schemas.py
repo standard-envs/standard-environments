@@ -244,6 +244,13 @@ class ForkOriginRead(BaseModel):
     can_update: bool = False
 
 
+class TaskMemberCountsRead(BaseModel):
+    """Viewer-scoped counts requested for a canonical dataset's task page."""
+
+    run_count: int
+    graded_trial_count: int
+
+
 class TaskRead(ORMModel):
     model_config = ConfigDict(
         from_attributes=True, json_schema_extra=_readiness_required
@@ -297,6 +304,8 @@ class TaskRead(ORMModel):
     #: A fork's origin versions, from `task_reads`; null on a non-fork, or when the
     #: reader cannot open the origin version.
     fork_origin: ForkOriginRead | None = None
+    #: Present only when a dataset-scoped task search explicitly requests counts.
+    member_counts: TaskMemberCountsRead | None = None
 
     @property
     def qualified_name(self) -> str:

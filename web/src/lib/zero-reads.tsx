@@ -762,6 +762,33 @@ export function useZeroPluginSources(plugin: string, enabled: boolean) {
     ZeroPluginSources | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
+/** The exact timestamp and id before a conversation history page. */
+export interface PluginConversationAfter { readonly createdAt: string; readonly id: string }
+
+/** Safe conversation metadata; the trace index contains paths and sizes, never file bytes. */
+export interface ZeroPluginConversation {
+  readonly sessionId: string;
+  readonly plugin: string;
+  readonly createdAt: string;
+  readonly ownerId: string;
+  readonly status: string;
+  readonly agent: string;
+  readonly model: string;
+  readonly files: unknown;
+}
+
+/** Materialize one exclusive keyset page without reducing its timestamp precision. */
+const openPluginConversations = (zero: Zero<Schema>, id: string) => {
+  const [plugin, after] = JSON.parse(id) as [string, PluginConversationAfter | undefined];
+  return zero.materialize(queries.plugins.conversations({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
+};
+
+/** An admin's live conversation index; a complete empty page is an answer. */
+export function useZeroPluginConversations(plugin: string, after: PluginConversationAfter | undefined, enabled: boolean) {
+  return useZeroRows<ZeroPluginConversation>(JSON.stringify([plugin, after]), openPluginConversations, pickPluginRow, enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.conversations" });
+}
+
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
 export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
@@ -907,6 +934,14 @@ export type ZeroCanonicalViewerCount = {
   readonly runCount: number;
   readonly gradedTrialCount: number;
 };
+/** A ready shared fork fact with the exact viewer-specific stored origin payload. */
+export type ZeroCanonicalForkFact = {
+  readonly ready: boolean;
+  readonly sourceBenchmark?: string | null;
+  readonly viewerOrigins?: readonly { readonly viewerId: string; readonly origin?: {
+    readonly version: number; readonly latest_version: number | null; readonly can_update: boolean;
+  } | null }[];
+};
 /** One canonical benchmark member, as the replica's public projection carries it. */
 export type ZeroCanonicalMember = {
   datasetId: string; ordinal: number; taskId: string; taskDigest: string; org: string; name: string; title: string;
@@ -916,6 +951,7 @@ export type ZeroCanonicalMember = {
   signedInRunCount?: number; signedInGradedTrialCount?: number;
   runReadiness?: RunReadiness | null;
   viewerCounts?: readonly ZeroCanonicalViewerCount[];
+  forkFacts?: ZeroCanonicalForkFact | null;
 };
 /** One complete filtered member page, with its exact count and next ordinal cursor. */
 export type ZeroCanonicalMemberPage = { items: ZeroCanonicalMember[]; total: number; next: number | null };
@@ -928,13 +964,23 @@ function openCanonicalMemberPage(zero: Zero<Schema>, key: string): FileView {
   const rowsView = zero.materialize(queries.canonicalBenchmarks.tasks(query), { ttl: 60 }) as FileView;
   return openCountedKeysetPage<ZeroCanonicalMember>(countView, rowsView, query.limit);
 }
-/** Copy related viewer-count rows into plain arrays before the composed replica page is torn down. */
+/** Copy related viewer counts and nested fork facts into plain objects before the composed replica page is torn down. */
 const pickCanonicalMemberPage = (page: ZeroCanonicalMemberPage): ZeroCanonicalMemberPage => {
   const items: ZeroCanonicalMember[] = [];
   for (const row of page.items) {
     items.push({
       ...row,
-      ...(row.viewerCounts ? { viewerCounts: [...row.viewerCounts] } : {}),
+      tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
+      ...(row.runReadiness ? { runReadiness: { ...row.runReadiness } } : {}),
+      ...(row.viewerCounts ? { viewerCounts: Array.from(row.viewerCounts,
+        /** Detach each viewer count from the replica. */ (count) => ({ ...count })) } : {}),
+      ...(row.forkFacts ? { forkFacts: {
+        ...row.forkFacts,
+        ...(row.forkFacts.viewerOrigins ? { viewerOrigins: Array.from(row.forkFacts.viewerOrigins,
+          /** Detach the viewer row and its nested snake-case JSON payload. */ (viewer) => ({
+            ...viewer, ...(viewer.origin ? { origin: { ...viewer.origin } } : {}),
+          })) } : {}),
+      } } : {}),
     });
   }
   return { ...page, items };

@@ -1,0 +1,35 @@
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "agent9/sta-284-cas-cors"
+  at: "2026-12-05T15:53:17.791808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes for cas_bucket, google_storage_bucket.cas, and cors (0 matches); the rest of each note was not re-read."
+  details: "CAS bucket import and CORS (STA-284-DROP): only added the 3-line override_resource for google_storage_bucket.cas in control-plane/dev mock-provider tests; no Cloud SQL, metering, VM, runner, or Zero config changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-284-cas-cors"
+  at: "2026-12-05T15:53:17.791808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes for cas_bucket, google_storage_bucket.cas, and cors (0 matches); the rest of each note was not re-read."
+  details: "CAS bucket import and CORS (STA-284-DROP): only added the 3-line override_resource for google_storage_bucket.cas in control-plane/dev mock-provider tests; no Cloud SQL, metering, VM, runner, or Zero config changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/sta-284-cas-cors"
+  at: "2026-12-05T15:53:17.791808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes for cas_bucket, google_storage_bucket.cas, and cors (0 matches); the rest of each note was not re-read."
+  details: "CAS bucket import and CORS (STA-284-DROP): only added the 3-line override_resource for google_storage_bucket.cas in control-plane/dev mock-provider tests; no Cloud SQL, metering, VM, runner, or Zero config changed."
+- note: "okf/architectures/review-runners.md"
+  by: "agent9/sta-284-cas-cors"
+  at: "2026-12-05T15:53:17.791808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes for cas_bucket, google_storage_bucket.cas, and cors (0 matches); the rest of each note was not re-read."
+  details: "CAS bucket import and CORS (STA-284-DROP): only added the 3-line override_resource for google_storage_bucket.cas in control-plane/dev mock-provider tests; no Cloud SQL, metering, VM, runner, or Zero config changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-284-cas-cors"
+  at: "2026-12-05T15:53:17.791808Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes for cas_bucket, google_storage_bucket.cas, and cors (0 matches); the rest of each note was not re-read."
+  details: "CAS bucket import and CORS (STA-284-DROP): only added the 3-line override_resource for google_storage_bucket.cas in control-plane/dev mock-provider tests; no Cloud SQL, metering, VM, runner, or Zero config changed."

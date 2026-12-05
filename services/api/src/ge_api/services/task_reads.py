@@ -195,12 +195,14 @@ def followed_origin() -> sa.ColumnElement[str | None]:
     return sa.func.coalesce(caught, Task.forked_from_digest)
 
 
-def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
+def fork_origins_query(
+    principal: Principal, parents: sa.Select, *, retain_ids: bool = False
+) -> sa.Select:
     """Project visible origins with their newest accepted and runnable versions."""
     # Origin visibility depends on the reader; a line's immutable identity is
     # (org, name), and the fork-parent digest remains fixed for each version.
     origin = (
-        sa.select(Task.digest, Task.org, Task.name, Task.version)
+        sa.select(Task.task_id, Task.digest, Task.org, Task.name, Task.version)
         .where(Task.digest.in_(parents), visible_to(principal))
         .cte("fork_origin")
     )
@@ -223,9 +225,24 @@ def fork_origins_query(principal: Principal, parents: sa.Select) -> sa.Select:
         .group_by(origin.c.digest)
         .subquery()
     )
-    return sa.select(
+    result = sa.select(
         origin.c.digest, origin.c.version, newer.c.latest, newer.c.runnable
     ).outerjoin(newer, newer.c.digest == origin.c.digest)
+    if not retain_ids:
+        return result
+    latest = aliased(Task)
+    # Family/version is unique: these are the exact rows of the visible maxima.
+    return result.add_columns(
+        origin.c.task_id.label("origin_task_id"),
+        latest.task_id.label("latest_task_id"),
+    ).outerjoin(
+        latest,
+        sa.and_(
+            latest.org == origin.c.org,
+            latest.name == origin.c.name,
+            latest.version == newer.c.latest,
+        ),
+    )
 
 
 async def fork_origins(
@@ -245,30 +262,40 @@ async def fork_origins(
 
 
 async def attach_fork_origin(
-    session: AsyncSession, principal: Principal, reads: Sequence[TaskRead]
-) -> None:
-    """Set each fork's `fork_origin` at the origin it follows, in one query;
-    `can_update` also needs the reader to own the fork's newest version."""
+    session: AsyncSession,
+    principal: Principal,
+    reads: Sequence[TaskRead],
+    *,
+    retain_ids: bool = False,
+) -> dict[UUID, tuple[UUID, UUID | None]]:
+    """Attach visible origin facts; optionally return the two visible task ids."""
     forks = [read.task_id for read in reads if read.forked_from_digest]
     if not forks:
-        return
+        return {}
     followed = (
         sa.select(Task.task_id, followed_origin().label("parent"))
         .where(Task.task_id == sa.any_(uuid_array(forks)))
         .cte("followed_origin")
     )
-    origins = fork_origins_query(principal, sa.select(followed.c.parent)).subquery()
-    rows = await session.execute(
+    origins = fork_origins_query(
+        principal, sa.select(followed.c.parent), retain_ids=retain_ids
+    ).subquery()
+    query = (
         sa.select(
             followed.c.task_id, origins.c.version, origins.c.latest, origins.c.runnable
         )
         .select_from(followed)
         .join(origins, origins.c.digest == followed.c.parent)
     )
-    found = {
-        task_id: (version, latest, latest is not None and runnable == latest)
-        for task_id, version, latest, runnable in rows.tuples()
-    }
+    if retain_ids:
+        query = query.add_columns(origins.c.origin_task_id, origins.c.latest_task_id)
+    rows = await session.execute(query)
+    found = {}
+    identities = {}
+    for task_id, version, latest, runnable, *ids in rows.tuples():
+        found[task_id] = (version, latest, latest is not None and runnable == latest)
+        if retain_ids:
+            identities[task_id] = (ids[0], ids[1])
     for read in reads:
         if read.task_id not in found:
             continue
@@ -280,6 +307,7 @@ async def attach_fork_origin(
             and read.contributor_id == principal.user_id
             and read.superseded_by_task_id is None,
         )
+    return identities
 
 
 async def task_reads(

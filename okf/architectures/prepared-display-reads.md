@@ -168,6 +168,13 @@ document follows the same day: `trials.display` gives a ready document when the 
 stored keys (`trial_keys`) hold one of the viewer's, on every lane. The run pass writes
 those keys, so a trial with no key row yet is read through REST, as are the three reads
 that note names under Trial documents.
+Canonical and custom benchmark member queries also attach ready shared member-fork facts and
+the viewer’s own origin, guarded by both origin and latest task keys (STA-409 A2). Source writes
+only enqueue compact change seeds; the behind-fork drain refreshes them after commit. Live keys
+refuse revoked origin access even before a stale ready fact refreshes. The canonical Tasks
+page reads complete replica facts with no REST counts request; an incomplete or unavailable
+page uses one scoped and authorized GET including member counts. The custom page remains
+on its own existing counts path.
 The browser obtains a dedicated five-minute token through the existing authenticated
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.

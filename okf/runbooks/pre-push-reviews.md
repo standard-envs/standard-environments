@@ -669,6 +669,9 @@ then runs `init -backend=false` and `test` in each root `infra/terraform-roots.t
 that holds a `.tftest.hcl` or `.tftest.json` file beside its `.tf` files or in `tests/`, in
 registry order, as `scripts/terraform_roots.py tested` lists them; a root whose `tests/` holds
 only fixtures is left out, because `terraform test` passes a root with no test file without running a test.
+The independent Cloud SQL backup root (STA-359) is included for its mock
+provider plan tests even though it is exempt from Deploy; these tests
+neither contact GCP nor apply infrastructure.
 Terraform reads only files, so a folder named like a test, `.tf` or `.tf.json` file does not
 make a root tested or make its parent a Terraform folder. An empty list exits red, so the target cannot pass by testing nothing. The shared hook also runs
 this recipe in older pushed trees, whose own script has no `tested`, so that list comes from the

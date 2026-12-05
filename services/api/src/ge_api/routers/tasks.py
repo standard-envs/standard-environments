@@ -44,6 +44,7 @@ from ge_api.schemas import (
     TaskFacetRead,
     TaskFacetValueRead,
     TaskFileRead,
+    TaskMemberCountsRead,
     TaskRead,
     TaskTreeEntryRead,
     TaskTreeRead,
@@ -73,6 +74,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.owner_trust import TrustRefused, trust_task
+from ge_api.services.run_visibility import graded_counts
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_access import may_run_task
 from ge_api.services.task_capabilities import read_task_capabilities
@@ -136,6 +138,15 @@ async def list_tasks(
             )
         ),
     ] = None,
+    include_member_counts: Annotated[
+        bool,
+        Query(
+            description=(
+                "Include viewer-scoped run and graded-trial counts for this page; "
+                "requires dataset_id."
+            )
+        ),
+    ] = False,
     tag: Annotated[list[str] | None, Query(description="Repeatable; ANDed")] = None,
     app_slug: Annotated[
         list[str] | None, Query(description="Repeatable; ANDed")
@@ -163,6 +174,11 @@ async def list_tasks(
     is *the same* line in every read path, which is why it lives in
     `services.visibility` rather than being spelled out per route.
     """
+    if include_member_counts and dataset_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="include_member_counts requires dataset_id",
+        )
     limit = min(limit, settings.max_page_size)
     # First condition, always, and applied to the count as well as the page --
     # a predicate on the rows but not the total produces a "1-50 of 812" over
@@ -263,17 +279,27 @@ async def list_tasks(
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Task).where(where)
     )
-    rows = await session.scalars(
-        sa.select(Task)
-        .where(where)
-        # `task_id` breaks ties: ordering by a timestamp alone is not a total
-        # order, and a non-total order makes pagination drop and repeat rows.
-        .order_by(Task.created_at.desc(), Task.task_id.desc())
-        .limit(limit)
-        .offset(offset)
+    rows = list(
+        await session.scalars(
+            sa.select(Task)
+            .where(where)
+            # `task_id` breaks ties: ordering by a timestamp alone is not a total
+            # order, and a non-total order makes pagination drop and repeat rows.
+            .order_by(Task.created_at.desc(), Task.task_id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
     )
+    reads = await task_reads(session, rows, principal=principal)
+    if include_member_counts and rows:
+        counts = await graded_counts(session, principal, rows)
+        for read in reads:
+            run_count, graded_trial_count = counts.get((read.org, read.name), (0, 0))
+            read.member_counts = TaskMemberCountsRead(
+                run_count=run_count, graded_trial_count=graded_trial_count
+            )
     return Page(
-        items=await task_reads(session, rows, principal=principal),
+        items=reads,
         total=total or 0,
         limit=limit,
         offset=offset,

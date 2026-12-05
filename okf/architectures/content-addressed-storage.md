@@ -229,6 +229,7 @@ error as other reads are. The staged copy stays after a publish;
 every staged object whose name starts with the prefix (GCS: each listed generation, a
 refused listing or delete logged and left; local: the matching `tmp/upload-*` files), which
 is how an upload session that ends unfinished removes its files. All sit under the swept staging paths.
+`infra/control-plane/dev/cas_bucket.tf` imports the `${var.project_id}-cas` bucket with `prevent_destroy = true` and configures CORS (`PUT` from `https://${var.public_web_host}`, `Content-Type` and `x-goog-content-length-range`, `max_age_seconds = 3600`) so browser uploads can PUT directly to signed GCS URLs.
 SN-U14 removed `get_bytes` from the port (adapters keep it for tests), and a static
 guard, `packages/ge-core/tests/test_control_plane_stores_nothing.py` with its
 `control_plane_allowlist.toml`, fails on the next control-plane whole read, temp tree or

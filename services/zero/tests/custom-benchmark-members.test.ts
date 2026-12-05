@@ -34,6 +34,8 @@ function replica(): {db: Database; delegate: QueryDelegate} {
     "gradedTrialCount" INTEGER, PRIMARY KEY ("key", "taskOrg", "taskName"))`);
   db.exec('CREATE TABLE "customBenchmarkKeys" ("benchmarkId" TEXT, "key" TEXT, PRIMARY KEY ("benchmarkId", "key"))');
   db.exec('CREATE TABLE "taskKeys" ("taskId" TEXT, "key" TEXT, PRIMARY KEY ("taskId", "key"))');
+  db.exec('CREATE TABLE "benchmarkMemberForkFacts" ("taskId" TEXT PRIMARY KEY, "sourceBenchmark" TEXT, "ready" INTEGER)');
+  db.exec('CREATE TABLE "benchmarkMemberForkOrigins" ("taskId" TEXT, "viewerId" TEXT, "origin" TEXT, "originTaskId" TEXT, "latestTaskId" TEXT, PRIMARY KEY ("taskId", "viewerId"))');
   db.exec('CREATE TABLE "taskDisplay" ("taskId" TEXT PRIMARY KEY, "sourceDigest" TEXT, "archiveDigest" TEXT, "sourceRevision" TEXT, "projectorVersion" REAL, "state" TEXT, "document" TEXT, "reason" TEXT, "updatedAt" REAL)');
   const addMember = db.prepare('INSERT INTO "customBenchmarkTaskMembers" VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, NULL, NULL, ?, ?, ?, 1, ?, NULL, 1, 0, 0, NULL)');
   addMember.run(BENCH, 0, OPEN_TASK, 'sha256:a', 'owner', 'acme', 'alpha', 'Alpha', '[]', '[]', 'benchmark', 'human', 'accepted', 'sha256:a');

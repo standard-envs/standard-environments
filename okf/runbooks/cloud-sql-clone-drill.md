@@ -127,9 +127,92 @@ merged after the restore point, and checks that the databases `ge`, `temporal`,
 `temporal_visibility` and `alert_triage` exist. The check counts the tables in `public`
 and prints each one's row estimate from `pg_class.reltuples`, because the statistics views
 read zero on a fresh clone. It finds the newest `max(created_at)` over every table that has
-the column. A table without a timestamp, such as `session_revocations` (only `provider` and
-`session_id`), cannot show whether rows written after the point are missing, so the
-newest-row result covers only the tables it read.
+the column. The newest-row result covers only tables with a timestamp; at the time of the
+December 3 drill, `session_revocations` had none. STA-359 adds one (see the recovery
+procedure below).
+
+### Reconcile session revocations before a recovered app accepts traffic (STA-359)
+
+The app's `session_revocations.created_at` records the inserting transaction's start
+time, not the WorkOS event time or the transaction commit time.
+The migration assigns its own time to pre-existing rows; duplicate deliveries
+leave the original row and timestamp intact. A timestamp comparison gives a diagnostic count of recorded times, not the
+recovery gap or the set of rows to replay.
+
+1. Use the [cutover fences](cloud-sql-database-cutover.md) to stop API, worker, Zero,
+   webhook and contributor writers. Keep the source/other current authority intact.
+   With an authorized reader on that source, export the complete revocation set
+   to a new private, encrypted recovery directory, after writers have stopped. Connect
+   to the named source explicitly and verify the connection before reading.
+   In psql with `ON_ERROR_STOP` enabled, run the following (file paths are examples;
+   set the directory permissions to 0700 and use a restrictive umask):
+
+   ```sql
+   SET TIME ZONE 'UTC';
+   \copy (SELECT provider, session_id, created_at FROM public.session_revocations) TO '/protected/recovery/revocations.csv' WITH (FORMAT csv)
+   SELECT count(*) FROM public.session_revocations;
+   ```
+
+   If the authority predates the timestamp migration, export the same pairs with
+   the capture time in place of `created_at` and record that provenance. Do not
+   print or log the session identifiers. Preserve the count with the file.
+2. Restore to an isolated target, verify its database identity and apply Alembic
+   migrations to the current head through the existing operator migration path.
+   Use a privileged target-only session; keep every service and contributor
+   disconnected. Load the private file into a temporary table and check the
+   count matches the source capture before committing the union:
+
+   ```sql
+   \set ON_ERROR_STOP on
+   BEGIN;
+   CREATE TEMP TABLE recovered_revocations (
+       provider text NOT NULL,
+       session_id text NOT NULL,
+       created_at timestamptz NOT NULL,
+       PRIMARY KEY (provider, session_id)
+   ) ON COMMIT DROP;
+   \copy recovered_revocations FROM '/protected/recovery/revocations.csv' WITH (FORMAT csv)
+   SELECT count(*) FROM recovered_revocations;
+   -- Indicative only: migration-time backfills do not measure the recovery gap.
+   SELECT count(*) AS recorded_at_or_after_point
+   FROM recovered_revocations WHERE created_at >= :'restore_point'::timestamptz;
+   INSERT INTO public.session_revocations (provider, session_id, created_at)
+   SELECT provider, session_id, created_at FROM recovered_revocations
+   ON CONFLICT (provider, session_id) DO NOTHING;
+   SELECT count(*) AS missing
+   FROM recovered_revocations AS r
+   WHERE NOT EXISTS (
+       SELECT 1 FROM public.session_revocations AS s
+       WHERE s.provider = r.provider AND s.session_id = r.session_id
+   );
+   ```
+
+   Supply `restore_point` as a psql variable with the recorded zoned timestamp before running the SQL.
+   If the captured count matches and `missing` is zero, commit; otherwise roll
+   back and investigate. Re-runs do not overwrite a denial or its timestamp.
+   Include every captured pair, even if its timestamp precedes the point: an
+   insert can have started before that point and committed after it, and historical
+   timestamps are not known for backfilled rows.
+3. Never copy a later `session_revocation_cursors` value into the target. With
+   the restored cursor, run the existing
+   [one-pass WorkOS identity reconciliation](workos-identity-lifecycle.md)
+   against the isolated database and the correct provider environment (not the
+   live database). It drains revocations and deletions and fills missing profiles.
+   Establish that the current WorkOS feed covers the gap through the recovery
+   fence; an empty page by itself does not establish that an old cursor's history
+   is still available. If the source/another authoritative capture or the feed
+   coverage is unavailable, do not release the fence.
+4. Verify a revoked test session from after the restore point is refused by the
+   isolated app's normal principal lookup, including a fresh sign-in path; verify
+   an unrelated provider/session is not denied by that row. Retain only counts,
+   the restore point, coverage/provenance, negative authorization result and
+   operator sign-off. Protect the CSV like the database dump and remove it per
+   the operator's recovery artifact retention policy.
+
+This recovers session denials only. The wider gateway recovery requirements
+(credential revocations, disabled users, cancelled runs and expired grants,
+secrets and sign-off) still apply; do not open production traffic on the basis
+of this step alone.
 
 ## 5. Delete
 
@@ -140,6 +223,14 @@ gcloud sql instances patch <inst>-drill-<mmdd> --no-deletion-protection --projec
 gcloud sql instances delete <inst>-drill-<mmdd> --project=$P --account=$A --quiet
 gcloud sql instances list --project=$P --account=$A --filter="name~drill" --format="value(name)"   # prints nothing
 ```
+
+## Independent export rehearsal (STA-359)
+
+The in-project clone drill does not prove recovery from another project.
+The [independent export proposal](nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
+describes the separate bucket, operator-owned Terraform and the two logical
+database exports. Dave must provision the independently owned destination
+and obtain a verified isolated import before this recovery path is accepted.
 
 ## 6. The check program
 
@@ -211,7 +302,7 @@ The 2026-12-03 run used an earlier copy of the program. These things have change
   `list` printed no drill instance, and both live instances read `RUNNABLE`.
 
 The drill used real rows and printed counts only. It did not start the API, workers
-or gateway against a clone. It did not reconcile revocations before a restored
+or gateway against a clone. It did not exercise reconciliation before a restored
 service takes traffic (item 4 of the gateway's
 [recovery rehearsal requirements](platform-gateway-cloud-run.md#recovery-rehearsal-requirements)),
 and it did not copy backups out of the project. Both were deferred on STA-99.

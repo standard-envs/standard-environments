@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CREDENTIAL_PATTERNS, redactSecrets, replaceShape } from "./credential-patterns.mjs";
+import { CREDENTIAL_PATTERNS, isSecretFileName, redactSecrets, replaceShape } from "./credential-patterns.mjs";
 
 const JWT = "eyJabcdefgh.abcdefgh.abcdefgh";
 const PIECES = [
@@ -67,6 +67,15 @@ describe("linear credential shapes", () => {
       expect(growsLinearly(work, 32 * 1024)).toBe(true);
     });
   }
+
+  it("matches credential-only filenames and skips dotenv templates like ge_core.secret_scan", () => {
+    for (const secret of [".env", "app/.env.local", "app/prod.env", ".env.jsonl", "auth.json", "credentials.json", "home/.config/gcloud/application_default_credentials.json", "id_ed25519", "server.key"]) {
+      expect(isSecretFileName(secret), secret).toBe(true);
+    }
+    for (const safe of [".env.example", "app/.env.local.sample", "x.env.template", ".env.dist", "lead.jsonl", "lead/subagents/a.jsonl"]) {
+      expect(isSecretFileName(safe), safe).toBe(false);
+    }
+  });
 });
 
 /** Whether *work* at four times *size* takes under 8x its time at *size*: linear work

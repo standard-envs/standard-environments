@@ -415,19 +415,15 @@ def test_a_module_deleted_but_still_indexed_does_not_stop_the_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`git ls-files` still lists a file deleted from the tree but not the index."""
-    _mapped_repo(tmp_path, monkeypatch)
-    _commit(
-        tmp_path,
-        {
-            "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
-            "services/worker/tests/test_restart.py": (
-                "import subprocess, sys\n\n\ndef test_it():\n"
-                "    subprocess.run([sys.executable, '-m', 'ge_worker.main'])\n"
-            ),
-        },
-    )
-    (tmp_path / "services/api/src/ge_api/visibility.py").unlink()
-    roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
+    files = {
+        "services/worker/src/ge_worker/main.py": "from ge_api import visibility\n",
+        "services/worker/tests/test_restart.py": (
+            "import subprocess, sys\n\n\ndef test_it():\n"
+            "    subprocess.run([sys.executable, '-m', 'ge_worker.main'])\n"
+        ),
+    }
+    _fixture(monkeypatch, tmp_path, files, tracked=[VISIBLE, *files])
+    roots, _, _ = gate.touched_surfaces([VISIBLE])
     assert "services/worker/tests/test_restart.py" in roots
 
 
@@ -435,17 +431,14 @@ def test_an_import_time_change_selects_readers_in_every_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A reader in another package runs too, and no suite runs whole."""
-    _mapped_repo(tmp_path, monkeypatch)
-    commit = _commit(
-        tmp_path,
-        {
-            "services/worker/tests/test_cross.py": (
-                "from ge_api.visibility import LIMIT\n"
-            )
-        },
-    )
-    _commit(tmp_path, {VISIBLE: VISIBILITY.replace("LIMIT = 1", "LIMIT = 2")})
-    roots, _, _ = gate.touched_surfaces([VISIBLE], base=commit)
+    cross = "services/worker/tests/test_cross.py"
+    files = {
+        VISIBLE: VISIBILITY.replace("LIMIT = 1", "LIMIT = 2"),
+        ROUNDS: ROUNDS_TEXT,
+        cross: "from ge_api.visibility import LIMIT\n",
+    }
+    _fixture(monkeypatch, tmp_path, files, before={VISIBLE: VISIBILITY})
+    roots, _, _ = gate.touched_surfaces([VISIBLE], base="base")
     assert roots == [
         "services/api/tests/test_rounds.py",
         "services/worker/tests/test_cross.py",
@@ -456,16 +449,12 @@ def test_committed_deletion_keeps_its_surviving_import_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A removed module's import still links the test that imports it."""
-    _mapped_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/gone.py"
     test = "services/api/tests/test_gone.py"
-    _commit(
-        tmp_path,
-        {source: "VALUE = 1\n", test: "from ge_api.gone import VALUE\n"},
-    )
-    (tmp_path / source).unlink()
-    _commit(tmp_path, {})
-    roots, web, unknown = gate.touched_surfaces([source])
+    files = {test: "from ge_api.gone import VALUE\n"}
+    _fixture(monkeypatch, tmp_path, files, before={source: "VALUE = 1\n"})
+    changes = (("D", source),)
+    roots, web, unknown = gate.touched_surfaces([source], changes=changes, base="base")
     assert roots == [test]
     assert web is False
     assert unknown == []
@@ -1164,42 +1153,28 @@ def test_static_import_candidates_do_not_attest_runtime_execution(
     assert gate.touched_surfaces([source]) == ([reader], False, [])
 
 
-def _unlinked_source_repo(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    source: str = "services/api/src/ge_api/unlinked.py",
-    text: str = "def value():\n    return 1\n",
-    link: str = "",
-) -> str:
-    """A repo with a source no test links to, beside guards that always run."""
-    _mapped_repo(tmp_path, monkeypatch)
-    _commit(
-        tmp_path,
-        {
-            source: text,
-            "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-                "def test_boundary(): pass\n"
-            ),
-            "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
-        },
-    )
-    files = {"services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n"}
-    if link:
-        files["services/api/tests/test_source_link.py"] = link
-    _commit(tmp_path, files)
-    return source
+#: Files beside a source no test links to: guards a source change always runs.
+SOURCE_GUARDS = {
+    "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+        "def test_boundary(): pass\n"
+    ),
+    "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+}
 
 
 def test_unlinked_mapped_source_refuses_despite_guards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Generic guards do not establish a source dependency."""
-    source = _unlinked_source_repo(tmp_path, monkeypatch)
+    source = "services/api/src/ge_api/unlinked.py"
+    files = {
+        source: "def value():\n    return 1\n",
+        **SOURCE_GUARDS,
+        "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
-    assert roots == [
-        "services/api/tests/test_r4b_trust_ingest_boundary.py",
-        "services/api/tests/test_row_lock_strength.py",
-    ]
+    assert roots == list(SOURCE_GUARDS)
     assert web is False
     assert unknown == [source]
     commands: list[list[str]] = []
@@ -1224,21 +1199,15 @@ def test_actual_source_link_repairs_selection(
 ) -> None:
     """Importing or reading the source repairs its link."""
     source = "services/api/src/ge_api/unlinked.py"
-    guards = {
-        "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-            "def test_boundary(): pass\n"
-        ),
-        "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
-    }
     files = {
         source: "def value():\n    return 1\n",
-        **guards,
+        **SOURCE_GUARDS,
         "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
         "services/api/tests/test_source_link.py": link,
     }
     _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
-    assert set(roots) == {*guards, "services/api/tests/test_source_link.py"}
+    assert set(roots) == {*SOURCE_GUARDS, "services/api/tests/test_source_link.py"}
     assert web is False
     assert unknown == []
 
@@ -1248,20 +1217,17 @@ def test_new_source_linked_by_a_new_conftest_in_another_suite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
 ) -> None:
     """A nested conftest importing the source runs its folder; no link stops a push."""
-    _mapped_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/added.py"
     folder = "services/worker/tests/flows"
-    _commit(
-        tmp_path,
-        {
-            source: "VALUE = 1\n",
-            f"{folder}/conftest.py": (
-                "from ge_api.added import VALUE\n" if linked else "import json\n"
-            ),
-            f"{folder}/test_flow.py": "def test_flow(): pass\n",
-            "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
-        },
-    )
+    files = {
+        source: "VALUE = 1\n",
+        f"{folder}/conftest.py": (
+            "from ge_api.added import VALUE\n" if linked else "import json\n"
+        ),
+        f"{folder}/test_flow.py": "def test_flow(): pass\n",
+        "services/worker/tests/test_unrelated.py": "def test_other(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
     assert web is False
     assert unknown == ([] if linked else [source])
@@ -1303,25 +1269,22 @@ def test_support_launcher_requires_a_runnable_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: bool
 ) -> None:
     """Only a runnable test reaching a support launcher confirms its child imports."""
-    _mapped_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/launched.py"
     reader = "services/worker/tests/test_launch.py"
-    _commit(
-        tmp_path,
-        {
-            source: "def value():\n    return 1\n",
-            "services/worker/tests/run_helpers.py": (
-                "import subprocess, sys\n\ndef run():\n"
-                "    subprocess.run([sys.executable, '-c', "
-                "'from ge_api.launched import value'])\n"
-            ),
-            reader: (
-                "from run_helpers import run\n\ndef test_launch():\n    run()\n"
-                if linked
-                else "def test_other(): pass\n"
-            ),
-        },
-    )
+    files = {
+        source: "def value():\n    return 1\n",
+        "services/worker/tests/run_helpers.py": (
+            "import subprocess, sys\n\ndef run():\n"
+            "    subprocess.run([sys.executable, '-c', "
+            "'from ge_api.launched import value'])\n"
+        ),
+        reader: (
+            "from run_helpers import run\n\ndef test_launch():\n    run()\n"
+            if linked
+            else "def test_other(): pass\n"
+        ),
+    }
+    _fixture(monkeypatch, tmp_path, files)
     assert gate.launchers_reading(source) == ([reader] if linked else [])
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == ([reader] if linked else [])
@@ -1357,28 +1320,25 @@ def test_the_nearest_tests_win_over_tests_further_up_the_import_chain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, direct: bool
 ) -> None:
     """The closest hop that has tests is the only one that runs."""
-    _mapped_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/base.py"
     mid = "services/api/src/ge_api/mid.py"
     top = "services/api/src/ge_api/top.py"
     reader = "services/worker/tests/test_narrow.py"
     broader = "services/worker/tests/test_top.py"
-    _commit(
-        tmp_path,
-        {
-            source: "VALUE = 1\n",
-            mid: "from ge_api.base import VALUE\n\ndef read():\n    return VALUE\n",
-            top: "from ge_api.mid import read\n\ndef value():\n    return read()\n",
-            reader: (
-                "from ge_api.base import VALUE\n\ndef test_value():\n"
-                "    assert VALUE == 1\n"
-                if direct
-                else "from ge_api.mid import read\n\ndef test_read():\n"
-                "    assert read() == 1\n"
-            ),
-            broader: "from ge_api.top import value\n\ndef test_top():\n    value()\n",
-        },
-    )
+    files = {
+        source: "VALUE = 1\n",
+        mid: "from ge_api.base import VALUE\n\ndef read():\n    return VALUE\n",
+        top: "from ge_api.mid import read\n\ndef value():\n    return read()\n",
+        reader: (
+            "from ge_api.base import VALUE\n\ndef test_value():\n"
+            "    assert VALUE == 1\n"
+            if direct
+            else "from ge_api.mid import read\n\ndef test_read():\n"
+            "    assert read() == 1\n"
+        ),
+        broader: "from ge_api.top import value\n\ndef test_top():\n    value()\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, web, unknown = gate.touched_surfaces([source])
     assert roots == [reader]
     assert web is False
@@ -1402,42 +1362,57 @@ def test_all_package_initializers_require_test_links(
     assert gate.touched_surfaces([source])[2] == [source]
 
 
+@pytest.mark.parametrize("base", [None, "base"])
 def test_deleted_package_marker_still_requires_test_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str | None
 ) -> None:
     """A missing initializer cannot be classified as an empty package marker."""
-    source = _unlinked_source_repo(
-        tmp_path,
-        monkeypatch,
-        source="services/api/src/ge_api/unlinked/__init__.py",
-        text="",
-    )
-    Path(source).unlink()
-    assert gate.touched_surfaces([source])[2] == [source]
+    source = "services/api/src/ge_api/unlinked/__init__.py"
+    _fixture(monkeypatch, tmp_path, {}, before={source: ""})
+    before = subprocess.run
+    greps: list[list[str]] = []
+
+    def naming(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess:
+        """Find a name as Git's search does for `__init__.py`, and show its needle."""
+        if "grep" not in argv:
+            return before(argv, **kwargs)
+        greps.append(argv)
+        needles = [
+            argv[index + 1] for index, arg in enumerate(argv[:-1]) if arg == "-e"
+        ]
+        assert "__init__.py" in needles and "ge_api.unlinked" in needles
+        return subprocess.CompletedProcess(argv, 0, b"pkg/__init__.py\n", b"")
+
+    monkeypatch.setattr(gate.subprocess, "run", naming)
+    changes = (("D", source),)
+    faces = gate.touched_surfaces([source], changes=changes, base=base)
+    assert faces[2] == [source]
+    assert len(greps) == 1
 
 
+@pytest.mark.parametrize("base", [None, "base"])
 def test_new_empty_initializer_after_recording_requires_test_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str | None
 ) -> None:
     """Adding an empty initializer can change namespace-package import resolution."""
-    _unlinked_source_repo(tmp_path, monkeypatch)
     source = "services/api/src/ge_api/new_package/__init__.py"
-    _commit(tmp_path, {source: ""})
-    assert gate.touched_surfaces([source])[2] == [source]
+    files = {
+        source: "",
+        "services/api/tests/test_newer_unrelated.py": "def test_newer(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate.touched_surfaces([source], base=base)[2] == [source]
 
 
+@pytest.mark.parametrize("base", [None, "base"])
 def test_initializer_cleared_after_recording_requires_test_links(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str | None
 ) -> None:
     """An empty current initializer can have removed meaningful package behavior."""
-    source = _unlinked_source_repo(
-        tmp_path,
-        monkeypatch,
-        source="services/api/src/ge_api/unlinked/__init__.py",
-        text="VALUE = 1\n",
-    )
-    _commit(tmp_path, {source: ""})
-    assert gate.touched_surfaces([source])[2] == [source]
+    source = "services/api/src/ge_api/unlinked/__init__.py"
+    files = {source: ""}
+    _fixture(monkeypatch, tmp_path, files, before={source: "VALUE = 1\n"})
+    assert gate.touched_surfaces([source], base=base)[2] == [source]
 
 
 #: A test that loads its module by name, as `test_task_scaffold.py` does.
@@ -1449,22 +1424,18 @@ def test_tests_importing_a_file_run_and_a_longer_chain_stays_out(
 ) -> None:
     """By name or by a literal dynamic import, a test importing the file runs; a test
     reaching it only through other modules or a helper stays out."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    _commit(
-        tmp_path,
-        {
-            "services/api/src/ge_api/visibility.py": VISIBILITY,
-            "services/api/src/ge_api/rounds.py": "from ge_api import visibility\n",
-            "services/api/tests/rounds_helpers.py": "import ge_api.rounds\n",
-            "services/api/tests/test_direct.py": "from ge_api import visibility\n",
-            "services/api/tests/test_helped.py": "import rounds_helpers\n",
-            "services/api/tests/test_other.py": "import json\n",
-            "services/api/tests/flows/conftest.py": "from ge_api import rounds\n",
-            "services/api/tests/flows/test_flow.py": "def test_flow(): pass\n",
-            "services/api/tests/test_loaded.py": LOADED,
-        },
-    )
-    monkeypatch.chdir(tmp_path)
+    files = {
+        VISIBLE: VISIBILITY,
+        "services/api/src/ge_api/rounds.py": "from ge_api import visibility\n",
+        "services/api/tests/rounds_helpers.py": "import ge_api.rounds\n",
+        "services/api/tests/test_direct.py": "from ge_api import visibility\n",
+        "services/api/tests/test_helped.py": "import rounds_helpers\n",
+        "services/api/tests/test_other.py": "import json\n",
+        "services/api/tests/flows/conftest.py": "from ge_api import rounds\n",
+        "services/api/tests/flows/test_flow.py": "def test_flow(): pass\n",
+        "services/api/tests/test_loaded.py": LOADED,
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
     assert roots == [
         "services/api/tests/test_direct.py",
@@ -1516,7 +1487,8 @@ def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A new file is reached only through changed code or new tests, both selected."""
-    _mapped_repo(tmp_path, monkeypatch)
+    files = {VISIBLE: VISIBILITY, ROUNDS: ROUNDS_TEXT}
+    _fixture(monkeypatch, tmp_path, files)
     (tmp_path / "services/api/src/ge_api/never_run.py").write_text("X = 1\n")
     assert gate.touched_surfaces(["services/api/src/ge_api/never_run.py"])[0] == []
 
@@ -1565,14 +1537,16 @@ def test_a_fixture_file_selects_the_tests_in_its_root_that_name_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A data file under tests/ runs the tests that open it, not its whole root."""
-    _mapped_repo(tmp_path, monkeypatch)
-    fixture = tmp_path / "services/api/tests/fixtures/hosts.json"
-    fixture.parent.mkdir(parents=True)
-    fixture.write_text("{}\n")
-    (tmp_path / "services/api/tests/test_hosts.py").write_text(
-        'HOSTS = Path(__file__).parent / "fixtures" / "hosts.json"\n'
-    )
-    roots, _, _ = gate.touched_surfaces(["services/api/tests/fixtures/hosts.json"])
+    fixture = "services/api/tests/fixtures/hosts.json"
+    files = {
+        fixture: "{}\n",
+        "services/api/tests/test_hosts.py": (
+            'HOSTS = Path(__file__).parent / "fixtures" / "hosts.json"\n'
+        ),
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces([fixture])
     assert roots == ["services/api/tests/test_hosts.py"]
 
 
@@ -2458,9 +2432,29 @@ def test_shared_component_code_skips_a_baking_plugin_with_no_tests(
     assert gate._tree_owners(path) == ["packages/plugins/run-analysis/tests"]
 
 
-def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
-    """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
-    roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
+def test_another_plugin_manifest_does_not_select_the_run_analysis_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plugin manifest runs that plugin's suite, never another plugin's."""
+    path = "packages/plugins/task-qa/plugin.toml"
+    files = {
+        path: "[skill]\n",
+        "packages/plugins/task-qa/tests/test_task.py": "def test_task(): pass\n",
+        "packages/plugins/run-analysis/tests/test_report.py": (
+            "def test_report(): pass\n"
+        ),
+        "packages/ge-core/tests/test_plugin_exec.py": (
+            "from ge_core.layer_manifest import plugins_root\nROOT = plugins_root()\n"
+        ),
+        "packages/ge-core/tests/test_run_plugins.py": (
+            'REPO_PLUGINS = Path(__file__).parents[3] / "packages" / "plugins"\n'
+            'MANIFEST = REPO_PLUGINS / "run-analysis" / "plugin.toml"\n'
+        ),
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    _no_pick(monkeypatch)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert roots == ["packages/plugins/task-qa/tests"]
     assert "packages/ge-core/tests/test_plugin_exec.py" not in roots
     assert "packages/ge-core/tests/test_run_plugins.py" not in roots
 
@@ -2517,32 +2511,53 @@ def test_an_unimported_plugin_source_stays_unmapped(
     assert unknown == [path]
 
 
-def test_a_plugin_script_runs_the_plugin_suite_that_can_run() -> None:
+def test_a_plugin_script_runs_the_plugin_suite_that_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin's script is code, so the plugin's runnable suite is selected and the
     path stays mapped."""
-    parts = ("packages", "plugins", "alert-triage", "src", "run.sh")
-    roots, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    path = "packages/plugins/alert-triage/src/run.sh"
+    files = {
+        path: "#!/bin/sh\n",
+        "packages/plugins/alert-triage/tests/test_intake.py": "def test_x(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    _no_pick(monkeypatch)
+    roots, _, unknown = gate.touched_surfaces([path])
 
     assert "packages/plugins/alert-triage/tests" in roots
     assert unknown == []
 
 
-def test_plugin_code_with_no_runnable_suite_fails_closed() -> None:
-    """A plugin's script is code: with no suite to run it, the push is refused rather
-    than admitted with nothing selected."""
-    parts = ("packages", "plugins", "no-suite-card", "hooks", "run.sh")
-    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+@pytest.mark.parametrize("suite", ["conftest", "absent"])
+def test_plugin_code_with_no_runnable_suite_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suite: str
+) -> None:
+    """A plugin's script is code: a folder of helpers, or none, is no suite to run it,
+    so the push is refused rather than admitted with nothing selected."""
+    path = "packages/plugins/no-suite-card/hooks/run.sh"
+    files: dict[str, str] = {path: "#!/bin/sh\n"}
+    if suite == "conftest":
+        files["packages/plugins/no-suite-card/tests/conftest.py"] = ""
+    _fixture(monkeypatch, tmp_path, files)
+    _no_pick(monkeypatch)
+    _, _, unknown = gate.touched_surfaces([path])
 
-    assert unknown == ["/".join(parts)]
+    assert unknown == [path]
 
 
-def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed() -> None:
+def test_a_plugin_fixture_under_a_nested_tests_folder_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin fixture inside a folder named `tests` that no registered root holds is
     no asset: it fails closed like the API one, never only the temp guard."""
-    parts = ("packages", "plugins", "alert-triage", "src", "tests", "data", "x.md")
-    _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    # Split, so this file is not the path's own named reader in a real-tree scan.
+    path = "packages/plugins/" + "alert-triage/src/tests/data/x.md"
+    _fixture(monkeypatch, tmp_path, {path: "{}\n"})
+    _no_pick(monkeypatch)
+    _, _, unknown = gate.touched_surfaces([path])
 
-    assert unknown == ["/".join(parts)]
+    assert unknown == [path]
 
 
 def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() -> None:
@@ -2555,14 +2570,18 @@ def test_a_fixture_in_a_folder_ci_does_not_run_selects_the_tests_that_name_it() 
     assert unknown == []
 
 
-def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed() -> None:
+def test_an_unowned_fixture_in_an_unregistered_folder_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A fixture under a folder named `tests` that no registered root holds has no
     suite, so the gate refuses it instead of passing with nothing selected."""
-    for name in ("fixture.json", "fixture.md"):
-        parts = ("services", "api", "src", "tests", name)
-        _, _, unknown = gate.touched_surfaces(["/".join(parts)])
+    paths = [f"services/api/src/tests/fixture.{suffix}" for suffix in ("json", "md")]
+    _fixture(monkeypatch, tmp_path, {path: "{}\n" for path in paths})
+    _no_pick(monkeypatch)
+    for path in paths:
+        _, _, unknown = gate.touched_surfaces([path])
 
-        assert unknown == ["/".join(parts)]
+        assert unknown == [path]
 
 
 def test_a_plugin_manifest_selects_its_own_suite() -> None:
@@ -2579,14 +2598,24 @@ def test_a_plugin_manifest_selects_no_folder_that_does_not_exist() -> None:
     assert "packages/plugins/no-suite-card/tests" not in roots
 
 
-def test_a_plugin_source_keeps_its_import_selection() -> None:
+def test_a_plugin_source_keeps_its_import_selection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A plugin's Python source runs the tests the map and imports reach, never its
     whole suite (Tests rule 1): only a non-Python plugin file names its suite."""
-    roots, _, _ = gate.touched_surfaces(
-        ["packages/plugins/alert-triage/src/intake/__init__.py"]
-    )
+    source = "packages/plugins/alert-triage/src/intake/__init__.py"
+    reader = "packages/plugins/alert-triage/tests/test_intake_package.py"
+    files = {
+        source: "VALUE = 1\n",
+        reader: (
+            'import importlib\n\nMODULE = importlib.import_module("intake")\n\n\n'
+            "def test_value():\n    assert MODULE.VALUE\n"
+        ),
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    roots, _, _ = gate.touched_surfaces([source])
 
-    assert "packages/plugins/alert-triage/tests/test_intake_package.py" in roots
+    assert reader in roots
     assert "packages/plugins/alert-triage/tests" not in roots
 
 
@@ -2918,19 +2947,16 @@ def test_a_module_of_constants_selects_the_tests_importing_it(
 ) -> None:
     """A module of models or constants has no body to run: its tests are those
     importing it, directly or through a helper."""
-    _mapped_repo(tmp_path, monkeypatch)
-    _commit(
-        tmp_path,
-        {
-            "services/api/src/ge_api/rows.py": "LIMIT = 1\n",
-            "services/api/tests/row_helpers.py": "from ge_api.rows import LIMIT\n",
-            "services/api/tests/test_rows.py": "from ge_api.rows import LIMIT\n",
-            "services/api/tests/test_helped.py": "from row_helpers import LIMIT\n",
-            "services/api/tests/test_other.py": "from ge_api.visibility import count\n",
-            "services/api/src/ge_api/router.py": "from ge_api.rows import LIMIT\n",
-            "services/api/tests/test_router.py": "def test_router(): pass\n",
-        },
-    )
+    files = {
+        "services/api/src/ge_api/rows.py": "LIMIT = 1\n",
+        "services/api/tests/row_helpers.py": "from ge_api.rows import LIMIT\n",
+        "services/api/tests/test_rows.py": "from ge_api.rows import LIMIT\n",
+        "services/api/tests/test_helped.py": "from row_helpers import LIMIT\n",
+        "services/api/tests/test_other.py": "from ge_api.visibility import count\n",
+        "services/api/src/ge_api/router.py": "from ge_api.rows import LIMIT\n",
+        "services/api/tests/test_router.py": "def test_router(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/rows.py"])
     assert sorted(roots) == [
         "services/api/tests/test_helped.py",
@@ -2976,18 +3002,15 @@ def test_package_initializer_imports_count_without_expanding_conftest_folders(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Package imports run the initializer; conftest helpers stay scoped."""
-    _mapped_repo(tmp_path, monkeypatch)
-    _commit(
-        tmp_path,
-        {
-            "services/api/src/ge_api/db/__init__.py": "from ge_api.db.rows import R\n",
-            "services/api/src/ge_api/db/rows.py": "R = 1\n",
-            "services/api/tests/conftest.py": "import row_helpers\n",
-            "services/api/tests/row_helpers.py": "from ge_api.db.rows import R\n",
-            "services/api/tests/test_pkg.py": "from ge_api.db import R\n",
-            "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
-        },
-    )
+    files = {
+        "services/api/src/ge_api/db/__init__.py": "from ge_api.db.rows import R\n",
+        "services/api/src/ge_api/db/rows.py": "R = 1\n",
+        "services/api/tests/conftest.py": "import row_helpers\n",
+        "services/api/tests/row_helpers.py": "from ge_api.db.rows import R\n",
+        "services/api/tests/test_pkg.py": "from ge_api.db import R\n",
+        "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
     package, _, unknown = gate.touched_surfaces(
         ["services/api/src/ge_api/db/__init__.py"]
     )

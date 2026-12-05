@@ -153,8 +153,6 @@ def refusal(plugin_: Plugin, slug: str) -> str | None:
     # refusal; `tests/test_eval_world.py` holds every case to its keys, and the KeyError names the key.
     if case["goal"] not in finish.CHECKS:
         return f"{slug}: no checks are built for the goal {case['goal']!r} yet"
-    if case["world"].get("gate") == "fails":
-        return f"{slug}: the failing test a failing gate plants is not built yet"
     if case["world"].get("codex") == "quota":
         return f'{slug}: the usage-limit notice a codex = "quota" case needs is not built yet'
     if (place := case["world"].get("plant_in")) is not None and place not in world.PLANTS:
@@ -300,6 +298,39 @@ test -f "$1/$2"
 """
 
 
+def reviewer_names(b: dict[str, Any]) -> tuple[str, str]:
+    """The reviewer's env prefix and key file name, derived from its role as `plugin_exec.subagent_env` does."""
+    role = b["reviewer"]["role"]
+    # Review (headless, 2026-12-05), not changed: `subagent_env` builds these two inline, so no helper exists to import.
+    # `test_the_reviewer_values_are_the_shape_production_gives_a_served_role` runs it, and other tests read
+    # `fixer.REVIEWER_ENV`: renaming the role or that constant fails 7 and 3 of them (checked 2026-12-05).
+    return f"GE_SUBAGENT_{role.upper().replace('-', '_')}_", f".ge-subagent-{role}-key"
+
+
+def reviewer_env(b: dict[str, Any]) -> dict[str, str]:
+    """`main`'s four reviewer values: model and provider from the bundle; gateway address and key file path set only
+    when the host sets a key, so with none the fixer has no reviewer, as before."""
+    prefix, key_name = reviewer_names(b)
+    key, gateway = sidecar.REVIEWER_KEY_ENV, f"{prefix}BASE_URL"
+    # Review (headless, 2026-12-05), not changed: Compose ran this nested form in three trials (STA-421). No key gives an
+    # empty value, a key and an address give the address, and a key alone stops with the message below.
+    return {
+        f"{prefix}MODEL": b["reviewer"]["model"],
+        f"{prefix}PROVIDER": b["reviewer"]["provider"],
+        gateway: f"${{{key}:+${{{gateway}:?a reviewer key needs its gateway address}}}}",
+        f"{prefix}API_KEY_FILE": f"${{{key}:+{b['agent']['home']}/{key_name}}}",
+    }
+
+
+def reviewer_key_step(b: dict[str, Any], keys: str, home: str) -> str:
+    """The start.sh step that leaves the sidecar's reviewer key in `home` as a fresh owner-only file (never written
+    through a leftover file or link there), when the sidecar relayed a key."""
+    source, made = f'"{keys}/{sidecar.REVIEWER_KEY_FILE}"', f'"{home}/{reviewer_names(b)[1]}"'
+    return f"""if [ -s {source} ]; then
+  (umask 077; rm -f {made}; cat {source} > {made})
+fi"""
+
+
 def start_sh(b: dict[str, Any]) -> str:
     """`main`'s entrypoint, as root before any agent exists; it waits for the sidecar's rename, then a failed step
     ends the container."""
@@ -311,8 +342,8 @@ def start_sh(b: dict[str, Any]) -> str:
     # `start-test-postgres`, and the second call, `gate_setup` as triage, exits 0 once this cluster answers as `ge`.
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
-# Trust the world, run the opening driver, hand the agent its HOME, start the gate's Postgres (only root may),
-# then say `main` is ready.
+# Trust the world, run the opening driver, install the reviewer's key when the host gave one, hand the agent its
+# HOME, start the gate's Postgres (only root may), then say `main` is ready.
 set -eu
 trust={trust}
 name={name}
@@ -328,6 +359,7 @@ timeout {b["ready_timeout_sec"]} sh -c '
 cp "$trust/$name" /usr/local/share/ca-certificates/world-authority.crt
 update-ca-certificates
 {_driver(b, "opening.py")}
+{reviewer_key_step(b, "$keys", a["home"])}
 chown -R {a["user"]}:{a["user"]} {a["home"]}
 start-test-postgres
 touch {b["replay"]["opened"]}
@@ -347,18 +379,28 @@ def compose(b: dict[str, Any]) -> str:
     aliases = "\n".join(f"          - {host}" for host in world.hosts())
     trust, keys = sidecar.TRUST, sidecar.KEYS
     init = "    init: true\n" if plugin_exec.DOCKER_ROLE_INIT else ""
+    main_env = "\n".join(f"      {name}: {json.dumps(value)}" for name, value in reviewer_env(b).items())
+    key = sidecar.REVIEWER_KEY_ENV
+    # Review (headless, 2026-12-05), not changed: a platform lane's Compose gets only `SERVICE_CHANNEL_NAMES`, so a
+    # model trial there has no reviewer; the PR body, the OKF note and the README name it, and refusing that lane
+    # is a change to ge-core's guard, outside this PR.
     return f"""# harbor-canary GUID {b["canary"]}
 # `main` mounts the world's authority and the job's key read-only, and waits for the certificate in start.sh.
 # Named volumes have no options, as the platform requires; each trial is its own Compose project.
 services:
   main:
-{init}    volumes:
+{init}    # The reviewer's values; the host's key goes to the sidecar alone, which relays it as a file start.sh installs.
+    environment:
+{main_env}
+    volumes:
       - {trust.name}:{trust}:ro
       - {keys.name}:{keys}:ro
 
   {SERVICE}:
     build:
       context: ./world
+    environment:
+      {key}: "${{{key}:-}}"
     volumes:
       - {trust.name}:{trust}
       - {keys.name}:{keys}
@@ -429,7 +471,7 @@ def task_toml(b: dict[str, Any], plugin_: Plugin, case: dict[str, Any], slug: st
         for name in (finish.CALLS, finish.STATE)
     )
     images = "\n".join(_source_image(b["images"][name]) for name in ("python", "plugin_run"))
-    solution_env = "\n".join(f"{name} = {json.dumps(value)}" for name, value in b["solution"]["env"].items())
+    solution_env = f"{reviewer_names(b)[0]}MODEL = {json.dumps(b['reviewer']['model'])}"
     state = f"python {_in_layout(WORLD / 'sidecar.py')} state"
     # Review (bot, 2026-12-02), not changed: no unit test runs start.sh, the drivers and both collect hooks together,
     # which needs Docker and the case's commit (no test may take a second); a Harbor dry trial, an open item, checks it.

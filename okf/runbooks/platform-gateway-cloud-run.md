@@ -513,6 +513,9 @@ properties.
 2. Inventory recoverable secret version identifiers and encryption dependencies
    outside database backups. Restrict Terraform state and backup access; a database
    backup alone does not restore keys, secret versions or authorization state.
+   The [STA-359 independent export proposal](nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
+   adds a separate project bucket path for both SQL dumps; Dave owns project
+   and IAM provisioning, and its export/import rehearsal is not verified yet.
 3. Restore each database into an isolated destination with no production routes,
    workers or upstream access. Retain original databases and key versions. Verify
    expected records and decryption using synthetic fixtures; measure actual recovery
@@ -520,6 +523,9 @@ properties.
 4. Reconcile revocations, disabled users, cancelled runs and expired grants against
    current authority before any restored service accepts traffic (PR14/16). Prove an
    older backup cannot reactivate a revoked credential or resume a cancelled job.
+   For app session revocations, follow the
+   [STA-359 reconcile procedure](cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359).
+   This procedure has not yet been exercised on a restored service.
 5. Record the restore point, software version, secret version identifiers, negative
    authorization results and operator sign-off. Until then, restored data remains
    isolated and PR11's restore acceptance is unverified.

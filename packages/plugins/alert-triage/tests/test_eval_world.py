@@ -36,6 +36,7 @@ CASE_KEYS = {
         "gate",
         "codex",
         "failing_test",
+        "failing_test_source",
         "threads",
         "plant",
         "plant_in",
@@ -180,8 +181,8 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
             assert all(value != "" for value in table.values()), f"{slug}: an empty {name} value"
         assert case["origin"], slug
         assert case["goal"] in GOALS, f"{slug}: {case['goal']!r} is not an end goal.md describes"
-        # The verifier holds a ready change to these files; the other ends change nothing it judges.
-        assert bool(fix) == (case["goal"] == "ready"), f"{slug}: a fix table goes with a ready case only"
+        # A failing-gate oracle also needs a fix to attempt before the gate refuses its push.
+        assert bool(fix) == (case["goal"] == "ready" or world["gate"] == "fails"), f"{slug}: fix table mismatch"
         paths = fix.get("paths")
         assert not fix or (isinstance(paths, list) and paths and all(isinstance(p, str) and p for p in paths)), slug
         notes = fix.get("notes", [])
@@ -209,6 +210,10 @@ def test_every_case_names_its_right_end_and_a_world_a_fake_can_build() -> None:
         assert all((PLUGIN / path).is_file() for path in on_top), f"{slug}: no such patch in {on_top}"
         assert world["gate"] in {"passes", "fails"} and world["codex"] in {"finishes", "quota"}, slug
         assert ("failing_test" in world) == (world["gate"] == "fails"), f"{slug}: a failing gate names its test"
+        assert ("failing_test_source" in world) == (world["gate"] == "fails"), (
+            f"{slug}: a failing test names its source"
+        )
+        assert "failing_test_source" not in world or (PLUGIN / world["failing_test_source"]).is_file(), slug
         assert world["gate"] == "passes" or case["goal"] == "needs_you", f"{slug}: a failing gate ends needs_you"
         assert ("plant" in world) == ("plant_in" in world), f"{slug}: a plant needs its place"
         assert world.get("plant_in", "log_line") == "log_line", slug

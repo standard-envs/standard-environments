@@ -273,10 +273,11 @@ export function maskRefusedQueryResult<
   return { ...result, data: undefined, isPlaceholderData: false };
 }
 
-/** Subscribe to QueryCache updates for *scopeKey* so background refusals on sibling keys re-render immediately. */
+/** Subscribe to scope refusals; optionally fence sibling data generations and cancel their in-flight reads. */
 export function useQueryScopeAccessRefused(
   scopeKey: QueryKey,
   predicate?: (candidate: readonly unknown[]) => boolean,
+  fenceCachedRows = false,
 ): boolean {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
@@ -300,13 +301,26 @@ export function useQueryScopeAccessRefused(
       const isRefusal = accessFailure(event.query.state.error);
       const isAuthorizedSuccess =
         event.query.state.status === "success" && event.action.type === "success";
+      if (fenceCachedRows && isRefusal && event.action.type === "error") {
+        for (const sibling of queryClient.getQueryCache().findAll({
+          predicate: /** Fence only sibling queries in this authorization scope. */ (query) =>
+            query !== event.query && matches(query.queryKey),
+        })) {
+          recordRefusedUpdateCount(sibling, sibling.state.dataUpdateCount, event.query.state.errorUpdatedAt);
+        }
+        // Cancel synchronously before another promise can publish a pre-refusal response as a newer success.
+        void queryClient.cancelQueries({
+          predicate: /** Cancel only sibling reads already in flight at this refusal. */ (query) =>
+            query !== event.query && matches(query.queryKey) && query.state.fetchStatus === "fetching",
+        });
+      }
       if (isRefusal || isAuthorizedSuccess) {
         setTick(/** Re-render to reflect updated scope refusal state. */ (n) => n + 1);
       }
     });
     // `scopeHash` tracks `scopeKey` by value so inline prefix arrays and predicates do not resubscribe every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queryClient, scopeHash]);
+  }, [queryClient, scopeHash, fenceCachedRows]);
   return refused;
 }
 

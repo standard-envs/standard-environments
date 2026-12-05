@@ -16,8 +16,11 @@ sources:
   - resource: "infra/control-plane/scripts/grant_db_dump.sql"
   - resource: "infra/db-dumps/nightly.sh"
   - resource: "infra/db-dumps/install-backup-agent.sh"
+  - resource: "infra/db-dumps/cloud-sql-export.sh"
+  - resource: "infra/cloud-sql-backups/main.tf"
 covers:
   - "infra/db-dumps/**"
+  - "infra/cloud-sql-backups/**"
   - "scripts/build_hosted_image.py"
   - "mise.toml"
   - "infra/control-plane/dev/db_dumps.tf"
@@ -238,6 +241,103 @@ three more steps:
    creates the publication and fails if one already exists.
 3. Delete Zero's replica (`/data/replica.db` in its container) so that zero-cache copies the
    restored tables from scratch when it starts.
+
+## Independent Cloud SQL exports (STA-359)
+
+The nightly Mac copy and Cloud SQL's existing in-project backups/PITR stay as
+they are. The independent export path is a separate operator-owned Terraform
+root, `infra/cloud-sql-backups/`. It is not in the Deploy apply list and is
+not yet provisioned or exercised. Dave creates or selects the independent
+backup project through his own Terraform, enables its required APIs and
+supplies an independently owned state bucket via backend configuration (not
+a bucket in the database project). The root has no variable defaults.
+
+For Dave's review, supply the source and backup project IDs, globally unique
+backup bucket name, location, storage class, soft-delete period, dedicated
+existing authorized export operator IAM member and independent backup-reader IAM member. The
+root refuses a same-project destination. Its bucket prevents public access,
+uses uniform bucket-level access, forbids forced destruction and has no
+automatic object-deletion lifecycle or retention lock. The two SQL instance
+service accounts are resolved from the source instances, deduplicated and
+granted bucket-scoped object creation only. The root grants no source-project
+IAM or export authority: Dave uses an existing trusted operator authorized
+to export those databases. Treat direct Cloud SQL export authority as
+database-read authority; the script's destination checks are not an IAM
+restriction on that operator. A future automated principal needs separate
+review of destination enforcement, not a new direct export grant here.
+The independent reader gets bucket and object viewer access to that bucket
+plus project-number lookup on the backup project. Service-account readers
+must belong to the backup project; source-project service agents and other
+external service accounts are refused. Before applying anything, Dave checks
+inherited IAM and identity control too: a source-project administrator must
+not be able to administer or delete the backup project or its state, and
+an independent human reader must not be controlled by the source project.
+
+The lane checks the proposal without contacting GCP:
+
+```sh
+terraform -chdir=infra/cloud-sql-backups init -backend=false -lockfile=readonly
+terraform -chdir=infra/cloud-sql-backups fmt -check -recursive
+terraform -chdir=infra/cloud-sql-backups validate
+terraform -chdir=infra/cloud-sql-backups test
+```
+
+Only Dave plans and applies the reviewed configuration, after supplying all
+variables and the independent GCS state backend. There are no live IAM
+commands or cloud setup in the export script. After the bucket and grants
+are independently verified, the operator submits one export pass:
+
+```sh
+infra/db-dumps/cloud-sql-export.sh submit \
+  <source-project-id> <backup-project-id> <backup-bucket> \
+  <export-account-email> <backup-reader-account-email>
+```
+
+Use separate, already-authenticated gcloud accounts in a configuration
+without credential overrides or impersonation. The script passes explicit
+project and account flags, checks the bucket's owning project number against
+the selected backup project's number, and refuses an unverified or nonprivate
+bucket. It submits nonparallel native SQL exports of `ge-dev-pg/ge` and
+`ge-litellm-poc-pg/litellm` directly to the independent bucket, named by
+instance/database and a UTC timestamp plus unique ID. There is no same-project
+staging bucket, overwrite, deletion or new lock. Submission prints the
+run ID and both operation IDs and exits; it does not wait or report a
+successful backup. A failed second submission leaves the first operation
+and any resulting object in place. Record the IDs before leaving; if
+interrupted, the operation may continue.
+
+After the operator has confirmed completion (for example from a Cloud SQL
+completion notification or the operation console), run the verification
+checkpoint once, using the same destination and logged IDs:
+
+```sh
+infra/db-dumps/cloud-sql-export.sh verify \
+  <source-project-id> <backup-project-id> <backup-bucket> \
+  <export-account-email> <backup-reader-account-email> \
+  <run-id> <ge-operation-id> <gateway-operation-id>
+```
+
+Verification describes each operation once and requires DONE with no
+errors, the exact source instance/database, SQL export type and destination
+URI. A pending, failed or mismatched operation fails the check; there is
+no wait loop or retry timer. Only an operation that matches is followed
+by a backup-reader check of its object's generation, nonzero size and
+CRC32C metadata. These are not a downloaded-byte checksum or a restore proof.
+Together the commands print object URIs, operation IDs, generations, lengths
+and checksums, never database contents. Record those values in the recovery
+logbook. An isolated import of each dump, schema/row checks and the gateway's
+decryption checks from the [clone drill](cloud-sql-clone-drill.md) are required
+before counting the new path as recoverable. Treat the dump contents as sensitive;
+storage encryption at rest does not replace restricted IAM or independent key recovery.
+The exports contain the two application databases, not other instance databases, IAM users, credential
+and key versions, or the continuous PITR logs.
+
+Dave chooses the export cadence, retention/storage costs and workload
+window after the first trial and isolated import. Native exports consume
+instance resources; avoid backup overlap and check capacity before starting.
+No nightly launch agent or production Mac dependency is added. A recurring
+cloud execution, if approved, must be hosted independently of the Mac.
+See [Cloud SQL export permissions](https://docs.cloud.google.com/sql/docs/postgres/import-export/import-export-sql#required_roles_and_permissions_for_exporting_from_cloud_sql_for_postgresql).
 
 ## Cost
 

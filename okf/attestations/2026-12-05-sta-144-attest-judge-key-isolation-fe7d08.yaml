@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/lane4"
+  at: "2026-12-05T19:08:42.503423Z"
+  kind: reread
+  status: pass
+  method: "Read TM-26 against shared evaluation_config.py helper and live ingest/backfill callers, gateway_routes.py and worker mint/release path. Verified Deploy 47411653177 log main VM commit healthy; checked STA-101/143 ancestry. Executed two approved count-only SELECTs in separate readonly transactions via CloudSqlCreator; both returned NO_ROWS using cutoff 2026-12-04T20:03:05Z, first completed-success cohort, second all statuses. No key values or actual authorization probes; no positive production attestation."
+  details: "STA-144: documented explicitly inconclusive production evidence, no lane attested; compatibility shield and risk rating unchanged. Proxy failed readiness before SQL; connector route succeeded. No code or production writes."

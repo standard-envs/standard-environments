@@ -190,6 +190,24 @@
       ]
     },
     {
+      "table": "benchmark_member_fork_facts",
+      "columns": [
+        "ready",
+        "source_benchmark",
+        "task_id"
+      ]
+    },
+    {
+      "table": "benchmark_member_fork_origins",
+      "columns": [
+        "latest_task_id",
+        "origin",
+        "origin_task_id",
+        "task_id",
+        "viewer_id"
+      ]
+    },
+    {
       "table": "campaign_comparisons",
       "columns": [
         "campaign_id",
@@ -616,6 +634,31 @@
         "card",
         "launch",
         "plugin"
+      ]
+    },
+    {
+      "table": "plugin_history_conversations",
+      "columns": [
+        "agent",
+        "created_at",
+        "files",
+        "model",
+        "owner_id",
+        "plugin",
+        "session_id",
+        "status"
+      ]
+    },
+    {
+      "table": "plugin_history_runs",
+      "columns": [
+        "analysis_id",
+        "created_at",
+        "model",
+        "plugin",
+        "producer",
+        "status",
+        "target_kind"
       ]
     },
     {

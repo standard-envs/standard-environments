@@ -34,6 +34,9 @@ sources:
   - "services/api/src/ge_api/services/leaderboard_settings.py"
   - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
+  - "services/api/tests/test_leaderboard_scoring_decisions.py"
+  - "services/api/tests/test_leaderboard_sources_decisions.py"
+  - "services/api/tests/test_leaderboard_usage_decisions.py"
   - "services/api/tests/test_leaderboard_settings_decisions.py"
   - "services/api/tests/test_leaderboard_group_decisions.py"
   - "services/api/tests/test_leaderboard_model_group_decisions.py"
@@ -1191,8 +1194,8 @@ column: the published benchmark a fork's lineage leads to. The column shows the 
 only place that cuts it. `task_reads` derives the full name on each read as `source_benchmark`,
 and `GET /tasks/{id}` attaches the same. `attach_source_benchmark`
 sends one recursive query per page, and none for a page with no fork. The query walks `forked_from_digest` past forks of forks to the
-nearest publication, and takes the newest when a task sits in several. Nothing is stored, so forks
-made before the column needed no backfill. A non-fork member, a fork with no published ancestor,
+nearest publication, and takes the newest when a task sits in several. REST continues to derive it;
+STA-409 / STA-374 A2 also stores the shared member-fork fact for Zero, seeded at worker start. A non-fork member, a fork with no published ancestor,
 a fork of a benchmark since removed, and a fork whose chain lost a deleted middle fork show a dash.
 A fork keeps the name when a newer version of its benchmark drops the task, since that is still
 where it came from. A custom benchmark is never named, because it is private and one task can sit
@@ -1400,7 +1403,9 @@ graded-trial counts and its task's readiness, filled by the shared counts refres
 reorder or repin, and `task_run_keys` stores each member's `runnable_to` keys (a View grant gives
 none, an Edit grant `bench_edit:<benchmark>` while the benchmark is live), which `customBenchmarks.members`
 relates for the viewer ([zero display sync](../architectures/zero-display-sync.md), Custom member
-counts); the Tasks tab still reads the counts route until STA-374 B. The
+counts); the Tasks tab still reads the counts route until STA-374 B. A2 stores exact source and viewer-specific fork-origin facts for both membership types through
+the same behind-fork drain; the Zero member query only opens ready facts and each viewer’s
+origin/current latest task through their live task keys. The page still reads the counts route. The
 REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting
 the complete member list. It is read on every tab under those conditions only; a failed summary shows
@@ -1674,6 +1679,9 @@ judge settings. Public benchmark pages are unchanged. See
 [Task QA](../architectures/task-qa.md) for authorization and refusal rules.
 
 ## Overall leaderboard
+
+Database-free decision tests cover competition rank ties, pass@k eligibility, per-task
+usage means, and first-version selection for an any-version task family.
 
 Private list/detail reads, leaderboard pages and saved group summaries use the
 [shared browser benchmark read client](../architectures/run-outcome-classification.md#browser-benchmark-reads).

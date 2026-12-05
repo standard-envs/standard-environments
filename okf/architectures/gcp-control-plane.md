@@ -19,6 +19,7 @@ sources:
   - resource: "infra/control-plane/dev/plugin_run.tf"
   - resource: "infra/control-plane/dev/plugin_trigger.tf"
   - resource: "infra/control-plane/dev/alert_triage.tf"
+  - resource: "infra/control-plane/dev/cas_bucket.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -142,8 +143,17 @@ was applied on 2026-09-05 with no drift in the follow-up plan. The first Cloud S
 2026-12-03. A point-in-time clone restored the instance to a chosen minute in 16 min 24 s. The copy was at
 main's Alembic head, and none of its 96 tables with `created_at` held a row newer than that minute
 ([clone drill](../runbooks/cloud-sql-clone-drill.md)).
+Before reopening a restored app database, preserve and reconcile the current
+session revocation set and drain the WorkOS feed from the restored cursor
+([STA-359 procedure](../runbooks/cloud-sql-clone-drill.md#reconcile-session-revocations-before-a-recovered-app-accepts-traffic-sta-359)).
+The December 3 drill did not exercise this step.
 Production is a new regional instance with its own recovery
 objectives, identity, state root, and migration rehearsal.
+
+The separate [Cloud SQL export proposal](../runbooks/nightly-database-dumps.md#independent-cloud-sql-exports-sta-359)
+exports the app and gateway databases to an independently owned project.
+It has no provisioned resources yet and no Deploy apply path; Dave supplies
+the project, bucket, state backend and scoped IAM.
 
 ## Access boundary
 
@@ -251,6 +261,17 @@ VM in its own VPC, reached through IAP, with its `temporal` and
 `temporal_visibility` databases on `ge-dev-pg` under an IAM user that cannot
 connect to `ge` ([runbook](../runbooks/temporal-server.md)).
 
+
+## Shared CAS bucket (2026-12-05)
+
+`cas_bucket.tf` imports the pre-existing `${var.project_id}-cas` bucket under Terraform
+management with `prevent_destroy = true`, preserving its live settings (`US-EAST1`,
+`STANDARD`, uniform bucket-level access, enforced public access prevention, versioning
+enabled, 7-day soft delete, no lifecycle rules, and labels `data_class=cas`,
+`environment=poc`, `system=general-environments`). It adds a single CORS rule allowing
+`PUT` from `https://${var.public_web_host}` only (derived from `var.public_web_host`, no
+wildcard), response headers `Content-Type` and `x-goog-content-length-range`, and
+`max_age_seconds = 3600`, so browser trace uploads can `PUT` directly to signed GCS URLs.
 
 ## Billing export dataset (2026-10-04)
 

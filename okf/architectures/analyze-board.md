@@ -59,6 +59,7 @@ covers:
   - "services/api/src/ge_api/db/tables/leaderboard_totals.py"
   - "services/api/migrations/versions/20261130_leaderboard_task_totals.py"
   - "services/api/migrations/versions/20261204_leaderboard_totals_creators.py"
+  - "services/api/tests/test_leaderboard_totals_decisions.py"
   - "services/api/tests/test_leaderboard_totals.py"
   - "services/api/tests/test_leaderboard_totals_stored_whole.py"
   - "services/api/tests/test_leaderboard_store_only.py"
@@ -979,6 +980,9 @@ Wherever the board prints a p-value inline beside another number, it is written 
 For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that reads as times.
 
 ## Leaderboard totals (STA-125, 2026-11-30; STA-136, 2026-12-01)
+
+The database-free totals tests check stored-owner and creator gaps and continue after
+an owner fails while retaining the first failure.
 
 <!-- Review finding declined (PR 3077): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->

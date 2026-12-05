@@ -335,6 +335,7 @@ class SessionRevocation(Base):
     __tablename__ = "session_revocations"
     provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     session_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    created_at: Mapped[datetime] = created_at()
 
 
 class SessionRevocationCursor(Base):

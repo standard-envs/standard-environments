@@ -115,6 +115,7 @@ from .taxonomy_classification import (
     read_progress_results,
     read_report,
     remove_progress,
+    report_evidence_is_current,
     require_report_matches_manifest,
     write_progress,
     write_progress_results,
@@ -980,6 +981,12 @@ class DatasetActivities:
                 report = await asyncio.to_thread(
                     read_report, report_path, task_total=len(tasks)
                 )
+                # A report from before an evidence change would fail the publish check.
+                if not await asyncio.to_thread(
+                    report_evidence_is_current, context.envelope_root, manifest, report
+                ):
+                    await asyncio.to_thread(report_path.unlink)
+                    raise FileNotFoundError(report_path)
             except FileNotFoundError:
                 try:
                     resume = await asyncio.to_thread(read_progress, progress_path)
@@ -1086,6 +1093,15 @@ class DatasetActivities:
             report = await asyncio.to_thread(
                 read_report, report_path, task_total=len(tasks)
             )
+            if not await asyncio.to_thread(
+                report_evidence_is_current, context.envelope_root, manifest, report
+            ):
+                # The retry's first read deletes this report and classifies again.
+                raise ApplicationError(
+                    "taxonomy_report_stale",
+                    type="taxonomy_report_stale",
+                    non_retryable=False,
+                ) from None
             require_report_matches_manifest(report, manifest)
             await asyncio.to_thread(remove_progress, progress_path)
         except TaxonomyClassificationRetryable as exc:

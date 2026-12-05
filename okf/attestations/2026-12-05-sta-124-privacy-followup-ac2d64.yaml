@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T12:38:10.144527Z"
+  kind: reread
+  status: pass
+  method: "Re-read the /privacy/ route sentence against landing/src/pages/privacy.astro; checked each new disclosure against infra/litellm/callbacks/ge_call_records.py (record fields, kept headers, switch default), services/api/migrations/versions/20261110_gateway_call_records.py (default on), okf/architectures/platform-gateway.md (deletion and seven-day restore), web/src/app/api/usage/page-views/route.ts and page-reads/route.ts and services/api/src/ge_api/performance.py (usage log fields), infra/control-plane/dev/dashboard.tf (30 days) and landing/worker/comments.ts with services/api/src/ge_api/services/blog_comments.py (comment fields, hashed client key, 600 s window). The rest of the runbook was not re-read."
+  details: "The /privacy/ description names the new gateway record, deletion, usage-log, blog-comment and retention disclosures."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T12:48:19.199030Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed /privacy/ sentence in main-vm.md against landing/src/pages/privacy.astro and landing/tests/privacy-policy.test.mjs; checked the comment-limit deletion against services/api/src/ge_api/services/blog_comments.py (_prune_rates runs inside add_comment). The rest of the runbook was not re-read."
+  details: "The /privacy/ description names the comment-limit deletion and the test that ties the page's numbers to code."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T16:23:16.700057Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed /privacy/ clause in main-vm.md against landing/src/pages/privacy.astro (Usage logs and Blog comments paragraphs); checked request logging against services/api/src/ge_api/performance.py RequestTimingMiddleware (api_request line in finally, user from record_user in deps.py) and comment-limit cleanup against blog_comments.py _prune_rates (bounded batch, skip-locked) and _admit (expired row reset in place). Did not read other main-vm.md sections."
+  details: "The /privacy/ clause now says every API request is logged with the caller id when authenticated, and comment-limit hashes are removed in batches and can outlive ten minutes."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T16:33:35.516738Z"
+  kind: reread
+  status: pass
+  method: "reread /privacy/ clause against privacy.astro and the code it cites"
+  details: "Read the clause after adding the admin-analysis exception, the manifest settings an import keeps and the three new code ties; checked plugin_inputs.py public_inputs, repo_imports.py RepoImport and folder_files, and privacy-policy.test.mjs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent2-sta-124-followup"
+  at: "2026-12-05T16:48:25.133038Z"
+  kind: reread
+  status: pass
+  method: "reread the /privacy/ clause after adding the renewal-in-place wording"
+  details: "Read the clause against blog_comments.py _admit (expired row renewed in place before _prune_rates) and the page sentence; searched only that clause."

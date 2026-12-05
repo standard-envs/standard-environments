@@ -1062,6 +1062,8 @@ export interface CorpusTask {
   readonly isFork?: boolean;
   /** A fork's origin versions; null on a non-fork or an origin the reader cannot open. */
   readonly forkOrigin?: ForkOrigin | null;
+  /** Viewer counts returned only by an explicitly counted canonical page. */
+  readonly memberCounts?: { readonly runCount: number; readonly gradedTrialCount: number };
 }
 
 /** Whether a task version may run, and why not when it may not. */
@@ -1084,6 +1086,8 @@ export interface CorpusQuery {
   readonly category?: string;
   /** Scope to one canonical publication's own membership (`?dataset_id=`). */
   readonly datasetId?: string;
+  /** Include viewer member counts in this dataset-scoped page response. */
+  readonly includeMemberCounts?: boolean;
   readonly limit?: number;
   readonly offset?: number;
 }
@@ -1115,6 +1119,9 @@ export function corpusTaskFromWire(
     sourceBenchmark: wire.source_benchmark ?? null,
     isFork: wire.forked_from_digest !== null,
     forkOrigin: forkOriginFromWire(wire.fork_origin),
+    ...(wire.member_counts ? { memberCounts: {
+      runCount: wire.member_counts.run_count, gradedTrialCount: wire.member_counts.graded_trial_count,
+    } } : {}),
     ...(wire.run_readiness
       ? {
           runReadiness: {
@@ -1154,6 +1161,7 @@ export async function fetchCorpusTaskPage(
   if (query.domain) params.set("domain", query.domain);
   if (query.category) params.set("category", query.category);
   if (query.datasetId) params.set("dataset_id", query.datasetId);
+  if (query.datasetId && query.includeMemberCounts) params.set("include_member_counts", "true");
 
   const wire = taskPageWireSchema.parse(
     await datasetJson(`/tasks?${params.toString()}`, signal),
@@ -1391,37 +1399,6 @@ export interface BenchmarkTaskCount {
   readonly runReadiness?: RunReadiness;
   readonly sourceBenchmark?: string | null;
   readonly forkOrigin?: ForkOrigin | null;
-}
-
-/** One batched counts read for the task ids a page is showing. */
-export async function fetchBenchmarkTaskCounts(
-  datasetId: string,
-  taskIds: readonly string[],
-  signal?: AbortSignal,
-): Promise<readonly BenchmarkTaskCount[]> {
-  const response = await fetch(`${API_BASE_URL}/datasets/${encodeURIComponent(datasetId)}/tasks/counts`, {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ task_ids: [...taskIds] }), signal,
-  });
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
-  }
-  const wire = z.array(z.object({
-    task_id: z.string().uuid(), run_count: z.number().int().nonnegative(),
-    graded_trial_count: z.number().int().nonnegative(),
-    run_readiness: z.object({
-      runnable: z.boolean(), admission: z.string(), reason: z.string().nullable(),
-    }).nullable().optional(),
-    source_benchmark: z.string().nullable().optional(),
-    fork_origin: taskReadWireSchema.shape.fork_origin.optional(),
-  })).parse(payload);
-  return wire.map(/** The page's counts and facts in the app's names. */ (row) => ({
-    taskId: row.task_id, runCount: row.run_count, gradedTrialCount: row.graded_trial_count,
-    runReadiness: row.run_readiness ?? undefined,
-    sourceBenchmark: row.source_benchmark ?? null,
-    forkOrigin: row.fork_origin ? forkOriginFromWire(row.fork_origin as Parameters<typeof forkOriginFromWire>[0]) : null,
-  }));
 }
 
 /**

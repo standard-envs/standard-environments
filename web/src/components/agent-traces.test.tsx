@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
@@ -278,4 +278,294 @@ it("shows no section to a caller the switch keeps out, even if their saved chats
   await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
   expect(screen.queryByRole("region", { name: "Agent traces" })).toBeNull();
   expect(folders).not.toHaveBeenCalled();
+});
+
+it("shows the upload drop zone with button-styled pickers and the privacy notice when open", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+
+  const section = await screen.findByRole("region", { name: "Agent traces" });
+  const dropZone = await within(section).findByRole("region", { name: "Upload traces" });
+  expect(within(dropZone).getByText("Masking catches known secret shapes, not every secret or personal detail.")).toHaveClass("text-warn");
+  expect(within(dropZone).getByRole("button", { name: "Choose trace files" })).toHaveClass("button-secondary");
+  expect(within(dropZone).getByRole("button", { name: "Choose trace folder" })).toHaveClass("button-secondary");
+  expect(within(dropZone).getByLabelText("Target folder")).toHaveValue(FOLDER.folder_id);
+});
+
+it("hides the upload drop zone while the first folder read fails and for operators refused with 404", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+
+  renderSection();
+
+  const section = await screen.findByRole("region", { name: "Agent traces" });
+  await within(section).findByRole("alert");
+  expect(within(section).queryByRole("region", { name: "Upload traces" })).toBeNull();
+});
+
+it("excludes shared folders from the target picker and lets a sharee upload into a new folder instead", async () => {
+  launchSwitch(null);
+  const shared = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000099", owner_id: "someone-else", name: "Shared with me" };
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...shared, groups: [] });
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-new", label: "fresh-run" }));
+
+  renderSection();
+
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  expect(within(dropZone).queryByLabelText("Target folder")).toBeNull();
+  const folderInput = within(dropZone).getByLabelText("New folder name");
+  const fileInput = within(dropZone).getByLabelText("Trace files input") as HTMLInputElement;
+  const traceFile = new File(['{"type":"user"}\n'], "lead.jsonl", { type: "application/x-ndjson" });
+
+  // Dropping/picking with a blank new folder name shows an inline alert and sends nothing.
+  fireEvent.change(fileInput, { target: { files: [traceFile] } });
+  expect(await within(dropZone).findByRole("alert")).toHaveTextContent("Enter a folder name before uploading.");
+  expect(upload).not.toHaveBeenCalled();
+
+  fireEvent.change(folderInput, { target: { value: "  My uploads  " } });
+  fireEvent.change(within(dropZone).getByLabelText("Trace label (optional)"), { target: { value: "fresh-run" } });
+  fireEvent.change(fileInput, { target: { files: [traceFile] } });
+
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    folder: "My uploads",
+    folderId: undefined,
+    label: "fresh-run",
+    files: [{ path: "lead.jsonl", file: traceFile }],
+  })));
+  expect(await within(dropZone).findByRole("status")).toHaveTextContent("Uploaded fresh-run.");
+});
+
+it("uploads a dropped folder recursively via webkitGetAsEntry and updates status via live events without polling", async () => {
+  launchSwitch(null);
+  let groups: TraceGroup[] = [];
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  const readFolder = vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => detail(groups));
+  const lead = new File(['{"lead":true}\n'], "sess-1.jsonl");
+  const lane = new File(['{"sub":true}\n'], "lane-1.jsonl");
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockImplementation(async () => {
+    const created = group("uploaded", { group_id: "g-drop", label: "sess-1", lane_count: 2 });
+    groups = [created];
+    return created;
+  });
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${FOLDER.folder_id}`));
+  await act(async () => {
+    FakeSource.instances.at(-1)!.emit("ready");
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+
+  /** Minimal FileSystemEntry stub matching browser directory drag-and-drop. */
+  function fileEntry(fullPath: string, file: File) {
+    return { isFile: true, isDirectory: false, fullPath, file: (cb: (f: File) => void) => cb(file) };
+  }
+  /** Minimal FileSystemDirectoryEntry stub returning *children* on its first readEntries call. */
+  function dirEntry(fullPath: string, children: unknown[]) {
+    return {
+      isFile: false,
+      isDirectory: true,
+      fullPath,
+      createReader: () => {
+        let done = false;
+        return { readEntries: (cb: (entries: unknown[]) => void) => { cb(done ? [] : children); done = true; } };
+      },
+    };
+  }
+  const tree = dirEntry("/export", [
+    fileEntry("/export/sess-1.jsonl", lead),
+    dirEntry("/export/sess-1", [
+      dirEntry("/export/sess-1/subagents", [fileEntry("/export/sess-1/subagents/lane-1.jsonl", lane)]),
+    ]),
+  ]);
+
+  fireEvent.drop(dropZone, {
+    dataTransfer: { items: [{ webkitGetAsEntry: () => tree }], files: [] },
+  });
+
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    folderId: FOLDER.folder_id,
+    folder: undefined,
+    files: [
+      { path: "export/sess-1.jsonl", file: lead },
+      { path: "export/sess-1/subagents/lane-1.jsonl", file: lane },
+    ],
+  })));
+  expect(await within(screen.getByRole("listitem", { name: "Refactors" })).findByText("uploaded")).toBeInTheDocument();
+
+  const readsBeforeEvent = readFolder.mock.calls.length;
+  groups = [group("ready", { group_id: "g-drop", label: "sess-1", lane_count: 2 })];
+  act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${FOLDER.folder_id}`]));
+
+  await waitFor(() => expect(within(screen.getByRole("listitem", { name: "sess-1" })).getByText("ready")).toBeInTheDocument());
+  expect(readFolder.mock.calls.length).toBe(readsBeforeEvent + 1);
+});
+
+it("shows the server refusal in an alert when uploading fails", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(tracesApi, "uploadTraceGroup").mockRejectedValue(new DatasetRequestError("unsupported trace group layout", 422));
+
+  renderSection();
+
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  const fileInput = within(dropZone).getByLabelText("Trace files input") as HTMLInputElement;
+  fireEvent.change(fileInput, { target: { files: [new File(["hi"], "notes.txt")] } });
+
+  expect(await within(dropZone).findByRole("alert")).toHaveTextContent("unsupported trace group layout");
+});
+
+it("ignores a second upload triggered in the same tick while one is already starting", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  let finish!: (value: TraceGroup) => void;
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockImplementation(
+    () => new Promise<TraceGroup>((resolve) => { finish = resolve; }),
+  );
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  const fileInput = within(dropZone).getByLabelText("Trace files input") as HTMLInputElement;
+  const file = new File(['{"lead":1}\n'], "lead.jsonl");
+
+  act(() => {
+    fireEvent.change(fileInput, { target: { files: [file] } });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+
+  await act(async () => { finish(group("uploaded", { group_id: "g-once", label: "lead" })); });
+  expect(await within(dropZone).findByRole("status")).toHaveTextContent("Uploaded lead.");
+});
+
+it("keeps both directory entries and plain file items on a mixed drop instead of discarding directories", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const lead = new File(['{"lead":true}\n'], "sess-2.jsonl");
+  const lane = new File(['{"sub":true}\n'], "lane-2.jsonl");
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-mix", label: "sess-2" }));
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+
+  const subDir = {
+    isFile: false,
+    isDirectory: true,
+    fullPath: "/sess-2",
+    createReader: () => {
+      let done = false;
+      return {
+        readEntries: (cb: (entries: unknown[]) => void) => {
+          cb(done ? [] : [{
+            isFile: false,
+            isDirectory: true,
+            fullPath: "/sess-2/subagents",
+            createReader: () => {
+              let subDone = false;
+              return {
+                readEntries: (subCb: (entries: unknown[]) => void) => {
+                  subCb(subDone ? [] : [{ isFile: true, isDirectory: false, fullPath: "/sess-2/subagents/lane-2.jsonl", file: (fCb: (f: File) => void) => fCb(lane) }]);
+                  subDone = true;
+                },
+              };
+            },
+          }]);
+          done = true;
+        },
+      };
+    },
+  };
+
+  fireEvent.drop(dropZone, {
+    dataTransfer: {
+      items: [
+        { kind: "file", webkitGetAsEntry: () => null, getAsFile: () => lead },
+        { kind: "file", webkitGetAsEntry: () => subDir, getAsFile: () => null },
+      ],
+      files: [lead],
+    },
+  });
+
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    files: [
+      { path: "sess-2.jsonl", file: lead },
+      { path: "sess-2/subagents/lane-2.jsonl", file: lane },
+    ],
+  })));
+});
+
+it("captures all dropped entries synchronously before awaiting filesystem reads", async () => {
+  launchSwitch(null);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-sync", label: "lead" }));
+
+  renderSection();
+  const dropZone = await screen.findByRole("region", { name: "Upload traces" });
+  const lead = new File(['{"lead":1}\n'], "lead.jsonl");
+  const lane = new File(['{"lane":2}\n'], "a.jsonl");
+
+  let storeClosed = false;
+  const leadEntry = {
+    isFile: true,
+    isDirectory: false,
+    fullPath: "/lead.jsonl",
+    file: (cb: (f: File) => void) => {
+      queueMicrotask(() => {
+        storeClosed = true;
+        cb(lead);
+      });
+    },
+  };
+  const subDirEntry = {
+    isFile: false,
+    isDirectory: true,
+    fullPath: "/lead",
+    createReader: () => {
+      let done = false;
+      return {
+        readEntries: (cb: (entries: unknown[]) => void) => {
+          cb(done ? [] : [{
+            isFile: false,
+            isDirectory: true,
+            fullPath: "/lead/subagents",
+            createReader: () => {
+              let subDone = false;
+              return {
+                readEntries: (subCb: (entries: unknown[]) => void) => {
+                  subCb(subDone ? [] : [{ isFile: true, isDirectory: false, fullPath: "/lead/subagents/a.jsonl", file: (fCb: (f: File) => void) => fCb(lane) }]);
+                  subDone = true;
+                },
+              };
+            },
+          }]);
+          done = true;
+        },
+      };
+    },
+  };
+
+  fireEvent.drop(dropZone, {
+    dataTransfer: {
+      items: [
+        { kind: "file", webkitGetAsEntry: () => (storeClosed ? null : leadEntry), getAsFile: () => null },
+        { kind: "file", webkitGetAsEntry: () => (storeClosed ? null : subDirEntry), getAsFile: () => null },
+      ],
+      files: [],
+    },
+  });
+
+  await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({
+    files: [
+      { path: "lead.jsonl", file: lead },
+      { path: "lead/subagents/a.jsonl", file: lane },
+    ],
+  })));
 });

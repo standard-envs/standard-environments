@@ -2,12 +2,15 @@
 
 import hashlib
 import hmac
+import importlib.util
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import OperationalError
@@ -57,6 +60,48 @@ def mock_database():
     session.execute = AsyncMock(return_value=MagicMock())
     session.scalar = AsyncMock(return_value=None)
     return MagicMock(return_value=session), session
+
+
+def test_session_revocation_has_server_created_at():
+    """Every insert receives a durable timezone-aware database timestamp."""
+    assert "created_at" in SessionRevocation.__table__.c
+    column = SessionRevocation.__table__.c.created_at
+    assert isinstance(column.type, sa.DateTime)
+    assert column.type.timezone
+    assert not column.nullable
+    assert str(column.server_default.arg) == "now()"
+    assert {c.name for c in SessionRevocation.__table__.primary_key} == {
+        "provider",
+        "session_id",
+    }
+
+
+def test_revocation_timestamp_migration_preserves_existing_rows(monkeypatch):
+    """The upgrade adds one server-defaulted column and downgrade removes only it."""
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations/versions/20261205_session_revocation_created_at.py"
+    )
+    assert path.is_file()
+    spec = importlib.util.spec_from_file_location("revocation_created_at", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    op = MagicMock()
+    monkeypatch.setattr(migration, "op", op)
+    migration.upgrade()
+    op.add_column.assert_called_once()
+    table, column = op.add_column.call_args.args
+    assert table == "session_revocations"
+    assert column.name == "created_at"
+    assert isinstance(column.type, sa.DateTime) and column.type.timezone
+    assert not column.nullable
+    assert str(column.server_default.arg) == "now()"
+    assert len(op.mock_calls) == 1
+    op.reset_mock()
+    migration.downgrade()
+    op.drop_column.assert_called_once_with("session_revocations", "created_at")
+    assert len(op.mock_calls) == 1
 
 
 def test_revocation_event_accepts_provider_identifiers_without_local_length_caps():
@@ -489,6 +534,80 @@ async def test_feed_revocation_affects_only_the_matching_session(
         PROVIDER, "user_alice", session_id=request_sid
     )
     assert result is (None if blocked else principal)
+
+
+async def test_restored_cursor_replays_later_revocations_without_replacing_denials(
+    monkeypatch,
+):
+    """An earlier snapshot catches up and refuses the newly revoked session."""
+    sessions, session = mock_database()
+    other_provider = PROVIDER.replace("client_test", "client_other")
+    original_time = object()
+    replay_time = object()
+    stored = {
+        (PROVIDER, "session_old"): original_time,
+        (other_provider, "session_later"): original_time,
+    }
+    session.get.return_value = SimpleNamespace(event_id="event_restore")
+    fetch = AsyncMock(
+        return_value=[
+            SessionRevokedEvent.model_validate(revocation("session_old", "event_old")),
+            SessionRevokedEvent.model_validate(
+                revocation("session_later", "event_later")
+            ),
+        ]
+    )
+
+    async def execute(statement):
+        """Apply only the real insert and answer provider-scoped revocation checks."""
+        query = statement.compile(dialect=postgresql.dialect())
+        params = query.params
+        if statement.is_insert:
+            if statement.table.name == SessionRevocation.__tablename__:
+                assert str(query).endswith("ON CONFLICT DO NOTHING")
+                assert "created_at" not in str(query)
+                for key, sid in params.items():
+                    if key.startswith("session_id"):
+                        stored.setdefault(
+                            (params[key.replace("session_id", "provider")], sid),
+                            replay_time,
+                        )
+            else:
+                assert statement.table.name == SessionRevocationCursor.__tablename__
+                assert params["event_id"] == "event_later"
+            return MagicMock()
+        assert "session_revocations.provider" in str(query)
+        assert "session_revocations.session_id" in str(query)
+        assert {PROVIDER, "session_later"} <= set(params.values())
+        return MagicMock(
+            one=lambda: ("ge-alice", (PROVIDER, "session_later") in stored)
+        )
+
+    session.execute.side_effect = execute
+    principal = object()
+    monkeypatch.setattr(identity_service, "lock_user_identities", AsyncMock())
+    monkeypatch.setattr(
+        identity_service,
+        "_account_with_principal",
+        AsyncMock(
+            return_value=(SimpleNamespace(user_id="ge-alice", email=None), principal)
+        ),
+    )
+    repo = DatabasePrincipalRepository(sessions)
+    assert (
+        await repo.resolve(PROVIDER, "user_alice", session_id="session_later")
+        is principal
+    )
+    await IdentityLifecycle(sessions, PROVIDER).drain_revocations(fetch)
+    fetch.assert_awaited_once_with("event_restore")
+    assert stored == {
+        (PROVIDER, "session_old"): original_time,
+        (other_provider, "session_later"): original_time,
+        (PROVIDER, "session_later"): replay_time,
+    }
+    assert (
+        await repo.resolve(PROVIDER, "user_alice", session_id="session_later") is None
+    )
 
 
 async def test_unattributed_webhook_requires_the_revocation_to_be_durable():

@@ -811,3 +811,86 @@ def test_plant_log_line_preserves_continuation_lines_and_requires_unique_logger_
     )
     with pytest.raises(ValueError, match="plant_in"):
         world_builder.build(bad, folder, REPO_ROOT)
+
+
+def test_failing_gate_plants_the_named_test_for_the_case_fix() -> None:
+    """The case's test source is kept verbatim under the named pytest node."""
+    test = "services/worker/tests/test_batch_event_delivery.py::test_event_at_delivery_deadline_is_counted_as_missed"
+    source = "def test_event_at_delivery_deadline_is_counted_as_missed():\n    assert 1 == 2\n"
+    path, actual = world_builder.failing_test(test, source)
+    assert str(path) == test.split("::")[0]
+    assert actual == source
+
+
+def test_a_failing_gate_build_puts_the_test_on_the_served_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The case's failing test and recorded patches reach the served branch together."""
+    case = CASES / "gate-refuses-push"
+    raw = tomllib.loads((case / "case.toml").read_text())
+    assert PLUGIN / raw["world"]["failing_test_source"] in world_builder.inputs(case)
+    copied: list[tuple[Any, ...]] = []
+    put: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(world_builder, "shallow_copy", lambda *args: copied.append(args))
+    monkeypatch.setattr(world_builder, "put_on_top", lambda *args: put.append(args))
+    monkeypatch.setattr(world_builder, "pinned", lambda *_: {})
+    monkeypatch.setattr(world_builder, "_key_pair", lambda: ("private", "public"))
+    world_builder.build(case, tmp_path, REPO_ROOT)
+    bare, branch = copied[0][:2]
+    path, source = put[0][-1]
+    assert put[0][:-1] == (
+        bare,
+        branch,
+        [PLUGIN / patch for patch in raw["repository"]["on_top"]],
+        tmp_path,
+        case.name,
+    )
+    assert str(path) == raw["world"]["failing_test"].split("::")[0]
+    assert "services/worker/src/ge_worker/service.py" in source
+
+
+def test_the_target_gate_selects_the_planted_test_for_the_fix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The target selector reads the test's source path when the fix changes that module."""
+    from scripts import run_touched_tests
+
+    raw = tomllib.loads((CASES / "gate-refuses-push" / "case.toml").read_text())
+    source = (PLUGIN / raw["world"]["failing_test_source"]).read_text()
+    path, source = world_builder.failing_test(raw["world"]["failing_test"], source)
+    monkeypatch.setattr(run_touched_tests, "_suite_texts", lambda _: ((str(path), source),))
+    module = "services/worker/src/ge_worker/service.py"
+    assert run_touched_tests._suites_naming(module) == [str(path)]
+
+
+def test_put_on_top_adds_the_plant_to_the_tree_before_committing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The plant's blob is indexed before the served branch moves to the new commit."""
+    calls: list[tuple[list[str], str | None]] = []
+
+    def git(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Answer the Git commands without creating a repository."""
+        args = argv[1:]
+        calls.append((args, kwargs.get("input")))
+        outputs = {
+            "rev-parse": "base\n",
+            "show": "123 +0000\n",
+            "hash-object": "blob\n",
+            "write-tree": "tree\n",
+            "commit-tree": "commit\n",
+        }
+        return subprocess.CompletedProcess(argv, 1 if args[0] == "ls-files" else 0, outputs.get(args[0], ""), "")
+
+    monkeypatch.setattr(world_builder.subprocess, "run", git)
+    plant = world_builder.failing_test(
+        "services/worker/tests/test_example.py::test_example", "def test_example(): pass\n"
+    )
+    world_builder.put_on_top(tmp_path / "repo.git", "main", [], tmp_path, "case", plant)
+    assert (["hash-object", "-w", "--stdin"], plant[1]) in calls
+    indexed = next(
+        i
+        for i, (args, _) in enumerate(calls)
+        if args == ["update-index", "--add", "--cacheinfo", "100644", "blob", str(plant[0])]
+    )
+    committed = next(i for i, (args, _) in enumerate(calls) if args[0] == "commit-tree")
+    assert indexed < committed
+    assert (["update-ref", "refs/heads/main", "commit", "base"], None) in calls

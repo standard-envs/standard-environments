@@ -295,6 +295,10 @@ async def test_drain_behind_fork_asks_deduplicates_and_deletes_served_ids(
         refreshed.append(set(ids))
 
     monkeypatch.setattr(behind_fork_state, "refresh_behind_forks", fake_refresh)
+    member_refresh = AsyncMock(return_value=False)
+    member_replay = AsyncMock(return_value=False)
+    monkeypatch.setattr(behind_fork_state, "refresh_member_fork_facts", member_refresh)
+    monkeypatch.setattr(behind_fork_state, "replay_member_fork_changes", member_replay)
     worked, failed = await behind_fork_state.drain_behind_fork_asks(
         fake_factory  # type: ignore[arg-type]
     )
@@ -311,6 +315,14 @@ async def test_drain_behind_fork_asks_deduplicates_and_deletes_served_ids(
         fake_factory  # type: ignore[arg-type]
     )
     assert (worked_empty, failed_empty) == (False, False)
+    assert len(refreshed) == 1
+    assert member_refresh.await_count == 2
+    assert member_replay.await_count == 2
+    member_replay.return_value = True
+    assert await behind_fork_state.drain_behind_fork_asks(fake_factory) == (True, False)
+    member_replay.return_value = False
+    member_refresh.return_value = True
+    assert await behind_fork_state.drain_behind_fork_asks(fake_factory) == (True, False)
     assert len(refreshed) == 1
 
 
@@ -329,6 +341,8 @@ async def test_behind_fork_asks_uses_event_driven_serve_asks_with_no_timer(
     monkeypatch.setattr(behind_fork_state, "serve_asks", fake_serve)
     drain_mock = AsyncMock(return_value=(True, False))
     monkeypatch.setattr(behind_fork_state, "drain_behind_fork_asks", drain_mock)
+    seed_mock = AsyncMock()
+    monkeypatch.setattr(behind_fork_state, "seed_member_fork_facts", seed_mock)
 
     stop = asyncio.Event()
     factory = MagicMock()
@@ -339,5 +353,7 @@ async def test_behind_fork_asks_uses_event_driven_serve_asks_with_no_timer(
     assert queue.subject == "queue:behind-forks"
     assert queue.spacing is None
     assert captured["stop"] is stop
+    await queue.start()
+    seed_mock.assert_awaited_once_with(factory)
     assert await queue.drain() == (True, False)
     drain_mock.assert_awaited_once_with(factory)

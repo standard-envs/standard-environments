@@ -1,6 +1,10 @@
 mock_provider "google" {}
 
 override_resource {
+  target = google_storage_bucket.cas
+}
+
+override_resource {
   target          = google_monitoring_notification_channel.alerts
   override_during = plan
   values = {

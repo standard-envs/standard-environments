@@ -1,0 +1,325 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { type DragEvent, useId, useRef, useState } from "react";
+
+import {
+  traceKeys,
+  uploadTraceGroup,
+  type PickedTraceFile,
+  type TraceFolder,
+  type TraceUploadProgress,
+} from "@/data/traces-client";
+
+const NEW_FOLDER_OPTION = "__new__";
+
+/** Minimal browser `FileSystemEntry` shape returned by `DataTransferItem.webkitGetAsEntry`. */
+interface DroppedEntry {
+  readonly isFile: boolean;
+  readonly isDirectory: boolean;
+  readonly fullPath: string;
+  file?: (success: (file: File) => void, error?: (err: unknown) => void) => void;
+  createReader?: () => { readEntries: (success: (entries: DroppedEntry[]) => void, error?: (err: unknown) => void) => void };
+}
+
+/** Minimal `DataTransferItem` extension carrying `webkitGetAsEntry` and `getAsFile`. */
+interface EntryTransferItem {
+  readonly kind?: string;
+  webkitGetAsEntry?: () => DroppedEntry | null;
+  getAsFile?: () => File | null;
+}
+
+/** Recursively read one dropped file or directory entry into relative `{ path, file }` records. */
+async function collectEntryFiles(entry: DroppedEntry, out: PickedTraceFile[]): Promise<void> {
+  if (entry.isFile && entry.file) {
+    const file = await new Promise<File>((resolve, reject) => {
+      entry.file!(resolve, reject);
+    });
+    out.push({ path: entry.fullPath.replace(/^\/+/, "") || file.name, file });
+    return;
+  }
+  if (!entry.isDirectory || !entry.createReader) return;
+  const reader = entry.createReader();
+  while (true) {
+    const batch = await new Promise<DroppedEntry[]>((resolve, reject) => {
+      reader.readEntries(resolve, reject);
+    });
+    if (batch.length === 0) break;
+    for (const child of batch) await collectEntryFiles(child, out);
+  }
+}
+
+/** Synchronously captured drop entry or fallback file before the drag data store closes. */
+type CapturedDropItem =
+  | { readonly kind: "entry"; readonly entry: DroppedEntry }
+  | { readonly kind: "file"; readonly picked: PickedTraceFile };
+
+/** Snapshot every dropped entry or file synchronously before awaiting filesystem reads. */
+function captureDroppedItems(dataTransfer: DataTransfer): CapturedDropItem[] {
+  const items = (Array.from(dataTransfer.items ?? []) as EntryTransferItem[]).filter(
+    (item) => item.kind === undefined || item.kind === "file",
+  );
+  if (items.length > 0) {
+    return items.map((item) => {
+      const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+      if (entry) return { kind: "entry", entry };
+      const file = typeof item.getAsFile === "function" ? item.getAsFile() : null;
+      if (file) return { kind: "file", picked: { path: file.webkitRelativePath || file.name, file } };
+      throw new Error("Could not read one of the dropped items; choose the trace folder instead.");
+    });
+  }
+  return Array.from(dataTransfer.files ?? [], (file) => ({
+    kind: "file",
+    picked: { path: file.webkitRelativePath || file.name, file },
+  }));
+}
+
+/** Extract files from a browser drop event, traversing dropped directories when supported. */
+async function readDroppedTraceFiles(dataTransfer: DataTransfer): Promise<PickedTraceFile[]> {
+  const captured = captureDroppedItems(dataTransfer);
+  const out: PickedTraceFile[] = [];
+  for (const item of captured) {
+    if (item.kind === "entry") {
+      await collectEntryFiles(item.entry, out);
+    } else {
+      out.push(item.picked);
+    }
+  }
+  return out;
+}
+
+/** Resolve the active folder selector value against the caller's current owned folders. */
+function resolveFolderChoice(ownedFolders: readonly TraceFolder[], currentChoice: string): string {
+  if (ownedFolders.length === 0) return NEW_FOLDER_OPTION;
+  if (currentChoice === NEW_FOLDER_OPTION) return NEW_FOLDER_OPTION;
+  if (ownedFolders.some((folder) => folder.folder_id === currentChoice)) return currentChoice;
+  return ownedFolders[0]!.folder_id;
+}
+
+/** Format an active upload stage into a concise progress label. */
+function progressLabel(progress: TraceUploadProgress): string {
+  if (progress.phase === "hashing") return "Hashing trace files…";
+  if (progress.phase === "uploading") {
+    return `Uploading ${progress.completed} of ${progress.total} ${progress.total === 1 ? "file" : "files"}…`;
+  }
+  return "Finalizing upload…";
+}
+
+/** Drop zone for uploading one native trace group into an owned or newly named trace folder. */
+export function TraceDropZone({ folders, userId }: { readonly folders: readonly TraceFolder[]; readonly userId: string }) {
+  const queryClient = useQueryClient();
+  const folderSelectId = useId();
+  const newFolderInputId = useId();
+  const labelInputId = useId();
+  const filesInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const busyRef = useRef(false);
+
+  // Only folders the caller owns accept uploads; shared folders are read-only.
+  const ownedFolders = folders.filter((folder) => folder.owner_id === userId);
+  const [folderChoice, setFolderChoice] = useState<string>(() => ownedFolders[0]?.folder_id ?? NEW_FOLDER_OPTION);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [label, setLabel] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const [progress, setProgress] = useState<TraceUploadProgress | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const effectiveChoice = resolveFolderChoice(ownedFolders, folderChoice);
+  const creatingFolder = effectiveChoice === NEW_FOLDER_OPTION;
+  const busy = progress !== null;
+
+  /** Upload *picked* files into the chosen owned folder or new folder name. */
+  async function startUpload(picked: readonly PickedTraceFile[]) {
+    if (busyRef.current || picked.length === 0) return;
+    const trimmedFolder = newFolderName.trim();
+    if (creatingFolder && !trimmedFolder) {
+      setError("Enter a folder name before uploading.");
+      setNotice(null);
+      return;
+    }
+    busyRef.current = true;
+    setError(null);
+    setNotice(null);
+    setProgress({ phase: "hashing" });
+    try {
+      const created = await uploadTraceGroup({
+        folderId: creatingFolder ? undefined : effectiveChoice,
+        folder: creatingFolder ? trimmedFolder : undefined,
+        label: label.trim() || undefined,
+        files: picked,
+        onProgress: setProgress,
+      });
+      setFolderChoice(created.folder_id);
+      if (creatingFolder) setNewFolderName("");
+      setLabel("");
+      setNotice(`Uploaded ${created.label}. Status updates live as conversion runs.`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: traceKeys.folders(userId) }),
+        queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, created.folder_id) }),
+      ]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Trace upload failed.");
+    } finally {
+      busyRef.current = false;
+      setProgress(null);
+    }
+  }
+
+  /** Handle selection from either the multi-file or directory `<input type="file">`. */
+  function handleFileList(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const picked: PickedTraceFile[] = Array.from(list, (file) => ({
+      path: file.webkitRelativePath || file.name,
+      file,
+    }));
+    void startUpload(picked);
+  }
+
+  /** Handle drag-and-drop of trace files or folders onto the drop region. */
+  async function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragging(false);
+    if (busyRef.current) return;
+    try {
+      const picked = await readDroppedTraceFiles(event.dataTransfer);
+      if (picked.length === 0) {
+        setError("Drop one or more trace files or a trace folder.");
+        return;
+      }
+      await startUpload(picked);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not read dropped trace files.");
+    }
+  }
+
+  return (
+    <div
+      role="region"
+      aria-label="Upload traces"
+      onDragOver={(event) => {
+        event.preventDefault();
+        if (!busyRef.current) setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+        setDragging(false);
+      }}
+      onDrop={(event) => void handleDrop(event)}
+      className={`border-b border-border-soft px-4 py-3 transition-colors ${dragging ? "bg-accent/5" : "bg-surface/40"}`}
+    >
+      <div className="flex flex-wrap items-end gap-2.5">
+        {ownedFolders.length > 0 ? (
+          <label htmlFor={folderSelectId} className="grid gap-1 font-mono text-[11px] text-faint">
+            Target folder
+            <select
+              id={folderSelectId}
+              className="input h-8 w-48"
+              disabled={busy}
+              value={effectiveChoice}
+              onChange={(event) => setFolderChoice(event.target.value)}
+            >
+              {ownedFolders.map((folder) => (
+                <option key={folder.folder_id} value={folder.folder_id}>
+                  {folder.name}
+                </option>
+              ))}
+              <option value={NEW_FOLDER_OPTION}>New folder…</option>
+            </select>
+          </label>
+        ) : null}
+        {creatingFolder ? (
+          <label htmlFor={newFolderInputId} className="grid gap-1 font-mono text-[11px] text-faint">
+            New folder name
+            <input
+              id={newFolderInputId}
+              type="text"
+              className="input h-8 w-48"
+              placeholder="e.g. Refactors"
+              disabled={busy}
+              value={newFolderName}
+              onChange={(event) => setNewFolderName(event.target.value)}
+            />
+          </label>
+        ) : null}
+        <label htmlFor={labelInputId} className="grid gap-1 font-mono text-[11px] text-faint">
+          Trace label (optional)
+          <input
+            id={labelInputId}
+            type="text"
+            className="input h-8 w-48"
+            placeholder="Defaults to lead filename"
+            disabled={busy}
+            value={label}
+            onChange={(event) => setLabel(event.target.value)}
+          />
+        </label>
+      </div>
+
+      <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-md border border-dashed border-border-soft px-3 py-2.5">
+        <span className="text-[12px] text-muted">Drop a trace file or folder here, or</span>
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={busy}
+          onClick={() => filesInputRef.current?.click()}
+        >
+          Choose trace files
+        </button>
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={busy}
+          onClick={() => folderInputRef.current?.click()}
+        >
+          Choose trace folder
+        </button>
+        <input
+          ref={filesInputRef}
+          type="file"
+          multiple
+          aria-label="Trace files input"
+          className="sr-only"
+          disabled={busy}
+          onChange={(event) => {
+            handleFileList(event.target.files);
+            event.target.value = "";
+          }}
+        />
+        <input
+          ref={folderInputRef}
+          type="file"
+          aria-label="Trace folder input"
+          className="sr-only"
+          disabled={busy}
+          // Folder pickers are not in React's input types yet.
+          {...{ webkitdirectory: "", directory: "" }}
+          onChange={(event) => {
+            handleFileList(event.target.files);
+            event.target.value = "";
+          }}
+        />
+      </div>
+
+      <p className="mt-2 font-mono text-[11px] text-warn">
+        Masking catches known secret shapes, not every secret or personal detail.
+      </p>
+
+      {progress ? (
+        <p role="status" className="mt-1.5 font-mono text-[11px] text-accent">
+          {progressLabel(progress)}
+        </p>
+      ) : null}
+      {notice ? (
+        <p role="status" className="mt-1.5 font-mono text-[11px] text-ok">
+          {notice}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="mt-1.5 font-mono text-[11.5px] text-err">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}

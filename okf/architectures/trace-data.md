@@ -12,6 +12,7 @@ related:
 depends_on: []
 sources:
   - resource: "packages/ge-core/src/ge_core/trace_convert.py"
+  - resource: "packages/ge-core/src/ge_core/secret-filename-policy.json"
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
   - resource: "packages/ge-core/src/ge_core/trace_layout.py"
@@ -26,6 +27,7 @@ sources:
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
+  - resource: "web/src/components/trace-drop-zone.tsx"
   - resource: "web/src/data/traces-client.ts"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
@@ -98,7 +100,11 @@ non-operators (`contributor`, `lab`) and refuses `admin`/`dev` with 404.
 File lists are held to the existing bundle entry, path, tree, and decompressed
 size caps with no new caps, and relative paths are validated by
 `ge_core.trace_layout` against the copied plugin fixture
-(`packages/ge-core/tests/fixtures/trace-group-layout.json`). Multi-file Codex
+(`packages/ge-core/tests/fixtures/trace-group-layout.json`). A Harbor trial's
+`<trial>/agent/trajectory.json`, or a step's
+`<trial>/steps/<step>/agent/trajectory.json`, uploads as the group's
+`<trial>/trajectory.json` lead, named for the trial above `agent/` and `steps/`.
+Multi-file Codex
 uploads also verify at finalize that every child rollout's `parent_thread_id`
 chains to one lead rollout.
 
@@ -202,7 +208,40 @@ the API refuses admins and devs. An operator the switch admits therefore sees no
 section instead of an error, and the operator rule stays in `_require_reader`.
 Neither rule reads a run lane, so both apply alike on every lane.
 
-The section lists the caller's own and shared folders. Under each folder, each
+The section lists the caller's own and shared folders. Once the initial folder read
+succeeds (so 404-refused operators and first-read errors never see it), it renders an
+upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the folder list.
+The target folder selector includes only folders the caller owns (`owner_id === userId`)
+plus a "New folder…" option (or a direct "New folder name" field when the caller owns
+none), keeping shared folders read-only; a blank new folder name shows an inline alert
+and sends nothing. Dropping files or directories (capturing every `webkitGetAsEntry` / `getAsFile` item synchronously before awaiting filesystem reads) or using the
+button-styled "Choose trace files" / "Choose trace folder" pickers uploads immediately
+through `uploadTraceGroup` (`web/src/data/traces-client.ts`): it strips one shared outer
+wrapper folder when the inner paths begin at a canonical harness root (preserving
+`.system_generated` for Antigravity and delegating full layout checks to `POST /uploads`),
+drops recognized Claude session sidecars (`<session>/tool-results/**` and
+`<session>/subagents/*.meta.json` when `<session>.jsonl` is present),
+refuses bare root Codex, Antigravity, Cursor, or Harbor files so directory-dependent
+formats are never uploaded as Claude Code, refuses credential filenames (`isSecretFileName`
+from `packages/ge-core/src/ge_core/secret-filename-policy.json`, shared with
+`ge_core.secret_scan.secret_name`, and token-bearing paths under `redactSecrets`) and
+binary or non-UTF-8 files before reading or sending bytes, masks each file sequentially
+using `redactSecrets` (`web/src/lib/credential-patterns.mjs`, reading the same
+`packages/ge-core/src/ge_core/sensitive-key-policy.json` registry as Python and the CLI)
+before hashing the masked UTF-8 bytes with Web Crypto SHA-256 and staging those masked
+bytes for upload (browser masking covers known secret shapes and sensitive JSON keys
+only, never local environment-variable secrets or CLI login keys, and the server re-masks
+at conversion), opens a `kind: "trace_group"` upload session, pages `GET /uploads/{id}/targets`,
+refreshes aging `signed-put` targets older than 10 minutes via `start=<ordinal>&limit=1`,
+sends each verified target (`signed-put` directly to HTTPS storage with `credentials: "omit"`
+and `x-goog-content-length-range: <size>,<size>`, or local `put` to
+`/uploads/{id}/files/{ordinal}`), calls `POST /uploads/{id}/finalize`, and issues
+best-effort `DELETE /uploads/{id}` on any failure to free the session slot.
+Browser `signed-put` uploads to GCS are enabled by the CAS bucket CORS rule in
+`infra/control-plane/dev/cas_bucket.tf` (`PUT` from `https://${var.public_web_host}`,
+headers `Content-Type` and `x-goog-content-length-range`, `max_age_seconds = 3600`).
+The drop zone displays the plain privacy notice in a distinct warning tone: "Masking
+catches known secret shapes, not every secret or personal detail." Under each folder, each
 group shows its label, source, lane count, upload time and status chip: grey for
 `uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
 group also shows its `failure` text. A folder row whose detail answers 404, because

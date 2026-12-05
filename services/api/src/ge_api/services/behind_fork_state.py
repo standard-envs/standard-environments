@@ -21,6 +21,11 @@ from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
 from ge_api.services.fork_updates import has_behind_forks
 from ge_api.services.key_triggers import trigger_sql
+from ge_api.services.member_fork_facts import (
+    refresh_member_fork_facts,
+    replay_member_fork_changes,
+    seed_member_fork_facts,
+)
 from ge_core.ports.identity import Principal, Role
 
 #: The worker wake a new behind-fork ask sends on `ge_live_changes`.
@@ -367,21 +372,22 @@ async def refresh_behind_forks(
 async def drain_behind_fork_asks(
     factory: async_sessionmaker[AsyncSession],
 ) -> tuple[bool, bool]:
-    """Drain waiting behind-fork asks in one commit; returns `(worked, failed)`."""
+    """Drain benchmark asks and pending member facts on the same worker wake."""
     async with factory() as session, session.begin():
         asks = (await session.execute(sa.select(BehindForkAsk))).scalars().all()
-        if not asks:
-            return False, False
-        await refresh_behind_forks(session, {row.benchmark_id for row in asks})
-        served = sa.literal([row.ask_id for row in asks], sa.ARRAY(sa.BigInteger))
-        await session.execute(
-            sa.delete(BehindForkAsk).where(BehindForkAsk.ask_id == sa.any_(served))
-        )
-    return True, False
-
-
-async def _nothing_stale() -> None:
-    """Write no asks at worker start: each outstanding ask is already a row."""
+        if asks:
+            await refresh_behind_forks(session, {row.benchmark_id for row in asks})
+            served = sa.literal([row.ask_id for row in asks], sa.ARRAY(sa.BigInteger))
+            await session.execute(
+                sa.delete(BehindForkAsk).where(BehindForkAsk.ask_id == sa.any_(served))
+            )
+    # Do not mix benchmark advisory locks with fact row locks in one transaction.
+    async with factory() as session, session.begin():
+        replayed = await replay_member_fork_changes(session)
+    # Replay commits pending rows before the ordered refresh locks its full set.
+    async with factory() as session, session.begin():
+        worked = await refresh_member_fork_facts(session)
+    return bool(asks) or replayed or worked, False
 
 
 async def behind_fork_asks(
@@ -393,5 +399,9 @@ async def behind_fork_asks(
         """Run one drain pass over waiting behind-fork asks."""
         return await drain_behind_fork_asks(factory)
 
-    queue = AskQueue("behind fork ask", BEHIND_FORK_SUBJECT, _nothing_stale, drain)
+    async def seed() -> None:
+        """Queue missing facts once; pending facts survive any worker restart."""
+        await seed_member_fork_facts(factory)
+
+    queue = AskQueue("behind fork ask", BEHIND_FORK_SUBJECT, seed, drain)
     await serve_asks(queue, stop)

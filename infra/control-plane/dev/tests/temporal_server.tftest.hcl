@@ -1,5 +1,9 @@
 mock_provider "google" {}
 
+override_resource {
+  target = google_storage_bucket.cas
+}
+
 run "temporal_server_contract" {
   command = plan
 
