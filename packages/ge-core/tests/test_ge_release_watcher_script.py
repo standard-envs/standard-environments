@@ -450,6 +450,19 @@ def test_a_release_sidecar_digest_is_written_for_the_launch_path(
     assert watcher.deploy_env()["GE_GCPBATCH__EGRESS_SIDECAR_IMAGE"] == sidecar
 
 
+def test_a_legacy_payload_after_a_sidecar_payload_removes_the_key(
+    watcher: Watcher,
+) -> None:
+    """A rollback to an older payload must not retain the newer sidecar digest."""
+    sidecar = f"{REGISTRY}/harbor-egress-sidecar@{DIGEST}"
+    watcher.state.release = json.dumps({**RELEASE, "sidecar": sidecar})
+    watcher.once()
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+
+    assert "GE_GCPBATCH__EGRESS_SIDECAR_IMAGE" not in watcher.deploy_env()
+
+
 def test_a_sidecar_outside_the_registry_is_refused(watcher: Watcher) -> None:
     """A payload cannot point the launch path at another registry."""
     watcher.state.release = json.dumps(

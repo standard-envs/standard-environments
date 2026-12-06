@@ -55,9 +55,13 @@ def test_the_installer_verifies_and_uploads_both_files(monkeypatch) -> None:
 
     monkeypatch.setattr(module, "_run", run)
     assert module.install("ge-dev-main", "us-east1-b") == 0
-    scp = next(call for call in calls if call[:3] == ["gcloud", "compute", "scp"])
-    assert "--zone" in scp and "us-east1-b" in scp
-    assert "--tunnel-through-iap" in scp and "--quiet" in scp
+    scps = [call for call in calls if call[:3] == ["gcloud", "compute", "scp"]]
+    assert len(scps) == 2
+    assert scps[0][-1].endswith(":ge-compose.new")
+    assert scps[1][-1].endswith(":ge-release.new")
+    for scp in scps:
+        assert "--zone" in scp and "us-east1-b" in scp
+        assert "--tunnel-through-iap" in scp and "--quiet" in scp
     ssh = next(call for call in calls if "ssh" in call)
     command = ssh[ssh.index("--command") + 1]
     assert "previous=/opt/ge/runtime.previous" in command
@@ -122,8 +126,8 @@ def test_an_invalid_compose_changes_nothing(monkeypatch) -> None:
     assert not any("scp" in call for call in calls)
 
 
-def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> None:
-    """Execute the generated shell with stubbed sudo/systemctl and check files."""
+def _run_remote(tmp_path: Path, *, systemctl: str = "exit 0", cp: str | None = None):
+    """Prepare the sandbox and run the generated remote command."""
     module = _module()
     opt = tmp_path / "opt" / "ge"
     binary = tmp_path / "bin"
@@ -136,11 +140,12 @@ def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> N
     stub = tmp_path / "stub"
     stub.mkdir()
     (stub / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
-    (stub / "systemctl").write_text(
-        '#!/bin/bash\n[ "$1" = restart ] && exit 1\nexit 0\n'
-    )
-    for path in (stub / "sudo", stub / "systemctl"):
-        path.chmod(0o755)
+    (stub / "systemctl").write_text(f"#!/bin/bash\n{systemctl}\n")
+    for name in ("sudo", "systemctl"):
+        (stub / name).chmod(0o755)
+    if cp is not None:
+        (stub / "cp").write_text("#!/bin/bash\n" + cp + '\nexec /bin/cp "$@"\n')
+        (stub / "cp").chmod(0o755)
     command = module._remote_command()
     command = command.replace("/opt/ge", str(opt)).replace(
         "/usr/local/bin", str(binary)
@@ -154,6 +159,14 @@ def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> N
         },
         capture_output=True,
         text=True,
+    )
+    return done, opt, binary
+
+
+def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> None:
+    """Execute the generated shell with stubbed sudo/systemctl and check files."""
+    done, opt, binary = _run_remote(
+        tmp_path, systemctl='[ "$1" = restart ] && exit 1; exit 0'
     )
     assert done.returncode == 1
     assert (opt / "compose.yaml").read_text() == "old-compose"
@@ -162,35 +175,19 @@ def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> N
 
 def test_the_remote_command_installs_both_files_and_restarts(tmp_path: Path) -> None:
     """Execute the generated shell with stubs and check the successful path."""
-    module = _module()
-    opt = tmp_path / "opt" / "ge"
-    binary = tmp_path / "bin"
-    opt.mkdir(parents=True)
-    binary.mkdir()
-    (opt / "compose.yaml").write_text("old-compose")
-    (binary / "ge-release").write_text("old-release")
-    (tmp_path / "ge-compose.new").write_text("new-compose")
-    (tmp_path / "ge-release.new").write_text("new-release")
-    stub = tmp_path / "stub"
-    stub.mkdir()
-    (stub / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
-    (stub / "systemctl").write_text("#!/bin/bash\nexit 0\n")
-    for path in (stub / "sudo", stub / "systemctl"):
-        path.chmod(0o755)
-    command = module._remote_command()
-    command = command.replace("/opt/ge", str(opt)).replace(
-        "/usr/local/bin", str(binary)
-    )
-    done = module.subprocess.run(
-        ["bash", "-c", command],
-        env={
-            **module.os.environ,
-            "PATH": f"{stub}:{module.os.environ['PATH']}",
-            "HOME": str(tmp_path),
-        },
-        capture_output=True,
-        text=True,
-    )
+    done, opt, binary = _run_remote(tmp_path)
     assert done.returncode == 0, done.stderr
     assert (opt / "compose.yaml").read_text() == "new-compose"
     assert (binary / "ge-release").read_text() == "new-release"
+
+
+def test_a_failed_backup_copy_leaves_the_live_pair_unchanged(tmp_path: Path) -> None:
+    """If the old watcher cannot be backed up, neither live file is replaced."""
+    done, opt, binary = _run_remote(
+        tmp_path,
+        cp='case "$*" in *runtime.previous.new/watcher*) exit 1;; esac',
+    )
+
+    assert done.returncode != 0
+    assert (opt / "compose.yaml").read_text() == "old-compose"
+    assert (binary / "ge-release").read_text() == "old-release"

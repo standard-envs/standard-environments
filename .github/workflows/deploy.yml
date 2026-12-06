@@ -104,17 +104,19 @@ jobs:
         run: |
           set -euo pipefail
           reference="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:sha-${COMMIT}"
-          digest="$(docker buildx imagetools inspect "$reference" --format '{{.Manifest.Digest}}')"
+          digest="$(scripts/retry_network.sh docker buildx imagetools inspect "$reference" --format '{{.Manifest.Digest}}')"
           echo "ref=us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar@${digest}" >> "$GITHUB_OUTPUT"
       - name: Assemble the release payload
         id: payload
+        env:
+          SIDECAR_REF: ${{ steps.sidecar.outputs.ref }}
         run: |
           set -euo pipefail
           head="$(uv run python -m ge_api.db.schema_revision)"
           payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
             --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" --slurpfile zero "$RUNNER_TEMP/zero.json" \
-            --arg sidecar "${{ steps.sidecar.outputs.ref }}" \
+            --arg sidecar "$SIDECAR_REF" \
             '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
               zero: $zero[0].ref, sidecar: $sidecar, billing_job: $control[0].ref, alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"

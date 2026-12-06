@@ -32,6 +32,7 @@ def _load_deploy_decide():
 def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
     """Build publishes a commit-tagged sidecar; no release tag is moved."""
     build = _workflow(WORKFLOWS / "build-images.yml")
+    assert build["jobs"]["build"]["runs-on"] == ["self-hosted", "beast"]
     steps = build["jobs"]["build"]["steps"]
     names = [step.get("name") for step in steps]
     (step,) = [
@@ -43,6 +44,7 @@ def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
         "Build and push the release images for this commit"
     )
     assert "scripts/build_egress_sidecar_image.py" in step["run"]
+    assert "scripts/retry_network.sh --stream" in step["run"]
     assert '--image-version "sha-${COMMIT}"' in step["run"]
     assert "set -euo pipefail" in step["run"]
     assert "continue-on-error" not in step
@@ -81,11 +83,14 @@ def test_deploy_records_the_sidecar_digest_in_the_release() -> None:
     ]
     assert "harbor-egress-sidecar:sha-${COMMIT}" in resolve["run"]
     assert "Manifest.Digest" in resolve["run"]
+    assert "scripts/retry_network.sh docker buildx imagetools inspect" in resolve["run"]
     (payload,) = [
         step for step in steps if step.get("name") == "Assemble the release payload"
     ]
     assert "--arg sidecar" in payload["run"]
     assert "sidecar: $sidecar" in payload["run"]
+    assert payload["env"]["SIDECAR_REF"] == "${{ steps.sidecar.outputs.ref }}"
+    assert "$SIDECAR_REF" in payload["run"]
 
 
 def test_the_launch_path_reads_the_payload_sidecar() -> None:

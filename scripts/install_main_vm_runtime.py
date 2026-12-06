@@ -79,10 +79,11 @@ def _remote_command() -> str:
         'restore() { sudo cp -p "$previous/compose" /opt/ge/compose.yaml && '
         'sudo cp -p "$previous/watcher" /usr/local/bin/ge-release && '
         "sudo systemctl restart ge-release || echo 'restore failed' >&2; }; "
-        'sudo rm -rf "$previous.new" && sudo mkdir -p "$previous.new" && '
+        'if ! { sudo rm -rf "$previous.new" && sudo mkdir -p "$previous.new" && '
         'sudo cp -p /opt/ge/compose.yaml "$previous.new/compose" && '
         'sudo cp -p /usr/local/bin/ge-release "$previous.new/watcher" && '
-        'sudo rm -rf "$previous" && sudo mv "$previous.new" "$previous"; '
+        'sudo rm -rf "$previous" && sudo mv "$previous.new" "$previous"; }; '
+        "then echo 'cannot save runtime backup' >&2; exit 1; fi; "
         "if ! sudo mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml || "
         "! sudo mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release; "
         "then restore; exit 1; fi; "

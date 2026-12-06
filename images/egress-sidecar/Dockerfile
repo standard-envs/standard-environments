@@ -12,8 +12,8 @@ FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa4
 
 ARG GOST_VERSION=3.2.6
 ARG GOST_SHA256=b39037b0380ea001fb3c0c28441c2e10bfc694f90682739a65b53e55dce5238b
-# Pin the direct Debian packages; the base image digest pins the rest of the
-# toolchain. These are the trixie versions in the pinned base's repositories.
+# Pin the direct Debian packages; the base digest pins inherited contents only,
+# not the dependency closure resolved by apt. These are the pinned base's versions.
 ARG CA_CERTIFICATES_VERSION=20250419+deb13u1
 ARG CURL_VERSION=8.14.1-2+deb13u7
 ARG NFTABLES_VERSION=1.1.3-1
