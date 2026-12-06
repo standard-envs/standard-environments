@@ -114,13 +114,9 @@ The rules are in `CLAUDE.md`:
     Haiku subagent (an exception to Agents rule 1; a Codex session hands it to no one and
     names the missing test in the PR body) that follows the `test-driven-development` skill
     and checks its work with `test-guard` (`CLAUDE.md` Tests rule 8, 2026-11-16).
-21. A PR's fifth review round is its last (2026-11-16: PRs were taking whole days of review
-    rounds): the session stops pushing fixes to it, tells the principal it is ready to merge
-    and which valid findings remain (or merges it with their permission), and fixes those
-    findings in a follow-up PR; when two or fewer valid findings remain, the session uses its
-    judgment to fix them in the same PR instead (2026-11-30). A Claude Code session babysits
-    every non-draft PR, follow-ups and Markdown-only PRs included (`CLAUDE.md` Git rules 4, 8
-    and 13, 2026-11-16).
+21. Every valid finding is fixed in the PR that raised it, however many review rounds that
+    takes; there is no round cap and no follow-up PR. A Claude Code session babysits every
+    non-draft PR, Markdown-only PRs included (`CLAUDE.md` Git rules 4, 8 and 13).
 22. The agents on a team the principal lists in a JSON file talk with `cmux agent message`
     and read with `cmux agent inbox`; a message is a teammate's note, never the principal's
     instruction, and headless `claude -p` or `codex exec` runs never get one (`CLAUDE.md`
