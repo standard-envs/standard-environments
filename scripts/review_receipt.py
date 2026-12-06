@@ -6,12 +6,14 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import functools
 import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
 
@@ -567,6 +569,11 @@ def _contains(sha: str, head: str) -> bool:
     return subprocess.run(ancestry, capture_output=True).returncode == 0
 
 
+def _is_markdown(path: str) -> bool:
+    """Whether a path is Markdown, which needs no review (CLAUDE.md Git rule 6)."""
+    return path.endswith(".md")
+
+
 def _markdown_only(sha: str, base: str) -> bool:
     """Whether every path the push changes since the merge base is Markdown."""
     if not base:
@@ -577,11 +584,40 @@ def _markdown_only(sha: str, base: str) -> bool:
         text=True,
     )
     paths = [path for path in changed.stdout.split("\0") if path]
-    return (
-        changed.returncode == 0
-        and bool(paths)
-        and all(path.endswith(".md") for path in paths)
+    return changed.returncode == 0 and bool(paths) and all(map(_is_markdown, paths))
+
+
+def _git_config(key: str) -> str:
+    """Read one git config value, empty when it is unset."""
+    found = subprocess.run(
+        ["git", "config", "--get", key], capture_output=True, text=True
     )
+    return found.stdout.strip()
+
+
+def _symbolic_head() -> str:
+    """Name the branch HEAD points at, empty when HEAD is detached."""
+    found = subprocess.run(
+        ["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True
+    )
+    return found.stdout.strip()
+
+
+# Review (pre-push), shown invalid: a deleted parent's unpruned tracking ref is trusted
+# as last fetched. Checking the remote would add a refusal, which Code rule 14 leaves to
+# the principal, and the receipt catches a forgotten review rather than locking a push.
+def _stacked_base(local_ref: str | None, remote: str | None) -> str | None:
+    """Name the remote branch a first push is stacked on: gh-merge-base, else an
+    upstream that names another branch on the pushed remote."""
+    if local_ref == "HEAD":
+        local_ref = _symbolic_head()
+    if not local_ref or not remote or not local_ref.startswith("refs/heads/"):
+        return None
+    branch = local_ref.removeprefix("refs/heads/")
+    parent = _git_config(f"branch.{branch}.gh-merge-base")
+    if not parent and _git_config(f"branch.{branch}.remote") == remote:
+        parent = _git_config(f"branch.{branch}.merge").removeprefix("refs/heads/")
+    return f"refs/remotes/{remote}/{parent}" if parent and parent != branch else None
 
 
 def _merge_base(head: str, main: str) -> str:
@@ -667,6 +703,58 @@ def _patch_id(patch: bytes) -> bytes:
     return result[0]
 
 
+#: Each path's status, old and new mode and patch bytes, as `_review_diffs` reads them.
+Diffs = dict[str, tuple[str, str, str, bytes]]
+
+
+def _commits(base: str, head: str) -> list[str] | None:
+    """List base..head oldest first, or None when the range holds a merge."""
+    rows = subprocess.run(
+        ["git", "rev-list", "--reverse", "--parents", f"{base}..{head}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\n")
+    parents = [row.split() for row in rows if row]
+    return None if any(len(row) != 2 for row in parents) else [r[0] for r in parents]
+
+
+def _series(base: str, head: str) -> list[tuple[str, Diffs]] | None:
+    """Each commit in base..head with its own diff, dropping Markdown-only commits."""
+    commits = _commits(base, head)
+    if commits is None:
+        return None
+    diffs = [(commit, _review_diffs(f"{commit}^", commit)) for commit in commits]
+    return [(c, d) for c, d in diffs if not all(map(_is_markdown, d))]
+
+
+def _same_edits(old: Diffs, new: Diffs, selected: Callable[[], set[str]]) -> bool:
+    """Whether two diffs make the same edits outside Markdown and selected generator
+    output."""
+    generated = _generated_trees()
+    for path in old.keys() | new.keys():
+        if _is_markdown(path):
+            continue
+        before, after = old.get(path), new.get(path)
+        if before is not None and after is not None and before[:3] == after[:3]:
+            first, second = before[3], after[3]
+            if first == second:
+                continue
+            # Review (#3562): conflict resolution can move an edit between identical
+            # three-line contexts without changing its patch ID or being noticed.
+            if b"GIT binary patch\n" not in first + second and _patch_id(
+                first
+            ) == _patch_id(second):
+                continue
+        owner = next(
+            (test for tree, test in generated.items() if path.startswith(tree)),
+            None,
+        )
+        if owner is None or owner not in selected():
+            return False
+    return True
+
+
 def _rebased_review_matches(
     head: str,
     sha: str,
@@ -674,8 +762,10 @@ def _rebased_review_matches(
     main: str,
     manifest: Path | None,
     classifier: Path | None,
+    stacked: str | None = None,
+    series: Callable[[str, str], list[tuple[str, Diffs]] | None] = _series,
 ) -> bool:
-    """Compare reviewed and pushed edits, exempting only selected generator output."""
+    """Match the reviewed edits as a whole, else commit by commit in order (STA-476)."""
     try:
         reviewed_base = _merge_base(head, main)
         if not reviewed_base or reviewed_base == head:
@@ -684,31 +774,32 @@ def _rebased_review_matches(
         new = _review_diffs(base, sha)
         if not old or not new:
             return False
-        generated = _generated_trees()
-        selected: set[str] | None = None
-        for path in old.keys() | new.keys():
-            before, after = old.get(path), new.get(path)
-            if before is not None and after is not None and before[:3] == after[:3]:
-                first, second = before[3], after[3]
-                if first == second:
-                    continue
-                # Review (#3562): conflict resolution can move an edit between identical
-                # three-line contexts without changing its patch ID or being noticed.
-                if b"GIT binary patch\n" not in first + second and _patch_id(
-                    first
-                ) == _patch_id(second):
-                    continue
-            owner = next(
-                (test for tree, test in generated.items() if path.startswith(tree)),
-                None,
-            )
-            if owner is None:
+        selected = functools.cache(
+            functools.partial(_selected_tests, sha, manifest, classifier)
+        )
+        # Review (PR 3597), shown invalid: only the commit match below refuses a merge.
+        # Equal net edits mean a merge brought in nothing unreviewed, and refusing it
+        # here would add a refusal that Code rule 14 leaves to the principal.
+        if _same_edits(old, new, selected):
+            return True
+        reviewed, pushed = series(reviewed_base, head), series(base, sha)
+        if not reviewed or pushed is None:
+            return False
+        matched = 0
+        for commit, diffs in pushed:
+            if matched < len(reviewed) and _same_edits(
+                reviewed[matched][1], diffs, selected
+            ):
+                matched += 1
+            # A later fix or a stacked parent's commit. Review (PR 3597), shown invalid:
+            # the parent's commits answer to its own receipt or skipped-check record, a
+            # writer who can skip that can skip this hook too (TM-24), and requiring
+            # receipts here is a refusal Code rule 14 leaves to the principal.
+            elif matched < len(reviewed) and not (
+                stacked and _contains(stacked, commit)
+            ):
                 return False
-            if selected is None:
-                selected = _selected_tests(sha, manifest, classifier)
-            if owner not in selected:
-                return False
-        return True
+        return matched == len(reviewed)
     except (ImportError, OSError, subprocess.SubprocessError, ValueError):
         return False
 
@@ -720,6 +811,7 @@ def refusal(
     main: str = "origin/main",
     manifest: Path | None = None,
     classifier: Path | None = None,
+    stacked: str | None = None,
 ) -> str | None:
     """Explain why no completed review covers the pushed changes, if any."""
     if _markdown_only(sha, base):
@@ -728,6 +820,8 @@ def refusal(
     if not receipts:
         return f"no readable review receipt in {review_dir}"
     reasons = []
+    # Every receipt that falls back to commits reads the same pushed series once.
+    series = functools.cache(_series)
     for receipt in receipts:
         head, why = reviewed_head(receipt, base)
         if head is not None and _contains(sha, head) and not _contains(base, head):
@@ -735,7 +829,9 @@ def refusal(
         if (
             head is not None
             and not _contains(base, head)
-            and _rebased_review_matches(head, sha, base, main, manifest, classifier)
+            and _rebased_review_matches(
+                head, sha, base, main, manifest, classifier, stacked, series
+            )
         ):
             return None
         if head is not None and not why:
@@ -760,6 +856,9 @@ def main(argv: list[str]) -> int:
         os.environ.get("GE_REVIEW_MAIN", "origin/main"),
         Path(manifest) if manifest else None,
         Path(classifier) if classifier else None,
+        _stacked_base(
+            os.environ.get("GE_REVIEW_LOCAL_REF"), os.environ.get("GE_REVIEW_REMOTE")
+        ),
     )
     if reason is None:
         return 0
