@@ -46,13 +46,16 @@ export function isRunning(pid: number): boolean {
   return state !== '' && !state.startsWith('Z');
 }
 
-/** Run bash in its own process group and kill that group at the deadline. */
+/** Run bash in its own process group and kill that group at the deadline.
+ * A background child holding the pipes does not cancel that deadline. */
 export function runBash(args: readonly string[], env: NodeJS.ProcessEnv, timeoutMs = hookTimeoutMs): SpawnSyncReturns<string> {
   const wrapper = `
 import {spawn} from 'node:child_process';
 const ms = Number(process.argv[1]);
-// inherit writes into this wrapper's pipes. spawnSync reads them, so echo returns stdout rather than null.
-const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: 'inherit'});
+// Relay into this process. Close waits until a background child releases the pipes, and spawnSync still reads the echo.
+const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+child.stdout.pipe(process.stdout);
+child.stderr.pipe(process.stderr);
 let timedOut = false;
 /** Kill the detached bash group. A full capture buffer otherwise leaves it running. */
 const killGroup = () => {
@@ -60,10 +63,14 @@ const killGroup = () => {
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group is already gone */ }
   }
 };
-process.on('SIGTERM', /** Kill the group when a full capture buffer ends this process. */ () => {
+/** Kill the group when a full capture buffer ends this process. */
+const endFromBuffer = () => {
   killGroup();
   process.exit(1);
-});
+};
+process.on('SIGTERM', endFromBuffer);
+process.stdout.on('error', endFromBuffer);
+process.stderr.on('error', endFromBuffer);
 const timer = setTimeout(/** Kill the process group when the deadline passes. */ () => {
   timedOut = true;
   killGroup();

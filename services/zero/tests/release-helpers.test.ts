@@ -12,8 +12,8 @@ function descendantPid(stdout: string): number {
 
 test('descendantPid rejects a missing grandchild id', () => {
   /** Verify an empty capture cannot become process-group zero. */
-  assert.throws(() => descendantPid(''), /no descendant PID/);
-  assert.throws(() => descendantPid('0\n'), /no descendant PID/);
+  assert.throws(/** Reject an empty capture. */ () => descendantPid(''), /no descendant PID/);
+  assert.throws(/** Reject process-group zero. */ () => descendantPid('0\n'), /no descendant PID/);
   assert.equal(descendantPid('123\nrest'), 123);
 });
 
@@ -73,6 +73,18 @@ test('runBash kills the process group when the deadline passes', {timeout: hookT
     });
     assert.equal(res.status, 124);
     assert.ok(Date.now() - started < 2000, String(Date.now() - started));
+    assert.equal(isRunning(pid), false);
+  });
+
+test('runBash keeps the deadline when bash exits and a child holds the pipe', {timeout: hookTimeoutMs},
+  /** Verify a background sleep cannot outlive the deadline by holding stdout. */
+  t => {
+    const res = runBash(['-c', 'sleep 2 & echo $!'], process.env, 200);
+    const pid = descendantPid(String(res.stdout));
+    t.after(/** Kill the grandchild if the deadline left it running. */ () => {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    });
+    assert.equal(res.status, 124);
     assert.equal(isRunning(pid), false);
   });
 

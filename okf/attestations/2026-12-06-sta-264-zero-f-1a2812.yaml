@@ -1,0 +1,12 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-264-zero-f"
+  at: "2026-12-06T06:01:10.527802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this diff for the note's sources, including infra/zero/start.sh and infra/zero/ge-zero-release.sh. None of those changed. Did not read the display-sync, query, or authorization sections."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-264-zero-f"
+  at: "2026-12-06T06:01:11.658135Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this diff for infra/zero/ge-zero-release.sh and the release poll. Neither changed. Did not read the rest of the note."
