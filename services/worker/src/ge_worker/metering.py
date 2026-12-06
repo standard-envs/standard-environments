@@ -794,7 +794,8 @@ def cloud_run_recorder(
     shape naming a VM lane (Batch) is recorded there with its machine and disk."""
 
     async def record(shape: JobShape) -> str:
-        """Write the attempt with the template's shape; the key it is filed under."""
+        """Write the attempt with the template's shape; the key it is filed under, even
+        when the write raises, as a commit whose reply was lost may have succeeded."""
         # A Batch VM goes under its job id (`plugin_run_attempt_key`).
         # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
         # rpartition keeps a name with no `/jobs/` whole, so both forms give
@@ -804,27 +805,32 @@ def cloud_run_recorder(
             if shape.lane and shape.lane != CLOUD_RUN_LANE
             else attempt_key
         )
-        async with sessions() as session:
-            await record_launch(
-                session,
-                Launch(
-                    attempt_key=key,
-                    user_id=user_id,
-                    organization_id=organization_id,
-                    feature=feature,
-                    lane=shape.lane or CLOUD_RUN_LANE,
-                    subject_kind=subject_kind,
-                    subject_id=subject_id,
-                    machine_type=shape.machine_type,
-                    region=shape.region,
-                    provisioning_model="STANDARD",
-                    vcpus=shape.vcpus,
-                    memory_mib=shape.memory_mib,
-                    boot_disk_gib=shape.boot_disk_gib,
-                    started_at=clock(),
-                ),
-            )
-            await session.commit()
+        try:
+            async with sessions() as session:
+                await record_launch(
+                    session,
+                    Launch(
+                        attempt_key=key,
+                        user_id=user_id,
+                        organization_id=organization_id,
+                        feature=feature,
+                        lane=shape.lane or CLOUD_RUN_LANE,
+                        subject_kind=subject_kind,
+                        subject_id=subject_id,
+                        machine_type=shape.machine_type,
+                        region=shape.region,
+                        provisioning_model="STANDARD",
+                        vcpus=shape.vcpus,
+                        memory_mib=shape.memory_mib,
+                        boot_disk_gib=shape.boot_disk_gib,
+                        started_at=clock(),
+                    ),
+                )
+                await session.commit()
+        except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
+            # The key still marks the launch; with no row written, `launched_execution`
+            # never looks that key up, since it reads only open attempt rows.
+            logger.warning("usage record failed for attempt %s", key, exc_info=True)
         return key
 
     return record

@@ -381,9 +381,9 @@ async def test_launched_finds_the_execution_marked_with_its_attempt_key() -> Non
     assert len(session.calls) == 2
 
 
-async def test_launched_reads_no_page_older_than_the_attempt() -> None:
-    """The listing is newest first, so the page reaching back past the attempt's start
-    is the last one read; an older page is never fetched, even one holding the key."""
+async def test_launched_reads_the_listing_to_its_end() -> None:
+    """STA-505: Cloud Run's `createTime` is not happens-before ordered, so a page older
+    than the attempt's start does not end the search; the marked execution is found."""
     session = _Session()
     session.responses = [
         _listing(
@@ -397,10 +397,13 @@ async def test_launched_reads_no_page_older_than_the_attempt() -> None:
         _listing(_listed("ge-probe-plugin-run-old02", "2026-10-11T23:20:00Z", KEY)),
     ]
 
-    assert await _jobs(session).launched(KEY, SINCE) is None
+    found = await _jobs(session).launched(KEY, SINCE)
+
+    assert found == f"{JOB}/executions/ge-probe-plugin-run-old02"
     assert [url for _, url, _ in session.calls] == [
         f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100",
         f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100&pageToken=p2",
+        f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100&pageToken=p3",
     ]
 
 

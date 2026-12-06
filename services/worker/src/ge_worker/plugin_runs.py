@@ -567,8 +567,8 @@ class PluginRunActivities:
                 for index, item in enumerate(later, start=1)
             ),
         )
-        # A lost `:run` response leaves no handle; finish finds that execution by the
-        # attempt key its env carries (`launched_execution`, STA-456) and stops it.
+        # A lost launch reply leaves no handle; finish finds and stops the launch by its
+        # attempt key, Cloud Run's env marker or Batch's job id (`launched_execution`).
         execution = await deps.jobs.run(
             # A direct run omits the gateway field and a one-role run the roles, so an
             # image older than either (which forbids unknown fields) reads the order.
