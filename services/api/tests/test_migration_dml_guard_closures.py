@@ -172,3 +172,19 @@ def test_pattern_captures_are_local_to_prior_helpers(
         "        op.execute(statement)\n"
     )
     assert migration_dml_violations(source, "m.py") == []
+
+
+def test_indexed_mutable_element_write_in_lambda_invalidates_sql() -> None:
+    """A lambda's direct indexed element write is not a read-only subscript."""
+    source = (
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    statements = [sa.text("SELECT 1")]\n'
+        '    change = lambda: setattr(statements[0], "text", '
+        '"CREATE INDEX safe_idx ON t (x)")\n'
+        "    change()\n"
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert len(migration_dml_violations(source, "m.py")) == 1

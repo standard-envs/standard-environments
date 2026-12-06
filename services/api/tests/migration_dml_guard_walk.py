@@ -389,6 +389,15 @@ def _scan_container_escapes(
     if isinstance(node, ast.Call):
         fn = node.func
         if (
+            isinstance(fn, ast.Name)
+            and fn.id in {"setattr", "delattr"}
+            and node.args
+            and isinstance(node.args[0], ast.Subscript)
+            and (root := _sql.subscript_root_name(node.args[0])) is not None
+            and root in tracked
+        ):
+            out.add(root)
+        if (
             isinstance(fn, ast.Attribute)
             and fn.attr in _KEY_OR_SCALAR_CONTAINER_METHODS
             and isinstance(fn.value, ast.Name)

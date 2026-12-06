@@ -315,6 +315,7 @@ the join; a try body can reach its handlers, and except-star handlers can coexec
 checks shadowing for every trusted container/element builtin and treats a filter
 assignment exporting a mutable element as an escape. Unknown calls inspect both
 the callable and its arguments; structural pattern captures are local bindings.
+Direct indexed element attribute writes are not read-only subscripts.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while

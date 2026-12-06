@@ -19,3 +19,10 @@
   status: pass
   method: "Read guard passage and new benign tests against callable/receiver escape traversal and local structural pattern capture collection; other sections not reread."
   details: "Unknown element calls inspect callable plus args; match capture names shadow prior closure rechecks. Existing guard unchanged."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/dml-guard-fu4"
+  at: "2026-12-06T10:46:07.036277Z"
+  kind: reread
+  status: pass
+  method: "Read static guard rule and direct indexed attribute-write scanner against reproduced lambda test; prior closure scope rules unchanged."
+  details: "Restores previously refused indexed mutable element write tracking; no new check."
