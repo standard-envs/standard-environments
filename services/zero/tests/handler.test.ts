@@ -627,7 +627,15 @@ test('a key taken from the stored list between two transforms is gone from the s
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
-    (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value));
+    (await runsAsts(asked, undefined, viewer)).asts.map(ast => {
+      const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
+      if (viaExists.length > 0) return viaExists;
+      return ast.table === 'benchmark_facet_viewer_only_counts'
+        ? conjuncts(ast.where)
+          .filter(/** Match a direct root `key IN` filter on stored viewer-only counts. */ c => c.type === 'simple' && c.op === 'IN' && c.left?.name === 'key')
+          .map(/** Extract the viewer key list tested on the root table. */ c => c.right?.value)
+        : [];
+    });
   assert.deepEqual(await opened(), expected(stored));
   stored = kept;
   assert.deepEqual(await opened(), expected(kept));

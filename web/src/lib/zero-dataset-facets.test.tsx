@@ -42,6 +42,7 @@ const BASE_PUBLICATION = {
   ],
   staleMarks: [] as Array<{ markId: number; datasetId: string }>,
   countStaleMarks: [] as Array<{ markId: number; datasetId: string }>,
+  viewerOnlyStaleMarks: [] as Array<{ markId: number; datasetId: string }>,
 };
 
 it("composes the Library facets snapshot only once all three views complete and releases them on unmount", /** Verify `useZeroDatasetFacets` stays pending until all three queries settle and cleans up every view. */ async () => {
@@ -58,7 +59,7 @@ it("composes the Library facets snapshot only once all three views complete and 
     expect(screen.getByTestId("facets")).toHaveTextContent("pending");
     await act(/** Complete atomic publication facets and taxonomy stamp (2 of 3). */ async () => {
       sync.listeners[0]([BASE_PUBLICATION], "complete");
-      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1", facetCountsTaxonomyVersion: "v1" }, "complete");
+      sync.listeners[1]({ id: true, facetsTaxonomyVersion: "v1", facetCountsTaxonomyVersion: "v1", viewerOnlyFacetCountsReady: true }, "complete");
     });
     expect(screen.getByTestId("facets")).toHaveTextContent("pending");
     await act(/** Completing the third view emits the composed snapshot. */ async () => {
@@ -71,6 +72,8 @@ it("composes the Library facets snapshot only once all three views complete and 
     expect(screen.getByTestId("facets")).toHaveTextContent('"taskCount":5');
     expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
     expect(screen.getByTestId("facets")).toHaveTextContent('"hasCountStaleMarks":false');
+    expect(screen.getByTestId("facets")).toHaveTextContent('"hasViewerOnlyStaleMarks":false');
+    expect(screen.getByTestId("facets")).toHaveTextContent('"viewerOnlyReady":true');
     expect(screen.getByTestId("facets")).toHaveTextContent('"viewerOnlyMemberCount":0');
     await act(/** Adding a stale mark on the atomic publication row flips hasStaleMarks to true. */ async () => {
       sync.listeners[0]([{ ...BASE_PUBLICATION, staleMarks: [{ markId: 1, datasetId: BASE_PUBLICATION.datasetId }] }], "complete");
@@ -84,6 +87,13 @@ it("composes the Library facets snapshot only once all three views complete and 
     await waitFor(/** Count stale mark is surfaced independently of pair stale marks. */ () => {
       expect(screen.getByTestId("facets")).toHaveTextContent('"hasStaleMarks":false');
       expect(screen.getByTestId("facets")).toHaveTextContent('"hasCountStaleMarks":true');
+    });
+    await act(/** Adding a viewer-only stale mark flips hasViewerOnlyStaleMarks to true. */ async () => {
+      sync.listeners[0]([{ ...BASE_PUBLICATION, viewerOnlyStaleMarks: [{ markId: 3, datasetId: BASE_PUBLICATION.datasetId }] }], "complete");
+    });
+    await waitFor(/** Viewer-only stale mark is surfaced for REST fallback. */ () => {
+      expect(screen.getByTestId("facets")).toHaveTextContent('"hasCountStaleMarks":false');
+      expect(screen.getByTestId("facets")).toHaveTextContent('"hasViewerOnlyStaleMarks":true');
     });
   } finally {
     view.unmount();

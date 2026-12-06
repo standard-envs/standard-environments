@@ -98,6 +98,8 @@ function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}):
     countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
     hasStaleMarks: false,
     hasCountStaleMarks: false,
+    hasViewerOnlyStaleMarks: false,
+    viewerOnlyReady: true,
     viewerOnlyMemberCount: 0,
     ...overrides,
   };
@@ -332,6 +334,16 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     const privateMember = renderHook(/** Viewer-only member count > 0 falls back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
     await waitFor(/** Non-benchmark member triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(4));
     expect(privateMember.result.current.fromZero).toBe(false);
+
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyReady: false });
+    const unreadyViewerOnly = renderHook(/** Unbuilt viewer-only counts fall back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
+    await waitFor(/** Unready viewer-only stamp triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(5));
+    expect(unreadyViewerOnly.result.current.fromZero).toBe(false);
+
+    replica.facets = zeroFacetsSnapshot({ hasViewerOnlyStaleMarks: true });
+    const staleViewerOnly = renderHook(/** Stale viewer-only marks fall back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
+    await waitFor(/** Viewer-only stale mark triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(6));
+    expect(staleViewerOnly.result.current.fromZero).toBe(false);
   });
 });
 
@@ -422,16 +434,27 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     await waitFor(/** Private canonical members trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
     privateMembers.unmount();
 
+    // Unready viewer-only counts or viewer-only stale marks fall back to REST.
+    replica.facets = zeroFacetsSnapshot({ viewerOnlyReady: false });
+    const unreadyViewerOnly = renderHook(/** Unready viewer-only counts fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "unready" }), { wrapper: Wrapper });
+    await waitFor(/** Unready viewer-only stamp triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    unreadyViewerOnly.unmount();
+
+    replica.facets = zeroFacetsSnapshot({ hasViewerOnlyStaleMarks: true });
+    const staleViewerOnly = renderHook(/** Viewer-only stale marks fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "vostale" }), { wrapper: Wrapper });
+    await waitFor(/** Viewer-only stale mark triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(5));
+    staleViewerOnly.unmount();
+
     // Task-text search (`q && searchTasks`) stays on Tantivy REST.
     replica.facets = zeroFacetsSnapshot();
     const taskSearch = renderHook(/** Task-text search stays on Tantivy REST. */ () => useDatasetFacets("dev-contributor", { q: "health", searchTasks: true }), { wrapper: Wrapper });
-    await waitFor(/** Task-text search reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    await waitFor(/** Task-text search reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(6));
     expect(replica.facetsEnabled.at(-1)).toBe(false);
     taskSearch.unmount();
 
     // Signed-out visitors stay on REST.
     const visitor = renderHook(/** Visitor reads REST facets directly. */ () => useDatasetFacets(""), { wrapper: Wrapper });
-    await waitFor(/** Signed-out visitor reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(5));
+    await waitFor(/** Signed-out visitor reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(7));
     expect(replica.facetsEnabled.at(-1)).toBe(false);
     visitor.unmount();
   });

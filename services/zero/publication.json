@@ -217,6 +217,21 @@
       ]
     },
     {
+      "table": "benchmark_facet_viewer_only_counts",
+      "columns": [
+        "dataset_id",
+        "key",
+        "member_count"
+      ]
+    },
+    {
+      "table": "benchmark_facet_viewer_only_stale",
+      "columns": [
+        "dataset_id",
+        "mark_id"
+      ]
+    },
+    {
       "table": "benchmark_member_fork_facts",
       "columns": [
         "ready",
@@ -895,7 +910,8 @@
       "columns": [
         "facet_counts_taxonomy_version",
         "facets_taxonomy_version",
-        "id"
+        "id",
+        "viewer_only_facet_counts_ready"
       ]
     },
     {

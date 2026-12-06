@@ -164,7 +164,11 @@ test('canonical datasets and publications publish approved Library and header co
   ]);
   assert.deepEqual(columns('benchmark_facet_stale'), ['dataset_id', 'mark_id']);
   assert.deepEqual(columns('benchmark_facet_count_stale'), ['dataset_id', 'mark_id']);
-  assert.deepEqual(columns('site_counts'), ['facet_counts_taxonomy_version', 'facets_taxonomy_version', 'id']);
+  assert.deepEqual(columns('benchmark_facet_viewer_only_counts'), ['dataset_id', 'key', 'member_count']);
+  assert.deepEqual(columns('benchmark_facet_viewer_only_stale'), ['dataset_id', 'mark_id']);
+  assert.deepEqual(columns('site_counts'), [
+    'facet_counts_taxonomy_version', 'facets_taxonomy_version', 'id', 'viewer_only_facet_counts_ready',
+  ]);
 });
 
 /** One published table's columns, for the People directory pin beside the accounts pin. */

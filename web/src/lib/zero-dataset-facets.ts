@@ -78,6 +78,8 @@ export type ZeroDatasetFacetsSnapshot = {
   readonly countsTaxonomyVersion: string | null;
   readonly hasStaleMarks: boolean;
   readonly hasCountStaleMarks: boolean;
+  readonly hasViewerOnlyStaleMarks: boolean;
+  readonly viewerOnlyReady: boolean;
   readonly viewerOnlyMemberCount: number;
 };
 
@@ -87,6 +89,7 @@ type ZeroDatasetFacetPublication = ZeroDatasetPublication & {
   readonly facetCounts?: Iterable<ZeroBenchmarkFacetCount>;
   readonly staleMarks?: Iterable<{ readonly markId: number; readonly datasetId: string }>;
   readonly countStaleMarks?: Iterable<{ readonly markId: number; readonly datasetId: string }>;
+  readonly viewerOnlyStaleMarks?: Iterable<{ readonly markId: number; readonly datasetId: string }>;
 };
 
 type SharedDatasetFacets = {
@@ -109,9 +112,11 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
   let counts: ZeroBenchmarkFacetCount[] | undefined;
   let hasStaleMarks: boolean | undefined;
   let hasCountStaleMarks: boolean | undefined;
+  let hasViewerOnlyStaleMarks: boolean | undefined;
   let stateReady = false;
   let taxonomyVersion: string | null = null;
   let countsTaxonomyVersion: string | null = null;
+  let viewerOnlyReady = false;
   let viewerOnlyMemberCount: number | undefined;
   let scheduled = false;
   const stops: Array<() => void> = [];
@@ -145,6 +150,7 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
         counts !== undefined &&
         hasStaleMarks !== undefined &&
         hasCountStaleMarks !== undefined &&
+        hasViewerOnlyStaleMarks !== undefined &&
         stateReady &&
         viewerOnlyMemberCount !== undefined;
       const next: { readonly rows: readonly ZeroDatasetFacetsSnapshot[]; readonly resultType: "complete" | "unknown" } = ready
@@ -157,6 +163,8 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
             countsTaxonomyVersion,
             hasStaleMarks: hasStaleMarks!,
             hasCountStaleMarks: hasCountStaleMarks!,
+            hasViewerOnlyStaleMarks: hasViewerOnlyStaleMarks!,
+            viewerOnlyReady,
             viewerOnlyMemberCount: viewerOnlyMemberCount!,
           }],
           resultType: "complete",
@@ -176,6 +184,7 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
         counts = undefined;
         hasStaleMarks = undefined;
         hasCountStaleMarks = undefined;
+        hasViewerOnlyStaleMarks = undefined;
       } else {
         const rows = value as ZeroDatasetFacetPublication[];
         const nextPubs: ZeroDatasetPublication[] = [];
@@ -183,6 +192,7 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
         const nextCounts: ZeroBenchmarkFacetCount[] = [];
         let stale = false;
         let countStale = false;
+        let viewerOnlyStale = false;
         for (const row of rows) {
           nextPubs.push(pickDatasetPublication(row));
           for (const pair of row.facetPairs ?? []) {
@@ -210,20 +220,25 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
           if (!countStale && row.countStaleMarks && !row.countStaleMarks[Symbol.iterator]().next().done) {
             countStale = true;
           }
+          if (!viewerOnlyStale && row.viewerOnlyStaleMarks && !row.viewerOnlyStaleMarks[Symbol.iterator]().next().done) {
+            viewerOnlyStale = true;
+          }
         }
         publications = nextPubs;
         pairs = nextPairs;
         counts = nextCounts;
         hasStaleMarks = stale;
         hasCountStaleMarks = countStale;
+        hasViewerOnlyStaleMarks = viewerOnlyStale;
       }
       emit();
     }),
-    stateView.addListener(/** Read the stored facet pairs and counts taxonomy version stamps. */ (value, resultType) => {
+    stateView.addListener(/** Read the stored facet pairs, counts, and viewer-only readiness stamps. */ (value, resultType) => {
       if (resultType !== "complete") {
         stateReady = false;
         taxonomyVersion = null;
         countsTaxonomyVersion = null;
+        viewerOnlyReady = false;
       } else {
         stateReady = true;
         taxonomyVersion =
@@ -234,6 +249,10 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
           value && typeof value === "object" && "facetCountsTaxonomyVersion" in value && typeof value.facetCountsTaxonomyVersion === "string"
             ? value.facetCountsTaxonomyVersion
             : null;
+        viewerOnlyReady =
+          value && typeof value === "object" && "viewerOnlyFacetCountsReady" in value && value.viewerOnlyFacetCountsReady === true
+            ? true
+            : false;
       }
       emit();
     }),
