@@ -478,6 +478,7 @@ class UniversalProjector:
         # Review (2026-12-06): index call IDs; no new per-turn refusal (Code 14).
         self.pending_calls_by_id: dict[str, dict[str, Any]] = {}
         self.pending_results: dict[str | None, str] = {}
+        self.pending_unanswered_call_ids: set[str] = set()
         self.pending_usage: dict[str, Any] | None = None
         self.pending_delta = False  # text is still arriving piecewise
         self.last_agent_message = ""
@@ -543,11 +544,10 @@ class UniversalProjector:
 
     @property
     def _calls_answered(self) -> bool:
+        """Use unanswered IDs, retaining the single anonymous result case."""
         if len(self.pending_calls) == 1 and None in self.pending_results:
             return True
-        return all(
-            c["tool_call_id"] in self.pending_results for c in self.pending_calls
-        )
+        return not self.pending_unanswered_call_ids
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         cost = None
@@ -643,6 +643,8 @@ class UniversalProjector:
             if key not in self.pending_call_keys:
                 self.pending_call_keys.add(key)
                 self.pending_calls.append(call)
+                if call["tool_call_id"] not in self.pending_results:
+                    self.pending_unanswered_call_ids.add(call["tool_call_id"])
                 if event.merge_calls_by_id and call["tool_call_id"]:
                     self.pending_calls_by_id[call["tool_call_id"]] = call
                 self.saw_content = True
@@ -650,6 +652,8 @@ class UniversalProjector:
             return
         for call_id, content in event.results:
             self.pending_results[call_id] = content
+            if call_id is not None:
+                self.pending_unanswered_call_ids.discard(call_id)
             self.saw_content = True
         if event.thinking:
             self._append(self.pending_thinking, event.thinking, event.delta)
@@ -773,6 +777,7 @@ class UniversalProjector:
         self.pending_call_keys = set()
         self.pending_calls_by_id = {}
         self.pending_results = {}
+        self.pending_unanswered_call_ids = set()
         self.pending_usage = None
         self.unemitted_tokens = 0
         self.pending_delta = False
