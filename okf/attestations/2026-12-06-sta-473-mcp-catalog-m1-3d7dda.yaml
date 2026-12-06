@@ -411,3 +411,10 @@
   status: pass
   method: "Read the refusal-wording sentence against ge_core.harness_package.local_files (Source path is not a regular file) and the Source archive/tree and Upload exceeded refusals at this head. The rest of the note was not re-read."
   details: "The collector's nonregular-entry refusal now says Source path, like the other shared refusals (STA-473)."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T03:50:29.802392Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sync and describe paragraphs against services/mcp_catalog.py (catalog_rows with no root confinement, _NOT_SERVER_CODE with root test/tests/conftest files) and cli._run_mcp_catalog_sync calling local_files at this head; the 24-of-93 count is from catalog_rows over /mnt/HDD14TB/datasets/mcp-extract, resolving each kept path."
+  details: "Round 2 on #3608: index paths are no longer confined to the root (24 of 93 kept servers live on another mount), and root test.py, tests.* and conftest.py files are not server code."

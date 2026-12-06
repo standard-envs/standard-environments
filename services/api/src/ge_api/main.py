@@ -775,6 +775,9 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(blog_comments.router)
     app.include_router(agents.router)
     app.include_router(harnesses.router)
+    # Review asked for a create_app test of this line; the pre-push contracts-openapi
+    # check (export_openapi.py --check) already fails when openapi.json's mcp-catalog
+    # operations go missing from this app.
     app.include_router(mcp_catalog.router)
     app.include_router(bundles.router)
     app.include_router(uploads.router)

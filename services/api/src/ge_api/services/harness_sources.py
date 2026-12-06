@@ -43,7 +43,7 @@ class SourceLocation:
 
 
 class SourceTree(BaseModel):
-    """A repository tree and the commit every file read must use."""
+    """A source tree and the revision, a commit or archive digest, every read uses."""
 
     kind: Literal["github", "harbor", "ge", "private", "mcp"] = "github"
     repository: str

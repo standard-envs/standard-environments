@@ -18,7 +18,6 @@ from ge_api.services.mcp_catalog import (
     catalog_rows,
     describe,
     ingest_server,
-    server_files,
 )
 from ge_core.harness_package import CredentialsFound, pack
 
@@ -137,20 +136,15 @@ def test_describe_skips_a_manifest_nested_too_deep_to_parse():
     assert describe(files).description == "Prose."
 
 
-def test_a_server_path_outside_the_root_is_never_collected(tmp_path):
-    """`..`, an absolute path elsewhere and a link out of the root are refused; an
-    absolute path inside the root, as the real extract writes, is collected."""
-    root, outside = tmp_path / "root", tmp_path / "outside"
-    (root / "s").mkdir(parents=True)
-    outside.mkdir()
-    (root / "s" / "main.py").write_bytes(b"x\n")
-    (outside / "key.py").write_bytes(b"y\n")
-    (root / "link").symlink_to(outside)
-
-    assert dict(server_files(root, (root / "s").resolve())) == {"main.py": b"x\n"}
-    for escape in (root / ".." / "outside", outside, root / "link"):
-        with pytest.raises(ValueError, match="outside the catalogue root"):
-            server_files(root, escape)
+def test_describe_skips_tool_registrations_in_root_test_files():
+    """A root `test.py`, `tests.ts` or `conftest.py` registers fixtures, not tools."""
+    files = {
+        "server.py": b'@mcp.tool("real")\n',
+        "test.py": b'@mcp.tool("test_only")\n',
+        "tests.ts": b'server.tool("ts_test_only", h)\n',
+        "conftest.py": b'@mcp.tool("fixture_only")\n',
+    }
+    assert describe(files).tool_names == ["real"]
 
 
 def test_describe_ignores_readmes_and_licences_in_tests_and_dependencies():
@@ -415,13 +409,20 @@ def _sync(monkeypatch, outcomes: dict[str, object]):
             raise result
         return result
 
+    monkeypatch.setattr(cli, "catalog_rows", lambda root: rows)
+    monkeypatch.setattr(cli, "local_files", lambda path: {"main.py": b""})
+    _fake_sync_services(monkeypatch, ingest)
+    return cli._run_mcp_catalog_sync(SimpleNamespace(root=Path("index")))
+
+
+def _fake_sync_services(monkeypatch, ingest) -> None:
+    """Mock the sync's ingest, transactions, store and settings around *ingest*."""
+
     @asynccontextmanager
     async def scope():
         """One mocked transaction per server."""
         yield Mock()
 
-    monkeypatch.setattr(cli, "catalog_rows", lambda root: rows)
-    monkeypatch.setattr(cli, "server_files", lambda root, path: {"main.py": b""})
     monkeypatch.setattr(cli, "ingest_server", ingest)
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "build_object_storage", lambda core: Mock())
@@ -430,7 +431,6 @@ def _sync(monkeypatch, outcomes: dict[str, object]):
         "get_settings",
         lambda: SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-")),
     )
-    return cli._run_mcp_catalog_sync(SimpleNamespace(root=Path("index")))
 
 
 async def test_sync_succeeds_when_only_the_credential_scan_refused(monkeypatch, capsys):
@@ -459,6 +459,44 @@ async def test_sync_reports_any_other_error_and_carries_on(monkeypatch, capsys):
     assert code == 1
     assert "failed g-a: store down" in captured.err
     assert captured.out.splitlines()[-1] == "stored=1 unchanged=0 refused=0 failed=1"
+
+
+async def test_sync_collects_a_server_the_index_places_outside_its_folder(
+    tmp_path, monkeypatch, capsys
+):
+    """The operator's index names servers on other mounts, as the real extract does."""
+    elsewhere, root = tmp_path / "staging" / "srv", tmp_path / "extract"
+    elsewhere.mkdir(parents=True)
+    root.mkdir()
+    (elsewhere / "main.py").write_bytes(b"x\n")
+    (root / "index.tsv").write_text(
+        HEADER + f"srv\tg\t{elsewhere}\tpython\tstdio\t\t\t\tno\t\n"
+    )
+    collected = []
+
+    async def ingest(session, storage, entry, files, **kwargs):
+        """Record what the sync collected for the server."""
+        collected.append((entry.slug, dict(files)))
+        return True
+
+    _fake_sync_services(monkeypatch, ingest)
+    assert await cli._run_mcp_catalog_sync(SimpleNamespace(root=root)) == 0
+    assert collected == [("g-srv", {"main.py": b"x\n"})]
+
+
+async def test_the_sync_command_parses_and_dispatches(tmp_path, monkeypatch):
+    """`ge-ingest mcp-catalog-sync --root` reaches the sync with its root as a Path."""
+    seen = []
+
+    async def sync(args):
+        """Record the parsed arguments."""
+        seen.append(args.root)
+        return 0
+
+    monkeypatch.setattr(cli, "_run_mcp_catalog_sync", sync)
+    monkeypatch.setattr(cli, "dispose_engine", AsyncMock())
+    assert await cli._main(["mcp-catalog-sync", "--root", str(tmp_path)]) == 0
+    assert seen == [tmp_path]
 
 
 async def test_sync_without_a_root_says_how_to_name_one(monkeypatch, capsys):

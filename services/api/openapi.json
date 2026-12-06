@@ -29184,7 +29184,7 @@
         "type": "string"
       },
       "SourceTree": {
-        "description": "A repository tree and the commit every file read must use.",
+        "description": "A source tree and the revision, a commit or archive digest, every read uses.",
         "properties": {
           "entrypoints": {
             "items": {

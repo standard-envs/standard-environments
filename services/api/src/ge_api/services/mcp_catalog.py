@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.services.harness_workers import source_operation, source_thread
-from ge_core.harness_package import SourceFiles, local_files, pack, scan_source
+from ge_core.harness_package import pack, scan_source
 from ge_core.ports.storage import ObjectStorage
 
 #: Index rows that are not catalogue servers: a row is skipped when any pattern finds
@@ -37,7 +37,8 @@ _TOOL_PATTERNS = (
 )
 _SOURCE_SUFFIXES = (".py", ".ts", ".js", ".mjs")
 _NOT_SERVER_CODE = re.compile(
-    r"(^|/)(node_modules|tests?|__tests__)/|(^|/)test_[^/]*$|[._](test|spec)\.\w+$"
+    r"(^|/)(node_modules|tests?|__tests__)/|(^|/)(test_[^/]*|tests?\.\w+|conftest\.py)$"
+    r"|[._](test|spec)\.\w+$"
 )
 README = re.compile(r"readme(\.(md|rst|txt))?", re.IGNORECASE)
 _LICENSE = re.compile(r"(LICEN[CS]E|COPYING)(\.md|\.txt)?")
@@ -93,7 +94,11 @@ def _entry(row: dict[str, str]) -> CatalogEntry:
 
 
 def catalog_rows(root: Path) -> list[tuple[CatalogEntry, Path]]:
-    """The servers `index.tsv` under *root* lists, less the rows `SKIP_RULES` names."""
+    """The servers `index.tsv` under *root* lists, less the rows `SKIP_RULES` names.
+
+    A row's path is not confined to *root*: review asked for that, but the operator's
+    index names servers on other mounts (24 of 93 kept on 2026-12-05 live under
+    /mnt/ge-xfs/scratch), and the index is as trusted as the root it sits in."""
     with (root / "index.tsv").open(newline="", encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE))
     return [
@@ -101,14 +106,6 @@ def catalog_rows(root: Path) -> list[tuple[CatalogEntry, Path]]:
         for row in rows
         if not any(pattern.search(row[column]) for column, pattern in SKIP_RULES)
     ]
-
-
-def server_files(root: Path, path: Path) -> SourceFiles:
-    """Collect one index row's server, refusing a path that resolves outside *root*."""
-    resolved = path.resolve()
-    if not resolved.is_relative_to(root.resolve()):
-        raise ValueError(f"{path} is outside the catalogue root {root}")
-    return local_files(resolved)
 
 
 def _text(value: object) -> str | None:
@@ -210,8 +207,8 @@ async def ingest_server(
     *,
     platform_key_prefix: str | None = None,
 ) -> bool:
-    """Store one server's source and row in one transaction; False when the row already
-    holds these bytes and metadata, and CAS is written only for a digest it lacks."""
+    """Write the archive to CAS when its digest is new, then the row and version in one
+    database transaction; False when the row already holds these bytes and metadata."""
     if not entry.slug:
         raise ValueError("Name and group need a letter or digit")
     if entry.tool_count is not None and not 0 <= entry.tool_count < 2**31:

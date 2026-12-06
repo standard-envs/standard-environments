@@ -251,6 +251,35 @@ async def test_a_raw_file_downloads_its_exact_bytes_as_an_attachment(
     storage.open_reader.assert_called_once_with(row.digest, expected_size=len(binary))
 
 
+@pytest.mark.parametrize(
+    ("content", "detail"),
+    [
+        (b"a\x00b", "File is binary or exceeds 1 MiB; download the archive"),
+        (
+            b"a" * (1024 * 1024 + 1),
+            "File is binary or exceeds 1 MiB; download the archive",
+        ),
+        (b"\xff\xfe", "File is not UTF-8; download the archive"),
+    ],
+)
+async def test_a_preview_refuses_binary_oversized_and_non_utf8_files(
+    client, session, storage, content, detail
+):
+    """Only UTF-8 text up to 1 MiB previews inline; the rest must be downloaded."""
+    archive = pack({"README.md": b"A server.\n", "f": content})
+    row = _server(size_bytes=len(archive))
+    session.get.side_effect = lambda table, key, **_: row
+    storage.open_reader.return_value.__enter__ = lambda self: io.BytesIO(archive)
+    async with client:
+        response = await client.get(
+            "/mcp-catalog/archipelago-calendar/file",
+            params={"path": "f"},
+            headers=SIGNED_IN,
+        )
+    assert response.status_code == 422
+    assert response.json()["detail"] == detail
+
+
 async def test_the_archive_head_matches_get_without_a_body(client):
     """HEAD runs the same checks and returns the download's headers only."""
     async with client:
