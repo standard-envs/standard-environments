@@ -468,6 +468,7 @@ def test_an_owner_reads_load_settings_whole_and_a_stranger_the_published_subset(
     }
     assert set(theirs["model_load_settings"]) == {"cache_type_kv", "llama_extra_args"}
     assert theirs["model_load_settings"]["cache_type_kv"] == "q8_0"
+    assert theirs["model_load_settings"]["llama_extra_args"] == "sha256:72a3cb69dc1d"
     assert "secret" not in str(theirs["model_load_settings"])
     for read in (mine, theirs):
         assert (read["model_quantization"], read["model_parallel_slots"]) == ("q4", 2)
