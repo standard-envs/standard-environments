@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-498-zero-deadline"
+  at: "2026-12-06T06:32:16.942333Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names this note because covers includes services/zero/**, and this change is only services/zero/tests/release-helpers.ts and release-helpers.test.ts. Searched the whole note for spawnScript, release-helpers, release-handover, release.test, startup.test, scriptTimeoutMs, hookTimeoutMs, deadlineStatus, runBash, perl, SIGKILL, exit 124, process group and orphan: no test-helper term appears, and the one orphan hit (line 392) is about custom member counts. The frontmatter lists infra/zero/ge-zero-release.sh as a source; that script is not in this diff. Did not read the rest of the 733-line note beyond those searches."
+  details: "No change to the note: only the test helper's deadline now exits 124 and spawnScript throws on it; the release scripts and the sync behavior are unchanged."
