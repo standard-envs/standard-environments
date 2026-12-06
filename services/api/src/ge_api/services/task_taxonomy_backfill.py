@@ -201,6 +201,8 @@ async def _backfill_task_taxonomy(
                 unchanged += len(_KINDS)
             elif apply and task.task_id not in locked:
                 # A membership committed after the lock is read here unlocked: next run.
+                # Review (2026-12-06, pre-push): this counts memberships, as `unchanged`
+                # and `errors` do; a task labelled before the lock reads as labelled.
                 skipped += 1
             else:
                 pending_rows.append((membership, task))

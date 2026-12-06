@@ -20,7 +20,8 @@ from ge_api.services.controlled_taxonomy_status import assigned_task
 
 @dataclass(frozen=True, slots=True)
 class ForkTaxonomyBackfillReport:
-    """One pass over unlabelled fork lineage; `skipped` have no labels to inherit."""
+    """One pass over unlabelled fork lineage; `skipped` it did not label: no labels to
+    inherit, or labelled by another writer since its read."""
 
     applied: bool
     selected: int
@@ -70,6 +71,8 @@ async def backfill_fork_taxonomy(
         )
     # One pass and per-row reads stand: this is a one-off over a few hundred rows. A
     # task read before its source is skipped; repeat until `selected` equals `skipped`.
+    # Review (2026-12-06, pre-push): a fork labelled since the read is skipped, not
+    # retried: the next run does not select it, so that loop still converges.
     for task, source_id in rows:
         if (
             source_id is None

@@ -775,8 +775,8 @@ async def lock_task_writes(
     by foreign key, then each member row and task key (*keys* too) its writes lock."""
     from ge_api.db.session import SETTLED_KEY
 
-    await lock_task_rows(session, tasks=tasks, referenced=referenced)
-    written = sorted(set(tasks))
+    written = sorted(set(tasks))  # Read once: a caller may pass a one-shot result.
+    await lock_task_rows(session, tasks=written, referenced=referenced)
     # A written task's statement trigger also rewrites the keys of forks returned to it.
     keyed = {*written, *keys}
     if written:

@@ -587,6 +587,8 @@ async def lock_versions(
 
     # A removal rewires each predecessor to its successor (`remove_version`), whose
     # foreign-key check takes the surviving successor, so all three lock in one pass.
+    # Review (2026-12-06, pre-push): read unlocked, but stable: every other writer
+    # supersedes only with a version it just inserted, under the identity lock above.
     predecessors = await session.execute(
         sa.select(Task.task_id).where(Task.superseded_by_task_id.in_(task_ids))
     )

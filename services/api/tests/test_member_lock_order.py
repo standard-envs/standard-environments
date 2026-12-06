@@ -4,7 +4,7 @@ entry point's locks and their seal; `test_member_lock_writers.py` audits the wri
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -137,15 +137,18 @@ def _families(monkeypatch: pytest.MonkeyPatch, *families: tuple[str, str]) -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("given", [list, iter], ids=["list", "one-shot result"])
 async def test_task_writes_lock_task_rows_then_member_rows_and_keys(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, given: Callable[[list[UUID]], Iterable[UUID]]
 ) -> None:
     """Written task rows lock first in id order, then canonical rows, the keys of custom
-    members and of the written tasks, then custom rows."""
+    members and of the written tasks, then custom rows, reading *tasks* only once."""
     _families(monkeypatch, ("o", "t"))
     seen: list[str] = []
     low, high = UUID(int=1), UUID(int=2)
-    await canonical_task_counts.lock_task_writes(_session(seen), tasks=[high, low])
+    await canonical_task_counts.lock_task_writes(
+        _session(seen), tasks=given([high, low])
+    )
     tasks, forks, queued, canonical, keys, custom = seen
     assert tasks.startswith("SELECT tasks.task_id \nFROM tasks")
     assert tasks.index(str(low)) < tasks.index(str(high))
