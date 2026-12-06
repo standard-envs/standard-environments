@@ -483,6 +483,9 @@ def test_a_named_script_is_the_repo_roots_or_the_tests_own_package(
         ),
     }
     _fixture(monkeypatch, tmp_path, files)
+    # Review (STA-482), shown invalid: a name resolves to the root's script and the
+    # test's own package's, as approved, so demo's test also starts the root file; that
+    # only adds tests, and no package in the repo has a script named like a root one.
     assert gate.launchers_starting("scripts/tally.py") == [
         "cli/tests/test_every_script.py",
         "cli/tests/test_tally.py",
