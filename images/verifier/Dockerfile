@@ -9,7 +9,7 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
-# TAG 0.4.7 -- pydantic 2.14.0, the workspace lock's pin (STA-376); 0.4.6 stays as published.
+# TAG 0.4.7 -- pydantic 2.14.4, the workspace lock's pin (STA-376); 0.4.6 stays as published.
 #   Build it with `--image-version 0.4.7`: a flagless build stamps 0.4.6 until STA-381 moves the default.
 # TAG 0.4.6 -- each CLI judge from its digest-checked pinned_clis.toml artifact (asserted
 #   against JUDGE_MINIMUMS) and RewardKit holding them there; 0.4.5 stays as published.
@@ -121,7 +121,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         # ge-core runtime; local packages are installed --no-deps below
         # STA-381 builds 0.4.7 and moves DEFAULT_VERIFIER_IMAGE; sooner would point grading at a missing image.
         # Until then build with --image-version 0.4.7: a flagless build stamps 0.4.6 on these contents.
-        "pydantic==2.14.0" \
+        "pydantic==2.14.4" \
         "pydantic-settings==2.15.0" \
         "pyyaml==6.0.3" \
         # spreadsheets

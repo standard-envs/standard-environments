@@ -91,7 +91,7 @@ dependencies = [
     "pathspec==1.1.1",
     # The benchmark-builder eval worlds keep pydantic 2.13.4 on purpose: bundle.toml renders them as
     # one frozen sidecar set (fastmcp 2.x, mcp 1.30.0), not as this project's images.
-    "pydantic==2.14.0",
+    "pydantic==2.14.4",
     "pydantic-settings==2.15.0",
     "pyjwt[crypto]==2.14.0",
     "pyyaml==6.0.3",
