@@ -45,7 +45,9 @@ case " $* " in
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
   *" ps -q api "*)
     echo "$*" >>"$FAKE_DOCKER_LOG"
-    if [[ -n "${FAKE_API_IDS:-}" ]]; then
+    if [[ " ${FAKE_RUNNING-$FAKE_SERVICES} " != *" api "* ]]; then
+      exit 0
+    elif [[ -n "${FAKE_API_IDS:-}" ]]; then
       printf '%s\\n' ${FAKE_API_IDS}
     elif grep -qx 'rm api-old' "$FAKE_DOCKER_LOG" 2>/dev/null; then
       echo api-2
