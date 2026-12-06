@@ -17,8 +17,10 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroAgentVerdicts } from "@/lib/zero-reads";
 
 import * as api from "./client";
-// hooks.ts imports this module back for useVault. Both read each other's exports only inside
-// function bodies, so neither reads one before the other module finishes loading (STA-487).
+// Review finding shown invalid: the cycle stays, as the STA-487 plan ruled. hooks.ts imports this
+// module back for useVault and useVersionFallbackRows, and each side reads the other's exports only
+// in function bodies. A load-time read fails tests in either module: roster-first test files catch
+// one in hooks.ts, and hooks-first ones such as datasets-zero.test.tsx catch one here.
 import { queryKeys } from "./hooks";
 
 /** The one roster query both the picker and the vault read: verdicts only,
@@ -26,7 +28,8 @@ import { queryKeys } from "./hooks";
 function agentRosterQuery(devUserId: string, pluginPicks = false) {
   return {
     queryKey: queryKeys.agents(devUserId, pluginPicks),
-    queryFn: ({ signal }: { signal: AbortSignal }) => api.fetchAgentVerdicts(signal, pluginPicks),
+    queryFn: /** Read the viewer's verdicts over REST. */ ({ signal }: { signal: AbortSignal }) =>
+      api.fetchAgentVerdicts(signal, pluginPicks),
   };
 }
 
@@ -76,7 +79,7 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
       timer: undefined as ReturnType<typeof setTimeout> | undefined };
     state.active = true;
     reprobe.current = state;
-    return () => {
+    return /** End this epoch; a retry still pending is cancelled and marked exhausted. */ () => {
       state.active = false;
       if (state.timer !== undefined) {
         clearTimeout(state.timer);
@@ -134,6 +137,7 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
 export const NO_VERDICTS: readonly AgentVerdict[] = [];
 const NO_UNREADABLE: readonly UnreadableAgent[] = [];
 
+/** The picked cards' full rows and read errors, keyed by `cardRowKey`. */
 export interface PickedAgentRows {
   /** Full rows of picked cards by `cardRowKey`; a row keeps its last data across
    *  a failed refetch. */
@@ -198,13 +202,15 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     ["agents", devUserId, "models"]);
   // Only picked cards stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
-  const keys = useMemo(() => Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
+  const keys = useMemo(/** List the picked cards' distinct row keys, sorted. */ () =>
+    Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
   // A stable `combine` keeps these maps' identity until a picked row changes.
   const combine = useCallback(
+    /** Split the card queries' results into rows and errors by row key. */
     (results: readonly { data?: AgentRosterEntry; error: Error | null }[]): PickedAgentRows => {
       const rows = new Map<string, AgentRosterEntry>();
       const rowErrors = new Map<string, Error>();
-      results.forEach((result, index) => {
+      results.forEach(/** File one query's row, or its error, under its key. */ (result, index) => {
         const key = keys[index];
         if (key === undefined) return;
         if (result.data) rows.set(key, result.data);
@@ -215,8 +221,9 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     [keys],
   );
   const picked = useQueries({
-    queries: keys.map((key) => {
-      const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? {
+    queries: keys.map(/** Build the full-row query for one picked card. */ (key) => {
+      const pick = picks.find(/** Match the card with this row key. */ (candidate) =>
+        cardRowKey(candidate) === key) ?? {
         harness: key,
       };
       const credentials = rowCredentials(picks, key);
@@ -224,43 +231,45 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
         devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
       return {
         queryKey,
-        queryFn: ({ signal }: { signal: AbortSignal }) =>
+        queryFn: /** Read this card's row at its release. */ ({ signal }: { signal: AbortSignal }) =>
           readCardRow(queryClient, devUserId, pick, credentials, signal, pluginPicks),
         staleTime: 0,
         // A row the pick has just read stays cached on mount; an invalidated
         // row refetches once so returning after refresh never stays stalled.
-        refetchOnMount: (query: { state: { isInvalidated: boolean } }) =>
+        refetchOnMount: /** Refetch on mount only after an invalidation. */ (query: { state: { isInvalidated: boolean } }) =>
           query.state.isInvalidated,
       };
     }),
     combine,
   });
-  const waits = [...picked.rows.values()].flatMap((row) =>
+  const waits = [...picked.rows.values()].flatMap(/** Keep the start time of each wait not yet stalled. */ (row) =>
     row.listingWait && !row.listingWait.stalled ? [row.listingWait.since] : []);
   // A card waiting on a listing re-reads when the sign-in's listing is stored.
   useLiveSubjects([waits.length > 0 && liveSubject.listings(devUserId)], ["agents", devUserId, "models"]);
   const firstDeadline = waits.length > 0 ? Math.min(...waits) + LISTING_DEADLINE_MS : null;
-  useEffect(() => {
+  useEffect(/** Arm a one-shot timer for the first listing deadline. */ () => {
     if (firstDeadline === null) return;
     // The deadline is the browser's own clock: it marks waits stalled, reading nothing.
-    const timer = setTimeout(() => {
+    const timer = setTimeout(/** Mark each picked row whose wait is overdue as stalled. */ () => {
       for (const key of keys) {
-        const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? { harness: key };
+        const pick = picks.find(/** Match the card with this row key. */ (candidate) =>
+          cardRowKey(candidate) === key) ?? { harness: key };
         const rowKey = queryKeys.agentModels(
           devUserId, pick.harness, pick.harnessVersion, pluginPicks, rowCredentials(picks, key));
         const stalled = stalledIfOverdue(queryClient.getQueryData(rowKey), Date.now());
         if (stalled) queryClient.setQueryData(rowKey, stalled);
       }
     }, Math.max(0, firstDeadline - Date.now()));
-    return () => clearTimeout(timer);
+    return /** Cancel the pending deadline. */ () => clearTimeout(timer);
   }, [firstDeadline, keys, picks, devUserId, queryClient, pluginPicks]);
   const loadAgentModels = useCallback(
     // Always a fresh read (staleTime 0); an in-flight one is shared. The selector adds
     // or moves a target from the row this resolves with, read naming its sign-in.
+    /** Fetch one harness's row for the selector, naming its sign-in. */
     (name: string, credentialId = "", version?: string) => {
       return queryClient.fetchQuery({
         queryKey: queryKeys.agentModels(devUserId, name, version, pluginPicks, credentialId),
-        queryFn: ({ signal }) =>
+        queryFn: /** Read the named harness's row at that version. */ ({ signal }) =>
           readCardRow(
             queryClient, devUserId, { harness: name, harnessVersion: version }, credentialId,
             signal, pluginPicks),

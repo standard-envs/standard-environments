@@ -1,49 +1,42 @@
 - note: "okf/architectures/run-submission.md"
   by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:36:34.863822Z"
+  at: "2026-12-06T02:41:26.934571Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for useAgentRoster, usePickerRoster, readCardRow, NO_VERDICTS, agentRosterQuery, REPROBE_ATTEMPTS and data/hooks.ts. run-submission.md names usePickerRoster (lines 584, 662, 3929, 5378) without a file path; no note places a moved name in hooks.ts. The notes were not re-read beyond those hits."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts; four callers and three tests change only their import lines. No behavior changed."
+  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts, unchanged apart from two exports and added docstrings. Four callers change their imports. The three roster test files import the new module first and gain a load-order comment; agent-verdict-zero.test.tsx also gains three callback docstrings. No behavior changed."
 - note: "okf/architectures/task-qa.md"
   by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:36:34.863822Z"
+  at: "2026-12-06T02:41:26.934571Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for useAgentRoster, usePickerRoster, readCardRow, NO_VERDICTS, agentRosterQuery, REPROBE_ATTEMPTS and data/hooks.ts. run-submission.md names usePickerRoster (lines 584, 662, 3929, 5378) without a file path; no note places a moved name in hooks.ts. The notes were not re-read beyond those hits."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts; four callers and three tests change only their import lines. No behavior changed."
+  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts, unchanged apart from two exports and added docstrings. Four callers change their imports. The three roster test files import the new module first and gain a load-order comment; agent-verdict-zero.test.tsx also gains three callback docstrings. No behavior changed."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:36:34.863822Z"
+  at: "2026-12-06T02:41:26.934571Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for useAgentRoster, usePickerRoster, readCardRow, NO_VERDICTS, agentRosterQuery, REPROBE_ATTEMPTS and data/hooks.ts. run-submission.md names usePickerRoster (lines 584, 662, 3929, 5378) without a file path; no note places a moved name in hooks.ts. The notes were not re-read beyond those hits."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts; four callers and three tests change only their import lines. No behavior changed."
+  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts, unchanged apart from two exports and added docstrings. Four callers change their imports. The three roster test files import the new module first and gain a load-order comment; agent-verdict-zero.test.tsx also gains three callback docstrings. No behavior changed."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:36:34.863822Z"
+  at: "2026-12-06T02:41:26.934571Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for useAgentRoster, usePickerRoster, readCardRow, NO_VERDICTS, agentRosterQuery, REPROBE_ATTEMPTS and data/hooks.ts. run-submission.md names usePickerRoster (lines 584, 662, 3929, 5378) without a file path; no note places a moved name in hooks.ts. The notes were not re-read beyond those hits."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts; four callers and three tests change only their import lines. No behavior changed."
+  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts, unchanged apart from two exports and added docstrings. Four callers change their imports. The three roster test files import the new module first and gain a load-order comment; agent-verdict-zero.test.tsx also gains three callback docstrings. No behavior changed."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:36:34.863822Z"
+  at: "2026-12-06T02:41:26.934571Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched each note for useAgentRoster, usePickerRoster, readCardRow, NO_VERDICTS, agentRosterQuery, REPROBE_ATTEMPTS and data/hooks.ts. run-submission.md names usePickerRoster (lines 584, 662, 3929, 5378) without a file path; no note places a moved name in hooks.ts. The notes were not re-read beyond those hits."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts; four callers and three tests change only their import lines. No behavior changed."
+  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts, unchanged apart from two exports and added docstrings. Four callers change their imports. The three roster test files import the new module first and gain a load-order comment; agent-verdict-zero.test.tsx also gains three callback docstrings. No behavior changed."
 - note: "okf/schemas/agent-roster.md"
   by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:36:36.166912Z"
-  kind: reread
-  status: unknown
-  method: "Read the web-client paragraph (usePickerRoster's location, deferred list, per-pick agent=<name> fetch, no client-side reuse) against usePickerRoster in web/src/data/agent-roster-hooks.ts; updated its file path. The rest of the note was not re-read."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts; four callers and three tests change only their import lines. No behavior changed.\nRetraction: Retracted: the method overstated what was checked; see the next record."
-- note: "okf/schemas/agent-roster.md"
-  by: "claude/sta-487-roster-hooks-module"
-  at: "2026-12-06T02:37:07.618510Z"
+  at: "2026-12-06T02:41:28.396866Z"
   kind: reread
   status: pass
   method: "Read the sentence naming usePickerRoster's file against web/src/data/agent-roster-hooks.ts and updated its path. Its fetch and reuse claims were read but not verified: refetchOnMount keeps a cached row unless invalidated, which this move does not change. The rest of the note was not re-read."
-  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move verbatim from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts. No behavior changed."
+  details: "Roster hooks get their own module (STA-487): useAgentRoster, usePickerRoster, readCardRow and NO_VERDICTS move from web/src/data/hooks.ts to web/src/data/agent-roster-hooks.ts, unchanged apart from two exports and added docstrings. Four callers change their imports. The three roster test files import the new module first and gain a load-order comment; agent-verdict-zero.test.tsx also gains three callback docstrings. No behavior changed."
