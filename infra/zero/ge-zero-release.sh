@@ -206,9 +206,6 @@ flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 def rmtree_at(parent_fd: int, name: str) -> None:
     """Recursively delete entry under parent_fd without following symlinks."""
-    # GE_ZERO_PRUNE_DENY names one lineage to keep. Root can unlink a process cwd.
-    if name == os.environ.get("GE_ZERO_PRUNE_DENY", ""):
-        raise OSError(13, "Permission denied")
     try:
         sub_fd = os.open(name, flags, dir_fd=parent_fd)
     except OSError:

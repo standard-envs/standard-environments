@@ -1,4 +1,4 @@
-import {accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
+import {accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
 import {spawn, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
@@ -76,7 +76,61 @@ function linkHostTools(bin: string): void {
     const found = dirs.map(dir => join(dir, name)).find(path => isExecutableFile(path));
     if (found !== undefined) symlinkSync(found, join(bin, name));
   }
+  wrapHostTool(bin, 'python3', PYTHON_SEAM);
+  installFlockSeam(bin);
 }
+
+/** Put a flock script in the test bin. A host with no flock still locks through python. */
+function installFlockSeam(bin: string): void {
+  const linked = join(bin, 'flock');
+  const real = existsSync(linked) ? readlinkSync(linked) : '';
+  if (existsSync(linked)) rmSync(linked);
+  writeFileSync(linked, FLOCK_SEAM.replaceAll('__REAL__', real), {mode: 0o755});
+}
+
+/** Replace one linked host tool with a harness script that execs the real binary. */
+function wrapHostTool(bin: string, name: string, body: string): void {
+  const linked = join(bin, name);
+  if (!existsSync(linked)) return;
+  const real = readlinkSync(linked);
+  rmSync(linked);
+  writeFileSync(linked, body.replaceAll('__REAL__', real), {mode: 0o755});
+}
+
+/** python3 seam. A prune-deny file refuses one lineage; the release script never reads it. */
+const PYTHON_SEAM = `#!/bin/bash
+real='__REAL__'
+if [ "\${1:-}" = - ] && [ -f "\${TEST_STATE:-}/prune-deny" ]; then
+  script=$(cat)
+  deny=$(tr -d '[:space:]' < "$TEST_STATE/prune-deny")
+  case "$deny" in
+    ''|*[!0-9]*) ;;
+    *)
+      case "$script" in
+        *'def rmtree_at'*)
+          script=$(printf '%s\\n' "$script" | awk -v deny="$deny" '$0 ~ /Recursively delete entry under parent_fd/ { print; print "    if name == \\"" deny "\\":"; print "        raise OSError(13, \\"Permission denied\\")"; next } { print }')
+          ;;
+      esac
+      ;;
+  esac
+  exec "$real" - "\${@:2}" <<<"$script"
+fi
+exec "$real" "$@"
+`;
+
+/** flock seam. The second call signals flock-wait, then takes the real lock. */
+const FLOCK_SEAM = `#!/bin/bash
+real='__REAL__'
+if [ -n "\${TEST_STATE:-}" ]; then
+  printf 'x\\n' >> "$TEST_STATE/flock-entered"
+  if [ -p "$TEST_STATE/flock-wait" ]; then
+    n=$(wc -l < "$TEST_STATE/flock-entered" | tr -d '[:space:]')
+    if [ "$n" = 2 ]; then printf 'go\\n' > "$TEST_STATE/flock-wait"; fi
+  fi
+fi
+if [ -n "$real" ] && [ -x "$real" ]; then exec "$real" "$@"; fi
+exec python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+`;
 
 /** Export one stub as a bash function. Exit and exec stay in the subshell, and $$ is the script. */
 function stubFunction(name: string, source: string): Record<string, string> {
@@ -349,8 +403,6 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   const spawnEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({...process.env, ...functions, PATH: bin,
     GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: 'nft', GE_ZERO_RELEASE_BIN: script,
     GE_ZERO_MOCK_SLOT_DIR: '1', ...(existsSync(join(directory, 'kill-on-nft')) ? {GE_ZERO_KILL_NFT: '1'} : {}),
-    ...(existsSync(join(directory, 'prune-deny'))
-      ? {GE_ZERO_PRUNE_DENY: readFileSync(join(directory, 'prune-deny'), 'utf8').trim()} : {}),
     TEST_STATE: directory, ...extra});
 
   /** One poll of the release script against this VM's stubs. */
@@ -447,7 +499,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
-    /** Refuse prune of one lineage. No immutable flag and no cwd hold. */
+    /** Refuse prune of one lineage through the test python seam. */
     lockLineage: (name: string) => {
       writeFileSync(join(directory, 'prune-deny'), `${name}\n`);
     },

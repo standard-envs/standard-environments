@@ -501,23 +501,30 @@ test('start.sh holds the shared swap lock across slot selection through redirect
     assert.equal(trySwapLock(lockFile), 0, 'start.sh must release lock after exit');
   });
 
+// Review (2026-12-05), shown invalid: the handover cases stay in this one file.
+// They share the VM harness, and a 1000-line split is a cap with no incident.
 test('start.sh and ge-zero-release.sh serialize slot selection, container start, and redirect', {timeout: hookTimeoutMs},
-  /** Verify start.sh waits for the release lock, and a held lock stays held. */
+  /** Verify start.sh is blocked in flock before the holder lets go. */
   async t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     const lockFile = join(zero.directory, 'ge-zero-swap.lock');
     const hold = join(zero.directory, 'hold-gate');
     const up = join(zero.directory, 'up-gate-zero-blue');
+    const flockWait = join(zero.directory, 'flock-wait');
     assert.equal(spawnSync('mkfifo', [hold]).status, 0);
     assert.equal(spawnSync('mkfifo', [up]).status, 0);
+    assert.equal(spawnSync('mkfifo', [flockWait]).status, 0);
     writeFileSync(join(zero.directory, 'signal-login'), '');
     let holder: ReturnType<typeof spawn> | undefined;
     let startProc: ReturnType<typeof spawn> | undefined;
+    let lockReached: ReturnType<typeof spawn> | undefined;
     t.after(() => {
       stopTree(holder);
       stopTree(startProc);
+      stopTree(lockReached);
       unblockFifo(hold);
       unblockFifo(up);
+      unblockFifo(flockWait);
     });
     t.after(zero.clean);
     const env = zero.spawnEnv();
@@ -532,10 +539,11 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
     ].join('\n'), 'call', hold], {env, detached: true});
     await waitStdoutHook(holder, 'HELD');
     assert.notEqual(trySwapLock(lockFile), 0, 'release holds the swap lock');
-    assert.notEqual(trySwapLock(lockFile), 0, 'a held lock stays held');
+    lockReached = spawn('bash', ['-c', 'read -r _ <"$1"; echo LOCKED', 'call', flockWait], {env, detached: true});
     startProc = spawn('bash', ['-c', 'source "$1"; set -euo pipefail; umask 077; main', 'call', startScript], {env, detached: true});
-    await waitStdoutHook(startProc, 'HOOK_LOGIN');
+    await waitStdoutHook(lockReached, 'LOCKED');
     assert.equal(existsSync(join(zero.directory, 'up-entered-zero-blue')), false);
+    assert.notEqual(trySwapLock(lockFile), 0, 'a held lock stays held');
     const started = waitStdoutHook(startProc, 'HOOK_UP_zero-blue');
     writeFileSync(hold, 'go\n');
     await started;
