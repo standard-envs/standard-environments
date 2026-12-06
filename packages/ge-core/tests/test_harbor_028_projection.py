@@ -325,3 +325,114 @@ def test_kiro_result_falls_back_to_acp_content_blocks() -> None:
         [json.dumps(e) for e in [call, identity, answered]], finalize=True
     )
     assert [r["content"] for r in _results(projection.steps)] == ["first\nsecond"]
+
+
+def test_kiro_answered_call_check_does_not_iterate_ordered_calls() -> None:
+    """Checking a partially answered turn does not scan calls for each text chunk."""
+
+    class NoScan(list):
+        """The ordered list remains available for emission after the check."""
+
+        def __iter__(self):
+            raise AssertionError("answer check scanned ordered calls")
+
+    projector = shaped(HARNESS_SHAPES["kiro-cli"])()
+    lines = _lines("kiro-cli-stream.jsonl")
+    projector.feed(lines[2:9])  # two calls, only the first has a result
+    ordered = projector.pending_calls
+    with patch.object(projector, "pending_calls", NoScan(ordered)):
+        assert projector.feed([lines[11]]).steps == []
+    projector.feed([lines[9]])
+    emitted = projector.feed([lines[12]], finalize=True)
+    tool, response = emitted.steps
+    assert [c["function_name"] for c in _tool_calls([tool])] == [
+        "fs_write",
+        "run_command",
+    ]
+    assert [r["content"] for r in _results([tool])] == ["written", "hello"]
+    assert response["message"] == "now."
+    assert not response.get("tool_calls")
+
+    # Reuse the same ID in a fresh turn; the previous result is no longer counted.
+    projector.feed(lines[2:5])
+    ordered = projector.pending_calls
+    with patch.object(projector, "pending_calls", NoScan(ordered)):
+        assert projector.feed([lines[11]]).steps == []
+    projector.feed([lines[5]])
+    emitted = projector.feed([lines[12]], finalize=True)
+    assert [r["content"] for r in _results(emitted.steps)] == ["written"]
+
+
+def test_kiro_thought_chunks_join_separately_from_answer() -> None:
+    """Kiro reasoning deltas join in reasoning_content, not the answer text."""
+    events = [json.loads(line) for line in _lines("kiro-cli-stream.jsonl")]
+    thoughts = [json.loads(json.dumps(events[11])) for _ in range(2)]
+    for event, text in zip(thoughts, ("Think ", "carefully."), strict=True):
+        update = event["data"]["update"]
+        update["sessionUpdate"] = "agent_thought_chunk"
+        update["content"]["text"] = text
+    projection = shaped(HARNESS_SHAPES["kiro-cli"])().feed(
+        [json.dumps(e) for e in [*thoughts, events[11], events[12], events[14]]],
+        finalize=True,
+    )
+    [step] = projection.steps
+    assert step["reasoning_content"] == "Think carefully."
+    assert step["message"] == "Done now."
+
+
+def test_kiro_model_selector_uses_last_valid_string_from_fanned_options() -> None:
+    """Kiro config options fan to a list; only the last string model is selected."""
+    from ge_core.universal_projection import resolve_path
+
+    event = json.loads(_lines("kiro-cli-stream.jsonl")[1])
+    event["data"]["update"]["configOptions"] = [
+        {"category": "model", "currentValue": "earlier"},
+        {"category": "model", "currentValue": 1},
+        {"category": "model", "currentValue": "auto"},
+        {"category": "model", "currentValue": False},
+        {"category": "other", "currentValue": "ignored"},
+    ]
+    assert resolve_path(
+        event, "data.update.configOptions[category=model].currentValue"
+    ) == ["earlier", 1, "auto", False]
+    projection = shaped(HARNESS_SHAPES["kiro-cli"])().feed(
+        [json.dumps(event), _lines("kiro-cli-stream.jsonl")[11]], finalize=True
+    )
+    assert projection.agent["model_name"] == "auto"
+    assert projection.steps[0]["model_name"] == "auto"
+
+
+def test_answered_bookkeeping_preserves_result_order_and_anonymous_single() -> None:
+    """Earlier and anonymous results retain the pre-index flush-idle semantics."""
+    from ge_core.universal_projection import EventRule, EventShape
+
+    projector = shaped(
+        EventShape(
+            kind=("type",),
+            rules={
+                "call": EventRule(call_id="id", call_name="name"),
+                "result": EventRule(result_id="id", result="text"),
+            },
+        )
+    )()
+    call = {"type": "call", "id": "a", "name": "read"}
+    result = {"type": "result", "id": "a", "text": "read output"}
+    projector.feed([json.dumps(result), json.dumps(call), json.dumps(result)])
+    assert [r["content"] for r in _results(projector.flush_idle())] == ["read output"]
+
+    anonymous = {"type": "result", "text": "anonymous output"}
+    projector.feed([json.dumps(call), json.dumps(anonymous)])
+    assert [r["content"] for r in _results(projector.flush_idle())] == [
+        "anonymous output"
+    ]
+
+    call_b = {**call, "id": "b"}
+    projector.feed([json.dumps(call), json.dumps(call_b), json.dumps(anonymous)])
+    assert projector.flush_idle() == []
+    projector.feed(
+        [json.dumps(result), json.dumps({**result, "id": "b", "text": "second output"})]
+    )
+    assert [r["content"] for r in _results(projector.flush_idle())] == [
+        "read output",
+        "second output",
+    ]
