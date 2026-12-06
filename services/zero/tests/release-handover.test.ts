@@ -5,7 +5,7 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
-import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, spawnScript, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
 
 /** A FIFO directory under the cache root. System temp is not the test scratch location. */
 function fifoDir(): string {
@@ -118,7 +118,7 @@ test('an executed poll with no zero.env returns before the swap',
     t.after(zero.clean);
     zero.withoutBootstrap();
     const started = performance.now();
-    const result = spawnSync('bash', ['-x', script, '--once'], {encoding: 'utf8', env: zero.spawnEnv()});
+    const result = spawnScript(['-x', script, '--once'], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /\bapply_once\b/);
     assert.equal(zero.nftPort(), '');
@@ -284,11 +284,11 @@ test('a logged backup with no folder is not replaced by another new folder',
     zero.seedLineage(OLDEST, true);
     zero.seedLineage(BACKUP);
     zero.logMessages('zero-green', settingUp(RESTARTED));
-    const result = spawnSync('bash', ['-c', [
+    const result = spawnScript(['-c', [
       'source "$GE_ZERO_RELEASE_BIN"',
       'name_lineages green "$1" "$2" unknown',
       'printf "%s\\n" "$verified_new_lineage"',
-    ].join('\n'), 'call', NEW, OLD], {encoding: 'utf8', env: zero.spawnEnv()});
+    ].join('\n'), 'call', NEW, OLD], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), 'unknown');
   });
@@ -450,12 +450,12 @@ test('a release poll without stub functions cannot reach the host docker or nft'
     delete env['BASH_FUNC_curl%%'];
     delete env['BASH_FUNC_docker%%'];
     delete env['BASH_FUNC_nft%%'];
-    const which = spawnSync('bash', ['-c', 'command -v docker || echo NO_DOCKER; command -v nft || echo NO_NFT; command -v curl || echo NO_CURL'],
-      {encoding: 'utf8', env});
+    const which = spawnScript(['-c', 'command -v docker || echo NO_DOCKER; command -v nft || echo NO_NFT; command -v curl || echo NO_CURL'],
+      env);
     assert.match(which.stdout, /NO_DOCKER/);
     assert.match(which.stdout, /NO_NFT/);
     assert.match(which.stdout, /NO_CURL/);
-    const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; apply_once'], {encoding: 'utf8', env});
+    const res = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; apply_once'], env);
     assert.match(res.stderr ?? '', /command not found/);
     assert.equal(zero.nftPort(), '');
     assert.equal(zero.calls(), '');
@@ -512,10 +512,8 @@ test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
     assert.equal(spawnSync('ln', ['-s', outside, join(dataDir, 'litestream')]).status, 0);
     const tools = vm(undefined);
     try {
-      const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; ensure_slot_dir "$1"', 'call', join(dataDir, 'litestream')], {
-        encoding: 'utf8',
-        env: {...tools.spawnEnv(), GE_ZERO_MOCK_SLOT_DIR: '', GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir},
-      });
+      const res = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; ensure_slot_dir "$1"', 'call', join(dataDir, 'litestream')],
+        {...tools.spawnEnv(), GE_ZERO_MOCK_SLOT_DIR: '', GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir});
       assert.notEqual(res.status, 0, 'symlink target must be rejected');
       assert.match(res.stderr, /symlink|outside/);
     } finally {
@@ -700,7 +698,7 @@ test('failed pre-lock startup secret fetch leaves release staging files intact',
     writeFileSync(join(zero.config, '.env.new'), 'RELEASE_STAGED=1\n');
     writeFileSync(join(zero.config, 'active-slot.new'), 'green\n');
     writeFileSync(join(zero.directory, 'curl-fails-access'), '');
-    const res = spawnSync('bash', [startScript], {encoding: 'utf8', env: zero.spawnEnv()});
+    const res = spawnScript([startScript], zero.spawnEnv());
     assert.notEqual(res.status, 0);
     assert.match(readFileSync(join(zero.directory, 'curl-calls'), 'utf8'), /latest:access/);
     assert.equal(readFileSync(join(zero.config, '.env.new'), 'utf8'), 'RELEASE_STAGED=1\n');
@@ -823,18 +821,10 @@ test('nft stub rejects non-idempotent create table on existing table and delete 
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    const missingDel = spawnSync('bash', ['-c', 'nft -f -'], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-      input: 'delete table inet ge_zero_redirect\n',
-    });
+    const missingDel = spawnScript(['-c', 'nft -f -'], zero.spawnEnv(), {input: 'delete table inet ge_zero_redirect\n'});
     assert.notEqual(missingDel.status, 0);
     assert.equal(zero.locked().status, 0);
-    const duplicateCreate = spawnSync('bash', ['-c', 'nft -f -'], {
-      encoding: 'utf8',
-      env: zero.spawnEnv(),
-      input: 'create table inet ge_zero_redirect\n',
-    });
+    const duplicateCreate = spawnScript(['-c', 'nft -f -'], zero.spawnEnv(), {input: 'create table inet ge_zero_redirect\n'});
     assert.notEqual(duplicateCreate.status, 0);
   });
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import test from 'node:test';
-import {hookTimeoutMs, waitStdoutHook} from './release-helpers.ts';
+import {hookTimeoutMs, spawnScript, waitStdoutHook} from './release-helpers.ts';
 
 test('waitStdoutHook rejects when the child exits before the marker', {timeout: hookTimeoutMs},
   /** Verify the hook follows child close and does not wait on a clock. */
@@ -24,4 +24,12 @@ test('waitStdoutHook detaches stream and close listeners after settling', {timeo
     assert.equal(closed.stdout?.listenerCount('data'), 0);
     assert.equal(closed.stderr?.listenerCount('data'), 0);
     assert.equal(closed.listenerCount('close'), 0);
+  });
+
+test('spawnScript kills a script that outlives its deadline', {timeout: hookTimeoutMs},
+  /** Verify a hung release script fails its test instead of blocking node and outliving it as an orphan. */
+  () => {
+    const res = spawnScript(['-c', 'sleep 2'], process.env, {timeoutMs: 200});
+    assert.equal(res.signal, 'SIGKILL');
+    assert.equal((res.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT');
   });

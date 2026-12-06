@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, OLD, REGISTRY, THIRD, composed, script, vm} from './release-helpers.ts';
+import {NEW, OLD, REGISTRY, THIRD, composed, script, spawnScript, vm} from './release-helpers.ts';
 
 test('a new digest swaps to standby, redirects 4848 atomically before reporting, then retires old slot',
   /** Verify new digest triggers green swap, atomic redirect, report, and blue retirement. */
@@ -244,7 +243,7 @@ test('a boot hold that cannot stop a restarting slot fails so the active slot is
     t.after(zero.clean);
     zero.restarting('zero-blue');
     zero.breakTeardown('zero-blue');
-    const res = spawnSync('bash', [script, '--hold-restart', 'blue'], {encoding: 'utf8', env: zero.spawnEnv()});
+    const res = spawnScript([script, '--hold-restart', 'blue'], zero.spawnEnv());
     assert.equal(res.status, 2);
     assert.match(res.stderr, /could not stop restarting ge-zero-zero-blue-1/);
   });
@@ -269,7 +268,7 @@ test('retiring a legacy container that is restarting and cannot be stopped keeps
     t.after(zero.clean);
     zero.restarting('ge-zero-zero-1');
     zero.breakTeardown('ge-zero-zero-1');
-    const res = spawnSync('bash', [script, '--retire-legacy'], {encoding: 'utf8', env: zero.spawnEnv()});
+    const res = spawnScript([script, '--retire-legacy'], zero.spawnEnv());
     assert.notEqual(res.status, 0);
     assert.equal(zero.dataExists('replica.db'), true);
   });
@@ -279,7 +278,7 @@ test('--slot-up reports a restarting slot as up, a missing one as down, and a fa
   t => {
     const zero = vm(undefined);
     t.after(zero.clean);
-    const slotUp = (slot: string) => spawnSync('bash', [script, '--slot-up', slot], {encoding: 'utf8', env: zero.spawnEnv()}).status;
+    const slotUp = (slot: string) => spawnScript([script, '--slot-up', slot], zero.spawnEnv()).status;
     zero.restarting('zero-blue');
     assert.equal(slotUp('blue'), 0);
     assert.equal(slotUp('green'), 1);
@@ -293,7 +292,7 @@ test('restoring a restart policy from the command line takes the swap lock',
     const zero = vm(undefined);
     t.after(zero.clean);
     writeFileSync(join(zero.directory, 'probe-swap-lock'), join(zero.directory, 'ge-zero-swap.lock'));
-    const res = spawnSync('bash', [script, '--restore-restart', 'blue'], {encoding: 'utf8', env: zero.spawnEnv()});
+    const res = spawnScript([script, '--restore-restart', 'blue'], zero.spawnEnv());
     assert.equal(res.status, 0, res.stderr);
     assert.equal(readFileSync(join(zero.directory, 'probe-swap-lock-status'), 'utf8').trim(), '1');
   });
@@ -430,7 +429,7 @@ test('a long-running poller retries a failed restore after an earlier pass alrea
   t => {
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'rollback'}));
     t.after(zero.clean);
-    const result = spawnSync('bash', ['-c', [
+    const result = spawnScript(['-c', [
       'source "$GE_ZERO_RELEASE_BIN"',
       'apply_once',
       'mv "$1/containers/zero-blue" "$1/containers/zero-blue.stopped"',
@@ -440,7 +439,7 @@ test('a long-running poller retries a failed restore after an earlier pass alrea
       'printf "table inet ge_zero_redirect {\\n  chain prerouting { tcp dport 4848 redirect to :24848 }\\n}\\n" >"$1/nft-rule"',
       ': >"$1/restore-fails-once"',
       'apply_once',
-    ].join('\n'), 'call', zero.directory, NEW], {encoding: 'utf8', env: zero.spawnEnv()});
+    ].join('\n'), 'call', zero.directory, NEW], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');

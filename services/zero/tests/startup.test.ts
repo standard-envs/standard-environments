@@ -5,6 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {spawnScript} from './release-helpers.ts';
 
 test('first boot installs a retrying service before attempting to retrieve an unpublished secret', () => {
   const startup = readFileSync(new URL('../../../infra/zero/startup.sh', import.meta.url), 'utf8');
@@ -61,11 +62,11 @@ cat >"$TEST_STATE/nft-rule"
   chmodSync(join(bin, 'nft'), 0o700);
   const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
   const releaseScript = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url);
-  const options = {encoding: 'utf8' as const, env: {...process.env, PATH: `${bin}:${process.env.PATH}`,
+  const helperEnv = {...process.env, PATH: `${bin}:${process.env.PATH}`,
     GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'),
-    GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory}};
+    GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory};
   try {
-    const missing = spawnSync('bash', [helper.pathname], options);
+    const missing = spawnScript([helper.pathname], helperEnv);
     assert.notEqual(missing.status, 0, missing.stderr);
     assert.equal(existsSync(join(config, 'zero.env')), false);
     assert.equal(existsSync(join(config, 'zero.env.new')), false);
@@ -73,7 +74,7 @@ cat >"$TEST_STATE/nft-rule"
     assert.equal(existsSync(join(directory, 'nft-rule')), false);
     const environment = 'ZERO_ADMIN_PASSWORD=fixture-only\n';
     writeFileSync(join(directory, 'published'), JSON.stringify({payload: {data: Buffer.from(environment).toString('base64')}}));
-    const retry = spawnSync('bash', [helper.pathname], options);
+    const retry = spawnScript([helper.pathname], helperEnv);
     assert.equal(retry.status, 0, retry.stderr);
     assert.equal(readFileSync(join(config, 'zero.env'), 'utf8'), environment);
     assert.equal(statSync(join(config, 'zero.env')).mode & 0o777, 0o600);
@@ -88,7 +89,7 @@ cat >"$TEST_STATE/nft-rule"
     assert.equal(existsSync(join(dataDir, 'green')), true);
     assert.equal(existsSync(join(dataDir, 'litestream')), true);
     rmSync(join(directory, 'published'));
-    const unavailable = spawnSync('bash', [helper.pathname], options);
+    const unavailable = spawnScript([helper.pathname], helperEnv);
     assert.notEqual(unavailable.status, 0);
     assert.equal(readFileSync(join(config, 'zero.env'), 'utf8'), environment);
     assert.equal(existsSync(join(config, 'zero.env.new')), false);
@@ -116,11 +117,11 @@ test('Docker trusts only the pinned signing key before adding its package source
   for (const name of ['curl', 'apt-get', 'sha256sum']) chmodSync(join(bin, name), 0o700);
   const env = {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory};
   try {
-    const rejected = spawnSync('bash', [script], {encoding: 'utf8', env: {...env, TEST_KEY: 'replacement key'}});
+    const rejected = spawnScript([script], {...env, TEST_KEY: 'replacement key'});
     assert.notEqual(rejected.status, 0, 'a substituted key must fail before trusting packages');
     assert.equal(existsSync(join(etc, 'apt', 'sources.list.d', 'docker.list')), false);
     assert.equal(existsSync(join(directory, 'apt-calls')), false);
-    const accepted = spawnSync('bash', [script], {encoding: 'utf8', env: {...env, TEST_KEY: fixture}});
+    const accepted = spawnScript([script], {...env, TEST_KEY: fixture});
     assert.equal(accepted.status, 0, accepted.stderr);
     assert.equal(readFileSync(join(etc, 'apt', 'keyrings', 'docker.asc'), 'utf8'), fixture);
     assert.match(readFileSync(join(directory, 'apt-calls'), 'utf8'), /install/);
@@ -166,10 +167,10 @@ ${docker}`);
   const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
   const releaseScript = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url);
   try {
-    const res = spawnSync('bash', [helper.pathname], {encoding: 'utf8',
-      env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config,
+    const res = spawnScript([helper.pathname],
+      {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config,
         GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'),
-        GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory}});
+        GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory});
     const nftRule = existsSync(join(directory, 'nft-rule')) ? readFileSync(join(directory, 'nft-rule'), 'utf8') : '';
     // Read before the finally removes the fixture, or every file would look deleted.
     const present = new Set(existsSync(dataDir) ? readdirSync(dataDir) : []);
@@ -229,10 +230,7 @@ test('startup installs nftables even when Docker is already present',
     writeFileSync(join(bin, 'apt-get'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/apt-calls"\n');
     chmodSync(join(bin, 'apt-get'), 0o700);
     try {
-      const res = spawnSync('bash', [script], {
-        encoding: 'utf8',
-        env: {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory},
-      });
+      const res = spawnScript([script], {...process.env, PATH: `${bin}:${process.env.PATH}`, TEST_STATE: directory});
       assert.equal(res.status, 0, res.stderr);
       const calls = readFileSync(join(directory, 'apt-calls'), 'utf8');
       assert.match(calls, /^install -y --no-install-recommends nftables$/m);
@@ -285,13 +283,13 @@ esac
       TEST_STATE: directory,
     };
     try {
-      const initRes = spawnSync('bash', [initScript], {encoding: 'utf8', env});
+      const initRes = spawnScript([initScript], env);
       assert.equal(initRes.status, 0, initRes.stderr);
       assert.equal(readFileSync(join(config, 'active-slot'), 'utf8').trim(), 'blue');
       const envText = readFileSync(join(config, '.env'), 'utf8');
       assert.match(envText, /^GE_ZERO_BLUE_IMAGE=us-east1-docker\.pkg\.dev\/p\/ge\/zero@sha256:a{64}$/m);
       assert.match(envText, /^GE_ZERO_GREEN_IMAGE=us-east1-docker\.pkg\.dev\/p\/ge\/zero@sha256:a{64}$/m);
-      const startRes = spawnSync('bash', [startHelper.pathname], {encoding: 'utf8', env});
+      const startRes = spawnScript([startHelper.pathname], env);
       assert.equal(startRes.status, 0, startRes.stderr);
       assert.match(readFileSync(join(directory, 'docker-calls'), 'utf8'), /compose .* up --detach --wait zero-blue/);
       assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /redirect to :14848/);
@@ -364,7 +362,7 @@ test('startup holds swap lock across active install and synchronous restart, the
   () => {
     const {directory, localBin, runner, expectedHash, env} = makeStartupTailHarness();
     try {
-      const ok = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      const ok = spawnScript([runner], env);
       assert.equal(ok.status, 0, ok.stderr);
       assert.equal(readFileSync(join(directory, 'stamped'), 'utf8'), expectedHash);
       assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'locked');
@@ -389,7 +387,7 @@ test('startup locks recovery when ge-zero is inactive but poller runs, keeping r
     const {directory, runner, expectedHash, env} = makeStartupTailHarness();
     try {
       writeFileSync(join(directory, 'ge-zero-inactive'), '');
-      const recovery = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      const recovery = spawnScript([runner], env);
       assert.equal(recovery.status, 0, recovery.stderr);
       assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'locked');
       assert.equal(readFileSync(join(directory, 'restart-lock'), 'utf8').trim(), 'locked');
@@ -407,7 +405,7 @@ test('startup skips swap lock on cold boot when neither ge-zero nor poller is ac
     try {
       writeFileSync(join(directory, 'ge-zero-inactive'), '');
       writeFileSync(join(directory, 'poller-inactive'), '');
-      const cold = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      const cold = spawnScript([runner], env);
       assert.equal(cold.status, 0, cold.stderr);
       assert.equal(readFileSync(join(directory, 'compose-lock'), 'utf8').trim(), 'unlocked');
       assert.match(readFileSync(join(directory, 'systemctl-calls'), 'utf8'), /^restart --no-block ge-zero-release\.service$/m);
@@ -424,7 +422,7 @@ test('startup preserves existing poller and leaves ge/startup-hash unstamped on 
     try {
       writeFileSync(join(localBin, 'ge-zero-release'), '#!/usr/bin/env bash\n# old\n');
       writeFileSync(join(directory, 'fail-release'), '');
-      const failed = spawnSync('bash', [runner], {encoding: 'utf8', env});
+      const failed = spawnScript([runner], env);
       assert.notEqual(failed.status, 0);
       assert.equal(existsSync(join(directory, 'stamped')), false);
       assert.equal(existsSync(join(localBin, 'ge-zero-release.new')), false);
@@ -447,10 +445,7 @@ test('startup serializes concurrent runs via GE_ZERO_STARTUP_LOCK_FILE',
         script,
         `${lockBlock}\nperl -MFcntl=:flock -e 'open my $f, "+>>", shift or exit 2; exit(flock($f, LOCK_EX|LOCK_NB) ? 0 : 1)' "${lockPath}" && echo unlocked || echo locked\n`,
       );
-      const res = spawnSync('bash', [script], {
-        encoding: 'utf8',
-        env: {...process.env, GE_ZERO_STARTUP_LOCK_FILE: lockPath},
-      });
+      const res = spawnScript([script], {...process.env, GE_ZERO_STARTUP_LOCK_FILE: lockPath});
       assert.equal(res.status, 0, res.stderr);
       assert.equal(res.stdout.trim(), 'locked');
     } finally {

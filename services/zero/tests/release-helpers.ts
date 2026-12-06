@@ -14,6 +14,13 @@ export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.m
 export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
 /** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
 export const hookTimeoutMs = 5000;
+/** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06). */
+export const scriptTimeoutMs = 10000;
+
+/** Run bash with args, killed at the deadline so a script that never exits fails its test instead of outliving it. */
+export function spawnScript(args: string[], env: NodeJS.ProcessEnv, {timeoutMs = scriptTimeoutMs, input}: {timeoutMs?: number; input?: string} = {}) {
+  return spawnSync('bash', args, {encoding: 'utf8', env, input, timeout: timeoutMs, killSignal: 'SIGKILL'});
+}
 
 /** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */
 const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
@@ -324,14 +331,13 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     TEST_STATE: directory, ...extra});
 
   /** One poll of the release script against this VM's stubs. */
-  const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8', env: spawnEnv()});
+  const run = () => spawnScript([script, '--once'], spawnEnv());
   /** Source the release script and call one function. The poller does not run. */
-  const call = (name: string, ...args: string[]) => spawnSync('bash',
-    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args],
-    {encoding: 'utf8', env: spawnEnv()});
+  const call = (name: string, ...args: string[]) => spawnScript(
+    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args], spawnEnv());
   /** Source start.sh and call main. Sourcing does not run main by itself. */
-  const start = (extra: NodeJS.ProcessEnv = {}) => spawnSync('bash',
-    ['-c', 'source "$1"; main', 'call', startScript], {encoding: 'utf8', env: spawnEnv(extra)});
+  const start = (extra: NodeJS.ProcessEnv = {}) => spawnScript(
+    ['-c', 'source "$1"; main', 'call', startScript], spawnEnv(extra));
   /** Call swap_to_standby or reconcile_active_slot for the zero.json this VM stored. */
   const locked = () => {
     const body = JSON.parse(readFileSync(join(directory, 'zero.json'), 'utf8')) as {image: string; commit?: string; attempt?: string};
@@ -356,8 +362,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       'else swap_to_standby "$1" "$2" "$3" "$4" || true',
       'fi',
     ].join('\n');
-    return spawnSync('bash', ['-c', bash, 'call', active, standby, body.image, current, running, mode],
-      {encoding: 'utf8', env: spawnEnv()});
+    return spawnScript(['-c', bash, 'call', active, standby, body.image, current, running, mode], spawnEnv());
   };
   /** Read a stub state file, or '' when absent. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
