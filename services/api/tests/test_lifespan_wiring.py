@@ -190,7 +190,7 @@ async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
 
     async with lifespan(app):
         for event in started:
-            await asyncio.wait_for(event.wait(), timeout=5)
+            await asyncio.wait_for(event.wait(), timeout=0.5)
 
     assert asked == [lifespan_stubs.sessionmaker] * 3
     assert running_at_dispose == [[]]
@@ -562,6 +562,9 @@ async def capability_lines(
     ]
 
 
+# Review finding (these tests repeat test_capabilities.py) shown invalid: on main,
+# where #3577 deleted its database tests, test_capabilities.py holds none of them.
+# This branch's older base still shows its copies; the merged tree keeps this set.
 async def test_startup_logs_the_version_picker_off(
     lifespan_stubs: LifespanStubs,
     monkeypatch: pytest.MonkeyPatch,
