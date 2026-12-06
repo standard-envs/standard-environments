@@ -828,9 +828,10 @@ def cloud_run_recorder(
                 )
                 await session.commit()
         except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
-            # Review (STA-505): any failure is caught, not only a lost reply, since
-            # the launch is unmetered either way and the failure is logged here. The key
-            # with no row is never looked up; `launched_execution` reads only open rows.
+            # Review (STA-505): every failure is caught, and `CloudRunJobs.run` launched
+            # after one on main too; refusing a write that failed before its commit is
+            # a new refusal on a run (Code 14). A key with no row is never looked up,
+            # as `launched_execution` reads open rows, so that launch is not recovered.
             logger.warning("usage record failed for attempt %s", key, exc_info=True)
         return key
 
