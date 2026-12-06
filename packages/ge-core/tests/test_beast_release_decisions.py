@@ -1,0 +1,270 @@
+"""Fast, boundary-mocked tests of the beast release script."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "infra/beast/release.sh"
+COMMIT = "a" * 40
+
+MOCKS = r"""
+mkdir() { :; }
+flock() { :; }
+sed() {
+  case "$*" in
+    *GE_TEMPORAL__ENDPOINT*) printf '%s\n' 'temporal.example:7233' ;;
+    *GE_TEMPORAL__NAMESPACE*) printf '%s\n' 'dataset' ;;
+    *GE_TEMPORAL__TLS_CA_FILE*) printf '%s\n' "${TEST_CA:-}" ;;
+    *GE_TEMPORAL__TLS_CERT_FILE*) printf '%s\n' "${TEST_CERT:-}" ;;
+    *GE_TEMPORAL__TLS_KEY_FILE*) printf '%s\n' "${TEST_KEY:-}" ;;
+    *GE_TEMPORAL__TLS_SERVER_NAME*) printf '%s\n' "${TEST_NAME:-}" ;;
+    *) while IFS= read -r line; do printf '%s\n' "$line"; done ;;
+  esac
+}
+tail() { while IFS= read -r line; do printf '%s\n' "$line"; done; }
+command() {
+  if [[ "$1" == -v && "$2" == temporal && "${TEST_MISSING_CLI:-}" == 1 ]]; then
+    return 1
+  fi
+  builtin command "$@"
+}
+temporal() {
+  printf 'temporal' >>"$TEST_LOG"
+  printf ' <%s>' "$@" >>"$TEST_LOG"
+  printf '\n' >>"$TEST_LOG"
+  case "$1 $2" in
+    'workflow list')
+      local n=0
+      [[ ! -f "$TEST_COUNT" ]] || IFS= read -r n <"$TEST_COUNT"
+      n=$((n + 1)); printf '%s\n' "$n" >"$TEST_COUNT"
+      if (( n <= ${TEST_LIST_FAILS:-0} )); then
+        printf 'listing unavailable\n' >&2; return 1
+      fi
+      case "$*" in
+        *"\"${TEST_WORKFLOW:-none}\""*) printf 'open\n' ;; *) printf 'empty\n' ;;
+      esac ;;
+    'workflow result') return "${TEST_RESULT_EXIT:-0}" ;;
+    'workflow describe') printf 'status\n' ;;
+    *) printf 'unexpected temporal call\n' >&2; return 1 ;;
+  esac
+}
+jq() {
+  local listing; IFS= read -r listing || :
+  if [[ "$listing" == status ]]; then
+    printf '%s\n' "${TEST_STATUS:-RUNNING}"; return
+  fi
+  case " ${4:-} " in *' run-1 '*) return ;; esac
+  [[ "$listing" != open ]] || printf 'job-1\trun-1\n'
+}
+systemctl() {
+  printf 'systemctl <%s>\n' "$*" >>"$TEST_LOG"
+  case "$*" in
+    *'is-active ge-release-apply'*)
+      [[ "${TEST_UNIT_ALIVE:-}" == 1 ]] || return 1
+      printf 'active\n' ;;
+    *'show -p NRestarts'*) printf '0\n' ;;
+    *'restart ge-dataset-orchestrator'*)
+      [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
+  esac
+}
+systemd-run() { printf 'systemd-run <%s>\n' "$*" >>"$TEST_LOG"; }
+cp() { : >"$2"; }
+mv() { local line; IFS= read -r line <"$1" || :; printf '%s\n' "$line" >"$2"; }
+cut() { while IFS=$'\t' read -r first rest; do printf '%s\n' "$first"; done; }
+tr() { while IFS= read -r line; do printf '%s' "$line"; done; }
+git() { printf 'git <%s>\n' "$*" >>"$TEST_LOG"; }
+uv() { printf 'uv <%s>\n' "$*" >>"$TEST_LOG"; }
+ln() { :; }
+sleep() { printf 'sleep <%s>\n' "$*" >>"$TEST_LOG"; }
+cat() {
+  [[ -r "$1" ]] || return 1
+  while IFS= read -r line; do printf '%s\n' "$line"; done <"$1"
+}
+tailscale() { printf 'tailscale <%s>\n' "$*" >>"$TEST_LOG"; }
+rm() {
+  [[ "${1:-}" != -f ]] || shift
+  for path in "$@"; do [[ ! -f "$path" ]] || : >"$path"; done
+}
+"""
+
+
+@pytest.fixture
+def release_box(tmp_path: Path):
+    """Install shell-function boundaries without a CLI, service or sleep."""
+    state = tmp_path / "state"
+    state.mkdir()
+    home = tmp_path / "home"
+    home.mkdir()
+    envfile = tmp_path / "mocks.sh"
+    envfile.write_text(MOCKS)
+    log = tmp_path / "calls"
+    env = {
+        "HOME": str(home),
+        "PATH": "/nonexistent",
+        "BASH_ENV": str(envfile),
+        "GE_RELEASE_STATE": str(state),
+        "GE_RELEASE_WORKTREE": str(home),
+        "XDG_RUNTIME_DIR": str(tmp_path),
+        "TEST_LOG": str(log),
+        "TEST_COUNT": str(tmp_path / "count"),
+    }
+
+    def run(workflow: str, *, apply: bool = False, **overrides: str):
+        """Execute the real release with the chosen visibility result."""
+        return subprocess.run(
+            ["/bin/bash", str(SCRIPT), "--apply" if apply else COMMIT],
+            env={**env, "TEST_WORKFLOW": workflow, **overrides},
+            text=True,
+            capture_output=True,
+            timeout=3,
+            check=False,
+        )
+
+    return state, log, run
+
+
+def test_open_images_workflow_defers_before_checkout(release_box) -> None:
+    """An image build is protected from a dataset-worker restart."""
+    state, log, run = release_box
+    result = run("DatasetImagesWorkflow")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    assert '"DatasetImagesWorkflow"' in calls
+    assert "systemd-run" in calls
+    assert "git <" not in calls
+    assert "systemctl <--user restart" not in calls
+
+
+def test_unprotected_workflow_releases_immediately(release_box) -> None:
+    """A resumable workflow cannot hold a release open."""
+    state, log, run = release_box
+    result = run("RunnerPublicationWorkflow")
+    assert result.returncode == 0, result.stderr
+    assert not (state / "release-pending").exists()
+    calls = log.read_text()
+    assert "git <" in calls
+    assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
+    assert "systemd-run" not in calls
+
+
+def test_force_releases_over_open_workflow(release_box) -> None:
+    """An explicit force bypasses listing and restarts the worker."""
+    state, log, run = release_box
+    result = run("DatasetPublishWorkflow", GE_RELEASE_FORCE="1")
+    assert result.returncode == 0, result.stderr
+    assert not (state / "release-pending").exists()
+    calls = log.read_text()
+    assert "temporal" not in calls
+    assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
+
+
+def test_newest_commit_replaces_pending_without_a_second_unit(release_box) -> None:
+    """A second deploy updates the handoff for the existing apply unit."""
+    state, log, run = release_box
+    (state / "release-pending").write_text("b" * 40 + "\n")
+    result = run("DatasetPublishWorkflow", TEST_UNIT_ALIVE="1")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    assert "systemd-run" not in log.read_text()
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ("WORKFLOW_EXECUTION_STATUS_COMPLETED", 0),
+        ("WORKFLOW_EXECUTION_STATUS_FAILED", 0),
+        ("WORKFLOW_EXECUTION_STATUS_CANCELED", 0),
+        ("WORKFLOW_EXECUTION_STATUS_TERMINATED", 0),
+        ("WORKFLOW_EXECUTION_STATUS_TIMED_OUT", 0),
+        ("WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW", 0),
+        ("WORKFLOW_EXECUTION_STATUS_RUNNING", 1),
+    ],
+)
+def test_failed_wait_checks_terminal_status(
+    release_box, status: str, expected: int
+) -> None:
+    """A failed wait advances only when Temporal says that run ended."""
+    _state, log, run = release_box
+    result = run(
+        "DatasetPublishWorkflow", apply=True, TEST_RESULT_EXIT="1", TEST_STATUS=status
+    )
+    assert result.returncode == expected, result.stderr
+    calls = log.read_text()
+    assert "<workflow> <result>" in calls
+    assert "<workflow> <describe>" in calls
+    assert "git <" not in calls
+
+
+def test_failed_listing_retries_without_releasing(release_box) -> None:
+    """A permanently unavailable listing fails closed with retry evidence."""
+    state, log, run = release_box
+    result = run("DatasetPublishWorkflow", TEST_LIST_FAILS="4")
+    assert result.returncode == 70
+    assert not (state / "release-pending").exists()
+    calls = log.read_text()
+    assert calls.count("<workflow> <list>") == 4
+    assert "sleep <2>" in calls and "sleep <4>" in calls and "sleep <8>" in calls
+    assert "tailscale <status --peers=false>" in calls
+    assert "listing try 4 of 4 failed" in result.stderr
+    assert "git <" not in calls
+
+
+def test_tls_values_reach_temporal_unchanged(release_box) -> None:
+    """Configured TLS values become arguments of the real CLI call."""
+    _state, log, run = release_box
+    result = run(
+        "DatasetImagesWorkflow",
+        TEST_CA="ca file",
+        TEST_CERT="cert file",
+        TEST_KEY="key file",
+        TEST_NAME="temporal.internal",
+    )
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    for option, value in [
+        ("--address", "temporal.example:7233"),
+        ("--namespace", "dataset"),
+        ("--tls-ca-path", "ca file"),
+        ("--tls-cert-path", "cert file"),
+        ("--tls-key-path", "key file"),
+        ("--tls-server-name", "temporal.internal"),
+    ]:
+        assert f"<{option}> <{value}>" in calls
+
+
+def test_missing_cli_fails_before_release(release_box) -> None:
+    """A missing Temporal CLI cannot be mistaken for an idle worker."""
+    state, log, run = release_box
+    result = run("DatasetPublishWorkflow", TEST_MISSING_CLI="1")
+    assert result.returncode == 70
+    assert "temporal is not on PATH" in result.stderr
+    assert not (state / "release-pending").exists()
+    assert not log.exists() or "git <" not in log.read_text()
+
+
+def test_transient_listing_failure_retries_and_then_defers(release_box) -> None:
+    """A later successful listing is used after failure-only backoff."""
+    state, log, run = release_box
+    result = run("DatasetImagesWorkflow", TEST_LIST_FAILS="2")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    assert calls.count("<workflow> <list>") == 3
+    assert "sleep <2>" in calls and "sleep <4>" in calls
+    assert "sleep <8>" not in calls
+    assert "git <" not in calls
+
+
+def test_failed_restart_keeps_pending_commit(release_box) -> None:
+    """A restart failure cannot discard a still-pending release."""
+    state, log, run = release_box
+    (state / "release-pending").write_text(COMMIT + "\n")
+    result = run("RunnerPublicationWorkflow", TEST_RESTART_FAIL="1")
+    assert result.returncode != 0
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    assert "systemctl <--user restart ge-dataset-orchestrator>" in log.read_text()
