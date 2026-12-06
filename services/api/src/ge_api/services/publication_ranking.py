@@ -25,6 +25,7 @@ from ge_api.services.run_visibility import (
     run_family,
     visitor_task_clause,
 )
+from ge_api.services.start_scans import start_scan
 from ge_api.services.startup_reconcile import run_startup_reconcile_pass
 from ge_api.services.trial_policy import completed_graded_run
 
@@ -255,13 +256,16 @@ async def returned_fork_families(
     return {(org, name) for org, name in rows.all()}
 
 
-async def refresh_all_publication_run_counts(
-    sessions: async_sessionmaker[AsyncSession],
-) -> int:
-    """Reconcile drifted publication counts once at startup, one publication per tx."""
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 3.284 s, warm 2.479 s).
+@start_scan(
+    "publication_counts", cost=2_756_577.34, seconds=3.284, measured="2026-12-06"
+)
+def _drifted_publication_counts() -> sa.Select[tuple[UUID]]:
+    """Each publication whose stored scored-run counts differ from a recount."""
     counts = publication_shared_counts_select().subquery("recounted_publications")
     pub = CanonicalDatasetPublication
-    drift_stmt = (
+    return (
         sa.select(pub.dataset_id)
         .outerjoin(counts, counts.c.dataset_id == pub.dataset_id)
         .where(
@@ -277,6 +281,12 @@ async def refresh_all_publication_run_counts(
         .order_by(pub.dataset_id.asc())
     )
 
+
+async def refresh_all_publication_run_counts(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Reconcile drifted publication counts once at startup, one publication per tx."""
+
     async def _repair_count(session: AsyncSession, dataset_id: UUID) -> int:
         """Recompute counts for one drifted publication."""
         return await refresh_publication_run_counts(session, dataset_ids=[dataset_id])
@@ -285,7 +295,7 @@ async def refresh_all_publication_run_counts(
         sessions,
         caller="refresh_all_publication_run_counts",
         lock_name="ge.publication_ranking.startup",
-        drift_stmt=drift_stmt,
+        scan="publication_counts",
         repair=_repair_count,
     )
 
@@ -350,12 +360,11 @@ async def reconcile_publication_current_for_name(
     )
 
 
-async def reconcile_publication_current_flags(
-    sessions: async_sessionmaker[AsyncSession],
-) -> int:
-    """Reconcile drifted `is_current` markers once at startup, one suite per tx."""
-    from ge_api.services.lock_order import lock_families
-
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 0.042 s, warm 0.018 s).
+@start_scan("publication_current", cost=225.14, seconds=0.042, measured="2026-12-06")
+def _drifted_current_flags() -> sa.Select[tuple[str]]:
+    """Each suite name whose `is_current` marker is not on its newest publication."""
     pub = CanonicalDatasetPublication
     winners = (
         sa.select(pub.name, pub.dataset_id)
@@ -363,7 +372,7 @@ async def reconcile_publication_current_flags(
         .order_by(pub.name, pub.created_at.desc(), pub.dataset_id.desc())
         .subquery("expected_current_publications")
     )
-    drift_stmt = (
+    return (
         sa.select(pub.name)
         .join(winners, winners.c.name == pub.name)
         .where(
@@ -379,6 +388,13 @@ async def reconcile_publication_current_flags(
         .distinct()
         .order_by(pub.name.asc())
     )
+
+
+async def reconcile_publication_current_flags(
+    sessions: async_sessionmaker[AsyncSession],
+) -> int:
+    """Reconcile drifted `is_current` markers once at startup, one suite per tx."""
+    from ge_api.services.lock_order import lock_families
 
     async def _repair_name(session: AsyncSession, name: str) -> int:
         """Lock one drifted suite in canonical order and align its `is_current` row."""
@@ -398,6 +414,6 @@ async def reconcile_publication_current_flags(
         sessions,
         caller="reconcile_publication_current_flags",
         lock_name="ge.publication_current.startup",
-        drift_stmt=drift_stmt,
+        scan="publication_current",
         repair=_repair_name,
     )

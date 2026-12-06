@@ -1,0 +1,47 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:16.587841Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored score projection start-up paragraph and its new Start scans paragraph against start_scans.read_start_scan, the eight @start_scan rows, score_projection._queue_families and startup_reconcile.run_startup_reconcile_pass; the rest of the note was not reread."
+  details: "Start scans: the registry, the cost and time lines, ERROR past ten times a baseline, the alert path, the 1.04x and 333x STA-443 facts, and the passes left out."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:17.929779Z"
+  kind: reread
+  status: pass
+  method: "Read the GE error log lines bullet against the start_scans logger name and line formats and local.level_match in infra/control-plane/dev/alerting.tf; the rest of the note was not reread."
+  details: "Names the two start scan ERROR lines the error-lines alert can carry."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:19.402634Z"
+  kind: reread
+  status: pass
+  method: "Read the custom member counts paragraph's startup pass sentences against canonical_task_counts._pending_member_datasets, _pending_custom_chunks and their @start_scan rows; the rest of the note was not reread."
+  details: "The canonical and custom member startup passes read through start scans canonical_members and custom_members."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:20.821824Z"
+  kind: reread
+  status: pass
+  method: "Read the publication counts startup paragraph against publication_ranking._drifted_publication_counts, _drifted_current_flags and their @start_scan rows; the rest of the note was not reread."
+  details: "The publication drift and current-flag startup scans run as start scans publication_counts and publication_current."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:22.164966Z"
+  kind: reread
+  status: pass
+  method: "Read the project_queued paragraph against score_projection.queue_unstarted_receipts and _queue_families; the rest of the note was not reread."
+  details: "queue_unstarted_receipts reads through start scan unstarted_receipts."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:23.574287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md and analyze-board.md changed. Searched both for start scan, start pass, startup reconcile, read_start_scan, START_SCANS, the eight scan names and EXPLAIN and found none on that topic; neither note was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/agent1/sta-446-start-scan-registry"
+  at: "2026-12-06T01:41:23.574287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md and analyze-board.md changed. Searched both for start scan, start pass, startup reconcile, read_start_scan, START_SCANS, the eight scan names and EXPLAIN and found none on that topic; neither note was read."

@@ -69,6 +69,7 @@ from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.reward_rules import display_reward, reward_rows
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.score_drain import can_drain, request_score_drain
+from ge_api.services.start_scans import read_start_scan, start_scan
 from ge_api.services.trace_metrics import current_projection, revision_of
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES
 from ge_api.services.trial_policy import (
@@ -1700,13 +1701,11 @@ QUEUE_COLUMNS = (
 )
 
 
-async def _queue_families(
-    sessions: async_sessionmaker[AsyncSession], stale: Any
-) -> int:
-    """Queue each (org, name) family *stale* selects, one per commit, which projects it;
-    returns how many."""
+async def _queue_families(sessions: async_sessionmaker[AsyncSession], scan: str) -> int:
+    """Queue each (org, name) family start scan *scan* selects, one per commit, which
+    projects it; returns how many."""
     async with sessions() as session:
-        families = (await session.execute(stale)).all()
+        families = (await read_start_scan(session, scan)).all()
     for org, name in families:
         # A whole-family row projects inside its commit (`_removes`): one family each.
         async with sessions() as session, session.begin():
@@ -1714,16 +1713,13 @@ async def _queue_families(
     return len(families)
 
 
-# Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
-# code-version hash was withdrawn by the principal (2026-10-22); after a projector,
-# TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
-async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue each family whose counted, worked trial graded with a reward map sentinel
-    is still stored ungraded, as projected before 2026-11-01; returns how many."""
-    # Review (a migration's queue rows drained by the older release mid-deploy): only
-    # the new code's start-up pass runs this, and a projected family no longer matches
-    # (2 families, 16-83 ms on production, 2026-11-01).
-    stale = (
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 0.033 s, warm 0.017 s).
+@start_scan("stale_sentinels", cost=145.45, seconds=0.033, measured="2026-12-06")
+def _stale_sentinel_families() -> sa.Select[tuple[str, str]]:
+    """Families with a counted, worked trial graded with a reward map sentinel but
+    still stored ungraded."""
+    return (
         sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .join(TrialReward, TrialReward.trial_id == TrialOutcome.trial_id)
@@ -1737,15 +1733,27 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
         )
         .distinct()
     )
-    return await _queue_families(sessions, stale)
 
 
-async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue families whose stored refusal trials still carry a false outcome bit."""
-    # Review finding shown invalid: a refusal an older worker projects after this pass
-    # keeps its false bit until the family next changes or a worker restarts; catching
-    # it sooner needs a recurring scan, which Code rule 10 forbids.
-    stale = (
+# Review finding (PR 1158, code-only changes leave scores stale) stands as designed: a
+# code-version hash was withdrawn by the principal (2026-10-22); after a projector,
+# TOOL_CLASSES or registry edit, run `ge-ingest score-projection-check --requeue`.
+async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose counted, worked trial graded with a reward map sentinel
+    is still stored ungraded, as projected before 2026-11-01; returns how many."""
+    # Review (a migration's queue rows drained by the older release mid-deploy): only
+    # the new code's start-up pass runs this, and a projected family no longer matches
+    # (2 families, 16-83 ms on production, 2026-11-01).
+    return await _queue_families(sessions, "stale_sentinels")
+
+
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 0.569 s, warm 0.521 s).
+@start_scan("refusal_labels", cost=4084.51, seconds=0.569, measured="2026-12-06")
+def _refusal_label_families() -> sa.Select[tuple[str, str]]:
+    """Families with a stored refusal trial whose outcome still has a false refusal
+    bit."""
+    return (
         sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .where(
@@ -1754,21 +1762,29 @@ async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> in
         )
         .distinct()
     )
-    return await _queue_families(sessions, stale)
 
 
-async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue each family whose stored usage still lists an earlier execution that never
-    started its agent, as projected before 2026-11-02; returns how many."""
-    # Read-only on production (2026-11-02): 28 families, 59 receipts, 0.32-0.96 s; a
-    # re-projected family no longer matches, so each is queued once.
+async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue families whose stored refusal trials still carry a false outcome bit."""
+    # Review finding shown invalid: a refusal an older worker projects after this pass
+    # keeps its false bit until the family next changes or a worker restarts; catching
+    # it sooner needs a recurring scan, which Code rule 10 forbids.
+    return await _queue_families(sessions, "refusal_labels")
+
+
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 0.156 s, warm 0.134 s).
+@start_scan("unstarted_receipts", cost=29_911.42, seconds=0.156, measured="2026-12-06")
+def _unstarted_receipt_families() -> sa.Select[tuple[str, str]]:
+    """Families whose stored usage lists an earlier execution that never started its
+    agent."""
     receipts = (
         sa.func.jsonb_array_elements(TrialOutcome.usage["usage_receipts"])
         .table_valued(sa.column("value", JSONB))
         .lateral("stored_usage_receipt")
     )
     receipt = sa.orm.aliased(Trial, name="stored_receipt_trial")
-    stale = (
+    return (
         sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
         .select_from(TrialOutcome)
         .join(receipts, sa.true())
@@ -1780,7 +1796,14 @@ async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -
         .where(receipt.trial_id != TrialOutcome.trial_id, ~agent_spent_sql(receipt))
         .distinct()
     )
-    return await _queue_families(sessions, stale)
+
+
+async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose stored usage still lists an earlier execution that never
+    started its agent, as projected before 2026-11-02; returns how many."""
+    # Read-only on production (2026-11-02): 28 families, 59 receipts, 0.32-0.96 s; a
+    # re-projected family no longer matches, so each is queued once.
+    return await _queue_families(sessions, "unstarted_receipts")
 
 
 def counted_retained() -> Any:
@@ -1815,7 +1838,10 @@ def counted_retained() -> Any:
     )
 
 
-def _lineage_retained_stale() -> Any:
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 2.793 s, warm 4.309 s).
+@start_scan("lineage_retained", cost=7621.7, seconds=4.309, measured="2026-12-06")
+def _lineage_retained_stale() -> sa.Select[tuple[str, str]]:
     """Families with an outcome whose run has any other receipt (an earlier attempt, or
     a started launch with no trial) and whose stored retained columns differ."""
     expected = counted_retained()
@@ -1860,7 +1886,7 @@ async def queue_lineage_retained(sessions: async_sessionmaker[AsyncSession]) -> 
     attempts, as projected before 2026-11-03; returns how many."""
     # Read-only on production (2026-11-03): 70 families, 0.7 s; no stored outcome whose
     # run has no other receipt differs, so a re-projected family no longer matches.
-    return await _queue_families(sessions, _lineage_retained_stale())
+    return await _queue_families(sessions, "lineage_retained")
 
 
 async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:

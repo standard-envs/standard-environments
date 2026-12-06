@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     JobSubmission,
 )
 from ge_api.services import canonical_task_counts, task_runtime_backfill
+from ge_api.services.start_scans import START_SCANS
 from ge_core.ports.identity import Principal, Role
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -417,8 +418,8 @@ async def test_startup_reconcile_only_reads_pending_readiness(
     custom_pass = passes.await_args_list[1].kwargs
     assert canonical_pass["lock_name"] == "ge.canonical_task_counts.startup"
     assert custom_pass["lock_name"] == "ge.custom_member_counts.startup"
-    canonical_sql = str(canonical_pass["drift_stmt"])
-    custom_sql = str(custom_pass["drift_stmt"])
+    canonical_sql = str(START_SCANS[canonical_pass["scan"]].build())
+    custom_sql = str(START_SCANS[custom_pass["scan"]].build())
     assert "canonical_dataset_task_members.run_readiness IS NULL" in canonical_sql
     assert "custom_benchmark_task_members.run_readiness IS NULL" in custom_sql
     for forbidden in (

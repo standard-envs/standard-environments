@@ -1054,7 +1054,9 @@ purge, retry, returned forks, and `ScoreRefreshQueue` entries queued by
 `cli_run_import` (via `project_then_mark`); `refresh_all_publication_run_counts`
 reconciles every publication once at process startup alongside
 `mark_every_round_registry`. Since 2026-12-05 (STA-443), its drift scan recounts every
-publication from the scored jobs. `publication_shared_counts_select()` with no target
+publication from the scored jobs. Since 2026-12-06 (STA-446) that scan and the current-flag
+scan run as start scans `publication_counts` and `publication_current`, each logged against
+its production plan cost and run time (Start scans in `okf/runbooks/worker-loop.md`). `publication_shared_counts_select()` with no target
 reads the eligible jobs once into a materialized `scored_runs` set, with each job's run
 family and public flag. It then finds the members pinned at or above each job's task
 version through `uq_tasks_org_name_version` and `ix_canonical_dataset_tasks_task_dataset`.

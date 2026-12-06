@@ -7,16 +7,19 @@ from collections.abc import Awaitable, Callable
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.services.start_scans import read_start_scan
+
 
 async def run_startup_reconcile_pass[T](
     sessions: async_sessionmaker[AsyncSession],
     *,
     caller: str,
     lock_name: str,
-    drift_stmt: sa.Select[tuple[T]],
+    scan: str,
     repair: Callable[[AsyncSession, T], Awaitable[int]],
 ) -> int:
-    """Run one advisory-locked startup drift scan and per-item repair pass."""
+    """Run registered start scan *scan* under an advisory lock, then repair each item
+    it returns in its own transaction."""
     bind = sessions.kw.get("bind")
     if bind is None:
         raise RuntimeError(f"{caller} requires a bound sessionmaker")
@@ -30,7 +33,7 @@ async def run_startup_reconcile_pass[T](
             await conn.rollback()
             return 0
         try:
-            drifted = list((await conn.scalars(drift_stmt)).all())
+            drifted: list[T] = list((await read_start_scan(conn, scan)).scalars().all())
             # End the read tx while keeping `conn` checked out for the unlock.
             await conn.rollback()
             updated = 0

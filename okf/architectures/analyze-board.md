@@ -798,6 +798,8 @@ two checks inspect inline evidence; newly split pages were built after those rul
 their samples in parts instead. Before the pages, `project_queued` also runs
 `score_projection.queue_unstarted_receipts`, queueing once each
 family whose stored usage still lists a receipt from an execution that never started its agent.
+Since 2026-12-06 (STA-446) it reads those families as start scan `unstarted_receipts`, logged
+against its production plan cost and run time (Start scans in `okf/runbooks/worker-loop.md`).
 Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
 `page_orders` (the row order of every sortable column, both directions, built by
 `leaderboard_sort.sort_rows`), `named_run_group_ids` (the owner's runs the page names in

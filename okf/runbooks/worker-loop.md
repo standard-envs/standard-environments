@@ -1775,6 +1775,24 @@ marks each benchmark holding a board stored before pages, `backfill_stored_pages
 Its three repairs (`queue_stale_sentinels`, `queue_unstarted_receipts`,
 `queue_lineage_retained`) queue each family in its own transaction, as `--requeue` does,
 whose commit projects it; on 2026-11-03 one transaction holding 70 families ran 7 minutes.
+
+Start scans (2026-12-06, STA-446). Each statement a start pass scans is a row in `START_SCANS`
+(`ge_api/services/start_scans.py`), and the scan runs only through `read_start_scan`. There are eight rows: these repairs plus
+`queue_refusal_labels`, through `_queue_families`, and the four advisory-locked count passes
+of `run_startup_reconcile_pass` (canonical members, custom members, publication counts and
+publication current flags). Each row carries two baselines measured on production, read-only,
+and the date they were measured: its plan's `EXPLAIN (FORMAT JSON)` total cost and the slower of a cold and a warm run, since a start pass always reads cold. Just before the scan, on the
+pass's own connection and inside a savepoint, the pass EXPLAINs the statement (never ANALYZE)
+and logs `start scan <name> plan cost ...` against the cost. After the scan it logs `start scan
+<name> ran <s> s ...` against the time. Each line is ERROR when the measurement is over ten times its baseline, and INFO
+otherwise. A failed EXPLAIN logs a WARNING, and neither line stops or refuses the scan. An
+ERROR line reaches the operator through gcplogs, the `ge/error_lines` metric
+(`level_match.ERROR` in `infra/control-plane/dev/alerting.tf`), the GE dev alerts email
+channel and alert triage's intake (#3596). The cost line would not have caught STA-443: its
+slow plan cost 1.04 times today's fixed one, because the planner misestimated its rows. The time line would have caught it at
+333 times its baseline, but only once the scan ended. Passes that read in keyed or paged loops are not
+rows: the Analyze backfills, the worker's rekey and record refreshes, and the listing and
+campaign passes.
 The pass marks Analyze boards and rebuilds none, and a family's queue rows leave in that
 family's commit, so a pass a shutdown stops projects the rest at the next start: a migration's changes, writes an older release made between Migrate
 and Deploy, and failed projections, which a release with a fix then projects. The

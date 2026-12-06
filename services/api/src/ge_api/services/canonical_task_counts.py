@@ -46,6 +46,7 @@ from ge_api.services.run_visibility import (
     audience_graded_counts,
     batch_task_graded_counts,
 )
+from ge_api.services.start_scans import start_scan
 from ge_api.services.startup_reconcile import run_startup_reconcile_pass
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
@@ -1088,6 +1089,52 @@ async def refresh_user_canonical_task_counts(
     )
 
 
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 0.124 s, warm 0.014 s).
+@start_scan("canonical_members", cost=8.14, seconds=0.124, measured="2026-12-06")
+def _pending_member_datasets() -> sa.Select[tuple[UUID]]:
+    """Each dataset with a member row whose readiness is still pending."""
+    member = CanonicalDatasetTaskMember
+    return (
+        sa.select(member.dataset_id)
+        .where(member.run_readiness.is_(None))
+        .distinct()
+        .order_by(member.dataset_id.asc())
+    )
+
+
+# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
+# of a cold and a warm run (cold 0.035 s, warm 0.016 s).
+@start_scan("custom_members", cost=6.18, seconds=0.035, measured="2026-12-06")
+def _pending_custom_chunks() -> sa.Select[tuple[Any]]:
+    """Pending custom families, as JSON arrays of `CUSTOM_REPAIR_FAMILIES` (org, name)
+    pairs."""
+    custom = CustomBenchmarkTaskMember
+    due = (
+        sa.select(custom.org, custom.name)
+        .where(custom.run_readiness.is_(None))
+        .distinct()
+        .subquery("due_custom_families")
+    )
+    numbered = sa.select(
+        due.c.org,
+        due.c.name,
+        (
+            (sa.func.row_number().over(order_by=(due.c.org, due.c.name)) - 1)
+            // CUSTOM_REPAIR_FAMILIES
+        ).label("chunk"),
+    ).subquery("numbered_custom_families")
+    return (
+        sa.select(
+            sa.func.jsonb_agg(
+                sa.func.jsonb_build_array(numbered.c.org, numbered.c.name)
+            )
+        )
+        .group_by(numbered.c.chunk)
+        .order_by(numbered.c.chunk)
+    )
+
+
 async def refresh_all_canonical_task_counts(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
@@ -1099,12 +1146,6 @@ async def refresh_all_canonical_task_counts(
     from ge_api.services.publication_ranking import returned_fork_families
 
     member = CanonicalDatasetTaskMember
-    drift_stmt = (
-        sa.select(member.dataset_id)
-        .where(member.run_readiness.is_(None))
-        .distinct()
-        .order_by(member.dataset_id.asc())
-    )
 
     async def _lock(session: AsyncSession, families: set[Family]) -> None:
         """Lock member rows then score families in canonical order."""
@@ -1135,36 +1176,15 @@ async def refresh_all_canonical_task_counts(
         sessions,
         caller="refresh_all_canonical_task_counts",
         lock_name="ge.canonical_task_counts.startup",
-        drift_stmt=drift_stmt,
+        scan="canonical_members",
         repair=_repair_dataset,
     )
     # Last, so a failing custom chunk cannot stop the canonical pass.
-    custom = CustomBenchmarkTaskMember
-    due = (
-        sa.select(custom.org, custom.name)
-        .where(custom.run_readiness.is_(None))
-        .distinct()
-        .subquery("due_custom_families")
-    )
-    numbered = sa.select(
-        due.c.org,
-        due.c.name,
-        (
-            (sa.func.row_number().over(order_by=(due.c.org, due.c.name)) - 1)
-            // CUSTOM_REPAIR_FAMILIES
-        ).label("chunk"),
-    ).subquery("numbered_custom_families")
     repaired += await run_startup_reconcile_pass(
         sessions,
         caller="refresh_all_canonical_task_counts",
         lock_name="ge.custom_member_counts.startup",
-        drift_stmt=sa.select(
-            sa.func.jsonb_agg(
-                sa.func.jsonb_build_array(numbered.c.org, numbered.c.name)
-            )
-        )
-        .group_by(numbered.c.chunk)
-        .order_by(numbered.c.chunk),
+        scan="custom_members",
         repair=_repair_custom,
     )
     return repaired

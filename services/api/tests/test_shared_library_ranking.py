@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -32,6 +33,7 @@ from ge_api.services import (
     visibility,
 )
 from ge_api.services.dataset_filters import PublicationFilters
+from ge_api.services.start_scans import START_SCANS
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -189,7 +191,7 @@ async def test_the_startup_drift_scan_never_builds_member_pairs(
 
     await publication_ranking.refresh_all_publication_run_counts(Mock())
 
-    sql = _compile(passed["drift_stmt"])
+    sql = _compile(START_SCANS[str(passed["scan"])].build())
     assert passed["lock_name"] == "ge.publication_ranking.startup"
     assert "scored_runs AS MATERIALIZED" in sql
     assert "ranked_target_tasks" not in sql
@@ -381,8 +383,10 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     d1, d2 = sorted((uuid4(), uuid4()))
     lock_conn = Mock()
     lock_conn.scalar = AsyncMock(return_value=True)
-    lock_conn.scalars = AsyncMock(return_value=_Rows([d1, d2]))
-    lock_conn.execute = AsyncMock()
+    plan = Mock()
+    plan.scalar_one.return_value = [{"Plan": {"Total Cost": 1.0}}]
+    lock_conn.execute = AsyncMock(side_effect=[plan, _Rows([d1, d2]), None])
+    lock_conn.begin_nested = Mock(return_value=nullcontext())
     lock_conn.rollback = AsyncMock()
     lock_conn.commit = AsyncMock()
 
@@ -432,7 +436,7 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
     assert "pg_advisory_unlock" in unlock_sql
     assert lock_conn.rollback.await_count == 2
     assert lock_conn.commit.await_count == 1
-    drift_sql = _compile(lock_conn.scalars.await_args.args[0])
+    drift_sql = _compile(lock_conn.execute.await_args_list[1].args[0])
     assert "FOR UPDATE" not in drift_sql
     assert "IS DISTINCT FROM" in drift_sql
 

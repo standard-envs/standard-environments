@@ -17,6 +17,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmarkTaskMember
 from ge_api.services import canonical_task_counts, lock_order, publication_ranking
+from ge_api.services.start_scans import START_SCANS
 from ge_api.services.task_access import edits_through_shares
 from ge_api.services.task_keys import SOURCES, task_run_key_sql
 from ge_api.services.user_permissions import SOURCES as PERMISSION_SOURCES
@@ -295,7 +296,7 @@ async def test_startup_fills_due_custom_families_in_dated_chunks(
     assert passes.await_count == 2
     custom = passes.await_args_list[1].kwargs
     assert custom["lock_name"] == "ge.custom_member_counts.startup"
-    drift = _sql(custom["drift_stmt"])
+    drift = _sql(START_SCANS[custom["scan"]].build())
     assert "custom_benchmark_task_members.run_readiness IS NULL" in drift
     assert (
         "FLOOR((row_number() OVER (ORDER BY due_custom_families.org, "
@@ -321,7 +322,7 @@ async def test_startup_custom_pass_reads_only_pending_readiness(
         lambda: _StartupSession(seen)
     )
     assert seen == []
-    drift = _sql(passes.await_args_list[1].kwargs["drift_stmt"])
+    drift = _sql(START_SCANS[passes.await_args_list[1].kwargs["scan"]].build())
     assert "WHERE custom_benchmark_task_members.run_readiness IS NULL)" in drift
     for forbidden in ("trials", "job_submissions", "task_shares", "custom_benchmarks"):
         assert forbidden not in drift
