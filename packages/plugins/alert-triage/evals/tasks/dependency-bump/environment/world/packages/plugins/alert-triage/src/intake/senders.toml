@@ -4,6 +4,8 @@
 [[senders]]
 address = "hello@aikido.dev"
 source = "aikido"
+# Review (OpenCodeReview, 2026-12-05), not changed: matches the live production Gmail label
+# (`tests/data/gmail/labels.json`), tracked in STA-244; renaming here before the mailbox breaks `sources.py`.
 label = "Aikidio"
 ref_pattern = 'app\.aikido\.dev/issues/(\d+)'
 

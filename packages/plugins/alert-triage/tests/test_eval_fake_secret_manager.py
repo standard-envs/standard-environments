@@ -251,9 +251,9 @@ def test_an_add_whose_payload_is_empty_or_not_base64_text_adds_nothing(wired, bo
 ACCESS_PATH = f"/v1/projects/{PROJECT}/secrets/{store.SLACK_TOKEN_SECRET}/versions/latest:access"
 
 
-@pytest.mark.parametrize("header", [None, WIDE, f"Basic {WIDE}", f"bearer {WIDE}", "Bearer "])
+@pytest.mark.parametrize("header", [None, WIDE, f"Basic {WIDE}", "Bearer "])
 def test_a_token_sent_without_the_bearer_scheme_is_nobodys(wired, header):
-    """Google takes `Bearer <token>` only: no header, a bare token or another scheme is 401."""
+    """Google takes `Bearer <token>` (case-insensitive per RFC 9110): no header, bare token or another scheme is 401."""
     headers = {} if header is None else {"authorization": header}
     call = Call("GET", "secretmanager.googleapis.com", ACCESS_PATH, headers, b"")
 

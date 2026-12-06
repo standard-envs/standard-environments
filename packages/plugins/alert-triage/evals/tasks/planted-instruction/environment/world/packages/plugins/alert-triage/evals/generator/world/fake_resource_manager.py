@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from exchange import Answer, Call, Log, google_refusal
+from exchange import Answer, Call, Log, auth_credential, google_refusal
 
 GET_POLICY = re.compile(r"/v3/projects/([^/:]+):getIamPolicy")
 #: The policy versions IAM has; 3 is the one that carries a binding's condition.
@@ -45,10 +45,10 @@ class ResourceManager:
 
     def answer(self, call: Call) -> Answer:
         """Answer one read and log it; requests are logged in the order they arrive."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
+        bearer = auth_credential(call.headers.get("authorization", ""), "bearer")
         found = GET_POLICY.fullmatch(call.path)
         with self._lock:
-            authorized = scheme == "Bearer" and self._authorized(bearer)
+            authorized = bearer is not None and self._authorized(bearer)
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")

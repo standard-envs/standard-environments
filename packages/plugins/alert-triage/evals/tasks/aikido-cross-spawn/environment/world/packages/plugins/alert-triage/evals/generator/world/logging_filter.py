@@ -149,6 +149,8 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         if held is None or null:  # `=NULL_VALUE` finds a null and nothing else; `!=NULL_VALUE` finds the rest
             return null and operator in ("=", "!=") and (held is None) == (operator == "=")
         if pattern is not None:  # Logging matches an expression against a text field and nothing else
+            # Review (OpenCodeReview, 2026-12-05), not changed: Python's regex engine stays per line 123 and
+            # `evals/world/cloud-logging.md` (RE2 would be a new dependency for forms no recorded filter uses).
             return text and isinstance(held, str) and (pattern.search(held) is not None) == (operator == "=~")
         if not _converts(path, held, value):
             return False

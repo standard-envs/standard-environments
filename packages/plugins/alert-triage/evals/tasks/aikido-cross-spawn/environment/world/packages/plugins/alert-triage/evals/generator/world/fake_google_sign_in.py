@@ -14,7 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote
 
 import jwt
-from exchange import Answer, Call, Log, google_refusal, stamp, whole
+from exchange import Answer, Call, Log, auth_credential, google_refusal, stamp, whole
 
 TOKEN_HOST, CONSENT_HOST, IAM_HOST = "oauth2.googleapis.com", "accounts.google.com", "iamcredentials.googleapis.com"
 TOKEN_URI = f"https://{TOKEN_HOST}/token"
@@ -196,8 +196,8 @@ class GoogleSignIn:
 
     def _impersonate(self, target: str, call: Call) -> tuple[dict[str, Any], Answer]:
         """A token of `target` for the asked scopes, to a caller that may mint as it."""
-        scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
-        held = self._tokens.get(bearer) if scheme == "Bearer" else None
+        bearer = auth_credential(call.headers.get("authorization", ""), "bearer")
+        held = self._tokens.get(bearer) if bearer is not None else None
         live = held is not None and self._clock() < held.expiry
         body = call.json()
         sent = body if isinstance(body, dict) else {}

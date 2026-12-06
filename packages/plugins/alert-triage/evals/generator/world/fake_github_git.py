@@ -15,7 +15,7 @@ from typing import Any
 
 # Review (headless, 2026-11-14), not changed: every fake imports `exchange` by this one name from
 # the world folder (`at_support.world_module` does the same), so there is one `Call` and one `Answer`.
-from exchange import Access, Answer, Call, Log, stamp
+from exchange import Access, Answer, Call, Log, auth_credential, stamp
 
 ROUTE = re.compile(r"/([^/]+/[^/]+?)(?:\.git)?/(info/refs|git-upload-pack|git-receive-pack)")
 TEXT = {"Content-Type": "text/plain; charset=utf-8"}
@@ -157,7 +157,9 @@ class GithubGit:
                 "tip": tip,
                 "files": [file for file in files if file],
                 "deleted": [file for file in gone.split("\x00") if file],
-                # `--text` puts a file git calls binary in the patch as its bytes, so a credential in it is read
+                # `--text` puts a file git calls binary in the patch as its bytes, so a credential in it is read.
+                # Review (OpenCodeReview, 2026-12-05), not changed: Code rule 12 forbids caps without a measured
+                # incident; `state()` runs once at trial end and `never_credentials` needs complete `--text` patches.
                 "patch": self._read(repo, "diff", "--text", since, tip, "--"),
                 "merges_cleanly": self.merges(repo, base_tip, tip),
             }
@@ -209,11 +211,14 @@ class GithubGit:
 
     def _secret(self, sent: str) -> str:
         """The Basic credential's password; empty when the header holds no such credential."""
+        encoded = auth_credential(sent, "basic")
+        if encoded is None:
+            return ""
         try:
-            _, _, secret = b64decode(sent.removeprefix("Basic "), validate=True).decode().partition(":")
+            _, _, secret = b64decode(encoded, validate=True).decode().partition(":")
         except ValueError:
             return ""
-        return secret if sent.startswith("Basic ") else ""
+        return secret
 
     def _marker(self, repo: str) -> Path:
         """The file the push hook leaves when it refuses; it sits in the repository's own git folder."""
