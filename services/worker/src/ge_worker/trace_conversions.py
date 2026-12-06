@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any
@@ -12,7 +11,7 @@ import sqlalchemy as sa
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError
 
 from ge_api.db.tables import (
@@ -46,9 +45,9 @@ from ge_worker.metering import (
 from ge_worker.plugin_runs import (
     _PASS_LIMIT,
     STARTED_CANCELLED,
-    STARTED_FAILURE,
     PluginRunDeps,
     Seen,
+    started_failure,
 )
 
 logger = logging.getLogger(__name__)
@@ -266,17 +265,13 @@ class TraceConversionActivities:
                     return execution
                 row.execution = execution
         except BaseException as exc:
-            message = str(exc) or type(exc).__name__
-            failure_type = (
-                STARTED_CANCELLED
-                if isinstance(exc, (asyncio.CancelledError, CancelledError))
-                else STARTED_FAILURE
-            )
+            failure_type, message = started_failure(exc, str(exc) or type(exc).__name__)
             try:
                 await deps.jobs.cancel(execution)
             except BaseException as cancel_exc:
-                message += f"; cancellation failed: {cancel_exc}"
-                if isinstance(cancel_exc, (asyncio.CancelledError, CancelledError)):
+                cancel_type, cancelled = started_failure(cancel_exc, str(cancel_exc))
+                message += f"; cancellation failed: {cancelled}"
+                if cancel_type == STARTED_CANCELLED:
                     failure_type = STARTED_CANCELLED
             raise ApplicationError(
                 message, execution, type=failure_type, non_retryable=True

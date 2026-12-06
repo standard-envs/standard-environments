@@ -138,7 +138,10 @@ Cloud Run execution (`GE_TRACE_CONVERT_ORDER`) and waits without timers until
 `TraceGroup` in the shared lost-event reconcile pass. The launch is tried once
 (`ONE_ATTEMPT`, named in `RESTART_EXEMPT`): a retry would start a second paid
 execution, so a launch a worker restart cuts short fails, and
-`trace_conversion_finish` files the group as failed. An execution that Cloud Run
+`trace_conversion_finish` files the group as failed. That also holds after `:run`. Since
+2026-12-05 (STA-457) a cancel the workflow did not ask for, landing while the handle is
+saved, fails the launch with its reason (`launch cancelled (worker shutdown)`); before, it
+ended the workflow as cancelled. An execution that Cloud Run
 accepted before such a restart, or whose `:run` response was lost, has no handle on
 the row, so finish finds it by the attempt key its `:run` env carries, cancels it,
 reads and retires what it wrote, and closes its usage from its own times. Until

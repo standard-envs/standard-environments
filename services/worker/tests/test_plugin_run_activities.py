@@ -4,8 +4,10 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -18,6 +20,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from gateway_route_stubs import GatewayRouteLifecycleStubs
 from sqlalchemy.ext.asyncio import AsyncSession
+from temporalio.activity import ActivityCancellationDetails
 from temporalio.exceptions import ApplicationError
 from test_cli_model_listing import SALT, _access_expiry
 
@@ -57,6 +60,8 @@ from ge_core.storage_stream import CorruptObject
 from ge_worker import plugin_runs
 from ge_worker.metering import plugin_run_attempt_key
 from ge_worker.plugin_runs import (
+    STARTED_CANCELLED,
+    STARTED_FAILURE,
     Launched,
     PluginRunActivities,
     PluginRunDeps,
@@ -671,3 +676,153 @@ async def test_a_refused_lookup_still_closes_the_attempt_and_deletes_the_secret(
     deps.secrets.delete_secret.assert_awaited_once_with(
         f"{plugin_runs.SECRET_PREFIX}{ANALYSIS_ID}"
     )
+
+
+@dataclass(frozen=True)
+class _Role:
+    """The fields of an activated role `launch` reads after its first transaction."""
+
+    role: str
+    credential_id: UUID
+    secret_ref: str
+    pick: object
+    model: str
+    credential: object
+    base_url: str | None
+
+
+#: A cancel during launch, as the SDK reports it, and what the launch must raise.
+LAUNCH_CANCELS = pytest.mark.parametrize(
+    ("details", "failure_type", "message"),
+    [
+        (ActivityCancellationDetails(cancel_requested=True), STARTED_CANCELLED, ""),
+        (
+            ActivityCancellationDetails(worker_shutdown=True),
+            STARTED_FAILURE,
+            "launch cancelled (worker shutdown)",
+        ),
+        (None, STARTED_FAILURE, "launch cancelled (no reason given)"),
+    ],
+    ids=["requested", "drain", "no-details"],
+)
+
+
+async def _launch_stopped_after_run(
+    details: ActivityCancellationDetails | None,
+    write: BaseException | None = None,
+    stop: BaseException | None = None,
+) -> ApplicationError:
+    """What a plugin run's launch raises when the handle write after `:run` raises
+    *write* (a cancel with *details* by default) and the stop raises *stop*."""
+    analysis = SimpleNamespace(
+        analysis_id=uuid4(),
+        submitted_by=LAUNCHER,
+        organization_id=None,
+        producer="run-analysis@1.0.0",
+        target_kind="job",
+        agent="codex",
+        status=AnalysisStatus.QUEUED,
+        deployment="dev",
+        execution=None,
+    )
+    found = SimpleNamespace(
+        name="run-analysis",
+        version="1.0.0",
+        role_names=(DEFAULT_ROLE,),
+        manifest=SimpleNamespace(step=None, lane="cloud-run", resources=None),
+    )
+    role = _Role(
+        DEFAULT_ROLE, uuid4(), "sec-ref", SimpleNamespace(agent="codex", effort=None),
+        "gpt-6", None, None,
+    )  # fmt: skip
+    session = MagicMock()
+    session.get = AsyncMock(side_effect=[analysis, write or asyncio.CancelledError()])
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session; the handle write after `:run` raises."""
+        yield session
+
+    session.begin = MagicMock(side_effect=lambda: sessions())
+    jobs = MagicMock(
+        run=AsyncMock(return_value=EXECUTION), cancel=AsyncMock(side_effect=stop)
+    )
+    deps = SimpleNamespace(
+        sessions=sessions,
+        jobs=jobs,
+        secrets=MagicMock(ensure_secret=AsyncMock(return_value="v1")),
+        job_account=JOB_ACCOUNT,
+        secret_project="p",
+        cas_bucket="cas",
+        cas_project="p",
+    )
+    with (
+        patch.object(plugin_runs, "_refresh_sign_ins", AsyncMock(return_value=set())),
+        patch.object(plugin_runs, "_plugin", return_value=found),
+        patch.object(plugin_runs, "queued_run_refusal", AsyncMock(return_value=None)),
+        patch.object(
+            plugin_runs, "analysis_picks", AsyncMock(return_value={DEFAULT_ROLE: None})
+        ),
+        patch.object(plugin_runs, "_checked_role", AsyncMock()),
+        patch.object(plugin_runs, "_unrotated", return_value=False),
+        patch.object(plugin_runs, "_activate_role", AsyncMock(return_value=role)),
+        patch.object(plugin_runs, "_job_ids", AsyncMock(return_value=[])),
+        patch.object(plugin_runs, "_target_ids", return_value=[]),
+        patch.object(plugin_runs, "execution_timeout", return_value=600),
+        patch.object(
+            plugin_runs, "claim_credential_use", AsyncMock(return_value="sec-ref")
+        ),
+        patch.object(plugin_runs, "_role_secret", AsyncMock(return_value="{}")),
+        patch.object(plugin_runs, "PluginOrder", MagicMock()),
+        patch.object(plugin_runs, "_unset_fields", return_value=set()),
+        patch.object(plugin_runs, "cloud_run_recorder"),
+        patch("temporalio.activity.cancellation_details", return_value=details),
+        pytest.raises(ApplicationError) as caught,
+    ):
+        await PluginRunActivities(deps, deployment="dev").launch(  # type: ignore[arg-type]
+            str(analysis.analysis_id), "sha256:" + "a" * 64
+        )
+
+    jobs.cancel.assert_awaited_once_with(EXECUTION)
+    return caught.value
+
+
+@LAUNCH_CANCELS
+async def test_a_cancel_after_the_run_starts_is_a_user_cancel_only_when_asked(
+    details, failure_type, message
+) -> None:
+    """STA-457: a cancel while the handle is saved stops the execution; only one the
+    workflow asked for files as a user cancel, and a drain fails the run saying why."""
+    raised = await _launch_stopped_after_run(details)
+
+    assert (raised.type, raised.message) == (failure_type, message)
+    assert raised.non_retryable
+    assert Launched.model_validate(raised.details[0]).execution == EXECUTION
+
+
+@pytest.mark.parametrize(
+    ("details", "failure_type", "reason"),
+    [
+        (ActivityCancellationDetails(cancel_requested=True), STARTED_CANCELLED, ""),
+        (
+            ActivityCancellationDetails(worker_shutdown=True),
+            STARTED_FAILURE,
+            "launch cancelled (worker shutdown)",
+        ),
+    ],
+    ids=["requested", "drain"],
+)
+async def test_a_cancel_raised_by_the_stop_is_a_user_cancel_only_if_asked(
+    details, failure_type, reason
+) -> None:
+    """STA-457 review: a cancel the stop raises after a failed handle write files as a
+    user cancel only if the workflow asked for it; a drain fails the run saying why."""
+    raised = await _launch_stopped_after_run(
+        details, ConnectionError("database down"), asyncio.CancelledError()
+    )
+
+    assert (raised.type, raised.message) == (
+        failure_type,
+        f"database down; cancellation failed: {reason}",
+    )
+    assert Launched.model_validate(raised.details[0]).execution == EXECUTION

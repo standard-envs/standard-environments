@@ -4,10 +4,11 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
-    from ge_worker.plugin_runs import Seen
+    from ge_worker.plugin_runs import Seen, started_execution
     from ge_worker.workflows.retry import ONE_ATTEMPT, STEP_RETRY
 
 
@@ -95,6 +96,10 @@ class TaskQaWorkflow:
             raise
         except Exception as exc:
             error = str(getattr(exc, "cause", None) or exc)
+            if isinstance(exc, ActivityError) and (started := started_execution(exc)):
+                # A launch that failed after `:run` carries its handle; its message is
+                # filed bare, as the error's string leads with its type (STA-457).
+                execution, error = started, getattr(exc.cause, "message", error)
         finally:
             await workflow.execute_activity(
                 "task_qa_finish",

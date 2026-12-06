@@ -1,0 +1,75 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:47.347754Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-recovery paragraph (handle recorded or cancelled after :run) against PluginRunActivities.launch's except branch, drained/started_failure in plugin_runs.py and the STARTED_* handling in workflows/plugin_run.py; did not reread the rest of the note."
+  details: "A cancel the workflow did not ask for (worker shutdown, or no SDK details) now fails the run with its reason instead of filing a user cancel (STA-457)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:48.679601Z"
+  kind: reread
+  status: pass
+  method: "Read the launch paragraph (ONE_ATTEMPT, restart cuts short) against TraceConversionActivities.launch's except branch and started_failure; did not reread the rest of the note."
+  details: "A drain landing while the handle is saved now fails the launch with its reason rather than ending the workflow cancelled (STA-457)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:50.208259Z"
+  kind: reread
+  status: pass
+  method: "Read the Runtime and storage launch paragraph against TaskQaActivities.launch, drained(), TaskQaWorkflow.run's error handling and temporalio worker/_activity.py (cancelled_by_request covers is_worker_shutdown); did not reread the rest of the note."
+  details: "A worker shutdown that cancels a launch after its container started now fails the generation with launch cancelled (worker shutdown) instead of Cancelled (STA-457)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:51.369357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both for cancel, drain, worker shutdown, task_qa_launch and launch fail: the one hit (benchmark-builder.md line 125, a route cancelling its handler) is unrelated. Did not read either note in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:51.369357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both for cancel, drain, worker shutdown, task_qa_launch and launch fail: the one hit (benchmark-builder.md line 125, a route cancelling its handler) is unrelated. Did not read either note in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:51:11.422760Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed launch sentences after the Sonnet review: run-submission against PluginRunActivities.launch (try starts after deps.jobs.run returns), PluginRunWorkflow.run's cancel branch and finally, and finish's launched_execution fallback; task-qa against TaskQaActivities.launch's except branch. Rest of each note not reread."
+  details: "Narrowed both to the window after :run returns; run-submission now says a cancel before that still ends the run cancelled and finish stops any started execution by attempt key; task-qa says the reason survives a failed stop."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:51:11.422760Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed launch sentences after the Sonnet review: run-submission against PluginRunActivities.launch (try starts after deps.jobs.run returns), PluginRunWorkflow.run's cancel branch and finally, and finish's launched_execution fallback; task-qa against TaskQaActivities.launch's except branch. Rest of each note not reread."
+  details: "Narrowed both to the window after :run returns; run-submission now says a cancel before that still ends the run cancelled and finish stops any started execution by attempt key; task-qa says the reason survives a failed stop."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T09:05:12.569544Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-457 review: the launch-handle decoder moved unchanged from workflows/trace_conversion.py (_started_execution) to plugin_runs.started_execution. Searched each note for started_execution, STARTED_FAILURE, PluginRunStarted, handle and trace_conversion.py: adr-0005 names none; temporal-orchestration.md lines 263-265 and trace-data.md lines 138-149 say a launch failing after :run carries the handle in typed failure details for the workflow to recover, which still holds. The rest of each note was not read."
+  details: "No note text changes; behavior is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T09:05:12.569544Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-457 review: the launch-handle decoder moved unchanged from workflows/trace_conversion.py (_started_execution) to plugin_runs.started_execution. Searched each note for started_execution, STARTED_FAILURE, PluginRunStarted, handle and trace_conversion.py: adr-0005 names none; temporal-orchestration.md lines 263-265 and trace-data.md lines 138-149 say a launch failing after :run carries the handle in typed failure details for the workflow to recover, which still holds. The rest of each note was not read."
+  details: "No note text changes; behavior is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T09:05:13.660783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: task-qa.md changed by one sentence in f0bdc48f38: a cancel the workflow asked for still stops the execution, stays a cancel and carries no handle. Searched both notes for handle, launch, cancel, drain and STARTED: benchmark-builder.md hits (lines 41, 125) cover its conversation tool and a broker-side query cancel, not the Task QA launch; task-qa-comparisons.md has none. Neither note was read beyond those hits."
+  details: "No note text changes."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T09:05:13.660783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: task-qa.md changed by one sentence in f0bdc48f38: a cancel the workflow asked for still stops the execution, stays a cancel and carries no handle. Searched both notes for handle, launch, cancel, drain and STARTED: benchmark-builder.md hits (lines 41, 125) cover its conversation tool and a broker-side query cancel, not the Task QA launch; task-qa-comparisons.md has none. Neither note was read beyond those hits."
+  details: "No note text changes."

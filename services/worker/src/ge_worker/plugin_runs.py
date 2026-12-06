@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
@@ -139,6 +139,45 @@ _UNSTARTED = (
 )
 STARTED_FAILURE = "PluginRunStarted"
 STARTED_CANCELLED = "PluginRunStartedCancelled"
+_CANCELS = (asyncio.CancelledError, CancelledError)
+
+
+def drained(exc: BaseException) -> str | None:
+    """Why a cancel the workflow did not ask for (a worker drain, say) stopped a launch,
+    or None for any other *exc*; a cancel with no details is unrequested (STA-457)."""
+    if not isinstance(exc, _CANCELS):
+        return None
+    details = activity.cancellation_details()
+    if details is not None and details.cancel_requested:
+        return None
+    flags = fields(details) if details is not None else ()
+    why = ", ".join(f.name.replace("_", " ") for f in flags if getattr(details, f.name))
+    return f"launch cancelled ({why or 'no reason given'})"
+
+
+def started_failure(exc: BaseException, message: str) -> tuple[str, str]:
+    """The error type and message of a launch *exc* stopped after `:run`; only a cancel
+    the workflow asked for files as a user cancel."""
+    if (reason := drained(exc)) is not None:
+        return STARTED_FAILURE, reason
+    if isinstance(exc, _CANCELS):
+        return STARTED_CANCELLED, message
+    return STARTED_FAILURE, message
+
+
+def started_execution(exc: ActivityError) -> str:
+    """The execution handle a launch that failed after `:run` put in its error, or "";
+    the trace conversion and Task QA workflows read it here (STA-457 review)."""
+    cause = exc.cause
+    if (
+        isinstance(cause, ApplicationError)
+        and cause.type in (STARTED_FAILURE, STARTED_CANCELLED)
+        and cause.details
+        and isinstance(cause.details[0], str)
+    ):
+        return cause.details[0]
+    return ""
+
 
 _KINDS = {
     CredentialKind.OAUTH_SUBSCRIPTION: RunCredential.SIGNIN,
@@ -611,23 +650,19 @@ class PluginRunActivities:
             else:
                 await _announce_launch(deps, analysis_id)
         except BaseException as exc:
-            message = str(exc)
+            failure_type, message = started_failure(exc, str(exc))
             recovery = Launched(
                 execution=execution,
                 secret_version=version,
                 secret_ref=secret_ref,
                 extra_secrets=extra_secrets,
             ).model_dump()
-            failure_type = (
-                STARTED_CANCELLED
-                if isinstance(exc, (asyncio.CancelledError, CancelledError))
-                else STARTED_FAILURE
-            )
             try:
                 await deps.jobs.cancel(execution)
             except BaseException as cancel_exc:
-                message += f"; cancellation failed: {cancel_exc}"
-                if isinstance(cancel_exc, (asyncio.CancelledError, CancelledError)):
+                cancel_type, cancelled = started_failure(cancel_exc, str(cancel_exc))
+                message += f"; cancellation failed: {cancelled}"
+                if cancel_type == STARTED_CANCELLED:
                     failure_type = STARTED_CANCELLED
             raise ApplicationError(
                 message, recovery, type=failure_type, non_retryable=True

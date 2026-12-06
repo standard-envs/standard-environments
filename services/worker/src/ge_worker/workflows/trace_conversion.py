@@ -10,7 +10,7 @@ from temporalio.exceptions import ActivityError, ApplicationError, CancelledErro
 
 with workflow.unsafe.imports_passed_through():
     from ge_core.adapters.cloud_run_jobs import ExecutionState
-    from ge_worker.plugin_runs import STARTED_CANCELLED, STARTED_FAILURE, Seen
+    from ge_worker.plugin_runs import STARTED_CANCELLED, Seen, started_execution
     from ge_worker.workflows.retry import ONE_ATTEMPT, RESTART_SAFE
 
 _STEP_TIMEOUT = timedelta(minutes=5)
@@ -69,7 +69,7 @@ class TraceConversionWorkflow:
                     return
                 await workflow.wait_condition(lambda: self._woken)
         except ActivityError as exc:
-            execution = _started_execution(exc) or execution
+            execution = started_execution(exc) or execution
             should_finish = True
             if (
                 isinstance(exc.cause, ApplicationError)
@@ -92,7 +92,7 @@ class TraceConversionWorkflow:
                 try:
                     execution = await launch_handle
                 except ActivityError as exc:
-                    execution = _started_execution(exc)
+                    execution = started_execution(exc)
             should_finish = True
             raise
         finally:
@@ -102,19 +102,6 @@ class TraceConversionWorkflow:
                     args=[group_id, seen, execution],
                     start_to_close_timeout=_STEP_TIMEOUT,
                 )
-
-
-def _started_execution(exc: ActivityError) -> str:
-    """Recover the execution handle serialized by a launch that already started."""
-    cause = exc.cause
-    if (
-        isinstance(cause, ApplicationError)
-        and cause.type in (STARTED_FAILURE, STARTED_CANCELLED)
-        and cause.details
-        and isinstance(cause.details[0], str)
-    ):
-        return cause.details[0]
-    return ""
 
 
 __all__ = ["TraceConversionWorkflow"]
