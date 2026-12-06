@@ -646,6 +646,13 @@ function jsText(literal) {
   });
 }
 
+/** Finds the closing quote of the string that opens at `at`, stepping over each escaped character, or the value's end if none. */
+function stringEnd(value, at) {
+  let i = at + 1;
+  while (i < value.length && value[i] !== value[at]) i += value[i] === "\\" ? 2 : 1;
+  return Math.min(i, value.length);
+}
+
 /** Finds the `}` that closes the `{` at `at`, skipping quoted and backtick text, or the html's length if none does. */
 function expressionEnd(html, at) {
   let depth = 0;
