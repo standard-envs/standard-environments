@@ -106,6 +106,8 @@ class Logging:
             passes = compiled(text)
         except Unparseable as refusal:
             return entry, google_refusal(400, "INVALID_ARGUMENT", str(refusal))
+        # A backtracking `=~` holds the GIL and stalls the whole sidecar until it ends (2026-12-05);
+        # STA-432 moves `=~` and `!~` to RE2, and until then `cloud-logging.md` states the stall.
         try:
             found = [held for held in self._entries if passes(held)]
         except RecursionError:  # read, but nested too deep to test an entry

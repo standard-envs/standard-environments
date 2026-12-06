@@ -70,7 +70,14 @@ def certificate(folder: Path, hosts: Iterable[str]) -> tuple[Path, ssl.SSLContex
     (folder / AUTHORITY).write_bytes(authority.public_bytes(pem))
     (folder / "leaf.pem").write_bytes(leaf.public_bytes(pem))
     key = folder / "leaf.key"
+    # A folder or key an earlier run made keeps its mode through `mkdir` and `touch`, so both are set before the
+    # new private key is written.
+    # Review (headless, 2026-12-05), not changed: both certificates written above are public. `folder` is the
+    # world's own, as the docstring says: the sidecar passes its `tls` folder and publishes a copy of the authority.
+    # `chmod` raises on a folder another user owns and the world stops, since that user could replace the key.
+    folder.chmod(0o700)
     key.touch(mode=0o600)
+    key.chmod(0o600)
     key.write_bytes(leaf_key.private_bytes(pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(folder / "leaf.pem", key)

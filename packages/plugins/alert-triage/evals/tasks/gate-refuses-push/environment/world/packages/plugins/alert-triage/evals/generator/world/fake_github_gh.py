@@ -384,7 +384,7 @@ class Gh:
         """Copy each open pull request's head and base commits and its commits from git, so they outlive the branch."""
         # Review (headless, 2026-11-14), not changed: a commit once copied is always still there to read.
         # The served repositories only take pushes and nothing prunes them. A head rewritten between two
-        # calls is listed as old plus new, which `github-git-and-cli.md` says.
+        # calls with nothing left ahead of its base lists no commits, which `github-git-and-cli.md` says.
         for (repo, _), row in self._pulls.items():
             if row["state"] != "open" or not self._git.holds(repo):
                 continue
@@ -397,10 +397,15 @@ class Gh:
                 row["base_tip"] = base
             if tip:
                 ahead = self._git.commits(repo, base, tip) if base else []
-                last = row.get("tip")
-                grown = self._git.commits(repo, last, tip) if last and last != tip and not ahead else []
-                # Nothing ahead of the base: an unmoved head keeps its list, one that grew before the base
-                # took it in adds what it grew by, and one that moved back holds nothing.
+                last: str = row.get("tip") or ""
+                # Review (headless, 2026-12-05), not changed: git reads `last` once per head move, as before STA-424,
+                # since `row["tip"]` takes the new tip below. Push maintenance prunes only two-week-old objects.
+                # Between two calls a rebased head merged by a fast-forward looks like one forced onto a rewritten
+                # base. `commits(old base tip, tip)` would list that base's rewrite too, so neither lists commits.
+                grew = bool(last) and last != tip and not ahead and not self._git.commits(repo, tip, last)
+                grown = self._git.commits(repo, last, tip) if grew else []
+                # Nothing ahead of the base: an unmoved head keeps its list, one that grew from its last tip
+                # before the base took it in adds what it grew by, and one moved back or elsewhere holds nothing.
                 if ahead or last != tip:
                     row["commits"] = ahead or (row.get("commits", []) + grown if grown else [])
                 if last and last != tip:
