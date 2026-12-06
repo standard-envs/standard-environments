@@ -360,3 +360,8 @@ def test_a_hidden_directory_is_not_scanned(
 
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
     assert _mcp_dockerfiles() == []
+
+
+def test_the_scan_finds_the_mcp_dockerfiles() -> None:
+    """The walk finds the mcp Dockerfiles, so an empty scan cannot pass silently."""
+    assert _mcp_dockerfiles()
