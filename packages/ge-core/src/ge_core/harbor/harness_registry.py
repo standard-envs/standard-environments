@@ -5,7 +5,6 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import json
-import math
 import os
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -20,6 +19,11 @@ from ge_core.harbor.custom_agent_loader import (
     load_custom_agent_class,
 )
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.gateway_smoke_validation import (
+    check_trial_reward,
+    exception_label,
+    trial_agent_tokens,
+)
 from ge_core.harbor.import_environment import (
     local_litellm_model_cost_map,
     serialized_harbor_imports,
@@ -582,92 +586,6 @@ def record_gateway_smoke_proof(path: Path, proof: GatewaySmokeProof) -> None:
         write_harness_registry(path, ledger)
 
 
-def _exception_label(info: object) -> str:
-    """Return a safe exception type label without raw messages or secrets."""
-    if isinstance(info, Mapping):
-        raw = info.get("exception_type") or info.get("type")
-        if isinstance(raw, str) and raw.strip():
-            first_line = raw.strip().splitlines()[0]
-            if len(first_line) <= 80 and "sk-" not in first_line:
-                return first_line
-    return "present"
-
-
-def _check_trial_reward(trial: Mapping[str, Any]) -> None:
-    """Require an explicitly valid verifier reward of 1.0."""
-    # Review note: smoke proofs require a single-step pass/fail task scoring 1.0
-    # (partial-score graded tasks and multi-step aggregation are intentionally
-    # not admitted; --judge is no longer the self-hosted gate per
-    # okf/architectures/self-hosted-model-relay.md).
-    verifier = trial.get("verifier_result")
-    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
-    score = rewards.get("reward") if isinstance(rewards, Mapping) else None
-    score_label = (
-        repr(score)
-        if score is None or isinstance(score, (bool, int, float))
-        else f"<{type(score).__name__}>"
-    )
-    if trial.get("reward_valid") is False or (
-        isinstance(verifier, Mapping) and verifier.get("reward_valid") is False
-    ):
-        raise ValueError(
-            f"gateway smoke trial failed verification: reward={score_label} "
-            "(reward_valid=False)"
-        )
-    if (
-        isinstance(score, bool)
-        or not isinstance(score, (int, float))
-        or not math.isfinite(score)
-        or float(score) != 1.0
-    ):
-        raise ValueError(
-            f"gateway smoke trial failed verification: reward={score_label} "
-            "(expected 1.0)"
-        )
-
-
-def _positive_int(value: object) -> int:
-    """Return *value* when it is a positive non-bool integer, else 0."""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return 0
-    return value if value > 0 else 0
-
-
-def trial_agent_tokens(payload: bytes) -> int:
-    """Sum positive input and output tokens reported in one Harbor trial result."""
-    try:
-        trial = json.loads(payload)
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return 0
-    if not isinstance(trial, Mapping):
-        return 0
-    agent_result = trial.get("agent_result")
-    if not isinstance(agent_result, Mapping):
-        return 0
-    total = _positive_int(agent_result.get("n_input_tokens")) + _positive_int(
-        agent_result.get("n_output_tokens")
-    )
-    if total > 0:
-        return total
-    model_usage = agent_result.get("model_usage")
-    if not isinstance(model_usage, Mapping):
-        return 0
-    usage_total = 0
-    for entry in model_usage.values():
-        if not isinstance(entry, Mapping):
-            continue
-        usage_total += max(
-            _positive_int(entry.get("n_input_tokens")),
-            _positive_int(entry.get("input_tokens")),
-            _positive_int(entry.get("prompt_tokens")),
-        ) + max(
-            _positive_int(entry.get("n_output_tokens")),
-            _positive_int(entry.get("output_tokens")),
-            _positive_int(entry.get("completion_tokens")),
-        )
-    return usage_total
-
-
 def gateway_smoke_proof_from_trial_result(
     payload: bytes,
     *,
@@ -692,11 +610,11 @@ def gateway_smoke_proof_from_trial_result(
     exception_info = trial.get("exception_info")
     if exception_info is not None:
         raise ValueError(
-            f"gateway smoke trial failed: exception={_exception_label(exception_info)}"
+            f"gateway smoke trial failed: exception={exception_label(exception_info)}"
         )
     if not isinstance(trial.get("agent_result"), dict):
         raise ValueError("gateway smoke trial did not succeed: agent_result is missing")
-    _check_trial_reward(trial)
+    check_trial_reward(trial)
     agent_info = trial.get("agent_info")
     config = trial.get("config")
     configured = config.get("agent") if isinstance(config, dict) else None

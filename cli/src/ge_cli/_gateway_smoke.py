@@ -331,6 +331,9 @@ async def run_gateway_smoke(
         )
         agent_tokens = trial_agent_tokens(result_bytes)
         if agent_tokens <= 0:
+            # Trusted non-judged smoke tasks (e.g. gateway-smoke-hello) use
+            # deterministic non-LLM verifiers; judged smokes pass --judge and
+            # skip this fallback because the scoped key is shared with the judge.
             if judge is not None:
                 raise ValueError(
                     "gateway smoke trial recorded no token usage: "
@@ -344,7 +347,8 @@ async def run_gateway_smoke(
                 )
                 raise ValueError(
                     "gateway smoke trial recorded no token usage: "
-                    f"tokens={agent_tokens} (gateway tokens={gateway_detail})"
+                    f"tokens={agent_tokens} (gateway tokens={gateway_detail}; "
+                    "LiteLLM spend logs may lag up to ~10s)"
                 )
         # Only proven trials are copied into --record-dir (durable proof folders
         # indexed by jobs/INDEX.md); failed run outputs remain in the runner dir
