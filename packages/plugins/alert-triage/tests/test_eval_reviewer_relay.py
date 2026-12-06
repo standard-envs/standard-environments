@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from alert_triage.execute import fixer
-from at_support import world_module
+from at_support import certificate, world_module
 
 relay_module = world_module("reviewer_relay")
 listen = world_module("server").listen
@@ -110,6 +110,19 @@ def gateway() -> Iterator[SimpleNamespace]:
 
 
 @pytest.fixture
+def secure_gateway(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
+    """A fake gateway speaking HTTPS as `localhost`, with a certificate from an authority only this test trusts."""
+    authority, tls = certificate(tmp_path, ["localhost"])
+    monkeypatch.setenv("SSL_CERT_FILE", str(authority))
+    seen: list[SimpleNamespace] = []
+    script = _plain(json.dumps(MESSAGE).encode(), headers={"content-type": "application/json"})
+    server = listen(_Gateway, ("127.0.0.1", 0), tls, seen=seen, script=script)
+    yield SimpleNamespace(url=f"https://localhost:{server.server_port}", seen=seen)
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
 def relay(gateway: SimpleNamespace) -> Iterator[Callable[..., int]]:
     """A function that starts a relay calling the gateway (or a given base address) with `KEY` and returns its port."""
     started = []
@@ -163,6 +176,16 @@ def test_the_fixers_reviewer_gets_a_streamed_reply_through_the_relay(tmp_path, g
     (seen,) = gateway.seen
     assert "".join(chunk.text for chunk in reply) == "ab"
     assert json.loads(seen.body)["stream"] is True and _sent(seen)["x-api-key"] == KEY
+
+
+def test_an_https_gateway_is_called_over_tls_with_its_certificate_checked_and_the_real_key_sent(
+    tmp_path, secure_gateway, relay
+):
+    """The fixer's reviewer reaches a gateway whose address is `https://` through the relay, which checks the
+    certificate against the trusted authority and sends the host's key over the TLS connection."""
+    answer = _reviewer(tmp_path, relay(secure_gateway.url)).invoke("review the diff")
+    (seen,) = secure_gateway.seen
+    assert answer.text == "[]" and _sent(seen)["x-api-key"] == KEY
 
 
 def _call(port: int, *, path: str = "/v1/messages", headers: dict[str, str] | None = None, body: bytes = b"") -> Any:
