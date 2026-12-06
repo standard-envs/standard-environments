@@ -2238,7 +2238,7 @@ async def _run_mcp_catalog_sync(args: argparse.Namespace) -> int:
             tally["refused"] += 1
             print(f"refused {entry.slug}: {exc}")
             continue
-        except (ValueError, OSError) as exc:
+        except Exception as exc:
             tally["failed"] += 1
             print(f"failed {entry.slug}: {exc}", file=sys.stderr)
             continue

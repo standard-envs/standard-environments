@@ -264,6 +264,22 @@ async def test_a_push_whose_names_have_no_letter_or_digit_is_refused(client):
     assert response.status_code == 422
 
 
+async def test_an_oversized_push_names_a_source_archive(client, monkeypatch):
+    """The shared upload reader's refusal names no harness on the MCP route."""
+    from ge_api.routers import source_admission
+
+    monkeypatch.setattr(source_admission, "MAX_ARCHIVE", 8)
+    async with client:
+        response = await client.post(
+            "/mcp-catalog/servers",
+            params=_push_params(),
+            content=ARCHIVE,
+            headers={"x-test-role": "admin"},
+        )
+    assert response.status_code == 413
+    assert response.json()["detail"] == "Source archive exceeds 32 MiB"
+
+
 @pytest.mark.parametrize("path", ["/mcp-catalog", "/mcp-catalog/x/file"])
 def test_catalogue_responses_stay_out_of_shared_caches(path):
     """Signed-in reads get the same private boundary as the harness pages."""

@@ -59,11 +59,11 @@ async def uploaded_archive(request: Request, user_id: str) -> AsyncIterator[byte
             async with asyncio.timeout(UPLOAD_BODY_SECONDS):
                 async for chunk in request.stream():
                     if len(content) + len(chunk) > MAX_ARCHIVE:
-                        raise HTTPException(413, "Harness archive exceeds 32 MiB")
+                        raise HTTPException(413, "Source archive exceeds 32 MiB")
                     content.extend(chunk)
         except TimeoutError as exc:
             raise HTTPException(
-                408, "Harness upload exceeded the 60 second body deadline"
+                408, "Upload exceeded the 60 second body deadline"
             ) from exc
         with _admit(_SOURCE_SLOTS, _SOURCE_USERS, user_id):
             yield bytes(content)

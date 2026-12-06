@@ -42,6 +42,8 @@ _NOT_SERVER_CODE = re.compile(
 README = re.compile(r"readme(\.(md|rst|txt))?", re.IGNORECASE)
 _LICENSE = re.compile(r"(LICEN[CS]E|COPYING)(\.md|\.txt)?")
 #: A README paragraph opening with one of these is a heading, badge, table or list.
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1", re.MULTILINE | re.DOTALL)
+_UNDERLINE = re.compile(r"=+|-+")
 _NOT_PROSE = ("#", "[!", "<", "!", "```", "|", "-", "*", "=")
 
 
@@ -92,7 +94,7 @@ def _entry(row: dict[str, str]) -> CatalogEntry:
 def catalog_rows(root: Path) -> list[tuple[CatalogEntry, Path]]:
     """The servers `index.tsv` under *root* lists, less the rows `SKIP_RULES` names."""
     with (root / "index.tsv").open(newline="", encoding="utf-8") as handle:
-        rows = list(csv.DictReader(handle, delimiter="\t"))
+        rows = list(csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE))
     return [
         (_entry(row), root / row["path"])
         for row in rows
@@ -101,8 +103,10 @@ def catalog_rows(root: Path) -> list[tuple[CatalogEntry, Path]]:
 
 
 def _text(value: object) -> str | None:
-    """A non-empty stripped string, or null for anything else a manifest holds."""
-    return (value.strip() or None) if isinstance(value, str) else None
+    """A non-empty stripped string less NULs, which Postgres text refuses, or null."""
+    return (
+        (value.replace("\x00", "").strip() or None) if isinstance(value, str) else None
+    )
 
 
 def _manifest_fields(name: str, content: bytes) -> tuple[str | None, str | None]:
@@ -139,39 +143,44 @@ def shallowest(paths: Iterable[str], name: re.Pattern[str]) -> str | None:
 
 
 def _text_of(files: dict[str, bytes], name: re.Pattern[str]) -> str:
-    """The shallowest matching file's text, or empty without one."""
+    """The shallowest matching file's text; empty without one or when it has NULs."""
     path = shallowest(files, name)
-    return "" if path is None else files[path].decode("utf-8", errors="replace")
+    if path is None or b"\x00" in files[path]:
+        return ""
+    return files[path].decode("utf-8", errors="replace")
+
+
+def _first_paragraph(text: str) -> str | None:
+    """The first prose paragraph, past fenced code, setext headings and markup."""
+    for block in re.split(r"\n\s*\n", _FENCE.sub("", text)):
+        lines = block.strip().splitlines()
+        heading = len(lines) > 1 and _UNDERLINE.fullmatch(lines[1].strip())
+        if lines and not lines[0].startswith(_NOT_PROSE) and not heading:
+            return _text(" ".join(block.split()))
+    return None
 
 
 def describe(files: dict[str, bytes]) -> Description:
     """Description and licence from the shallowest manifests, else the README and
     LICENSE; tool names from decorator and registration calls outside tests."""
-    paths = sorted(files, key=lambda path: (path.count("/"), path))
+    own = {
+        path: body for path, body in files.items() if not _NOT_SERVER_CODE.search(path)
+    }
     description = license = None
-    for path in paths:
-        if _NOT_SERVER_CODE.search(path):
-            continue
+    for path in sorted(own, key=lambda path: (path.count("/"), path)):
         try:
-            found, declared = _manifest_fields(path.rsplit("/", 1)[-1], files[path])
+            found, declared = _manifest_fields(path.rsplit("/", 1)[-1], own[path])
         except ValueError:
             continue
         description, license = description or found, license or declared
     if description is None:
-        description = next(
-            (
-                " ".join(block.split())
-                for block in re.split(r"\n\s*\n", _text_of(files, README))
-                if block.strip() and not block.lstrip().startswith(_NOT_PROSE)
-            ),
-            None,
-        )
+        description = _first_paragraph(_text_of(own, README))
     if license is None:
-        license = _text(_text_of(files, _LICENSE).strip().partition("\n")[0])
+        license = _text(_text_of(own, _LICENSE).strip().partition("\n")[0])
     tools = {
         match.decode()
-        for path, content in files.items()
-        if path.endswith(_SOURCE_SUFFIXES) and not _NOT_SERVER_CODE.search(path)
+        for path, content in own.items()
+        if path.endswith(_SOURCE_SUFFIXES)
         for pattern in _TOOL_PATTERNS
         for match in pattern.findall(content)
     }
@@ -188,6 +197,11 @@ async def ingest_server(
 ) -> bool:
     """Store one server's source and row in one transaction; False when the row already
     holds these bytes and metadata, and CAS is written only for a digest it lacks."""
+    if not entry.slug:
+        raise ValueError("Name and group need a letter or digit")
+    if entry.tool_count is not None and not 0 <= entry.tool_count < 2**31:
+        # The int4 column's own range, so the database never answers with a 500.
+        raise ValueError("Tool count must be between 0 and 2147483647")
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
     archive = await source_thread(pack, files)
     digest = "sha256:" + (await source_thread(hashlib.sha256, archive)).hexdigest()
@@ -197,8 +211,8 @@ async def ingest_server(
         "group_name": entry.group,
         "language": entry.language,
         "transport": entry.transport,
-        "upstream": entry.upstream,
-        "version_or_pin": entry.version_or_pin,
+        "upstream": _text(entry.upstream),
+        "version_or_pin": _text(entry.version_or_pin),
         "tool_count": entry.tool_count,
         "needs_credentials": entry.needs_credentials,
         "description": described.description,
@@ -208,6 +222,13 @@ async def ingest_server(
         "size_bytes": len(archive),
     }
     current = await session.get(McpCatalogServer, entry.slug)
+    if current is not None and (current.group_name, current.name) != (
+        entry.group,
+        entry.name,
+    ):
+        raise ValueError(
+            f"{entry.slug} already names {current.group_name}/{current.name}"
+        )
     if current is not None and all(
         getattr(current, column) == value for column, value in values.items()
     ):

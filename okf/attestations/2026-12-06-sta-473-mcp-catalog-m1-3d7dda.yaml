@@ -201,3 +201,24 @@
   status: pass
   method: "Searched for openapi.json; its one sentence names the custom benchmark, fork and private-version routes, which this change leaves alone. The rest of the note was not re-read."
   details: "No change: the roster schema names no catalogue route."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:13:20.157927Z"
+  kind: reread
+  status: pass
+  method: "Review round (headless Sonnet): read the slug, sync, ingest, describe and push paragraphs again against ingest_server (empty slug, tool_count range, blank text, slug owner check), catalog_rows (QUOTE_NONE), describe (own files, _first_paragraph, _text_of NUL skip, _text) and cli._run_mcp_catalog_sync (any other exception fails that server) at this head."
+  details: "States the slug owner refusal, empty slug and tool_count refusals, blank-to-null, the quote-free index, per-server failure of any other error, NUL handling, fenced code and setext headings, and test paths skipped for every field."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:13:21.435959Z"
+  kind: reread
+  status: unknown
+  method: "Review round: read the refusal sentence against the messages in ge_core.harness_package (pack, unpack, _expanded_budget paths) and routers/source_admission.uploaded_archive at this head. The rest of the note was not re-read."
+  details: "The shared size, count and deadline refusals now say Source archive, Source tree and Upload, since the MCP push shares them (STA-473).\nRetraction: Retracted: the method named a function, _expanded_budget, that does not exist in ge_core.harness_package."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:14:00.423603Z"
+  kind: reread
+  status: pass
+  method: "Review round: read the refusal sentence against the messages in ge_core.harness_package (_ArchiveReader.read, source_archive, _unpack, pack, local_files) and routers/source_admission.uploaded_archive at this head. The rest of the note was not re-read."
+  details: "The shared size, count and deadline refusals now say Source archive, Source tree and Upload, since the MCP push shares them (STA-473)."

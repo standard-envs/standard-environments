@@ -116,9 +116,7 @@ class _ArchiveReader(io.BufferedIOBase):
         data = self.source.read(limit if size is None or size < 0 else min(size, limit))
         self.remaining -= len(data)
         if self.remaining < 0:
-            raise SourceBudgetExceeded(
-                "Harness archive exceeds expanded metadata limit"
-            )
+            raise SourceBudgetExceeded("Source archive exceeds expanded metadata limit")
         return data
 
 
@@ -126,7 +124,7 @@ class _ArchiveReader(io.BufferedIOBase):
 def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
     if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+        raise SourceBudgetExceeded("Source archive exceeds 32 MiB")
     try:
         with (
             gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
@@ -136,7 +134,7 @@ def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
         ):
             yield archive
     except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error):
-        raise ValueError("Expected a complete .tar.gz harness archive") from None
+        raise ValueError("Expected a complete .tar.gz source archive") from None
 
 
 def unpack(data: bytes) -> SourceFiles:
@@ -147,7 +145,7 @@ def unpack(data: bytes) -> SourceFiles:
 def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
     """Apply package limits to relative files after optional repository wrapping."""
     if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+        raise SourceBudgetExceeded("Source archive exceeds 32 MiB")
     result = SourceFiles()
     root: str | None = None
     size = 0
@@ -167,7 +165,7 @@ def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
                 directories += 1
                 if directories > MAX_DIRECTORY_HEADERS:
                     raise SourceBudgetExceeded(
-                        "Harness archive exceeds directory count limit"
+                        "Source archive exceeds directory count limit"
                     )
                 continue
             name = safe_path(name)
@@ -176,7 +174,7 @@ def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
             size += member.size
             if size > MAX_UNPACKED or len(result) >= MAX_FILES:
                 raise SourceBudgetExceeded(
-                    "Harness archive exceeds expanded size or file count limit"
+                    "Source archive exceeds expanded size or file count limit"
                 )
             handle = archive.extractfile(member)
             if handle is None:
@@ -206,7 +204,7 @@ def _reject_file_collisions(files: dict[str, bytes]) -> None:
 def pack(files: dict[str, bytes]) -> bytes:
     """Build a deterministic archive from a bounded source tree."""
     if len(files) > MAX_FILES or sum(map(len, files.values())) > MAX_UNPACKED:
-        raise ValueError("Harness tree exceeds expanded size or file count limit")
+        raise ValueError("Source tree exceeds expanded size or file count limit")
     _reject_file_collisions(files)
     buffer = io.BytesIO()
     with (
@@ -225,7 +223,7 @@ def pack(files: dict[str, bytes]) -> bytes:
             archive.addfile(info, io.BytesIO(content))
     data = buffer.getvalue()
     if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
+        raise SourceBudgetExceeded("Source archive exceeds 32 MiB")
     return data
 
 
@@ -419,7 +417,7 @@ def local_files(root: Path) -> SourceFiles:
             total += metadata.st_size
             if total > MAX_UNPACKED or len(files) >= MAX_FILES:
                 raise ValueError(
-                    "Harness tree exceeds expanded size or file count limit"
+                    "Source tree exceeds expanded size or file count limit"
                 )
             files[relative] = file.read_bytes()
             if metadata.st_mode & 0o111:

@@ -59,6 +59,14 @@ def test_catalog_rows_drop_what_the_skip_rules_name(tmp_path):
     assert rows[2][0].needs_credentials is True and rows[2][0].tool_count == 3
 
 
+def test_catalog_rows_read_quote_characters_as_text(tmp_path):
+    """An unbalanced quote in a cell must not swallow the rows after it."""
+    (tmp_path / "index.tsv").write_text(
+        HEADER + _row("a", "g", notes='"beta build') + _row("b", "g") + _row("c", "g")
+    )
+    assert [entry.slug for entry, _ in catalog_rows(tmp_path)] == ["g-a", "g-b", "g-c"]
+
+
 def test_slug_joins_group_and_name_into_one_lowercase_word_run():
     """Separators of any kind become one hyphen, so two groups' names never clash."""
     entry = CatalogEntry("Foo__Bar", "bundles/enterprise-bench-l1-l2-v2", "py", "s")
@@ -102,6 +110,29 @@ def test_describe_falls_back_to_readme_prose_and_the_licence_file():
     found = describe(files)
     assert found.description == "First real paragraph."
     assert found.license == "MIT License"
+
+
+def test_describe_skips_setext_headings_and_fenced_code():
+    """An underlined title and a fence holding a blank line are not prose."""
+    readme = b"My Server\n=========\n\n```bash\n\nnpm install\n```\n\nReal prose.\n"
+    assert describe({"README.md": readme}).description == "Real prose."
+
+
+def test_describe_ignores_readmes_and_licences_in_tests_and_dependencies():
+    """A fixture's README or a vendored LICENSE does not describe the server."""
+    files = {
+        "tests/README.md": b"Fixture folder.\n",
+        "node_modules/x/LICENSE": b"MIT\n",
+        "main.py": b"print(1)\n",
+    }
+    assert describe(files) == mcp_catalog.Description(None, None, [])
+
+
+def test_describe_never_returns_text_postgres_refuses():
+    """A README holding NUL bytes is not text, and a manifest's NUL is dropped."""
+    assert describe({"README.md": "A server".encode("utf-16")}).description is None
+    files = {"package.json": b'{"description": "a\\u0000b", "license": "M\\u0000IT"}'}
+    assert (describe(files).description, describe(files).license) == ("ab", "MIT")
 
 
 def test_describe_has_nothing_to_say_without_manifests_or_readme():
@@ -225,6 +256,47 @@ async def test_a_metadata_change_on_known_bytes_skips_the_store():
     session.commit.assert_awaited_once()
 
 
+async def test_a_slug_another_server_holds_is_refused():
+    """Two names that normalise to one slug never overwrite each other."""
+    digest, size = _stored()
+    held = _row_for(digest, size, group_name="archipelago-calendar", name="x")
+    session, storage = _session(held), _storage(digest, size)
+
+    with pytest.raises(ValueError, match="already names archipelago-calendar/x"):
+        await ingest_server(session, storage, ENTRY, FILES)
+
+    storage.put_bytes.assert_not_awaited()
+    session.execute.assert_not_awaited()
+
+
+async def test_a_name_and_group_without_a_letter_or_digit_are_refused():
+    """An empty slug would key every such server to one row, on either write path."""
+    session, storage = _session(), _storage(*_stored())
+    with pytest.raises(ValueError, match="letter or digit"):
+        await ingest_server(
+            session, storage, CatalogEntry("__", "//", "py", "s"), FILES
+        )
+    session.get.assert_not_awaited()
+
+
+async def test_blank_text_is_null_on_every_write_path():
+    """A pushed blank upstream matches the null the sync stores, so nothing rewrites."""
+    digest, size = _stored()
+    session, storage = _session(_row_for(digest, size)), _storage(digest, size)
+    blank = CatalogEntry(
+        "calendar", "archipelago", "python", "http", " ", "", tool_count=7
+    )
+    assert await ingest_server(session, storage, blank, FILES) is False
+
+
+async def test_a_tool_count_outside_its_column_is_refused():
+    """The int4 column's range is checked before the database answers with a 500."""
+    session, storage = _session(), _storage(*_stored())
+    entry = CatalogEntry("calendar", "archipelago", "python", "http", tool_count=2**31)
+    with pytest.raises(ValueError, match="Tool count"):
+        await ingest_server(session, storage, entry, FILES)
+
+
 async def test_a_server_holding_credentials_is_refused_before_any_write():
     """The credential scan is the rule: a finding stops the server, nothing stored."""
     files = {"config.py": b'TOKEN = "ghp_' + b"a" * 36 + b'"\n'}
@@ -293,6 +365,15 @@ async def test_sync_fails_when_a_server_fails_for_another_reason(monkeypatch, ca
     captured = capsys.readouterr()
     assert code == 1
     assert "failed g-a: bad path" in captured.err
+    assert captured.out.splitlines()[-1] == "stored=1 unchanged=0 refused=0 failed=1"
+
+
+async def test_sync_reports_any_other_error_and_carries_on(monkeypatch, capsys):
+    """A storage or database error fails that server only; the rest still sync."""
+    code = await _sync(monkeypatch, {"a": RuntimeError("store down"), "b": True})
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "failed g-a: store down" in captured.err
     assert captured.out.splitlines()[-1] == "stored=1 unchanged=0 refused=0 failed=1"
 
 

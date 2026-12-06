@@ -183,8 +183,6 @@ async def push_mcp_server(
         tool_count=tool_count,
         needs_credentials=needs_credentials,
     )
-    if not entry.slug:
-        raise HTTPException(422, "Name and group need a letter or digit")
     async with uploaded_archive(request, principal.user_id) as content:
         try:
             files = await source_thread(unpack, content)
