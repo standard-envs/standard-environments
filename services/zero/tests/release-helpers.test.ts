@@ -3,6 +3,20 @@ import {spawn} from 'node:child_process';
 import test from 'node:test';
 import {hookTimeoutMs, isRunning, runBash, spawnScript, waitStdoutHook} from './release-helpers.ts';
 
+/** The grandchild id printed on the first line. Empty output is not a pid. */
+function descendantPid(stdout: string): number {
+  const pid = Number(stdout.trim().split('\n')[0]);
+  if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error(`no descendant PID in stdout: ${JSON.stringify(stdout)}`);
+  return pid;
+}
+
+test('descendantPid rejects a missing grandchild id', () => {
+  /** Verify an empty capture cannot become process-group zero. */
+  assert.throws(() => descendantPid(''), /no descendant PID/);
+  assert.throws(() => descendantPid('0\n'), /no descendant PID/);
+  assert.equal(descendantPid('123\nrest'), 123);
+});
+
 test('waitStdoutHook rejects when the child exits before the marker', {timeout: hookTimeoutMs},
   /** Verify the hook follows child close and does not wait on a clock. */
   async () => {
@@ -53,7 +67,7 @@ test('runBash kills the process group when the deadline passes', {timeout: hookT
   t => {
     const started = Date.now();
     const res = runBash(['-c', 'sleep 30 & echo $!; wait'], process.env, 200);
-    const pid = Number(String(res.stdout).trim());
+    const pid = descendantPid(String(res.stdout));
     t.after(/** Kill the grandchild if the deadline left it running. */ () => {
       try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
     });
@@ -66,7 +80,7 @@ test('runBash kills the process group when the capture buffer fills', {timeout: 
   /** Verify a full stdout buffer still ends the detached grandchild. */
   t => {
     const res = runBash(['-c', 'sleep 30 & echo $!; python3 -c \'print("x"*1500000)\'; wait'], process.env, 3000);
-    const pid = Number(String(res.stdout).split('\n')[0]);
+    const pid = descendantPid(String(res.stdout));
     t.after(/** Kill the grandchild if the buffer path left it running. */ () => {
       try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
     });

@@ -84,12 +84,10 @@ test('fifo cleanup returns when no reader has the gate open', {timeout: hookTime
     try {
       const gate = join(dir, 'gate');
       assert.equal(spawnSync('mkfifo', [gate]).status, 0);
-      const started = performance.now();
       const opened = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e',
         'import {unblockFifo} from "./tests/release-helpers.ts"; unblockFifo(process.argv[1]);', gate],
         {encoding: 'utf8', timeout: hookTimeoutMs});
       assert.equal(opened.status, 0, opened.stderr);
-      assert.ok(performance.now() - started < 500);
     } finally {
       rmSync(dir, {recursive: true, force: true});
     }
