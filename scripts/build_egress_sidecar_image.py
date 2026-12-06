@@ -13,12 +13,14 @@ pinned Harbor's sidecar context so gost.yaml, the entrypoint and
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from ge_core.gcp_batch.egress import sidecar_context_path, sidecar_local_name
@@ -28,6 +30,7 @@ DOCKERFILE = REPO_ROOT / "images" / "egress-sidecar" / "Dockerfile"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 DEFAULT_REPOSITORY = "harbor-egress-sidecar"
 DEFAULT_IMAGE_VERSION = "main"
+LOCK_ROOT = Path.home() / ".cache" / "ge-harbor-sidecar-locks"
 
 
 def docker_command(*, tag: str, push: bool, context: Path) -> list[str]:
@@ -66,17 +69,23 @@ def pushed_digest(tag: str) -> str:
     return f"{repository}@{json.loads(out)['digest']}"
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--registry", default=DEFAULT_REGISTRY, help="<host>/<project>/<repo>"
-    )
-    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
-    parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
-    parser.add_argument("--no-push", action="store_true")
-    args = parser.parse_args(argv)
+@contextmanager
+def _tag_lock(image_version: str):
+    """Serialize a commit-tag publication across Builds on this host."""
+    if not image_version.startswith("sha-"):
+        yield
+        return
+    LOCK_ROOT.mkdir(parents=True, exist_ok=True)
+    with (LOCK_ROOT / f"{image_version}.lock").open("w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
-    tag = f"{args.registry}/{args.repository}:{args.image_version}"
+
+def _publish(args: argparse.Namespace, tag: str) -> int:
+    """Reuse or build one tag and report its digest."""
     if not args.no_push and args.image_version.startswith("sha-"):
         existing = subprocess.run(
             ["docker", "buildx", "imagetools", "inspect", tag],
@@ -111,6 +120,22 @@ def main(argv: list[str] | None = None) -> int:
     if not args.no_push:
         print(f"pushed {pushed_digest(tag)}")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--registry", default=DEFAULT_REGISTRY, help="<host>/<project>/<repo>"
+    )
+    parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
+    parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
+    parser.add_argument("--no-push", action="store_true")
+    args = parser.parse_args(argv)
+
+    tag = f"{args.registry}/{args.repository}:{args.image_version}"
+    with _tag_lock(args.image_version):
+        return _publish(args, tag)
 
 
 if __name__ == "__main__":

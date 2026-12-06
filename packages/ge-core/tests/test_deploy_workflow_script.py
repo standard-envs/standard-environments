@@ -95,6 +95,7 @@ def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
 
 
 def test_main_vm_runtime_files_roll_out_through_a_deploy(repo: Path) -> None:
+    """The two runtime files are deployable; startup-only files are not."""
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "infra/main-vm/compose.yaml")

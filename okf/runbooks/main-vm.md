@@ -427,13 +427,15 @@ logged nothing.
 
    | What changed | VM step | What restarts |
    |---|---|---|
-   | `compose.yaml` only | Copy the compose file into place (below) | The containers whose compose entry changed |
+   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata before the release; no manual step | The containers whose compose entry changed |
    | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
    | `startup.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
 
    The API and worker read Temporal client pairs only when they start, so rotating the pairs
    ends in a VM restart (temporal-server runbook), not in either step here.
+   The installer removes `runtime.previous` after a successful restart; it exists only to
+   restore both files if an install fails, and the previous script remains in git.
 
 Copy the compose file, show its diff, and let `ge-release` apply it:
 

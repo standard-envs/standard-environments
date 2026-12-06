@@ -283,8 +283,8 @@ payloads without the key keep the configured `:main` tag.
 The VM stages
 the image under Harbor's content-addressed name, so nothing is built on the VM
 and Docker Hub is never contacted. A manual run of the script is only needed
-outside the release chain. Registry tags are mutable on purpose: both this and the
-runner tag are resolved to digests at every launch.
+outside the release chain. Released payloads use the sidecar digest; only the
+runner tag and an old payload's fallback `:main` are resolved at launch.
 
 ## Quota holds
 
