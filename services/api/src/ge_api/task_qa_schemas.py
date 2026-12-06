@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 from uuid import UUID
 
@@ -181,11 +182,15 @@ class QaFeedback(QaModel):
     value: Literal["positive", "negative"] | None
 
 
+_SHA256_DIGEST_PATTERN = r"^sha256:[a-f0-9]{64}$"
+_CHECKPOINT_DIGEST_RE = re.compile(_SHA256_DIGEST_PATTERN)
+
+
 class QaChange(QaModel):
     """Proposed prompt bytes and the digest of the version they replace."""
 
     path: str = Field(min_length=1, max_length=1024)
-    base_digest: str = Field(pattern=r"^sha256:[a-f0-9]{64}$")
+    base_digest: str = Field(pattern=_SHA256_DIGEST_PATTERN)
     content: str = Field(max_length=2 * 1024 * 1024)
 
 
@@ -195,6 +200,27 @@ class QaPropose(QaModel):
     request_id: UUID
     rationale: str = Field(min_length=1, max_length=16000)
     changes: list[QaChange] = Field(min_length=1, max_length=200)
+
+
+def _is_checkpoint_artifact(item: object) -> bool:
+    """True when *item* has the trace fields conversation and Zero read."""
+    if not isinstance(item, dict):
+        return False
+    path, digest = item.get("path"), item.get("digest")
+    fmt, size = item.get("format"), item.get("size_bytes")
+    atif = item.get("atif_status")
+    return (
+        isinstance(path, str)
+        and bool(path)
+        and isinstance(digest, str)
+        and bool(_CHECKPOINT_DIGEST_RE.fullmatch(digest))
+        and isinstance(fmt, str)
+        and bool(fmt)
+        and isinstance(size, int)
+        and not isinstance(size, bool)
+        and size >= 0
+        and (atif is None or isinstance(atif, str))
+    )
 
 
 class QaRuntimeEvent(QaModel):
@@ -216,13 +242,17 @@ class QaRuntimeEvent(QaModel):
 
     @model_validator(mode="after")
     def checkpoint_artifacts_are_an_array(self) -> QaRuntimeEvent:
-        """Refuse checkpoint artifacts that cannot be stored as a file list."""
-        if (
-            self.kind == "checkpoint"
-            and "artifacts" in self.payload
-            and not isinstance(self.payload["artifacts"], list)
-        ):
+        """Refuse malformed checkpoint artifact lists or incomplete descriptors."""
+        if self.kind != "checkpoint" or "artifacts" not in self.payload:
+            return self
+        artifacts = self.payload["artifacts"]
+        if not isinstance(artifacts, list):
             raise ValueError("checkpoint artifacts must be an array")
+        if not all(_is_checkpoint_artifact(item) for item in artifacts):
+            raise ValueError(
+                "checkpoint artifact descriptors require non-empty path, sha256 digest,"
+                " format, and non-negative integer size_bytes"
+            )
         return self
 
 

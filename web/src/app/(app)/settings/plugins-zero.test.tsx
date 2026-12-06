@@ -394,6 +394,87 @@ it.each([1, 3])("keeps expanded boundary and older rows while %i insertions repl
   expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
 });
 
+it("keeps an expanded tail row mounted with focus when a live insertion displaces a full two-page window", /** Extend the live window when an insertion pushes out loaded rows. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(100);
+
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  const tailSummary = within(tailRow).getByRole("button");
+  await user.click(tailSummary);
+  tailSummary.focus();
+  expect(tailSummary).toHaveAttribute("aria-expanded", "true");
+
+  act(/** Insert a newer row while the replacement pages settle. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(101);
+  expect(tailRow).toBeInTheDocument();
+  expect(tailSummary).toHaveAttribute("aria-expanded", "true");
+  expect(tailSummary).toHaveFocus();
+
+  act(/** Resolve the extended tail page from Zero. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: [all[99], all[100]],
+    },
+  }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(101);
+  expect(tailRow).toBeInTheDocument();
+  expect(tailSummary).toHaveAttribute("aria-expanded", "true");
+  expect(tailSummary).toHaveFocus();
+  expect(within(panel).getByRole("button", { name: "Load more" })).toBeInTheDocument();
+  expect(pluginsApi.fetchPluginConversations).not.toHaveBeenCalled();
+
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(102);
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+});
+
+it("drops an extended overflow tail page after Zero revocation", /** Never keep an overflow tail across an authority revocation. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(tailRow).toBeInTheDocument();
+
+  vi.mocked(pluginsApi.fetchPluginConversations).mockRejectedValue(new api.ApiRequestError("Forbidden", 403));
+  act(/** Revoke the extended overflow tail page. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: { zeroReadRevokedAt: 1 },
+    },
+  }));
+  await waitFor(/** Confirm withdrawn tail row is removed. */ () => expect(tailRow).not.toBeInTheDocument());
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
+});
+
 it.each(["viewer", "role", "allowed role", "list generation", "Zero revocation", "denied REST"])("clears a retained cursor tail after %s changes its authority", /** Clear rows when their authority changes. */ async (change) => {
   const first = Array.from({ length: 51 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
   const key = JSON.stringify(["benchmark-builder", undefined]);
@@ -482,4 +563,233 @@ it("does not render retained REST history data after an authorization refusal", 
   await act(/** Apply the cache invalidation. */ async () => { await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] }); });
   expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
   expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
+});
+
+it("refreshes retained overflow tail rows when checkpoint files change without changing row identity", /** Keep tail file lists and download callbacks fresh. */ async () => {
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  const updatedTail = {
+    ...all[99],
+    files: [
+      ...all[99].files,
+      { index: 1, path: ".claude/sessions/updated-100.atif.json", format: "atif", atif_status: "converted", size_bytes: 256 },
+    ],
+  };
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  const file = vi.spyOn(pluginsApi, "fetchPluginConversationFile").mockResolvedValue({ filename: "updated-100.atif.json", blob: new Blob(["{}"]) });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(/** Suppress browser downloads. */ () => {});
+  const user = userEvent.setup();
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(tailRow).toBeInTheDocument();
+
+  act(/** Update checkpoint files on the tail row without changing id, timestamp, or status. */ () => replica.commit({
+    conversations: { [page1Key]: all.slice(0, 51), [page2Key]: [...all.slice(50, 99), updatedTail, all[100]] },
+  }));
+  act(/** Displace the tail into a pending overflow page so retainedOverflowItems renders it. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  const retainedTail = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  await user.click(within(retainedTail).getByRole("button"));
+  expect(within(retainedTail).getByText(".claude/sessions/updated-100.atif.json")).toBeInTheDocument();
+  await user.click(within(retainedTail).getByRole("button", { name: /updated-100\.atif\.json/i }));
+  expect(file).toHaveBeenCalledWith(all[99].sessionId, {
+    index: 1,
+    path: ".claude/sessions/updated-100.atif.json",
+    format: "atif",
+    atifStatus: "converted",
+    sizeBytes: 256,
+  });
+  expect(saved).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes retained overflow tail rows when only row status changes without changing identity", /** Republish tail status updates before an overflow shift. */ async () => {
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  const updatedTail = { ...all[99], status: "failed" };
+  chatRows({ [page1Key]: all.slice(0, 51), [page2Key]: all.slice(50, 101) });
+  const user = userEvent.setup();
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  const tailRow = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(within(tailRow).getByText("idle")).toBeInTheDocument();
+
+  act(/** Update only status on the tail row without changing id, timestamp, or files. */ () => replica.commit({
+    conversations: { [page1Key]: all.slice(0, 51), [page2Key]: [...all.slice(50, 99), updatedTail, all[100]] },
+  }));
+  expect(within(tailRow).getByText("failed")).toBeInTheDocument();
+
+  act(/** Displace the tail into a pending overflow page so retainedOverflowItems renders it. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  const retainedTail = panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`) as HTMLElement;
+  expect(within(retainedTail).getByText("failed")).toBeInTheDocument();
+  expect(within(retainedTail).queryByText("idle")).toBeNull();
+});
+
+it("expands past a full live overflow tail on the next Load more click", /** Jump past a full overflow window instead of adding only one page. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted50 = Array.from({ length: 50 }, /** Build one newer conversation row. */ (_, index) => ({
+    ...conversation(index + 1000),
+    createdAt: `2026-12-03T12:00:02.${String(999999 - index).padStart(6, "0")}Z`,
+  }));
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const overflowPage2Key = JSON.stringify(["benchmark-builder", { createdAt: inserted50[49].createdAt, id: inserted50[49].sessionId }]);
+  const page3Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51) });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+
+  act(/** Shift the entire initial 50-row tail into a full 50-row overflow window. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [...inserted50, all[0]],
+      [overflowPage2Key]: all.slice(0, 51),
+      [page3Key]: [all[50]],
+    },
+  }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(100);
+  const loadMore = await within(panel).findByRole("button", { name: "Load more" });
+
+  await user.click(loadMore);
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(101);
+  expect(panel.querySelector(`[data-analysis-id="${all[50].sessionId}"]`)).toBeInTheDocument();
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+});
+
+it("withdraws the displayed tail on history error so stale rows cannot return while overflow is pending", /** Never resurrect pre-error tail rows when overflow awaits Zero. */ async () => {
+  const user = userEvent.setup();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(1000), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({ [page1Key]: all.slice(0, 51) });
+  vi.mocked(pluginsApi.fetchPluginConversations)
+    .mockResolvedValueOnce(all.slice(50, 101).map(/** Convert replica row to REST shape. */ (row) => ({ ...row, error: null, files: [] })))
+    .mockRejectedValueOnce(new api.ApiRequestError("Forbidden", 403));
+  show(client);
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
+
+  await act(/** Put the active REST tail into error within the same authority. */ async () => {
+    await client.invalidateQueries({ queryKey: ["settings", "plugins", "benchmark-builder", "conversations"] });
+  });
+  await waitFor(/** Confirm the tail row leaves screen on error. */ () =>
+    expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeNull());
+  expect(await within(panel).findByRole("alert")).toHaveTextContent("Could not read the conversations.");
+
+  act(/** Shift into a pending overflow page so any non-revoked stale tail would reappear. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeNull();
+});
+
+it("orders equal-timestamp overflow cursors strictly by lowercase session id", /** Retain strictly smaller ids and exclude equal/larger ids on microsecond ties. */ async () => {
+  const user = userEvent.setup();
+  const tiedAt = "2026-12-03T12:00:00.123456Z";
+  const page1 = [
+    ...Array.from({ length: 48 }, /** Build one newer conversation row. */ (_, index) => conversation(index + 1)),
+    { ...conversation(49), sessionId: "session-eq-50e", createdAt: tiedAt },
+    { ...conversation(50), sessionId: "session-eq-50d", createdAt: tiedAt },
+    { ...conversation(51), sessionId: "session-eq-50C", createdAt: tiedAt },
+  ];
+  const page2Extra = [
+    ...Array.from({ length: 48 }, /** Build page-2 rows down to tied tail. */ (_, index) => conversation(52 + index)),
+    { ...conversation(100), sessionId: "session-eq-50C", createdAt: tiedAt },
+    { ...conversation(101), sessionId: "session-eq-50b", createdAt: tiedAt },
+    { ...conversation(102), sessionId: "session-eq-50A", createdAt: tiedAt },
+  ];
+  const inserted = { ...conversation(999), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50d" }]);
+  const page3Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50b" }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50e" }]);
+  const shiftedPage3Key = JSON.stringify(["benchmark-builder", { createdAt: tiedAt, id: "session-eq-50C" }]);
+  chatRows({
+    [page1Key]: page1,
+    [page2Key]: page2Extra,
+    [page3Key]: [{ ...conversation(102), sessionId: "session-eq-50A", createdAt: tiedAt }],
+  });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelector('[data-analysis-id="session-eq-50d"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50C"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50b"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50A"]')).toBeNull();
+
+  act(/** Shift both page boundaries back onto equal-microsecond ties while overflow awaits Zero. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...page1.slice(0, 50)],
+      [shiftedPage2Key]: [page1[49], ...page2Extra.slice(0, 50)],
+      [shiftedPage3Key]: ZERO_PENDING,
+    },
+  }));
+  // Page 1 ends at 50e, page 2 carries 50d..50C (< 50e), and pending page 3 retains 50b (< 50C case-insensitively) without below-floor 50A.
+  expect(panel.querySelector('[data-analysis-id="session-eq-50e"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50d"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50C"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50b"]')).toBeInTheDocument();
+  expect(panel.querySelector('[data-analysis-id="session-eq-50A"]')).toBeNull();
+});
+
+it("keeps the overflow tail after an authority generation bump without row changes", /** Accept settled nextTail under the new authority so later inserts cannot drop the floor row. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(999), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({
+    listGeneration: 1,
+    [page1Key]: all.slice(0, 51),
+    [page2Key]: all.slice(50, 101),
+  });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
+
+  act(/** Change authority without changing the loaded rows. */ () => replica.commit({ listGeneration: 2 }));
+  act(/** Shift the old tail row into a pending overflow page. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
 });
