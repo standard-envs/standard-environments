@@ -441,23 +441,40 @@ def local_files(root: Path) -> SourceFiles:
         """Never publish a partial tree when a source directory cannot be read."""
         raise error
 
+    def changed(directory: str) -> ValueError:
+        """The refusal for a kept folder the walk lists as another folder, or skips."""
+        relative = Path(directory).relative_to(root).as_posix()
+        return ValueError(f"Source path changed while collected: {relative}")
+
+    # Each folder the filter keeps must be the one the walk lists: walking by path can
+    # list a link swapped in after the check, and either walk skips one in silence.
+    kept: dict[str, os.stat_result] = {}
     # Where the walk has folder descriptors, every check and read goes through them, so
     # a link swapped in after a check cannot send a read outside the tree.
     for directory, directories, filenames, directory_fd in _walk(
         root, refuse_traversal_error
     ):
         current = Path(directory)
-        directories[:] = [
-            name
-            for name in directories
-            if name not in ignored
-            and not stat.S_ISLNK(
-                os.lstat(
-                    _entry(directory, name, directory_fd), dir_fd=directory_fd
-                ).st_mode
+        if directory in kept:
+            listed = (
+                os.lstat(directory) if directory_fd is None else os.fstat(directory_fd)
             )
-            and not git_ignored(root, current / name, directory=True)
-        ]
+            if not os.path.samestat(listed, kept.pop(directory)):
+                raise changed(directory)
+        names = []
+        for name in directories:
+            if name in ignored:
+                continue
+            metadata = os.lstat(
+                _entry(directory, name, directory_fd), dir_fd=directory_fd
+            )
+            if stat.S_ISLNK(metadata.st_mode) or git_ignored(
+                root, current / name, directory=True
+            ):
+                continue
+            kept[os.path.join(directory, name)] = metadata
+            names.append(name)
+        directories[:] = names
         for name in filenames:
             file = current / name
             if name in ignored or any(
@@ -482,4 +499,6 @@ def local_files(root: Path) -> SourceFiles:
             files[relative] = _read_checked(entry, directory_fd, metadata, relative)
             if metadata.st_mode & 0o111:
                 files.executables.add(relative)
+    if kept:
+        raise changed(min(kept))
     return files

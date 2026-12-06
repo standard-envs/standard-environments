@@ -350,15 +350,16 @@ def test_local_files_refuses_special_files_before_reading(
         )
 
 
-def _swap_before_read(monkeypatch, target, replace):
-    """Run *replace* once, between the collector's checks of *target* and its read."""
+def _swap_before_read(monkeypatch, target, replace, *, folder=False):
+    """Run *replace* once, between the collector's checks of *target* and its read, or
+    its descent when *target* is a *folder*."""
     from ge_core import harness_package
 
     checked = harness_package.git_ignored
 
     def swap(root, path, directory=False):
         """The last check before the read: swap the entry, then answer as before."""
-        if path == target and not directory:
+        if path == target and directory == folder:
             replace()
         return checked(root, path, directory=directory)
 
@@ -419,6 +420,63 @@ def test_local_files_refuses_a_file_that_shrinks_after_its_checks(
         ValueError, match="^Source path changed while collected: main.py$"
     ):
         _harness.local_files(tmp_path)
+
+
+def _linked_away(source, outside):
+    """A tree whose folder `pkg` holds `main.py`, and a function that moves `pkg` aside
+    and links its name to *outside*, which holds its own `main.py`."""
+    (source / "pkg").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "main.py").write_bytes(b"outside\n")
+    (source / "pkg" / "main.py").write_bytes(b"inside\n")
+
+    def replace():
+        """Move the folder aside and link its name to the folder outside."""
+        (source / "pkg").rename(source.parent / "moved")
+        (source / "pkg").symlink_to(outside)
+
+    return replace
+
+
+@pytest.mark.parametrize("by_path", [False, True], ids=["fwalk", "by path"])
+def test_local_files_refuses_a_folder_swapped_after_its_checks(
+    tmp_path, monkeypatch, by_path
+):
+    """A folder swapped for a link after the filter keeps it is refused on either walk,
+    never left out of the tree in silence."""
+    import os
+
+    source = tmp_path / "source"
+    replace = _linked_away(source, tmp_path / "outside")
+    if by_path:
+        monkeypatch.delattr(os, "fwalk")
+    _swap_before_read(monkeypatch, source / "pkg", replace, folder=True)
+    with pytest.raises(ValueError, match="^Source path changed while collected: pkg$"):
+        _harness.local_files(source)
+
+
+def test_local_files_refuses_a_folder_swapped_before_the_walk_lists_it(
+    tmp_path, monkeypatch
+):
+    """Walking by path, a folder swapped for a link after `os.walk` checks it but before
+    it lists it is refused, never read from outside the tree."""
+    import os
+
+    source = tmp_path / "source"
+    replace = _linked_away(source, tmp_path / "outside")
+    monkeypatch.delattr(os, "fwalk")
+    islink = os.path.islink
+
+    def checked(path):
+        """`os.walk`'s check before it queues `pkg`: answer, then swap it once."""
+        answer = islink(path)
+        if os.fspath(path) == os.fspath(source / "pkg") and not answer:
+            replace()
+        return answer
+
+    monkeypatch.setattr(os.path, "islink", checked)
+    with pytest.raises(ValueError, match="^Source path changed while collected: pkg$"):
+        _harness.local_files(source)
 
 
 def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
