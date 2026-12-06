@@ -2001,11 +2001,19 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
         sys.modules[__name__], "_real_task", lambda *_args: ["sh", "-c", "sleep 600"]
     )
     monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: stalled)
-    monkeypatch.setattr(select, "select", lambda *_args: ([], [], []))
+    timeouts: list[float | None] = []
+
+    def stalled_select(_read, _write, _error, timeout=None):
+        """Record the deadline the start wait was given and answer no readiness."""
+        timeouts.append(timeout)
+        return [], [], []
+
+    monkeypatch.setattr(select, "select", stalled_select)
 
     with pytest.raises(AssertionError, match="'' in 1 s"):
         _signalled_task(tmp_path, monkeypatch, own_group=False, start_seconds=1)
 
+    assert timeouts == [1]
     assert stalled.killed
     assert stalled.waited
     assert stalled.returncode == -signal.SIGKILL
