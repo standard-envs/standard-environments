@@ -4,9 +4,10 @@ import type postgres from 'postgres';
 import {HELD_DEADLINE_MS} from '../src/handler.ts';
 import {permissionsReader, readerClient} from '../src/permissions.ts';
 
-/** A tagged-template client that answers every read with *rows* and records each read's bound values. */
-function answering(rows: {permissions: string[]; role: string}[], bound: unknown[][]): postgres.Sql {
-  return ((/** Record the values bound into the read. */ _strings: TemplateStringsArray, ...values: unknown[]) => {
+/** Answer from rows while recording the SQL template and bound values. */
+function answering(rows: {permissions: string[]; role: string}[], bound: unknown[][], queries: string[]): postgres.Sql {
+  return ((/** Record the query and values bound into the read. */ strings: TemplateStringsArray, ...values: unknown[]) => {
+    queries.push(strings.join('?'));
     bound.push(values);
     return Promise.resolve(rows);
   }) as unknown as postgres.Sql;
@@ -15,10 +16,10 @@ function answering(rows: {permissions: string[]; role: string}[], bound: unknown
 test('the reader client bounds every read with the server-side statement timeout, by default the held deadline', /** Read
  *  the client's parsed options, which open no connection. */ async t => {
   const bounded = readerClient('postgresql://ge:ge@localhost:5432/ge_test_reader', 50);
-  const unbounded = readerClient('postgresql://ge:ge@localhost:5432/ge_test_reader');
-  t.after(/** Close both clients. */ () => Promise.all([bounded.end({timeout: 1}), unbounded.end({timeout: 1})]));
+  const defaultDeadline = readerClient('postgresql://ge:ge@localhost:5432/ge_test_reader');
+  t.after(/** Close both clients. */ () => Promise.all([bounded.end({timeout: 1}), defaultDeadline.end({timeout: 1})]));
   assert.equal(bounded.options.connection.statement_timeout, 50);
-  assert.equal(unbounded.options.connection.statement_timeout, HELD_DEADLINE_MS);
+  assert.equal(defaultDeadline.options.connection.statement_timeout, HELD_DEADLINE_MS);
 });
 
 // Review finding (no real-schema test of deactivation) shown invalid: Tests rules 5 and 9 bar a database
@@ -27,8 +28,11 @@ test('the reader client bounds every read with the server-side statement timeout
 test('the reader returns the stored list and role, and an empty list and role for an unknown account', /** Answer the
  *  read from rows the test hands it. */ async () => {
   const bound: unknown[][] = [];
+  const queries: string[] = [];
   const stored = [{permissions: ['user:alice', 'org:acme'], role: 'lab'}];
-  assert.deepEqual(await permissionsReader(answering(stored, bound))('alice'), {keys: ['user:alice', 'org:acme'], role: 'lab'});
-  assert.deepEqual(await permissionsReader(answering([], bound))('nobody'), {keys: [], role: ''});
+  assert.deepEqual(await permissionsReader(answering(stored, bound, queries))('alice'), {keys: ['user:alice', 'org:acme'], role: 'lab'});
+  assert.deepEqual(await permissionsReader(answering([], bound, queries))('nobody'), {keys: [], role: ''});
   assert.deepEqual(bound, [['alice'], ['nobody']]);
+  const expectedQuery = 'SELECT permissions, role FROM public.users WHERE user_id = ?';
+  assert.deepEqual(queries, [expectedQuery, expectedQuery]);
 });
