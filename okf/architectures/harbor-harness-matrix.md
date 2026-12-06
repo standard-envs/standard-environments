@@ -444,6 +444,47 @@ lockfile, API/worker services, and a rebuilt Batch runner image. A local image
 build does not constitute a cloud rollout.
 
 
+## Harbor 0.28 pin (2026-12-05)
+
+GE pins Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
+STA-377; GE's port is STA-378). [Harbor fork pin history](harbor-fork-pin-history.md) holds
+the error-policy and environment changes. For harnesses:
+
+- **Two new agents, unproven.** `opencode-v2` (`harbor.agents.installed.opencode_v2`, a
+  subclass of opencode that installs the official `@opencode/cli`) and `kiro-cli`
+  (`harbor.agents.installed.kiro_cli`, which sends every model to Kiro's own service with
+  `KIRO_API_KEY` and sets no base URL) join `HARBOR_PINNED_NATIVE_AGENT_NAMES`. Each has an
+  undetermined provider row with a sourced gateway blocker, so neither gets a gateway route,
+  and `OPAQUE` in `test_harness_host_coverage.py` refuses both on on-demand tasks until
+  `REVIEWED_HOSTS` has a row. STA-478 offers and proves them.
+- **Rows re-quoted against the new source.** acp's evidence names
+  `ACP_RUNNER_REQUESTED_MODEL`; copilot-cli's key symbol is `_resolve_auth_env`; openclaw
+  accepts `google`, so the snapshot gains `openclaw | google`, which hands the CLI
+  `google/model-x-1` whole with `GOOGLE_API_KEY`; fabric's evidence quotes its install-extra
+  message.
+- **opencode's `variant`** is now `reasoning_effort` (alias `variant`, flag `--variant`). It
+  is still a free string with no catalog binding, so it stays hidden from the launcher.
+- **New launch options.** `skip_install` (every installed agent) and copilot-cli's
+  `enable_github_mcp_server` are denied by name, as above. The rest are user-facing and
+  listed in the Run setup guide: copilot-cli's `fusion_tier`, pi's `max_output_tokens` and
+  `context_window`, computer-1's `gemini_environment`, opencode-v2's `openai_api` and
+  `codemode`, and kiro-cli's `reasoning_effort`.
+- **A `configure()` step.** 0.28 runs `configure()` after `install()`, also when the install
+  is skipped, and deerflow, goose, junie, gemini-cli, nemo-agent and openhands-sdk now write
+  their config files or upload their runners there. `test_harness_launch_snapshot.py` calls
+  `configure()` before `run()` so those files stay in the snapshot, and it scrubs the run id
+  from upload paths.
+- **Launch diffs reviewed.** 54 cases changed only in the shell's `set -o pipefail` prefix.
+  claude-code, codex and opencode read the instruction from a mode-600 file in place of an
+  argument or env var. copilot-cli adds `--disable-mcp-server github-mcp-server` and a
+  usage-file probe. pi passes the instruction through an env var. kimi-cli's prompt pipe
+  became a Python supervisor. grok-build writes its output only to its log and tails it.
+  antigravity-sdk runs its runner with `uv run --script`. Every gateway launch still sends
+  the gateway model whole.
+- **Egress hosts.** kiro-cli's setup adds `cli.kiro.dev` and `kiro.dev`, opencode-v2's adds
+  nothing beyond the shared install hosts, and muse-code adds `lookaside.facebook.com`, its
+  release-manifest download in `_install_release`. Neither new agent lists an inference host.
+
 ## Harbor 0.25 pin (2026-11-11)
 
 This section is dated by the first 0.25 pin; each later move is dated in
@@ -746,8 +787,11 @@ descriptors (`kwarg`, `type` in str/int/bool/enum, `choices`, `default`).
 `ge_core.harbor.launch_options` projects them into `LaunchOption` rows per
 harness and applies one policy: enum, bool and int options are user-facing by
 default; free strings are not unless the provider row binds them to a catalog
-field; command, path, package, permission and cost-limit names are denied until
-reviewed (`LAUNCH_OPTION_POLICY.denied_names`). The provider row's
+field; command, path, package, install, tool, permission and cost-limit names are
+denied until reviewed (`LAUNCH_OPTION_POLICY.denied_names`). Since the Harbor 0.28 pin that
+includes `skip_install`, which runs the task image's own CLI outside the pinned version on
+every installed agent, and copilot-cli's `enable_github_mcp_server`, which lets the agent
+look up upstream repositories, issues and PRs; both stay hidden on every lane. The provider row's
 `catalog_option_bindings` (codex: `reasoning_effort → efforts`) turns a bound
 option into an enum over `effort_values`, and a picked catalog model narrows it
 further at admission. Since 2026-10-12, bounded reasoning options publish

@@ -58,11 +58,11 @@ covers: []
 
 ## Contract Overview
 
-`GET /agents` resolves every native harness of the pinned Harbor (46 at 0.25) and twelve maintained
+`GET /agents` resolves every native harness of the pinned Harbor (46 at 0.25, 48 at 0.28) and twelve maintained
 direct policies against the caller's credential metadata and the retained
 harness registry. It returns availability, an actionable refusal reason, a
 model catalog, and source-backed routing facts. The default page size is 100,
-which includes all 58 current roster rows; explicit `limit` and `offset` remain
+which includes every current roster row; explicit `limit` and `offset` remain
 bounded pagination controls.
 
 Direct policies use the OpenRouter API-key credential path. Their binding,

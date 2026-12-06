@@ -56,7 +56,7 @@ API origin, Cloud Storage's JSON API included. Setup hosts add to what
 with neither a row nor an accepted provider is refused on an on-demand task. An explicitly
 offline verifier retains its own network policy.
 
-A harness CLI's version can be picked only when its pinned Harbor installer reads the requested version. `HARNESS_RELEASES` in `packages/ge-core/src/ge_core/harbor/harness_releases.py` holds one row per such harness: the Harbor kwarg carrying the version, the release source and package, the accepted version shape, whether the trajectory reports the CLI's own version, the release's linux build (`ReleaseArtifact`), and for an installer that verifies its own download, the kwarg carrying the release's digests (`digests_kwarg`).
+A harness CLI's version can be picked only when its pinned Harbor installer reads the requested version. `HARNESS_RELEASES` in `packages/ge-core/src/ge_core/harbor/harness_releases.py` holds one row per such harness: the Harbor kwarg carrying the version, the release source and package, the accepted version shape, whether the trajectory reports the CLI's own version, the release's linux build (`ReleaseArtifact`), and for an installer that verifies its own download, the kwarg carrying the release's digests (`digests_kwarg`). An npm row whose installer pipes the version to a vendor script in place of the package names that script (`install_script`): since the Harbor 0.28 pin (STA-378), claude-code installs every release through `https://downloads.claude.ai/claude-code-releases/bootstrap.sh`, which 0.25 used everywhere except Alpine, and its versions are still read from npm.
 
 ## Rows today
 

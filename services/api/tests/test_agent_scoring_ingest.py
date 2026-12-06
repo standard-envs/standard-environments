@@ -141,6 +141,67 @@ async def test_ingest_does_not_synthesize_zero_after_a_local_verifier_refusal(
     assert rewards == ([] if earned is None else [("reward", earned, "scored")])
 
 
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+async def test_ingest_stores_a_non_zero_agent_exit_for_every_agent(
+    monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit as it does any agent's;
+    ingest stores it as the trial's error whatever the verifier scored."""
+    finished = "2026-12-05T23:00:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "agent_info": {"name": agent, "version": "1.0.0", "model_info": None},
+        "exception_info": {
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "Oracle solution exited with code 3",
+        },
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "verifier": {"started_at": finished},
+        "reward_valid": False,
+    }
+
+    stored, _ = await _capture_grade(monkeypatch, payload, results._TrialEvidence())
+
+    assert stored["exception_type"] == "NonZeroAgentExitCodeError"
+
+
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+async def test_ingest_fails_a_split_runs_non_zero_agent_exit_for_every_agent(
+    monkeypatch: pytest.MonkeyPatch, agent: str
+) -> None:
+    """A split run's agent record carrying a non-zero exit fails the attempt, the
+    oracle's `solve.sh` exit included, even after the grader scored it."""
+    finished = "2026-12-05T23:00:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "verifier": {"started_at": finished},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+    }
+    evidence = results._TrialEvidence(
+        authority="batch_attested",
+        batch_tree=True,
+        reward_details_present=True,
+        agent_record={
+            "finished_at": finished,
+            "agent_info": {"name": agent, "version": "1.0.0", "model_info": None},
+            "exception_info": {
+                "exception_type": "NonZeroAgentExitCodeError",
+                "exception_message": "Oracle solution exited with code 3",
+            },
+            "agent_execution": {"finished_at": finished},
+            "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+        },
+    )
+
+    stored, _ = await _capture_grade(monkeypatch, payload, evidence)
+
+    assert stored["harbor_payload"].get("_ge_attempt_outcome") == "failed"
+
+
 async def _capture_grade(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],

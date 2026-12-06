@@ -24,8 +24,7 @@ from harbor.agents.installed.base import (
 
 from ge_core.harbor.error_policy import (
     REWARD_VALID_TYPES,
-    FailureCause,
-    error_policy,
+    exhausted_budget,
     refused,
     retry_can_help,
     reward_counts,
@@ -317,8 +316,8 @@ _IMAGE_BUILD_FAILURES = {
 
 #: Harbor exceptions raised at the grader stage, which name a verifier-phase failure.
 #: Review (1863, derive from Harbor): its causes name no stage. Only 4 of these are
-#: VERIFIER_FAILED, 2 share SANDBOX_FAILED with agent setup, 3 have no row; the pin
-#: test fails when Harbor adds a VERIFIER_FAILED row missing here.
+#: VERIFIER_FAILED at 0.25, 2 share SANDBOX_FAILED with agent setup, 3 have no row;
+#: 0.28 has no cause, so `test_error_policy.py` holds the four 0.25 rows here.
 GRADER_EXCEPTION_TYPES = frozenset(
     {
         "AddTestsDirError",
@@ -482,9 +481,7 @@ def budget_zero_key(
         not kinds
         or reward_errors
         or any(
-            not isinstance(kind, str)
-            or error_policy(kind).cause is not FailureCause.AGENT_EXHAUSTED_BUDGET
-            for kind in kinds
+            not isinstance(kind, str) or not exhausted_budget(kind) for kind in kinds
         )
     ):
         return None

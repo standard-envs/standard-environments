@@ -1,0 +1,32 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-05T22:52:05.283283Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_local_runner.py and read its one passage, Test polling families (the _await_terminal helpers), against the diff: STA-378 changes only the codex upload assertion in that file (0.28 uploads the instruction as a private file) and leaves the _await_terminal helpers untouched. The rest of the note was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-05T22:52:06.897279Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for langgraph and pinned_clis and read the conversation-CLIs passage against pinned_clis.toml: the only change is the langgraph row's version, 0.25.0 to 0.28.0, which the note does not name; it still says nothing is installed or version-checked for that row, and harbor.agents.installed.langgraph_runner still imports on the 0.28 pin. The rest of the note was not re-read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-05T23:31:17.266890Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for Harbor, revisions and hashes. STA-378 changes uv.lock only to move the Harbor fork pin; the note names no Harbor revision, and its uv.lock sha256 is recorded at the experiment's base 84272b6d0, which stays true as history. The rest of the note was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-05T23:45:28.264564Z"
+  kind: reread
+  status: pass
+  method: "Reread scoped to agent_roster.py, the source STA-378 changes: read the Contract Overview and the shared-vocabulary list against agent_roster.py. HARBOR_PINNED_NATIVE_AGENT_NAMES holds 48 distinct names (46 at merge base 3ad2fbe464, plus opencode-v2 and kiro-cli), matching '46 at 0.25, 48 at 0.28'. AgentAvailability, ModelCatalogState (four states, no prefix field), HarnessRoutingClass (five) and HarnessRoutingMechanism (six) match their enum values, and NativeAgentDefinition carries the provider, credential kinds, catalog state and optional model connection the note names. Also read the two other passages naming the pinned Harbor (OpenRouter choices, launch_options); neither cites the roster's size. The gateway, own-key, launcher and verdict-row passages, whose sources this PR does not change, were not re-read against their code, and the twelve direct policies and 26 provenance entries were not recounted."
+  details: "The pinned native roster grows from 46 to 48 names; the default page no longer names a row count."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-06T00:17:30.008722Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact only because reviewed_hosts.py is a source. The edit rewrites the claude-code row's install comment. Searched the note for reviewed_hosts, claude-code, alpine, bootstrap and npm; read its lines 78-90 on the Muse Code row, which the edit leaves unchanged. Did not reread the rest of the note."
+  details: "reviewed_hosts.py: the claude-code row's comment now says Harbor 0.28 runs the native bootstrap on every image, Alpine included."

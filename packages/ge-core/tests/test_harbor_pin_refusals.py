@@ -401,7 +401,9 @@ def _single_step_trial(tmp_path: Path, error: Exception, agent: Any = None) -> A
     # this way too, since a real one needs a task dir, an environment and a config;
     # these are the attributes `_run_agent` and `_run_verifier` read on efd01db7.
     trial = object.__new__(SingleStepTrial)
-    trial.config = SimpleNamespace(verifier=SimpleNamespace(disable=False))
+    trial.config = SimpleNamespace(
+        verifier=SimpleNamespace(disable=False), override_error_policy={}
+    )
     trial.task = SimpleNamespace(
         instruction="solve the task",
         config=SimpleNamespace(

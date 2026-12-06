@@ -771,15 +771,13 @@ class LocalHarborRunner:
             environment["import_path"] = _PINNED_ENVIRONMENT
             environment["kwargs"] = {"frozen_images": aliases}
         if environment["import_path"] is not None:
-            requested_stream = HarborEnvironmentConfig.model_validate(
-                environment
-            ).stream
-            # Pinned Harbor rejects streaming imports before constructing Docker;
-            # our adapter restores the canonical request after that factory check.
+            requested = HarborEnvironmentConfig.model_validate(environment)
+            # Pinned Harbor rejects SSH on imports before building Docker; our adapter
+            # restores the factory's request (stream or record) after that check.
             environment["kwargs"] = {
                 **(environment.get("kwargs") or {}),
-                "stream": False,
-                "requested_docker_stream": requested_stream,
+                "enable_ssh": False,
+                "requested_docker_stream": requested.stream or requested.record,
                 # Harbor 0.25 mounts a trial's logs on the host only when asked; the
                 # live transcript and an interrupted trial's logs are read from it.
                 "auto_mounting": True,

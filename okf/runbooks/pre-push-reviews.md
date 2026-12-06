@@ -434,8 +434,8 @@ source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime
 Since 2026-12-05 `cli/tests/test_litellm_proxy_pin.py` does the same for the production LiteLLM proxy image,
 running for a change to `images/litellm-proxy/` or `infra/litellm/uv.lock` and failing when `litellm_image` was not built from them.
 Since 2026-11-11 a `uv.lock` change also selects tests that compare the installed
-Harbor with what GE records or reads from it; `HARBOR_READERS` now names fifteen (`test_error_policy.py` since
-issue 1863, `test_harbor_pin_criteria.py` since `STA-142`, and `test_harbor_pin_cpus.py` since `STA-353`): a Harbor pin move changes the
+Harbor with what GE records or reads from it; `HARBOR_READERS` now names seventeen (`test_error_policy.py` since
+issue 1863, `test_harbor_pin_criteria.py` since `STA-142`, `test_harbor_pin_cpus.py` since `STA-353`, and `test_local_runner_environments.py` and `test_evaluation_config_runner_fields.py` since `STA-378`): a Harbor pin move changes the
 lock, and no Harbor test names it. A package's `pyproject.toml` alone selects none of
 them. They are listed in "Moving this repo's pin" in `okf/runbooks/harbor-update.md`.
 Since 2026-11-24 a run-analysis `plugin.toml` or `src/` change selects both ge-core plugin-exec

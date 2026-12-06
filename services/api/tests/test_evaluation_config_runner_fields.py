@@ -52,6 +52,51 @@ def test_runner_derived_hosts_and_harbor_stream_keep_a_run_comparable(
     assert _own_sign_in(_payload(fixture), provider) is not None
 
 
+@pytest.mark.parametrize(
+    ("fixture", "provider"),
+    [
+        ("claude_code_byo_oauth", CredentialProvider.ANTHROPIC),
+        ("antigravity_byo_oauth", CredentialProvider.ANTIGRAVITY),
+    ],
+)
+def test_a_run_stored_on_harbor_025_and_028_has_one_identity(
+    fixture: str, provider: CredentialProvider
+) -> None:
+    """0.28 writes `schema_version`, `override_error_policy` and `environment.record`
+    at their defaults; a 0.25 trial and its 0.28 rewrite compare as one run."""
+    from harbor.models.trial.config import TrialConfig
+
+    stored = _payload(fixture)
+    rewritten = deepcopy(stored)
+    rewritten["config"] = TrialConfig.model_validate(stored["config"]).model_dump(
+        mode="json"
+    )
+    assert {"schema_version", "override_error_policy"} <= rewritten["config"].keys()
+
+    derived = _own_sign_in(stored, provider)
+    assert derived is not None
+    assert _own_sign_in(rewritten, provider) == derived
+
+
+@pytest.mark.parametrize(
+    ("where", "name", "value"),
+    [
+        (None, "override_error_policy", {"AgentTimeoutError": {"should_retry": True}}),
+        (None, "schema_version", 2),
+        ("environment", "record", True),
+    ],
+)
+def test_a_changed_harbor_028_trial_control_leaves_the_run_unresolved(
+    where: str | None, name: str, value: object
+) -> None:
+    """Only 0.28's defaults are ignored: a retry override, another document version or
+    a recorded session is a different run."""
+    payload = _payload("claude_code_byo_oauth")
+    (payload["config"] if where is None else payload["config"][where])[name] = value
+
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) is None
+
+
 def test_runner_hosts_are_not_part_of_the_identity() -> None:
     """The same run with and without the runner-owned fields has one identity."""
     payload = _payload("claude_code_byo_oauth")
@@ -211,12 +256,17 @@ def test_a_config_the_runner_and_harbor_write_today_stays_comparable(
         {"stream": False},
         {"requested_docker_stream": False},
         {"stream": False, "requested_docker_stream": False, "unexpected": False},
+        {"enable_ssh": True, "requested_docker_stream": False},
+        {"enable_ssh": 0, "requested_docker_stream": False},
+        {"enable_ssh": False},
+        {"stream": False, "enable_ssh": False, "requested_docker_stream": False},
     ],
 )
 def test_runner_stream_translation_rejects_changed_or_partial_controls(
     tmp_path: Path, runtime: str, stream_controls: dict[str, object]
 ) -> None:
-    """Only the runner's exact nonstreaming translation leaves identity resolved."""
+    """Only the runner's exact non-SSH translation, under Harbor 0.25's `stream` or
+    0.28's `enable_ssh`, leaves identity resolved."""
     from ge_api.services.evaluation_config import _safe_environment
     from ge_core.adapters.local_runner import LocalHarborRunner
     from ge_core.ports.runner import JobSpec
@@ -235,8 +285,11 @@ def test_runner_stream_translation_rejects_changed_or_partial_controls(
     )["environment"]
     expected = {"type": "docker", "source_build": runtime == "source"}
     assert _safe_environment(environment) == expected
+    stored_by_025 = deepcopy(environment)
+    stored_by_025["kwargs"]["stream"] = stored_by_025["kwargs"].pop("enable_ssh")
+    assert _safe_environment(stored_by_025) == expected
     legacy = deepcopy(environment)
-    for name in ("stream", "requested_docker_stream"):
+    for name in ("enable_ssh", "requested_docker_stream"):
         legacy["kwargs"].pop(name)
     assert _safe_environment(legacy) == expected
     changed_stream = {**environment, "stream": True}

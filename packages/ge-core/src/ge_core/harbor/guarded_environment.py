@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
+from harbor.environments.base import EnvironmentOptions
 from harbor.environments.docker.docker import DockerEnvironment
 
 from ge_core.credential_channel import (
@@ -49,13 +50,29 @@ class GuardedDockerEnvironment(DockerEnvironment):
     """Apply one authored-Compose guard across plain, pinned and source-built Docker."""
 
     def __init__(
-        self, *args: Any, requested_docker_stream: bool | None = None, **kwargs: Any
+        self,
+        *args: Any,
+        enable_ssh: bool = False,
+        requested_docker_stream: bool | None = None,
+        **kwargs: Any,
     ) -> None:
-        """Restore Docker streaming after the pinned Harbor factory's translation."""
-        if requested_docker_stream is not None:
-            kwargs["stream"] = requested_docker_stream
+        """Restore Docker's SSH request after the pinned factory's import check."""
+        kwargs["enable_ssh"] = (
+            enable_ssh if requested_docker_stream is None else requested_docker_stream
+        )
         self._service_env = service_channel_env()
         super().__init__(*args, **kwargs)
+
+    @classmethod
+    def parse_options(
+        cls, kwargs: dict[str, Any] | None = None
+    ) -> EnvironmentOptions | None:
+        """Docker's options from *kwargs*, dropping every key they do not declare, as
+        0.25's constructor swallowed it, so no key a job carries refuses its start."""
+        options = set(cls.options_model.model_fields) if cls.options_model else set()
+        return super().parse_options(
+            {name: value for name, value in (kwargs or {}).items() if name in options}
+        )
 
     def _resource_value(self, resource: Literal["cpu", "memory"]) -> int | None:
         """Harbor's CPU or memory value, lowered to what this VM holds; Harbor's Compose

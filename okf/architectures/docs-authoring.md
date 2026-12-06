@@ -166,7 +166,13 @@ an unused Google Cloud reservation has been released and where to find the quota
 Its Failure traces paragraph (`runs-section-0-failure-trace`, STA-67) says a Runs-list submitter or admin can download the verifier log for the trial whose stored failure matches the run's error, or for the lone trial when the run has one, and offers no download when several trials disagree or the matching trial is hidden from the viewer.
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
 page grades that answer again; the trial guide says a regrade that failed at any stage can
-offer Regrade. The Retry and rerun guide says a Regrade's replacement limit also bounds
+offer Regrade. Since the Harbor 0.28 pin (STA-378) the trial guide names every agent error that
+gets no Retry agent: a time limit, a refusal, an agent version too old for the task, model
+settings the provider rejects, and a judge CLI that failed its check or is out of date.
+`test_run_setup_harness_options_table_follows_the_pinned_harnesses` checks that the Run setup
+guide's harness options table lists each pinned harness's user-facing options; at 0.28 it gained
+the kiro-cli and opencode-v2 rows and copilot-cli's, pi's and computer-1's new options.
+The Retry and rerun guide says a Regrade's replacement limit also bounds
 the Batch evidence read. A source whose read shows its agent failed is refused without
 taking a slot, so the same press reads on to the next source. A Batch source outside that
 limit stays unread when an earlier source is refused for another reason, with its runs

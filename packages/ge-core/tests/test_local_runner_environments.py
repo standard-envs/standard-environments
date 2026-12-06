@@ -14,14 +14,42 @@ import ge_core.adapters.local_runner as local_runner_module
 from ge_core.adapters.local_runner import LocalHarborRunner
 
 
+@pytest.mark.parametrize(
+    "name", ["override_cpus", "network_policy", "stream", "project_id", "unknown_key"]
+)
 @pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])
+def test_docker_options_check_drops_keys_it_does_not_declare(name, runtime):
+    """Harbor 0.25's constructor swallowed any key it did not name, so a stored config
+    carrying one still starts on 0.28; a declared option still reaches `options`."""
+    from harbor.environments.factory import EnvironmentFactory
+    from harbor.models.trial.config import EnvironmentConfig
+
+    import_path = {
+        "plain": "ge_core.harbor.guarded_environment:GuardedDockerEnvironment",
+        "pinned": local_runner_module._PINNED_ENVIRONMENT,
+        "source": "ge_core.harbor.source_environment:SourceDockerEnvironment",
+    }[runtime]
+    kwargs = {name: None, "keep_containers": True}
+    config = EnvironmentConfig(import_path=import_path, kwargs=kwargs)
+    EnvironmentFactory.validate_options(config)
+    environment = EnvironmentFactory.get_environment_class(None, import_path)
+    options = environment.parse_options(kwargs)
+    assert options is not None and options.model_dump() == {
+        "auto_mounting": False,
+        "keep_containers": True,
+    }
+
+
+@pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])
+@pytest.mark.parametrize("request_field", ["stream", "record"])
 @pytest.mark.parametrize("requested_stream", [False, True])
 @pytest.mark.parametrize("role", ["environment", "tests"])
 @pytest.mark.parametrize("compose_at_creation", [False, True])
 def test_docker_factory_preserves_requested_stream_and_compose_policy(
-    tmp_path, runtime, requested_stream, role, compose_at_creation
+    tmp_path, runtime, request_field, requested_stream, role, compose_at_creation
 ):
-    """The real Harbor factory preserves canonical streaming and resolved privileges."""
+    """The real Harbor factory passes the job start options check, keeps the SSH access
+    a job requests (`stream` or `record`) and the resolved privileges."""
     from harbor.environments.factory import EnvironmentFactory
     from harbor.models.job.config import JobConfig
     from harbor.models.task.config import EnvironmentConfig
@@ -49,17 +77,18 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
             harbor_job_config={
                 "agents": [{"name": "nop"}],
                 "environment": {
-                    "stream": requested_stream,
+                    request_field: requested_stream,
                     "kwargs": {
-                        "stream": not requested_stream,
+                        "enable_ssh": not requested_stream,
                         "requested_docker_stream": not requested_stream,
                     },
                 },
             },
         )
     )
-    assert config["environment"]["stream"] is requested_stream
+    assert config["environment"][request_field] is requested_stream
     parsed = JobConfig.model_validate(config)
+    EnvironmentFactory.validate_options(parsed.environment)
     root = tmp_path / "task"
     directory = root / role
     directory.mkdir(parents=True)
@@ -77,7 +106,7 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
         "task_env_config": EnvironmentConfig(docker_image="image:test"),
     }
     if requested_stream and compose_at_creation:
-        with pytest.raises(ValueError, match="does not support stream mode"):
+        with pytest.raises(ValueError, match="does not support SSH access"):
             EnvironmentFactory.create_environment_from_config(
                 parsed.environment, **constructor
             )
@@ -86,7 +115,9 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
         parsed.environment, **constructor
     )
     assert type(env) is classes[runtime]
-    assert env.stream_enabled is requested_stream
+    assert env.ssh_enabled is requested_stream
+    # The runner's live log mounts: `auto_mounting` is an option and a constructor name.
+    assert env.auto_mounting is True
     compose.write_text(compose_text)
     if role == "environment":
         with pytest.raises(ValueError, match="privileged"):

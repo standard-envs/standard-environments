@@ -110,8 +110,8 @@ class LaunchOptionPolicy:
         return option.kind in self.allowed_kinds
 
 
-#: Denied by name until reviewed: command, path, package and permission flags,
-#: cost limits (the meter rule), and codex continue_* (awaits a 20 h trial).
+#: Denied by name until reviewed: command, path, package, install, tool and permission
+#: flags, cost limits (the meter rule), and codex continue_* (awaits a 20 h trial).
 LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
     denied_names=frozenset(
         {
@@ -119,6 +119,7 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
             "config_file",
             "cost_limit",
             "disallowed_tools",
+            "enable_github_mcp_server",
             "guidelines_filename",
             "max_budget_usd",
             "max_price",
@@ -127,6 +128,7 @@ LAUNCH_OPTION_POLICY = LaunchOptionPolicy(
             "per_instance_cost_limit",
             "permission_mode",
             "sandbox",
+            "skip_install",
             "test_cmd",
             "total_cost_limit",
             "workflow_package",

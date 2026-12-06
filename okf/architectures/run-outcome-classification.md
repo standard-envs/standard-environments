@@ -284,8 +284,8 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | failed launch (task secret) | the task requires a registry variable such as `HF_TOKEN` and the submitter has no usable saved token (`task_secret_missing`, not retried by the platform; save the token in Settings and run it again); refused before any VM boots on the Docker and Batch lanes alike | job `failed`, `last_error` names the Settings entry |
 | failed attempt (verifier) | the judge could not grade, or the grader said in its details that its own run did not score though it wrote a reward (`classify_grader_refusal`, below) (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change). A run group's trial rerun skips a `verifier_not_scored` attempt whose agent output and run tree are kept; it is regraded from its trial page instead (`regradable_trial`, issue 1870) and stays an uncounted failed attempt until that regrade scores it | same, phase `verifier` |
 | failed attempt (step) | a multi-step trial in which any step raised an exception other than a cancellation or one whose reward Harbor counts (an exhausted budget such as a timeout, or a refusal; `reward_counts`) beside the successful grade a graded agent error needs (the trial's primary `reward`, finite reward dimensions, and a reward-error sidecar of aggregate errors on scored dimensions only; `_successful_grade`, the same check `graded_agent_error` makes); a budget-exhausted step can also count under the rewardless zero rule below. A refusal needs Harbor's grade, and a judge's reward error still fails the attempt (`classify_step_failures`, which reads a split Batch run's agent-phase record as well as its grader's result; the backfill has only the stored result): the step's own agent or grader failure is named, its message prefixed `step <name>:`; a step grader image that did not build (`steps/<name>/tests:`) is phase `verifier`, and so is a Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES` in `attempt_outcome.py`: `verifier_not_scored`, except Harbor's `RegradeError`, which is `source_evidence_invalid`); anything else is phase `agent`. Each step's failure is retryable as Harbor's error policy row for its exception says (`retry_can_help`). With several failed steps the attempt is phase `agent` if any step's agent failed, retryable only if every failed step is, and its message counts them. It takes an automatic registry reason only when every failed step, in either phase, has one: otherwise the first step in the phase whose reason is not automatic names it, and when only a grader step is manual the agent's reason falls back to `agent_environment_error`. So a 5xx in one step beside a rate limit, or beside a judge out of quota in a grader step, stays manual (`retries_automatically` in `retry_policy.py`, which also holds the phase-to-stage map the worker uses; 1 of 35 Oct-Nov 2026 trials with a 5xx step mixed it with a lasting or grader failure) | same as the failed attempt it maps to |
-| graded agent error | Harbor recorded an agent error whose reward its error policy table counts (the `reward_valid` rows of `ERROR_POLICIES`: an exhausted budget such as `AgentTimeoutError` or a context or output limit, or a refusal such as `AgentSafetyRefusalError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; every exception recorded on the trial, its agent record and each step must be such an error, so a `NonZeroAgentExitCodeError` never counts | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
-| ungraded agent error | a finished attempt where every recorded exception has Harbor's `AGENT_EXHAUSTED_BUDGET` cause, the verifier started at the root or a step, and there is no reward at either level and no reward error | ingestion scores `reward` 0 (`scored`) and marks a timeout-only zero with `_ge_timeout_zero` or another budget zero with `_ge_budget_zero` |
+| graded agent error | Harbor recorded an agent error whose reward its error policy table counts (the rows of `ERROR_POLICIES` whose `has_valid_reward` is true, `reward_valid` before Harbor 0.28: an exhausted budget such as `AgentTimeoutError` or a context or output limit, or a refusal such as `AgentSafetyRefusalError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; every exception recorded on the trial, its agent record and each step must be such an error, so a `NonZeroAgentExitCodeError` never counts | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
+| ungraded agent error | a finished attempt where every recorded exception is an exhausted budget (`error_policy.exhausted_budget`: its row counts the reward and grades; Harbor's `AGENT_EXHAUSTED_BUDGET` cause before 0.28), the verifier started at the root or a step, and there is no reward at either level and no reward error | ingestion scores `reward` 0 (`scored`) and marks a timeout-only zero with `_ge_timeout_zero` or another budget zero with `_ge_budget_zero` |
 | void | Harbor raised an exception other than a successfully graded agent error, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
 
 A step failure fails the whole attempt (principal, 2026-10-14): Harbor keeps running the
@@ -485,7 +485,7 @@ characters.
 Graded agent errors count as completed across Local Docker, split GCP Batch,
 and CLI task-run imports, including protected publication evidence. They are the rows of
 Harbor's error policy table whose reward counts (`ERROR_POLICIES` in
-`harbor/models/trial/error_policy.py`, `reward_valid`): an exhausted budget, which is an
+`harbor/models/trial/error_policy.py`, `has_valid_reward` since Harbor 0.28): an exhausted budget, which is an
 agent timeout or a context or output limit, or a refusal such as `AgentSafetyRefusalError`.
 SE reads the table in one place, `ge_core/harbor/error_policy.py`, and adds rows only for
 its own task image exceptions (principal, 2026-11-14: SE should not recreate Harbor's
@@ -1056,15 +1056,20 @@ and both are the runner's blank. A run stored in a route's 0.24 form is read und
 form: the aider, nemo-agent and grok-build rows list it in `earlier_gateway_channels`, and
 `_recorded_channel` picks the first earlier channel whose model prefix and fixed kwargs the
 stored agent carries, so an aider run named `openai/openai/<alias>` keeps its model identity.
+Harbor 0.28 (the 2026-12-05 pin) adds three trial fields at their defaults:
+`schema_version: 1`, `override_error_policy: {}` and `environment.record: false`.
+`evaluation_config` reads each as no change to what ran, and any other value leaves the run
+unresolved, since a changed error policy or a recorded SSH session changes how the trial ran.
 `test_evaluation_config_runner_fields.py` renders a config
 through `local_runner` and Harbor's own `TrialConfig`, so the next such field fails there.
 A test renders a job through `local_runner`, expands it with Harbor's `TrialConfig` and
 requires a resolved configuration, so a new runner or Harbor field fails there first.
 The plain, pinned-image and source-build Docker adapters retain that identity with
 the runner's `kwargs.stream: false` and `kwargs.requested_docker_stream: false`
-pair. The projection admits only their known import paths and the exact boolean
+pair, written `kwargs.enable_ssh: false` in place of `stream` since Harbor 0.28. The projection admits only their known import paths and the exact boolean
 pair, then applies the existing image-pin or source-build checks; partial pairs,
-changed values and other kwargs leave the run unresolved. Older configurations
+changed values and other kwargs leave the run unresolved. A 0.25 pair and a 0.28 pair of one
+setup have one identity. Older configurations
 without the pair remain comparable, and `environment.stream: true` stays unresolved.
 Since 2026-10-25 the runner also puts each CLI's update switch (`[update_off]` in
 `ge_core/pinned_clis.toml`) in its agent's env and every switch in the verifier's env, on

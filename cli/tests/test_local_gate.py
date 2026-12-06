@@ -390,7 +390,11 @@ def _fake_harbor_artifacts(
     reward_errors: object | None = None,
     exception_type: str | None = None,
     exception_message: str = "",
+    agent: str | None = None,
 ) -> None:
+    """Patch Harbor's run to write one trial's verifier files and result.json, with
+    `agent` as the result's agent name when given."""
+
     def fake(**kwargs: object):
         jobs_dir = Path(str(kwargs["jobs_dir"]))
         trial = jobs_dir / "job" / "demo__trial"
@@ -405,6 +409,7 @@ def _fake_harbor_artifacts(
         (trial / "result.json").write_text(
             json.dumps(
                 {
+                    "agent_info": {"name": agent} if agent else None,
                     "exception_info": (
                         {
                             "exception_type": exception_type,
@@ -412,7 +417,7 @@ def _fake_harbor_artifacts(
                         }
                         if exception_type
                         else None
-                    )
+                    ),
                 }
             )
         )
@@ -447,6 +452,25 @@ def test_terminal_dimension_error_voids_numeric_survivors(
     assert rung.error is GateError.JUDGE_UNAVAILABLE
     assert "judged" in (rung.detail or "")
     assert "3 attempt" in (rung.detail or "")
+
+
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+def test_a_non_zero_agent_exit_voids_the_rung_for_every_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str
+):
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit as it does any agent's,
+    and the gate reports it as an error whatever the verifier scored."""
+    _fake_harbor_artifacts(
+        monkeypatch,
+        reward={"reward": 1.0},
+        exception_type="NonZeroAgentExitCodeError",
+        exception_message="Oracle solution exited with code 3",
+        agent=agent,
+    )
+
+    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
+
+    assert (rung.exceptions, rung.error) == (1, GateError.HARNESS_ERROR)
 
 
 def test_gate_auto_consent_uses_only_the_secure_launcher(

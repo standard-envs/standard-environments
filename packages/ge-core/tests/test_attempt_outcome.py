@@ -1054,12 +1054,12 @@ _SPLIT_GRADE = {
 }
 
 
-def test_counted_agent_errors_are_harbors_reward_valid_rows():
+def test_counted_agent_errors_are_harbors_valid_reward_rows():
     """GE counts exactly the agent errors whose reward Harbor's pinned table counts."""
     from ge_core.harbor.attempt_outcome import GRADED_AGENT_ERROR_TYPES
 
     assert {
-        name for name, row in ERROR_POLICIES.items() if row.reward_valid
+        name for name, row in ERROR_POLICIES.items() if row.has_valid_reward
     } == GRADED_AGENT_ERROR_TYPES
     assert "NonZeroAgentExitCodeError" not in GRADED_AGENT_ERROR_TYPES
 
@@ -1133,9 +1133,9 @@ def test_a_split_agent_refusal_with_a_reward_counts():
 
 @pytest.mark.parametrize(
     "exception_type",
-    sorted(name for name, row in ERROR_POLICIES.items() if row.reward_valid),
+    sorted(name for name, row in ERROR_POLICIES.items() if row.has_valid_reward),
 )
-def test_every_reward_valid_harbor_error_counts(exception_type):
+def test_every_valid_reward_harbor_error_counts(exception_type):
     """Every row whose reward Harbor counts is counted on a one-machine trial."""
     from ge_core.harbor.attempt_outcome import graded_agent_error
 
@@ -1351,7 +1351,7 @@ def test_agent_record_retry_follows_harbor(name):
     failure = classify_agent_record(
         {"exception_info": {"exception_type": name, "exception_message": "x"}}
     )
-    assert failure is not None and failure.retryable is policy_for(name).retry
+    assert failure is not None and failure.retryable is policy_for(name).should_retry
 
 
 @pytest.mark.parametrize(

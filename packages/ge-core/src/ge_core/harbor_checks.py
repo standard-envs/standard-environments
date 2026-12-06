@@ -132,7 +132,7 @@ def _check(
 
 def _lint(task_dir: Path) -> dict[str, Any]:
     """Every lint rule, ignoring the task's own `[metadata.harbor.lint]` selection."""
-    from harbor.lint.task import lint_task
+    from harbor.lint.runner import lint_task
 
     root = task_dir.resolve()
     findings = []

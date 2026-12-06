@@ -121,6 +121,31 @@ def test_a_later_continuation_option_stays_hidden() -> None:
     assert LAUNCH_OPTION_POLICY.admits(LaunchOption(name="max_turns", kind="int"))
 
 
+@pytest.mark.parametrize(
+    ("option", "harness"),
+    [("skip_install", "claude-code"), ("enable_github_mcp_server", "copilot-cli")],
+)
+def test_harbor_028s_install_skip_and_github_lookup_stay_hidden(
+    option: str, harness: str
+) -> None:
+    """`skip_install` runs the image's own CLI outside the pinned version, and copilot's
+    GitHub MCP server lets an agent look up upstream issues and PRs."""
+    from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+
+    declared = [
+        name
+        for name in PINNED_HARNESS_PROVIDER_SUPPORT
+        if any(o.name == option for o in launch_options_for(name))
+    ]
+
+    assert harness in declared
+    assert not [
+        name
+        for name in declared
+        if any(o.name == option for o in user_facing_launch_options(name))
+    ]
+
+
 def test_claude_code_options_come_straight_from_harbor() -> None:
     options = {o.name: o for o in user_facing_launch_options("claude-code")}
 
@@ -269,9 +294,15 @@ def test_cursor_lists_no_second_effort_control() -> None:
 
 
 def test_other_unbound_free_strings_stay_off_until_probed() -> None:
-    """Only the effort name binds to the catalog; opencode's `variant` stays hidden."""
-    assert any(o.name == "variant" for o in launch_options_for("opencode"))
-    assert all(o.name != "variant" for o in user_facing_launch_options("opencode"))
+    """Only a passthrough harness's effort binds to the catalog; opencode's free-string
+    `--variant` (`variant` until 0.28 named it `reasoning_effort`) stays hidden."""
+    variant = next(
+        o for o in launch_options_for("opencode") if o.name == "reasoning_effort"
+    )
+    assert (variant.kind, variant.catalog_field) == ("str", None)
+    assert all(
+        o.name != "reasoning_effort" for o in user_facing_launch_options("opencode")
+    )
 
 
 def test_a_passthrough_effort_is_admitted_against_the_picked_models_tiers() -> None:

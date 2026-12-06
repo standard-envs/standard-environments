@@ -105,7 +105,8 @@ def test_each_installer_reads_its_version_kwarg_and_installs_the_package(
         install_script = f"{row.package.rsplit('/', 1)[0]}/install.sh"
         assert row.package in module or install_script in module
     else:
-        assert row.package in install
+        # The npm package, or the vendor script that installs the same release.
+        assert (row.install_script or row.package) in install
     if row.digests_kwarg is not None:
         accepted = set(inspect.signature(agent.__init__).parameters)
         accepted |= set(

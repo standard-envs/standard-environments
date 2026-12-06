@@ -3,20 +3,15 @@ whether a retry helps and a reward counts; SE adds rows only for its own excepti
 
 from __future__ import annotations
 
-from harbor.models.trial.error_policy import (
-    ERROR_POLICIES,
-    ErrorPolicy,
-    FailureCause,
-    policy_for,
-)
+from harbor.models.trial.error_policy import ERROR_POLICIES, ErrorPolicy, policy_for
 
 #: SE's task image exceptions (`ge_core.harbor.image_build`); Harbor never raises them.
 SE_ERROR_POLICIES: dict[str, ErrorPolicy] = {
     "TaskImageBuildError": ErrorPolicy(
-        FailureCause.SANDBOX_FAILED, retry=False, grade=False
+        should_retry=False, should_grade=False, has_valid_reward=False
     ),
     "TaskImageBuildSetupError": ErrorPolicy(
-        FailureCause.SANDBOX_FAILED, retry=True, grade=False
+        should_retry=True, should_grade=False, has_valid_reward=False
     ),
 }
 
@@ -24,7 +19,7 @@ SE_ERROR_POLICIES: dict[str, ErrorPolicy] = {
 REWARD_VALID_TYPES = frozenset(
     name
     for name, row in {**ERROR_POLICIES, **SE_ERROR_POLICIES}.items()
-    if row.reward_valid
+    if row.has_valid_reward
 )
 
 
@@ -35,17 +30,25 @@ def error_policy(exception_type: str) -> ErrorPolicy:
 
 def retry_can_help(exception_type: str | None) -> bool:
     """Whether a retry can clear *exception_type*, as its row says; None never does."""
-    return exception_type is not None and error_policy(exception_type).retry
+    return exception_type is not None and error_policy(exception_type).should_retry
 
 
 def reward_counts(exception_type: str | None) -> bool:
     """Whether a reward recorded beside *exception_type* counts, as its row says."""
-    return exception_type is not None and error_policy(exception_type).reward_valid
+    return exception_type is not None and error_policy(exception_type).has_valid_reward
 
 
 def refused(exception_type: str | None) -> bool:
-    """Whether *exception_type* is the agent refusing the task, as its row says."""
+    """Whether *exception_type* is the agent refusing the task: its row scores 0
+    ungraded."""
     return (
         exception_type is not None
-        and error_policy(exception_type).cause is FailureCause.AGENT_REFUSED_TASK
+        and error_policy(exception_type).ungraded_reward is not None
     )
+
+
+def exhausted_budget(exception_type: str) -> bool:
+    """Whether *exception_type* is the agent spending its budget: its reward counts
+    and the verifier still grades (a timeout, or a context or output limit)."""
+    row = error_policy(exception_type)
+    return row.has_valid_reward and row.should_grade
