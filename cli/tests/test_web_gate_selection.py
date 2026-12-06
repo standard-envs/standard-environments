@@ -126,6 +126,7 @@ def test_a_mixed_push_passes_outside_modules_the_web_can_import(
         "web/zero-runtime-aliases.mjs",
         "web/next.config.ts",
         "web/scripts/tool.mjs",
+        "web/scripts/package.json",
     ],
 )
 def test_a_web_path_outside_web_src_keeps_the_full_suite(
@@ -134,6 +135,30 @@ def test_a_web_path_outside_web_src_keeps_the_full_suite(
     """Build and test settings change what every test runs on."""
     _write(tree, {setting: "{}\n"})
     assert _vitest_runs(monkeypatch, ["web/src/a.ts", setting]) == [FULL]
+
+
+def test_a_data_json_outside_web_src_runs_related_tests(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A JSON data file reaches its tests by import or through the module that reads
+    it, so `related` takes it with every file-opening module (STA-483)."""
+    _write(
+        tree,
+        {
+            "web/rest-inventory.json": "{}\n",
+            "web/scripts/rest-inventory.mjs": (
+                'import { readFileSync } from "node:fs";\n'
+                'export const read = () => readFileSync("rest-inventory.json");\n'
+            ),
+            "web/scripts/rest-inventory.test.mjs": (
+                'import { read } from "./rest-inventory.mjs";\n'
+            ),
+        },
+    )
+    _git(tree, "add", "-A")
+    assert _vitest_runs(monkeypatch, ["web/rest-inventory.json"]) == [
+        [*RELATED, "rest-inventory.json", "scripts/rest-inventory.mjs", *OPENS_FILES]
+    ]
 
 
 def _pushed_paths(
