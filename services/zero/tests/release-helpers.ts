@@ -191,7 +191,7 @@ case "$verb" in
     printf '%s\\n' "$image" >"$containers/$service"
     # Zero hands the change log to the slot that just started; the old one exits 14 and Docker restarts it unless its policy is no.
     for other in zero-blue zero-green ge-zero-zero-1; do
-      [ "$other" != "$service" ] && [ -f "$containers/$other" ] || continue
+      [ "$other" != "$service" ] && [ -f "$containers/$other" ] && [ ! -f "$TEST_STATE/keeps-running-$other" ] || continue
       if [ "$(cat "$TEST_STATE/policy-$other" 2>/dev/null)" = no ]; then mv "$containers/$other" "$containers/$other.stopped"
       else echo "restart:$other" >>"$TEST_STATE/order"; fi
     done
@@ -456,6 +456,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
+    /** Keep a container running when another slot starts, as a Zero that has not handed over the change log yet. */
+    keepsRunning: (service: string) => writeFileSync(join(directory, `keeps-running-${service}`), ''),
     /** Leave the container listed running after stop and rm both return 0. */
     stayRunning: (service: string) => writeFileSync(join(directory, `stay-running-${service}`), ''),
     /** Configure the docker stub to fail only compose rm on a specific service container. */

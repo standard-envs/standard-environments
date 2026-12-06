@@ -38,3 +38,10 @@
   status: pass
   method: "Reread the release-swap paragraph after PR review round 1 against start.sh's up-failure branch and ge-zero-release.sh abandon_standby; other sections not reread"
   details: "A boot whose active slot fails to start stops it before restoring the held slot"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-06T01:27:30.676988Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph after PR review round 2 against start.sh's hold exit (held_rc 2), the restore moved after compose up, and ge-zero-release.sh hold_running_slot's return codes; other sections not reread"
+  details: "Boot exits for a systemd retry when the running slot cannot be held, and restores the active slot's policy only after it starts, exiting for a retry if that fails"

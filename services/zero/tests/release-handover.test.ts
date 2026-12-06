@@ -683,8 +683,8 @@ test('legacy boot refuses to delete replica files when legacy container stop and
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.breakTeardown('ge-zero-zero-1');
-    // Only a failed hold leaves legacy at unless-stopped, running after blue starts (STA-477).
-    zero.failUpdate();
+    // Legacy must still be running when start.sh retires it; a held one exits on handover (STA-477).
+    zero.keepsRunning('ge-zero-zero-1');
     const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.dataExists('replica.db'), true);
@@ -795,8 +795,8 @@ test('legacy retire failure in start.sh clears redirect and stops untracked blue
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.breakTeardown('ge-zero-zero-1');
-    // Only a failed hold leaves legacy at unless-stopped, running after blue starts (STA-477).
-    zero.failUpdate();
+    // Legacy must still be running when start.sh retires it; a held one exits on handover (STA-477).
+    zero.keepsRunning('ge-zero-zero-1');
     const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.nftPort(), '');
@@ -903,8 +903,8 @@ test('start.sh keeps serving blue if --clear-redirect fails while undoing legacy
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
     zero.breakTeardown('ge-zero-zero-1');
-    // Only a failed hold leaves legacy at unless-stopped, running after blue starts (STA-477).
-    zero.failUpdate();
+    // Legacy must still be running when start.sh retires it; a held one exits on handover (STA-477).
+    zero.keepsRunning('ge-zero-zero-1');
     writeFileSync(join(zero.directory, 'nft-delete-fails'), '');
     const res = zero.start();
     assert.notEqual(res.status, 0);

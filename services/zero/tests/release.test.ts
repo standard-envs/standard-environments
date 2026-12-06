@@ -247,6 +247,29 @@ test('a boot whose active slot starts but fails its health wait stops it before 
     assert.equal(zero.restartPolicy('zero-green'), 'unless-stopped');
   });
 
+test('a boot that cannot hold the running slot at restart=no starts nothing beside it',
+  /** Verify start.sh exits for a systemd retry instead of starting the active slot next to one at unless-stopped. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.failUpdate();
+    assert.notEqual(zero.start().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
+  });
+
+test('a boot that cannot give the active slot its restart policy back fails so systemd retries it',
+  /** Verify a failed restore is not discarded, and the retry leaves the active slot at unless-stopped. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.failRestoreOnce();
+    assert.notEqual(zero.start().status, 0);
+    assert.equal(zero.start().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
 test('a legacy cutover at boot keeps the legacy container from taking the change log back',
   /** Verify start.sh holds ge-zero-zero-1 at restart=no before zero-blue starts. */
   t => {

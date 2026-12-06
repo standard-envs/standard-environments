@@ -48,10 +48,10 @@ set_slot_restart() {
   [ "$2" = no ] || docker start "$name" >/dev/null 2>&1 || { echo "ge-zero-release: could not start $name" >&2; return 1; }
 }
 
-# Set a running slot to restart=no before another slot starts; returns 1 when it is not running.
+# Set a running slot to restart=no before another slot starts; returns 1 when it is not running, 2 when it cannot be held.
 hold_running_slot() {
   [ -n "$(docker ps -q --filter "name=^/$(slot_container "$1")\$" --filter status=running 2>/dev/null)" ] || return 1
-  set_slot_restart "$1" no
+  set_slot_restart "$1" no || return 2
 }
 
 # Run one command line helper under the swap lock unless the caller already holds it.
