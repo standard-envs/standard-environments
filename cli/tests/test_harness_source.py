@@ -466,17 +466,24 @@ def test_local_files_refuses_a_folder_swapped_before_the_walk_lists_it(
     replace = _linked_away(source, tmp_path / "outside")
     monkeypatch.delattr(os, "fwalk")
     islink = os.path.islink
+    swapped: list[str] = []
 
     def checked(path):
         """`os.walk`'s check before it queues `pkg`: answer, then swap it once."""
         answer = islink(path)
-        if os.fspath(path) == os.fspath(source / "pkg") and not answer:
+        if os.fspath(path) == os.fspath(source / "pkg") and not swapped:
+            swapped.append(os.fspath(path))
             replace()
         return answer
 
     monkeypatch.setattr(os.path, "islink", checked)
-    with pytest.raises(ValueError, match="^Source path changed while collected: pkg$"):
+    try:
         _harness.local_files(source)
+        refused = None
+    except ValueError as exc:
+        refused = str(exc)
+    assert swapped, "os.walk no longer checks islink before it lists a folder"
+    assert refused == "Source path changed while collected: pkg"
 
 
 def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(

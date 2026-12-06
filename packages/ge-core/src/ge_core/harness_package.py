@@ -423,6 +423,9 @@ def _read_checked(
         if not os.path.samestat(os.fstat(handle.fileno()), checked):
             raise ValueError(changed)
         content = handle.read(checked.st_size + 1)
+    # Review (2026-12-06, pre-push): exact on purpose (STA-502). A fresh fstat would let
+    # a file that shrank after its check pass, and a file whose st_size is not its
+    # length (procfs-like) is not source, so it is refused like a resized one.
     if len(content) != checked.st_size:
         raise ValueError(changed)
     return content
@@ -499,6 +502,8 @@ def local_files(root: Path) -> SourceFiles:
             files[relative] = _read_checked(entry, directory_fd, metadata, relative)
             if metadata.st_mode & 0o111:
                 files.executables.add(relative)
+    # Review (2026-12-06, pre-push): any folder left here is one the walk skipped, and a
+    # walk skips a kept folder only when it changed after the filter, so each is real.
     if kept:
         raise changed(min(kept))
     return files
