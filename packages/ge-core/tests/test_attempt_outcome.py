@@ -2289,3 +2289,40 @@ def test_a_lost_artifact_copy_fails_the_agent_phase_for_an_operator_retry() -> N
     # Every lane gets this message, so it names the manifest, not a Batch boot disk.
     assert "manifest" in failure.message and "boot disk" not in failure.message
     assert classify_collection_lost(False) is None
+
+
+def test_unprefixed_grader_refusal_names_missing_judge() -> None:
+    """An incomplete Batch grader surfaces the refusal retained from job f91f10fb."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+        classify_verifier_phase,
+    )
+
+    line = "NOT SCORED: REWARDKIT_JUDGE and REWARDKIT_MODEL are empty"
+    stdout = f"warning: local cost map unavailable\n{line}\n"
+    for failure in (
+        classify_grader_attestation("batch_grader_incomplete", verifier_stdout=stdout),
+        classify_verifier_phase({"verifier_result": None}, stdout),
+    ):
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == line
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": {"rewards": {"reward": 1.0}}}, stdout
+        )
+        is None
+    )
+
+
+def test_unprefixed_grader_refusal_does_not_match_a_prose_mention() -> None:
+    """A sentence mentioning NOT SCORED is not itself a verifier refusal."""
+    from ge_core.harbor.attempt_outcome import classify_verifier_phase
+
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": None}, "Documentation says NOT SCORED is possible.\n"
+        )
+        is None
+    )
