@@ -130,12 +130,12 @@ class LeakedJobs:
     def __init__(self, key: str, name: str) -> None:
         """Execution *name*, launched under attempt *key*, still running."""
         self.key, self.name = key, name
-        self.asked: list[tuple[str, datetime]] = []
+        self.asked: list[str] = []
         self.cancelled: list[str] = []
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+    async def launched(self, attempt_key: str) -> str | None:
         """The execution for its own key; nothing for any other."""
-        self.asked.append((attempt_key, since))
+        self.asked.append(attempt_key)
         return self.name if attempt_key == self.key else None
 
     async def cancel(self, name: str) -> None:
@@ -157,7 +157,7 @@ class RefusingJobs:
         self.asked: list[str] = []
         self.cancelled: list[str] = []
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+    async def launched(self, attempt_key: str) -> str | None:
         """Refuse the lookup for any key."""
         self.asked.append(attempt_key)
         raise CloudRunJobError("Cloud Run 403: permission denied")
@@ -622,7 +622,7 @@ async def test_finish_without_a_handle_stops_the_launch_its_attempt_marks(
     assert jobs.cancelled == [execution]
     close.assert_awaited_once()
     assert close.await_args.args[2:] == (key, execution)
-    assert jobs.asked[:1] == [(key, started)]
+    assert jobs.asked[:1] == [key]
 
 
 async def test_a_refused_lookup_still_closes_the_attempt_and_deletes_the_secret() -> (

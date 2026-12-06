@@ -4,7 +4,6 @@ with the image read from the recorded Cloud Run job template (2026-10-11)."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -241,7 +240,7 @@ class _CloudRun:
         self.listed.append(set(wanted))
         return {}
 
-    async def launched(self, attempt_key, since):  # noqa: ANN001, ANN201
+    async def launched(self, attempt_key):  # noqa: ANN001, ANN201
         """Nothing marked with *attempt_key*."""
         self.asked.append(attempt_key)
 
@@ -279,11 +278,10 @@ async def test_launched_finds_a_batch_job_by_the_key_it_was_recorded_under() -> 
 
     lanes = LaneJobs(cloud_run, _jobs(batch))
     name = await lanes.run({}, timeout_seconds=60, record=record, lane="gcpbatch")
-    since = datetime(2026, 12, 5, 16, 0, tzinfo=UTC)
 
-    assert await lanes.launched(shapes[0].job, since) == name
-    assert await lanes.launched(f"{JOB_PREFIX}0f0f0f", since) is None
-    assert await lanes.launched("plugin_run:a1", since) is None
+    assert await lanes.launched(shapes[0].job) == name
+    assert await lanes.launched(f"{JOB_PREFIX}0f0f0f") is None
+    assert await lanes.launched("plugin_run:a1") is None
     assert cloud_run.asked == ["plugin_run:a1"]
 
 

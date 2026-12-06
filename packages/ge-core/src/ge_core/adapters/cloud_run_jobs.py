@@ -206,24 +206,20 @@ class CloudRunJobs:
                 break
         return found
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
-        """The execution whose env carries *attempt_key*; the listing is newest first,
-        so the page reaching back before *since* is the last one read."""
+    async def launched(self, attempt_key: str) -> str | None:
+        """The execution whose env carries *attempt_key*, found by reading the listing
+        to its end (STA-505)."""
+        # Review (STA-505): no early stop or cap. Cloud Run does not set `createTime` in
+        # happens-before order, so an older page may precede the marked one.
+        # The walk runs only when finish lost its handle, and dev's whole listing (238
+        # executions, about 3 pages) read in 2.0 s; no incident backs a cap (Code 12).
         token = ""
         while True:
             body = await self._page(token)
-            items = body.get("executions") or []
-            for item in items:
+            for item in body.get("executions") or []:
                 if _marked(item, attempt_key):
                     return str(item["name"])
-            # Review (STA-456) on clock skew: `since` is stamped before the usage
-            # commit and the `:run` POST, so `createTime` trails it by both round
-            # trips, and the worker runs on GCE on Google's clock, as Cloud Run does;
-            # no margin is added without a skew incident behind it (Code 12).
-            older = any(
-                (_timestamp(item.get("createTime")) or since) < since for item in items
-            )
-            if older or not (token := body.get("nextPageToken") or ""):
+            if not (token := body.get("nextPageToken") or ""):
                 return None
 
     async def _page(self, token: str) -> dict[str, Any]:

@@ -174,6 +174,36 @@ async def test_the_recorder_answers_the_key_it_filed_the_attempt_under(shape, ke
     assert written.await_args.args[1].attempt_key == key
 
 
+async def test_the_recorder_answers_its_key_when_the_commit_raises(caplog):
+    """STA-505: a commit whose reply is lost may still have written the attempt, so the
+    recorder logs the failure and still answers the key `run` marks the launch with.
+    Review (STA-505): ge-core's `test_run_marks_the_execution_with_only_its_attempt_key`
+    covers `run` putting that key in the `:run` env."""
+    session = AsyncMock()
+    session.commit.side_effect = ConnectionError("connection reset after COMMIT")
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session whose commit raises."""
+        yield session
+
+    record = cloud_run_recorder(
+        sessions,  # type: ignore[arg-type]
+        attempt_key="plugin_run:a1",
+        user_id="u1",
+        feature="plugin_run",
+        subject_kind="analysis",
+        subject_id="a1",
+    )
+    shape = JobShape("ge-plugin-run", "us-east1", None, None)
+    with (
+        patch("ge_worker.metering.record_launch", new=AsyncMock()),
+        caplog.at_level(logging.WARNING, logger="ge_worker.metering"),
+    ):
+        assert await record(shape) == "plugin_run:a1"
+    assert "plugin_run:a1" in caplog.text
+
+
 async def test_launched_execution_asks_open_attempts_newest_first():
     """STA-456: only the subject's attempts with no close are asked, newest first, and
     the first execution a lane finds is the one recovered."""
@@ -200,10 +230,7 @@ async def test_launched_execution_asks_open_attempts_newest_first():
     )
 
     assert found == name
-    assert jobs.asked == [
-        ("plugin_run:a1", newer.started_at),
-        (older.attempt_key, older.started_at),
-    ]
+    assert jobs.asked == ["plugin_run:a1", older.attempt_key]
     sql = " ".join(
         str(
             session.scalars.await_args.args[0].compile(
@@ -281,6 +308,39 @@ async def test_launched_execution_falls_back_when_the_lane_cannot_be_read(caplog
 
     assert found == ""
     assert "s1" in caplog.text
+
+
+@pytest.mark.parametrize("refuses", ["session", "query"])
+async def test_launched_execution_falls_back_when_the_database_cannot_be_read(
+    refuses, caplog
+):
+    """STA-505: if the session or query raises, the lookup logs the subject and answers
+    "", so the finishes still close usage and delete secrets, as on a refused lane.
+    Review (STA-505): passing on base is no defect; PR 3581's review asked for this
+    coverage, and it fails with the outer `except` in `lost_launches.py` removed."""
+    session = AsyncMock()
+    session.scalars.side_effect = ConnectionError("database unreachable")
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session factory, refusing to open in the session case."""
+        if refuses == "session":
+            raise ConnectionError("database unreachable")
+        yield session
+
+    jobs = MagicMock(launched=AsyncMock())
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.lost_launches"):
+        found = await lost_launches.launched_execution(
+            sessions,  # type: ignore[arg-type]
+            jobs,
+            subject_kind="analysis",
+            subject_id="a1",
+        )
+
+    assert found == ""
+    assert "a1" in caplog.text
+    jobs.launched.assert_not_awaited()
 
 
 async def test_launched_execution_asks_on_when_one_lane_refuses(caplog):

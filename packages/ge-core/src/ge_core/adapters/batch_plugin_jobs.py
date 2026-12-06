@@ -8,7 +8,6 @@ import logging
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol, cast
 from uuid import uuid4
 
@@ -190,10 +189,9 @@ class BatchPluginJobs:
         except BatchJobMissing:
             return
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+    async def launched(self, attempt_key: str) -> str | None:
         """The Batch job whose id is *attempt_key*, recorded before the create call, or
-        None once Batch no longer has it; *since* is unused."""
-        del since
+        None once Batch no longer has it."""
         # Review (PR 3581): the attempt row records its region, but `get`, `cancel` and
         # every poll accept only this deployment's region (`owns`), so a job found in
         # another region could not be stopped either.
@@ -289,14 +287,12 @@ class LaneJobs:
         """Stop *name* on its lane."""
         await self._lane_of(name).cancel(name)
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+    async def launched(self, attempt_key: str) -> str | None:
         """The execution launched under *attempt_key*: a Batch job id is asked of the
         Batch lane, any other key of Cloud Run."""
         if attempt_key.startswith(JOB_PREFIX):
-            return (
-                await self._batch.launched(attempt_key, since) if self._batch else None
-            )
-        return cast(str | None, await self._cloud_run.launched(attempt_key, since))
+            return await self._batch.launched(attempt_key) if self._batch else None
+        return cast(str | None, await self._cloud_run.launched(attempt_key))
 
     async def executions(self, wanted: Collection[str]) -> dict[str, ExecutionView]:
         """The *wanted* executions, each read from the lane that made it."""
