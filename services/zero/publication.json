@@ -580,6 +580,13 @@
       ]
     },
     {
+      "table": "harness_catalog",
+      "columns": [
+        "catalog",
+        "id"
+      ]
+    },
+    {
       "table": "job_submissions",
       "columns": [
         "finished_at",

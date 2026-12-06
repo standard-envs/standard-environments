@@ -584,6 +584,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'campaigns.get', args: {campaignId: taskId}}, {name: 'campaigns.viewport', args: {campaignIds: [taskId, deniedId]}},
     {name: 'campaigns.tasks', args: {campaignId: taskId}}, {name: 'campaigns.comparison', args: {campaignId: taskId}}, {name: 'campaigns.list', args: {}},
     {name: 'people.names', args: {userIds: [ACCOUNT]}},
+    {name: 'harnesses.catalog', args: {}},
     {name: 'organizations.named', args: {}}, {name: 'organizations.github', args: {}}, {name: 'githubOrganizations.own', args: {}},
     {name: 'people.accounts', args: {}}, {name: 'people.invitations', args: {}}, {name: 'people.state', args: {}},
     {name: 'activity.inFlight', args: {}}, {name: 'activity.inFlightDeltas', args: {}}, {name: 'activity.launches', args: {}},
@@ -611,7 +612,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     'people.accounts', 'people.invitations', 'people.state',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
     'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews', 'computeUsage.attempts',
-    'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
+    'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount', 'harnesses.catalog'];
   const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberDocuments']);
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => {

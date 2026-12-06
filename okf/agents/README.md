@@ -60,7 +60,7 @@ chosen task and four completed execution but failed grading. See the
 [qualification record](qualification-2026-09-10.md), including unsuccessful runs.
 They remain `adapting` until GUI select-to-results acceptance is complete.
 
-The registry exposes all twelve through `GET /agents` and `/agents/catalog`. The latter reads the deployment-owned stored catalog, not the process roster (STA-470); source availability is descriptive and never authorizes execution.
+The registry exposes all twelve through `GET /agents` and `/agents/catalog`. The latter reads the deployment-owned stored catalog, not the process roster (STA-470); the signed-in Zero `harnesses.catalog` query reads the same stored document for display. Source availability is descriptive and never authorizes execution.
 Its runner bindings resolve only maintained import paths, and the runner image
 contract covers each policy's complete declared source closure. Fourteen
 retained real-run records prove the policies on the OpenRouter gateway; each

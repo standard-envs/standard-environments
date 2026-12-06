@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { fetchAgentCatalog } from "./agent-catalog-client";
+import { agentCatalogFromWire, fetchAgentCatalog } from "./agent-catalog-client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -61,6 +61,14 @@ describe("fetchAgentCatalog", () => {
     expect(catalog.items[0]).not.toHaveProperty("state");
   });
 
+  it("decodes source availability identically for both catalog transports", async () => {
+    const payload = { schema_version: 1, items: [{ ...ENTRY, original_unavailable: "Not public", adapter_unavailable: null }] };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(payload)));
+    const row = agentCatalogFromWire(payload);
+    expect(row.items[0]).toMatchObject({ originalUnavailable: "Not public", adapterUnavailable: null });
+    expect(await fetchAgentCatalog()).toEqual(row);
+  });
+
   it("accepts optional native metadata", async () => {
     vi.stubGlobal(
       "fetch",
@@ -96,7 +104,7 @@ describe("fetchAgentCatalog", () => {
         ),
       );
 
-      await expect(fetchAgentCatalog()).rejects.toThrow("Catalog unavailable");
+      await expect(fetchAgentCatalog()).rejects.toMatchObject({ message: "Catalog unavailable", status });
     }
   });
 

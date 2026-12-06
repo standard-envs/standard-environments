@@ -5376,7 +5376,7 @@ snapshot and transcript retain the original fields.
 Both trial-launch surfaces — `BenchmarkRunLauncher` (`web/src/app/(app)/runs/benchmark-run-launcher.tsx`)
 and `useTargetPick` (`web/src/components/run-setup.tsx`, when `pluginPicks` is false) — read
 `useAgentCatalog` (`web/src/data/agent-catalog-hooks.ts`) in addition to `usePickerRoster` and
-merge missing `GET /agents/catalog` items with `selectorVerdictsWithCatalog` / `withCatalogHarnesses`
+merge missing stored harness catalog items (Zero, with `GET /agents/catalog` only when unavailable) with `selectorVerdictsWithCatalog` / `withCatalogHarnesses`
 (`web/src/lib/harness-routing.ts`).
 Unintegrated catalog harnesses render as disabled `unavailable` options in `AgentSelector` with
 their catalog blockers or status in `title` and `Harness compatibility`, keeping every `/harnesses`

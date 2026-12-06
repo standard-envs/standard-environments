@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroHarnessCatalog } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -14,6 +14,8 @@ vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside
   return { queries: { ...queriesModule.queries, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
     endpoints: vi.fn(/** Identify the owner endpoint query. */ (args) => ({ vaultEndpoints: args })),
+  }, harnesses: {
+    catalog: vi.fn(/** Identify the signed-in singleton query. */ (args) => ({ harnessCatalog: args })),
   }, plugins: {
     cards: /** The plugin card query. */ vi.fn((args) => args), picks: /** The own picks query. */ vi.fn((args) => args),
     settings: /** The shared picks query. */ vi.fn((args) => args), roleSettings: /** The role picks query. */ vi.fn((args) => args),
@@ -971,5 +973,30 @@ it("offers REST for an initially missing source snapshot, decodes checks, and wi
   act(() => sync.listeners[0](undefined, "complete"));
   expect(screen.getByTestId("sources")).toHaveTextContent("zeroReadRevokedAt");
   expect(screen.getByTestId("sources")).not.toHaveTextContent("sender@example.com");
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+
+it("opens the deployment catalog query and withdraws its removed row", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  const request = vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 }));
+  vi.stubGlobal("fetch", request);
+  /** Observe the shared display lifecycle on the actual catalog hook. */
+  function Probe() {
+    const catalog = useZeroHarnessCatalog(true);
+    return <span data-testid="catalog">{JSON.stringify(catalog) ?? "rest"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ harnessCatalog: {} });
+  expect(screen.getByTestId("catalog")).toHaveTextContent('"pending"');
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("catalog")).toHaveTextContent("rest");
+  const row = { id: "deployment", catalog: { schema_version: 1, items: [] } };
+  act(() => sync.listeners[0](row, "complete"));
+  expect(JSON.parse(screen.getByTestId("catalog").textContent!)).toEqual(row);
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("catalog")).toHaveTextContent("zeroReadRevokedAt");
+  expect(screen.getByTestId("catalog")).not.toHaveTextContent("deployment");
   expect(request).toHaveBeenCalledTimes(1);
 });

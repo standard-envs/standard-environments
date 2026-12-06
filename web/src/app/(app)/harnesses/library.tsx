@@ -116,7 +116,7 @@ export function HarnessLibrary() {
         {(error || (!mine && catalog.error) || (mine && versions.error)) && (
           <p role="alert" className="text-warn">
             {error || (mine ? versions.error?.message : catalog.error?.message)}
-            {!mine && catalog.error && (
+            {!mine && catalog.error && catalog.canRetry && (
               <button
                 className="ml-3 text-accent disabled:opacity-50"
                 disabled={catalog.isFetching}

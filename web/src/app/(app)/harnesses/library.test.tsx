@@ -16,6 +16,7 @@ vi.mock("@/lib/identity", /** Provide the authenticated identity fixture. */ () 
 }));
 const catalog = vi.hoisted(/** Share catalog fixtures with hoisted mocks. */ () => ({
   initialData: true,
+  canRetry: true,
   fetch: vi.fn(),
   items: [
     { id: "codex", name: "Codex", family: "harbor", origin: "harbor_native", description: "Native coding harness", benchmarkIds: [] },
@@ -26,11 +27,11 @@ const catalog = vi.hoisted(/** Share catalog fixtures with hoisted mocks. */ () 
 vi.mock("@/data/agent-catalog-hooks", /** Keep real query lifecycle behavior behind the catalog mock. */ async () => {
   const { useQuery } = await import("@tanstack/react-query");
   return {
-    useAgentCatalog: /** Observe fixture catalog data through the query cache. */ (userId: string) => useQuery({
+    useAgentCatalog: /** Observe fixture catalog data through the query cache. */ (userId: string) => ({ ...useQuery({
       queryKey: ["agent-catalog", userId],
       queryFn: catalog.fetch,
       initialData: catalog.initialData ? { items: catalog.items } : undefined,
-    }),
+    }), canRetry: catalog.canRetry }),
   };
 });
 vi.mock("@/data/repo-sources-client", /** Provide the connected-repository client fixture. */ () => ({
@@ -49,6 +50,7 @@ const savedVersion = {
 };
 beforeEach(/** Reset catalog and version responses before each test. */ () => {
   catalog.initialData = true;
+  catalog.canRetry = true;
   catalog.fetch.mockReset().mockResolvedValue({ items: catalog.items });
   vi.stubGlobal("fetch", vi.fn(/** Serve the initial private-version list. */ async () => Response.json([savedVersion])));
 });
@@ -298,6 +300,15 @@ it("retries a failed catalog query and renders its recovered results", /** Verif
   expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible();
   expect(catalog.fetch).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("does not offer a REST retry when Zero refuses the catalog", async () => {
+  catalog.initialData = false;
+  catalog.canRetry = false;
+  catalog.fetch.mockRejectedValue(new Error("Harness catalog access is unavailable"));
+  renderLibrary();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Harness catalog access is unavailable");
+  expect(screen.queryByRole("button", { name: "Retry library" })).not.toBeInTheDocument();
 });
 
 it("keeps a catalog failure out of the private-version view", /** Check catalog errors do not obscure private versions. */ async () => {

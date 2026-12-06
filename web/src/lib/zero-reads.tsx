@@ -655,6 +655,7 @@ export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroR
 export type ZeroVaultCredential = Row<typeof schema.tables.userCredentials>;
 export type ZeroVaultEndpoint = Row<typeof schema.tables.vaultEndpoints>;
 export type ZeroVaultOptions = Row<typeof schema.tables.credentialVaultOptions>;
+export type ZeroHarnessCatalog = Row<typeof schema.tables.harnessCatalog>;
 
 export type ZeroAgentVerdict = Row<typeof schema.tables.agentVerdicts>;
 export type ZeroAgentVerdictViewer = Row<typeof schema.tables.agentVerdictViewers> & { readonly verdicts: readonly ZeroAgentVerdict[] };
@@ -728,6 +729,14 @@ export function useZeroVaultOptions(enabled: boolean) {
     zero.materialize(queries.vault.options({}), { ttl: 60 }), []);
   return useZeroDisplay("vault-options", materialize, enabled, "vault.options") as
     ZeroVaultOptions | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+}
+
+/** Read the release-owned common catalog through the signed-in replica. */
+export function useZeroHarnessCatalog(enabled: boolean) {
+  const materialize = useCallback(/** The release publishes one common catalog row. */ (zero: Zero<Schema>) =>
+    zero.materialize(queries.harnesses.catalog({}), { ttl: 60 }), []);
+  return useZeroDisplay("harnesses-catalog", materialize, enabled, "harnesses.catalog") as
+    ZeroHarnessCatalog | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** The stored plugin cards the viewer is listed, live. */

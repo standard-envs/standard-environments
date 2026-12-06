@@ -1,0 +1,91 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:27.933611Z"
+  kind: reread
+  status: pass
+  method: "Read relevant catalog, Zero display, launch selector and guide seed sections against the shared decoder, keyed singleton, selector callers and guide content; other sections not reread."
+  details: "Deployment catalog display uses Zero, stored REST fallback, pending/refused masking, and browsable source default; seed guidance reflects view availability."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:27.933611Z"
+  kind: reread
+  status: pass
+  method: "Read relevant catalog, Zero display, launch selector and guide seed sections against the shared decoder, keyed singleton, selector callers and guide content; other sections not reread."
+  details: "Deployment catalog display uses Zero, stored REST fallback, pending/refused masking, and browsable source default; seed guidance reflects view availability."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:27.933611Z"
+  kind: reread
+  status: pass
+  method: "Read relevant catalog, Zero display, launch selector and guide seed sections against the shared decoder, keyed singleton, selector callers and guide content; other sections not reread."
+  details: "Deployment catalog display uses Zero, stored REST fallback, pending/refused masking, and browsable source default; seed guidance reflects view availability."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:27.933611Z"
+  kind: reread
+  status: pass
+  method: "Read relevant catalog, Zero display, launch selector and guide seed sections against the shared decoder, keyed singleton, selector callers and guide content; other sections not reread."
+  details: "Deployment catalog display uses Zero, stored REST fallback, pending/refused masking, and browsable source default; seed guidance reflects view availability."
+- note: "okf/agents/README.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:27.933611Z"
+  kind: reread
+  status: pass
+  method: "Read relevant catalog, Zero display, launch selector and guide seed sections against the shared decoder, keyed singleton, selector callers and guide content; other sections not reread."
+  details: "Deployment catalog display uses Zero, stored REST fallback, pending/refused masking, and browsable source default; seed guidance reflects view availability."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:27.933611Z"
+  kind: reread
+  status: pass
+  method: "Read relevant catalog, Zero display, launch selector and guide seed sections against the shared decoder, keyed singleton, selector callers and guide content; other sections not reread."
+  details: "Deployment catalog display uses Zero, stored REST fallback, pending/refused masking, and browsable source default; seed guidance reflects view availability."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:29.081802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog, harness, Zero, launch and selector references; campaign locks, review artifacts, Task QA configuration, worker and workflow execution and prior performance experiment are unchanged; rest of notes not reread."
+  details: "Dependency-only: display transport and source browsing change; admission and execution rules unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:29.081802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog, harness, Zero, launch and selector references; campaign locks, review artifacts, Task QA configuration, worker and workflow execution and prior performance experiment are unchanged; rest of notes not reread."
+  details: "Dependency-only: display transport and source browsing change; admission and execution rules unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:29.081802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog, harness, Zero, launch and selector references; campaign locks, review artifacts, Task QA configuration, worker and workflow execution and prior performance experiment are unchanged; rest of notes not reread."
+  details: "Dependency-only: display transport and source browsing change; admission and execution rules unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:29.081802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog, harness, Zero, launch and selector references; campaign locks, review artifacts, Task QA configuration, worker and workflow execution and prior performance experiment are unchanged; rest of notes not reread."
+  details: "Dependency-only: display transport and source browsing change; admission and execution rules unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:29.081802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog, harness, Zero, launch and selector references; campaign locks, review artifacts, Task QA configuration, worker and workflow execution and prior performance experiment are unchanged; rest of notes not reread."
+  details: "Dependency-only: display transport and source browsing change; admission and execution rules unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:29.081802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog, harness, Zero, launch and selector references; campaign locks, review artifacts, Task QA configuration, worker and workflow execution and prior performance experiment are unchanged; rest of notes not reread."
+  details: "Dependency-only: display transport and source browsing change; admission and execution rules unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-470-catalog-zero"
+  at: "2026-12-06T09:02:55.196603Z"
+  kind: reread
+  status: pass
+  method: "Read initial guides and their content-test section against harnesses.json and test_docs_seed_content.py; other authoring sections not reread."
+  details: "Guide content changes only; bindings, authoring and seed update rules unchanged."

@@ -44,7 +44,7 @@ export function HarnessSource({
   name,
   privateVersion = false,
   initialPath = null,
-  initialView = "original",
+  initialView,
   initialRevision = "",
 }: {
   name: string;
@@ -65,13 +65,24 @@ export function HarnessSource({
     enabled: privateVersion,
   });
   const [baseline, setBaseline] = useState<string | null>(null);
-  const [view, setView] = useState<HarnessView>(initialView);
+  const [pickedView, setPickedView] = useState<HarnessView | null>(null);
+  const linkedView = initialView ?? (initialRevision ? "original" : undefined);
+  const view = pickedView ?? linkedView ?? (!privateVersion && harness?.originalUnavailable && !harness.adapterUnavailable ? "adapter" : "original");
+  const selectedUnavailable = view === "original" ? harness?.originalUnavailable : harness?.adapterUnavailable;
+  const unavailable = privateVersion ? null : selectedUnavailable;
+  const metadataReady = privateVersion || (!catalog.isPending && !catalog.error && !!harness);
   const [refresh, setRefresh] = useState(false);
+  const requestedRevision = pickedView === null && !refresh && view === (linkedView ?? "original") ? initialRevision : "";
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const external = !privateVersion && view === "original"
     ? externalSource(harness?.upstreamUrl) : null;
+  const canRead = metadataReady && !unavailable && !external;
+  const sourceMetadata = privateVersion ? null : [
+    harness?.origin, harness?.upstreamUrl, harness?.upstreamRevision,
+    harness?.sourcePaths, harness?.originalUnavailable, harness?.adapterUnavailable,
+  ];
   const tree = useQuery({
     queryKey: [
       "harness-source",
@@ -79,52 +90,55 @@ export function HarnessSource({
       name,
       view,
       refresh,
-      initialRevision,
+      requestedRevision,
+      sourceMetadata,
     ],
     queryFn: /** Load the selected source tree with request cancellation. */ ({ signal }) =>
       harnessRequest(
-        `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(initialRevision && !refresh && view === initialView ? { revision: initialRevision } : {}) })}`,
+        `/${privateVersion ? "versions/" : ""}${encodeURIComponent(name)}/tree?${new URLSearchParams({ view, refresh: String(refresh), ...(requestedRevision ? { revision: requestedRevision } : {}) })}`,
         harnessTreeSchema, { signal },
       ),
-    enabled: (privateVersion || !catalog.isPending) && !external,
+    enabled: canRead,
     retry: false,
     staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
+  const sourceTree = canRead ? tree.data : undefined;
   const path = useMemo(/** Prefer the selected file, then an entrypoint, README, or first path. */ () =>
-    selected && tree.data?.paths.includes(selected)
+    selected && sourceTree?.paths.includes(selected)
       ? selected
-      : (tree.data?.entrypoints[0] ??
-        tree.data?.paths.find(/** Find a README as the default source preview. */ (path) => /(^|\/)README\.md$/i.test(path)) ??
-        tree.data?.paths[0]), [selected, tree.data]);
+      : (sourceTree?.entrypoints[0] ??
+        sourceTree?.paths.find(/** Find a README as the default source preview. */ (path) => /(^|\/)README\.md$/i.test(path)) ??
+        sourceTree?.paths[0]), [selected, sourceTree]);
   const file = useQuery({
     queryKey: [
       "harness-file",
       identity.userId,
       name,
       view,
-      tree.data?.revision,
+      sourceTree?.revision,
       path,
+      sourceMetadata,
     ],
-    enabled: !!tree.data && !!path,
+    enabled: !!sourceTree && !!path,
     retry: false,
     queryFn: /** Load the selected file with request cancellation. */ ({ signal }) => harnessText(
-      privateVersion ? privateHarnessUrl(name, "file", path!) : harnessFileUrl(name, view, tree.data!.revision, path!), signal,
+      privateVersion ? privateHarnessUrl(name, "file", path!) : harnessFileUrl(name, view, sourceTree!.revision, path!), signal,
     ),
   });
-  const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
-  const repository = tree.data?.repository.startsWith("https://github.com/")
-    ? tree.data.repository
+  const installedSource = sourceTree?.kind === "harbor" || sourceTree?.kind === "ge";
+  const repository = sourceTree?.repository.startsWith("https://github.com/")
+    ? sourceTree.repository
     : external;
   /** Keep the selected source and its immutable revision in the browser URL. */
   const selectFile = useCallback((path: string) => {
     setSelected(path);
     setCopied(false);
     setCopyError(null);
-    if (!privateVersion && tree.data) window.history.replaceState(
-      null, "", `?${new URLSearchParams({ view, revision: tree.data.revision, path })}`,
+    if (!privateVersion && sourceTree) window.history.replaceState(
+      null, "", `?${new URLSearchParams({ view, revision: sourceTree.revision, path })}`,
     );
-  }, [privateVersion, tree.data, view, setSelected, setCopied, setCopyError]);
+  }, [privateVersion, sourceTree, view, setSelected, setCopied, setCopyError]);
   /** Copy the exact displayed code or repository command. */
   async function copy(value: string) {
     setCopied(false);
@@ -160,10 +174,10 @@ export function HarnessSource({
                 Download version
               </a>
             )}
-            {!privateVersion && tree.data && (
+            {!privateVersion && sourceTree && (
               <a
                 className="rounded border border-border px-3 py-1 text-accent"
-                href={harnessArchiveUrl(name, view, tree.data)}
+                href={harnessArchiveUrl(name, view, sourceTree)}
               >
                 {view === "adapter"
                   ? "Download adapter source"
@@ -211,7 +225,7 @@ export function HarnessSource({
                 key={tab}
                 aria-pressed={view === tab}
                 onClick={/** Switch source views and clear the previous revision selection. */ () => {
-                  setView(tab);
+                  setPickedView(tab);
                   setSelected(null);
                   setRefresh(false);
                   setBaseline(null);
@@ -222,11 +236,11 @@ export function HarnessSource({
                 {tab === "original" ? "Original source" : "Harbor adapter"}
               </button>
             ))}
-            {!external && <button
+            {canRead && <button
               className="ml-auto text-sm text-muted"
               onClick={/** Fetch the latest upstream revision while retaining the comparison baseline. */ () => {
                 if (!refresh) {
-                  setBaseline(tree.data?.revision ?? null);
+                  setBaseline(sourceTree?.revision ?? null);
                   setRefresh(true);
                 } else void tree.refetch();
               }}
@@ -235,14 +249,14 @@ export function HarnessSource({
             </button>}
           </div>
         )}
-        {refresh && !installedSource && baseline && tree.data && repository && (
+        {refresh && !installedSource && baseline && sourceTree && repository && (
           <p className="text-sm text-muted">
-            {baseline === tree.data.revision ? (
+            {baseline === sourceTree.revision ? (
               "Already at the latest upstream revision."
             ) : (
               <a
                 className="text-accent"
-                href={`${repository}/compare/${baseline}...${tree.data.revision}`}
+                href={`${repository}/compare/${baseline}...${sourceTree.revision}`}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -253,7 +267,13 @@ export function HarnessSource({
         )}
         {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
         {version.error && <p role="alert">{version.error.message}</p>}
-        {tree.error && (
+        {!privateVersion && catalog.error && <p role="alert" className="rounded-lg border border-border p-5 text-sm text-warn">
+          {catalog.error.message}
+          {catalog.canRetry && <button className="ml-3 rounded border border-border px-3 py-1 text-accent" onClick={/** Retry the unavailable catalog read. */ () => void catalog.refetch()}>Retry</button>}
+        </p>}
+        {!privateVersion && !catalog.isPending && !catalog.error && !harness && <p role="alert" className="text-sm text-warn">Harness not found</p>}
+        {unavailable && <p className="rounded-lg border border-border p-5 text-sm text-muted">{unavailable}</p>}
+        {canRead && tree.error && (
           <p
             role="alert"
             className="rounded-lg border border-border p-5 text-sm text-warn"
@@ -261,15 +281,15 @@ export function HarnessSource({
             {tree.error.message}
           </p>
         )}
-        {external && <p className="rounded-lg border border-border p-5 text-sm text-muted">
+        {external && !unavailable && <p className="rounded-lg border border-border p-5 text-sm text-muted">
           In-app source browsing currently supports GitHub repositories and installed packages. Use Upstream to browse this provider’s source.
         </p>}
-        {tree.isPending && !external && <p className="text-muted">Reading source tree…</p>}
-        {tree.data && (
+        {((!privateVersion && catalog.isPending) || (canRead && tree.isPending)) && <p className="text-muted">Reading source tree…</p>}
+        {sourceTree && (
           <>
             <div className="flex flex-wrap justify-between gap-3 text-xs text-muted">
               <span className="font-mono">
-                {tree.data.repository} · {tree.data.revision.slice(0, 12)}
+                {sourceTree.repository} · {sourceTree.revision.slice(0, 12)}
               </span>
               {refresh && !installedSource && (
                 <span>
@@ -278,13 +298,13 @@ export function HarnessSource({
               )}
             </div>
             <SourceBrowser
-              key={`${name}-${view}-${tree.data.revision}`}
-              tree={tree.data} path={path} onSelect={selectFile}
+              key={`${name}-${view}-${sourceTree.revision}`}
+              tree={sourceTree} path={path} onSelect={selectFile}
               content={file.data} loading={file.isFetching} error={file.error}
               copied={copied} onCopy={copy}
               rawUrl={path ? privateVersion
                 ? `${privateHarnessUrl(name, "file", path)}&raw=true`
-                : harnessFileUrl(name, view, tree.data.revision, path, true)
+                : harnessFileUrl(name, view, sourceTree.revision, path, true)
                 : undefined}
             />
           </>

@@ -30,6 +30,8 @@ const catalogWireSchema = z.object({
       docs_path: z.string().nullish(),
       evidence: z.array(z.string()).nullish(),
       variants: z.array(z.string()).nullish(),
+      original_unavailable: z.string().nullable().optional(),
+      adapter_unavailable: z.string().nullable().optional(),
     }),
   ),
 });
@@ -49,11 +51,16 @@ export async function fetchAgentCatalog(signal?: AbortSignal) {
       typeof payload.detail === "string"
         ? payload.detail
         : null;
-    throw new Error(
+    throw Object.assign(new Error(
       detail ?? `Agent catalog request failed with HTTP ${response.status}`,
-    );
+    ), { status: response.status });
   }
 
+  return agentCatalogFromWire(payload);
+}
+
+/** Decode the same catalog document from Zero or the stored REST endpoint. */
+export function agentCatalogFromWire(payload: unknown) {
   const wire = catalogWireSchema.parse(payload);
   return {
     schemaVersion: wire.schema_version,
@@ -76,6 +83,8 @@ export async function fetchAgentCatalog(signal?: AbortSignal) {
       docsPath: item.docs_path ?? null,
       evidence: item.evidence ?? [],
       variants: item.variants ?? [],
+      ...(item.original_unavailable !== undefined ? { originalUnavailable: item.original_unavailable } : {}),
+      ...(item.adapter_unavailable !== undefined ? { adapterUnavailable: item.adapter_unavailable } : {}),
     })),
   };
 }

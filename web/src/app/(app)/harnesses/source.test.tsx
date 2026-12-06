@@ -4,15 +4,26 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HarnessSource } from "./source";
 
-const catalog = vi.hoisted(/** Share the upstream URL with hoisted catalog mocks. */ () => ({ upstreamUrl: "javascript:alert(1)" }));
-beforeEach(/** Reset upstream metadata before each test. */ () => { catalog.upstreamUrl = "javascript:alert(1)"; });
+const catalog = vi.hoisted(/** Share the upstream URL with hoisted catalog mocks. */ () => ({
+  upstreamUrl: "javascript:alert(1)", upstreamRevision: "reviewed-commit",
+  originalUnavailable: undefined as string | null | undefined,
+  adapterUnavailable: undefined as string | null | undefined,
+  pending: false, error: null as Error | null, retry: vi.fn(), canRetry: false,
+}));
+beforeEach(/** Reset upstream metadata before each test. */ () => {
+  catalog.upstreamUrl = "javascript:alert(1)";
+  catalog.upstreamRevision = "reviewed-commit";
+  catalog.originalUnavailable = undefined; catalog.adapterUnavailable = undefined;
+  catalog.pending = false; catalog.error = null; catalog.retry.mockReset(); catalog.canRetry = false;
+});
 
 vi.mock("@/lib/identity", /** Provide the authenticated source-reader identity. */ () => ({ useIdentity: /** Return the owner identity for source requests. */ () => ({ identity: { userId: "owner" } }) }));
 vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata for the source page. */ () => ({
-  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl,
+  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => ({ isPending: catalog.pending, error: catalog.error, canRetry: catalog.canRetry, refetch: catalog.retry, data: catalog.pending ? undefined : { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl,
     family: "Coding tools", origin: "benchmark_native", description: "A retained integration description",
     status: "blocked", blockers: ["Provider credential required"], license: "MIT",
-    upstreamRevision: "reviewed-commit", sourcePaths: ["integration/main.py"],
+    originalUnavailable: catalog.originalUnavailable, adapterUnavailable: catalog.adapterUnavailable,
+    upstreamRevision: catalog.upstreamRevision, sourcePaths: ["integration/main.py"],
     benchmarkIds: ["example benchmark"], variants: ["fast-mode"], runtimeRequirements: ["Docker required"],
     evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md" }] } }),
 }));
@@ -373,3 +384,153 @@ it("preserves full file actions when the source preview is character-limited",
     );
   },
 );
+
+
+it("defaults to an available adapter without requesting the unavailable original", /** Wait for source metadata before choosing a browsable default. */ async () => {
+  catalog.originalUnavailable = "Original implementation is not available";
+  const requests: URL[] = [];
+  vi.stubGlobal("fetch", vi.fn(/** Serve only the available adapter source. */ async (url: string) => {
+    const request = new URL(url, "http://localhost");
+    requests.push(request);
+    if (request.pathname.endsWith("/tree")) return Response.json({
+      kind: "ge", repository: "ge-package", revision: "sha256:adapter",
+      paths: ["adapter.py"], sizes: {}, entrypoints: ["adapter.py"], view: "adapter",
+    });
+    return new Response("adapter bytes");
+  }));
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: "Download adapter source" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveAttribute("aria-pressed", "true");
+  expect(requests.every(/** Reject any request for the unavailable original. */ (request) => request.searchParams.get("view") === "adapter")).toBe(true);
+});
+
+
+/** Record immutable source requests while serving distinct source views. */
+function sourceRequests() {
+  const requests: URL[] = [];
+  vi.stubGlobal("fetch", vi.fn(/** Serve tree provenance and preview bytes without network access. */ async (url: string) => {
+    const request = new URL(url, "http://localhost");
+    requests.push(request);
+    const adapter = request.searchParams.get("view") === "adapter";
+    if (request.pathname.endsWith("/tree")) return Response.json({
+      kind: adapter ? "ge" : "github",
+      repository: adapter ? "ge-package" : catalog.upstreamUrl,
+      revision: request.searchParams.get("revision") ?? "a".repeat(40),
+      paths: ["main.py", "selected.py"], sizes: {}, entrypoints: ["main.py"],
+      view: adapter ? "adapter" : "original",
+    });
+    return new Response(`print("${catalog.upstreamUrl}")`);
+  }));
+  return requests;
+}
+
+it("waits for metadata before requesting its available source default", /** Prevent a premature Original request while catalog metadata is pending. */ async () => {
+  catalog.pending = true;
+  const requests = sourceRequests();
+  const client = new QueryClient();
+  const page = <QueryClientProvider client={client}><HarnessSource name="test" /></QueryClientProvider>;
+  const { rerender } = render(page);
+  expect(screen.getByText("Reading source tree…")).toBeVisible();
+  expect(requests).toEqual([]);
+  catalog.pending = false;
+  catalog.originalUnavailable = "Original implementation is unavailable";
+  rerender(<QueryClientProvider client={client}><HarnessSource name="test" /></QueryClientProvider>);
+  await screen.findByRole("link", { name: "Download adapter source" });
+  expect(requests[0].searchParams.get("view")).toBe("adapter");
+});
+
+it.each(["original", "adapter"] as const)("keeps explicit unavailable %s muted until the user selects another view", /** Explicit URL selection wins over automatic availability selection. */ async (initialView) => {
+  const user = userEvent.setup();
+  const other = initialView === "original" ? "adapter" : "original";
+  catalog.upstreamUrl = "https://github.com/example/source";
+  catalog[initialView === "original" ? "originalUnavailable" : "adapterUnavailable"] = "This source view is unavailable";
+  const requests = sourceRequests();
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" initialView={initialView} /></QueryClientProvider>);
+  expect(screen.getByText("This source view is unavailable")).toHaveClass("text-muted");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
+  expect(requests).toEqual([]);
+  await user.click(screen.getByRole("button", { name: other === "adapter" ? "Harbor adapter" : "Original source" }));
+  await screen.findByRole("link", { name: other === "adapter" ? "Download adapter source" : "Download harness source" });
+  expect(requests[0].searchParams.get("view")).toBe(other);
+  await user.click(screen.getByRole("button", { name: initialView === "original" ? "Original source" : "Harbor adapter" }));
+  expect(screen.getByText("This source view is unavailable")).toBeVisible();
+  expect(screen.queryByRole("link", { name: /Download .* source/ })).not.toBeInTheDocument();
+  expect(requests.filter(/** Inspect only requested tree views. */ (request) => request.pathname.endsWith("/tree"))).toHaveLength(1);
+});
+
+it.each(["https://github.com/example/source", "https://huggingface.co/datasets/example/source"])("keeps both unavailable views on muted Original for %s", /** Two unavailable source views never issue an impossible tree request. */ (upstreamUrl) => {
+  catalog.upstreamUrl = upstreamUrl;
+  catalog.originalUnavailable = "Original unavailable";
+  catalog.adapterUnavailable = "Adapter unavailable";
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Original unavailable")).toHaveClass("text-muted");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Refresh upstream" })).not.toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+  if (upstreamUrl.includes("huggingface")) expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", upstreamUrl);
+});
+
+it("clears a deep-link revision and path when switching away and back", /** Returning to Original loads its current source after an explicit tab switch. */ async () => {
+  const user = userEvent.setup();
+  catalog.upstreamUrl = "https://github.com/example/source";
+  const requests = sourceRequests();
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" initialView="original" initialRevision={"c".repeat(40)} initialPath="selected.py" /></QueryClientProvider>);
+  expect(await screen.findByRole("button", { name: /selected.py/ })).toHaveAttribute("aria-current", "true");
+  await user.click(screen.getByRole("button", { name: "Harbor adapter" }));
+  await screen.findByRole("link", { name: "Download adapter source" });
+  await user.click(screen.getByRole("button", { name: "Original source" }));
+  await screen.findByRole("link", { name: "Download harness source" });
+  expect(screen.getByRole("button", { name: /main.py/ })).toHaveAttribute("aria-current", "true");
+  expect(requests.filter(/** Read revision selection on each tab's tree request. */ (request) => request.pathname.endsWith("/tree")).map(/** Extract immutable revision overrides. */ (request) => request.searchParams.get("revision"))).toEqual(["c".repeat(40), null, null]);
+});
+
+it.each(["upstreamUrl", "upstreamRevision"] as const)("reloads tree and file bytes when live %s changes", /** Source metadata changes invalidate both tree and file reads even at the same displayed commit. */ async (field) => {
+  catalog.upstreamUrl = "https://github.com/example/first";
+  const requests = sourceRequests();
+  const client = new QueryClient();
+  const { rerender } = render(<QueryClientProvider client={client}><HarnessSource name="test" /></QueryClientProvider>);
+  await waitFor(/** Wait for initial source bytes before changing live metadata. */ () => expect(requests.filter(/** Count file reads. */ (request) => request.pathname.endsWith("/file"))).toHaveLength(1));
+  catalog[field] = field === "upstreamUrl" ? "https://github.com/example/replacement" : "updated-pin";
+  rerender(<QueryClientProvider client={client}><HarnessSource name="test" /></QueryClientProvider>);
+  await waitFor(/** Wait for fresh bytes after the changed source tree. */ () => expect(requests.filter(/** Count file reads. */ (request) => request.pathname.endsWith("/file"))).toHaveLength(2));
+  expect(requests.filter(/** Count metadata-driven tree reads. */ (request) => request.pathname.endsWith("/tree"))).toHaveLength(2);
+  expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", catalog.upstreamUrl);
+});
+
+it("shows catalog read errors with retry while leaving source requests disabled", /** A real catalog failure remains a warning rather than an unavailable-source note. */ async () => {
+  const user = userEvent.setup();
+  catalog.error = new Error("Harness catalog unavailable");
+  catalog.canRetry = true;
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(screen.getByRole("alert")).toHaveTextContent("Harness catalog unavailable");
+  expect(screen.getByRole("alert")).toHaveClass("text-warn");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(catalog.retry).toHaveBeenCalledOnce();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("preserves Original for an old revision link without an explicit view", /** A saved revision retains its original lane instead of becoming an adapter revision. */ () => {
+  catalog.originalUnavailable = "Original unavailable";
+  const requests = sourceRequests();
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" initialRevision={"c".repeat(40)} initialPath="selected.py" /></QueryClientProvider>);
+  expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText("Original unavailable")).toHaveClass("text-muted");
+  expect(requests).toEqual([]);
+});
+
+
+it("hides catalog Retry when the shared hook disallows a fallback read", /** Revoked or pending catalog state cannot trigger REST through Retry. */ () => {
+  catalog.error = new Error("Catalog access unavailable");
+  const requests = sourceRequests();
+  render(<QueryClientProvider client={new QueryClient()}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(screen.getByRole("alert")).toHaveTextContent("Catalog access unavailable");
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  expect(requests).toEqual([]);
+});

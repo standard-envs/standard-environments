@@ -252,6 +252,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
   'datasets.viewerOnlyFacetMemberCount': viewerArgs,
+  'harnesses.catalog': viewerArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
 };
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
@@ -338,9 +339,13 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
 }
-// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
+// Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and `harnesses.catalog`, open to any
 // signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const queries = defineQueries({
+  harnesses: {
+    catalog: defineQuery(viewerArgs, /** The one release-published agent catalog, for any signed-in viewer. */ () =>
+      zql.harnessCatalog.where('id', 'deployment').one()),
+  },
   datasetPipelines: {
     definitions: defineQuery(pipelineDefinitionsArgs, /** Active catalog rows, available to every signed-in account as REST is. */ ({args}) => {
       const rows = zql.datasetPipelineDefinitions.where('active', true).orderBy('catalogDatasetId', 'asc')

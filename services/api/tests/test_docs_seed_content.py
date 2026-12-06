@@ -985,3 +985,15 @@ def test_plugins_guide_states_conversational_and_external_unsaved_defaults():
 
     assert "conversational and external plugins" in text
     assert "count as Admins only" in text
+
+
+def test_harnesses_guide_explains_default_source_and_unavailable_views():
+    """The source guide tells readers which tab opens and how to read its note."""
+    source = _text(_block("harnesses", "harnesses-source-p"))
+    assert "Original source when browsable" in source
+    assert "Harbor adapter when only that source is available" in source
+    assert "saved source link keeps that choice" in source
+    assert "muted unavailable note" in source
+    assert "Upstream when offered" in source
+    library = _text(_block("harnesses", "harnesses-library-p"))
+    assert "updates live when a release changes it" in library
