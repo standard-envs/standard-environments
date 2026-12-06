@@ -37,6 +37,7 @@ from ge_core.harbor.attempt_outcome import (
     graded_agent_error,
     graded_error_scoring_view,
 )
+from ge_core.harbor.errors import without_solution_exit
 from ge_core.harbor.reward_dimensions import collect_reward_dimensions
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
@@ -1294,8 +1295,24 @@ def _completed_grade_attempt_failure(
     )
 
 
+def _without_solution_exit(candidate: _TrialCandidate) -> _TrialCandidate:
+    """A copy with the oracle's `solve.sh` exit cleared from its result and agent
+    record, as `_status` reads them; the candidate read from disk is unchanged."""
+    result = candidate.result
+    record = candidate.evidence.agent_record
+    return replace(
+        candidate,
+        result=without_solution_exit(result) if isinstance(result, Mapping) else result,
+        evidence=replace(
+            candidate.evidence,
+            agent_record=None if record is None else without_solution_exit(record),
+        ),
+    )
+
+
 def _validate_completed_grade(candidate: _TrialCandidate) -> None:
     """The explicit repair path accepts sealed, successful graded snapshots only."""
+    candidate = _without_solution_exit(candidate)
     if not isinstance(candidate.result, Mapping):
         raise ValueError("trial failed or has no result")
     evidence = candidate.evidence

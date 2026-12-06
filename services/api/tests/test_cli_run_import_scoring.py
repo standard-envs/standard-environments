@@ -190,6 +190,54 @@ def test_completed_grade_rejects_rewardless_budget_error_without_checked_batch_s
         _validate_completed_grade(candidate)
 
 
+@pytest.mark.parametrize(
+    ("split", "refusal"),
+    [(False, "trial failed or has no result"), (True, "trial is a failed attempt")],
+)
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+def test_completed_grade_admits_an_oracle_solution_exit_as_harbor_025_did(
+    agent: str, split: bool, refusal: str
+) -> None:
+    """Protected import admits a scored oracle trial whose `solve.sh` exited non-zero,
+    whole or split, and leaves the record it read as Harbor wrote it."""
+    finished = "2026-12-05T23:00:00Z"
+    agent_part = {
+        "agent_info": {"name": agent, "version": "1.0.0", "model_info": None},
+        "exception_info": {
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "Oracle solution exited with code 3",
+        },
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+    }
+    grader = {
+        "finished_at": finished,
+        "verifier": {"started_at": finished},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+    }
+    candidate = _TrialCandidate(
+        result=grader if split else {**grader, **agent_part},
+        evidence=(
+            _TrialEvidence(
+                authority="batch_attested",
+                batch_tree=True,
+                reward_details_present=True,
+                agent_record={"finished_at": finished, **agent_part},
+            )
+            if split
+            else _TrialEvidence()
+        ),
+    )
+    record = candidate.evidence.agent_record if split else candidate.result
+
+    if agent == "oracle":
+        _validate_completed_grade(candidate)
+    else:
+        with pytest.raises(ValueError, match=refusal):
+            _validate_completed_grade(candidate)
+    assert record["exception_info"] == agent_part["exception_info"]
+
+
 def _rewardless_budget_candidate(
     exception_type: str, evidence: _TrialEvidence
 ) -> _TrialCandidate:

@@ -1015,8 +1015,10 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
   non-zero, where 0.25 only wrote `exit-code.txt`. GE keeps the 0.25 outcome (ruling 2026-12-05):
   `ge_core.harbor.errors.without_solution_exit` clears that one error on an oracle trial and its
   steps, so the verifier's score decides. The CLI gate (`_gate._trial_exception`), trial ingest
-  (`results.ingest_trial_result`, also the agent phase's record) and the CLI import
-  (`cli_run_import._status`) read trial records through it. Another agent's non-zero exit stays
+  (`results.ingest_trial_result`, also the agent phase's record), the CLI import
+  (`cli_run_import._status`) and its protected-evidence admission check
+  (`cli_run_artifacts._validate_completed_grade`, on a copy of the candidate, so the record read
+  from disk is unchanged) read trial records through it. Another agent's non-zero exit stays
   an error. `batch_evidence` does not use it: its exception checks read grader trials, which run
   Harbor's NopAgent, or agent-only trials, which settle only when no trial recorded agent output.
 - **Trial config.** A 0.28 trial's `config.json` adds `schema_version: 1`,
