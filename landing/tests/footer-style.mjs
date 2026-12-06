@@ -497,15 +497,28 @@ function tagEnd(html, at) {
   return -1;
 }
 
+/** Finds the `</a>` that closes the link whose opening tag ends at `from`, counting links nested in it and reading each tag whole, or null when none does. */
+function closingTag(markup, from) {
+  let depth = 1;
+  for (let i = from + 1; i < markup.length; i++) {
+    if (markup[i] !== "<" || !/[A-Za-z/]/.test(markup[i + 1] ?? "")) continue;
+    const end = tagEnd(markup, i + 1);
+    if (end < 0) return null;
+    const tag = markup.slice(i, end + 1);
+    if (/^<a(?=[\s/>])/.test(tag)) depth++;
+    else if (/^<\/a\s*>$/.test(tag) && --depth === 0) return { index: i, length: tag.length };
+    i = end;
+  }
+  return null;
+}
+
 /** Lists each `<a>` element in a markup with its attribute text and label, failing when a link's tag or closing tag cannot be read, so no link is skipped unchecked. */
 function anchorElements(markup) {
   return [...markup.matchAll(/<a(?=[\s/>])/g)].map(/** Reads one `<a>` element, a `<a-something>` tag or a `>` inside a value never ending it early. */ ({ index }) => {
     const open = tagEnd(markup, index + 2);
-    const closing = /<\/a\s*>/g;
-    closing.lastIndex = open + 1;
-    const close = open < 0 ? null : closing.exec(markup);
+    const close = open < 0 ? null : closingTag(markup, open);
     assert.ok(close, "Header.astro has a link whose tag or closing tag cannot be read");
-    return { index, length: close.index + close[0].length - index, attributes: markup.slice(index + 2, open), label: markup.slice(open + 1, close.index).trim() };
+    return { index, open, close, length: close.index + close.length - index, attributes: markup.slice(index + 2, open), label: markup.slice(open + 1, close.index).trim() };
   });
 }
 
@@ -553,16 +566,38 @@ function isCallToAction(attributes) {
   return attributeList(attributes).some(/** Tells whether one attribute is `href` set to the call to action's destination. */ ([name, value]) => name.toLowerCase() === "href" && ACCESS.test(value ?? ""));
 }
 
+/** Takes each HTML comment and each Astro JSX comment out of a nav's markup, reading each tag whole so a comment opener inside a quoted or braced value stays text. */
+function withoutComments(markup) {
+  let text = "";
+  let i = 0;
+  while (i < markup.length) {
+    if (markup.startsWith("<!--", i) || markup.startsWith("{/*", i)) {
+      const html = markup.startsWith("<!--", i);
+      const end = markup.indexOf(html ? "-->" : "*/}", i + (html ? 4 : 3));
+      if (end < 0) return text + markup.slice(i);
+      i = end + 3;
+    } else if (markup[i] === "<" && /[A-Za-z/]/.test(markup[i + 1] ?? "")) {
+      const end = tagEnd(markup, i + 1);
+      if (end < 0) return text + markup.slice(i);
+      text += markup.slice(i, end + 1);
+      i = end + 1;
+    } else text += markup[i++];
+  }
+  return text;
+}
+
 /** Reads a Header.astro nav's markup, attributes included, from `<nav` to `</nav>`, without comments and without its one call to action: the link to `/#access`, the only nav link that may look like a button. */
 export function headerNavMarkup(source) {
   const start = source.indexOf("<nav");
   const end = source.indexOf("</nav>");
   assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
   // Comments are not rendered, so they are taken out before any link is read.
-  const markup = source.slice(start, end + "</nav>".length).replace(/\{\/\*[\s\S]*?\*\/\}|<!--[\s\S]*?-->/g, "");
+  const markup = withoutComments(source.slice(start, end + "</nav>".length));
   const calls = anchorElements(markup).filter(({ attributes }) => isCallToAction(attributes));
   assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
-  return markup.slice(0, calls[0].index) + markup.slice(calls[0].index + calls[0].length);
+  // Only the call to action's own tags go; its label and any link nested in it stay, so each of those is still read.
+  const [call] = calls;
+  return markup.slice(0, call.index) + markup.slice(call.open + 1, call.close.index) + markup.slice(call.close.index + call.close.length);
 }
 
 /** Lists each `<a>` left in a Header.astro nav as its HTML and label, so every nav link but the call to action is checked. */

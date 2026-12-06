@@ -553,3 +553,21 @@ test("an anchor inside a comment is not a link", () => {
 test("a link with no closing tag fails the check instead of being skipped", () => {
   assert.throws(() => headerNavLinks('<nav><a href="/x">X</a><a href="/#access">G</a><a href="/y">Y</nav>'), /cannot be read/);
 });
+
+/** Checks a `<!--` inside a quoted attribute is text, not a comment, so the button link between it and a later `-->` is still listed. */
+test("a comment opener inside a quoted attribute does not hide the links after it", () => {
+  const source = '<nav><a href="/docs" title="<!--">Docs</a><a class="button" href="/pricing">Pricing</a><a href="/x" title="-->">X</a><a href="/#access">Get</a></nav>';
+  assert.deepEqual(headerNavLinks(source).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Pricing"]);
+});
+
+/** Checks a link nested in the call to action is still read, since removing the call to action must not drop the links inside it. */
+test("a link nested in the call to action is still read", () => {
+  const source = '<nav><a href="/#access">Get <a class="button" href="/join/">Join</a></a><a href="/x">X</a></nav>';
+  assert.deepEqual(headerNavLinks(source).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+});
+
+/** Checks a bare less-than sign in a link's label is text, so the scan does not run on past the label's closing tag. */
+test("a bare less-than sign in a link label does not hide the links after it", () => {
+  const source = '<nav><a href="/#access">Get a < b</a><a href="/x">X</a></nav>';
+  assert.deepEqual(headerNavLinks(source).map(/** Reads a link's label. */ ({ label }) => label), ["X"]);
+});

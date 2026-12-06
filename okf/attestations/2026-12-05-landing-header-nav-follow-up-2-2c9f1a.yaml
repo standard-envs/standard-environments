@@ -12,3 +12,10 @@
   status: pass
   method: "Read the runbook sentence on the header guard (line 283) and the guard code it describes in landing/tests/footer-style.mjs (anchorElements, ACCESS, headerNavMarkup, expressionEnd, jsText, hasSpread, buttonClassed); ran node --test tests/footer-style.test.mjs in landing/ (52 of 52, the 7 new tests red before the fix); probed each review finding against this head. The rest of the runbook was not re-read."
   details: "Header guard follow-up for the review of de6741f19a: bare and backtick call-to-action values, comments taken out before reading links, </a > closing tags, a link with an unreadable tag or closing tag now fails the test, backtick strings in expressions, identity and control JavaScript escapes, and a spread after a quote inside braces."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3"
+  at: "2026-12-06T01:34:43.700969Z"
+  kind: reread
+  status: pass
+  method: "Read landing/tests/footer-style.mjs withoutComments, closingTag, anchorElements and headerNavMarkup, and the new tests in footer-style.test.mjs; the header-guard sentence matches them: comments are stripped one tag at a time, a < not followed by a letter or / is text, a nested link closes at its own </a> by depth, only the call to action's own tags are removed, and an unreadable tag fails. Not read: the build-level style checks in landing-build.test.mjs, which this round does not change."
+  details: "Header guard sentence rewritten: one-tag-at-a-time comment stripping, bare < as text, nested links matched by depth, call to action tags alone removed; the sentence is split into short sentences per the repo's ce-noslop pass."
