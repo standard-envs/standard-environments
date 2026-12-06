@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from google.api_core.exceptions import PermissionDenied
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_plugin_run_activities import LeakedJobs
 
@@ -280,3 +281,34 @@ async def test_launched_execution_falls_back_when_the_lane_cannot_be_read(caplog
 
     assert found == ""
     assert "s1" in caplog.text
+
+
+async def test_launched_execution_asks_on_when_one_lane_refuses(caplog):
+    """STA-456 review: a Batch lane that refuses the newest attempt's lookup does not
+    hide an older Cloud Run attempt whose execution can still be found and stopped."""
+    newer = ComputeUsageAttempt(attempt_key="ge-plugin-batch-0a6c", started_at=NOW)
+    older = ComputeUsageAttempt(
+        attempt_key="plugin_run:a1", started_at=NOW - timedelta(minutes=5)
+    )
+    session = AsyncMock()
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[newer, older]))
+
+    @asynccontextmanager
+    async def sessions():
+        """The mocked session holding the two open attempts."""
+        yield session
+
+    name = "namespaces/p/jobs/ge-probe-plugin-run/executions/ge-probe-plugin-run-x1"
+    refused = PermissionDenied("Batch 403: permission denied")
+    jobs = MagicMock(launched=AsyncMock(side_effect=[refused, name]))
+
+    with caplog.at_level(logging.WARNING, logger="ge_worker.metering"):
+        found = await metering.launched_execution(
+            sessions,  # type: ignore[arg-type]
+            jobs,
+            subject_kind="analysis",
+            subject_id="a1",
+        )
+
+    assert found == name
+    assert "a1" in caplog.text

@@ -194,6 +194,9 @@ class BatchPluginJobs:
         """The Batch job whose id is *attempt_key*, recorded before the create call, or
         None once Batch no longer has it; *since* is unused."""
         del since
+        # Review (PR 3581): the attempt row stores no region, and `get`, `cancel` and
+        # every poll name a Batch job from this deployment's shape too, so a lookup
+        # keyed to another region would be the one read in the lane that differs.
         name = self._prefix + attempt_key.removeprefix(JOB_PREFIX)
         return name if self.owns(name) and await self.get(name) is not None else None
 

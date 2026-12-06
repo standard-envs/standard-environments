@@ -865,8 +865,17 @@ async def launched_execution(
         async with sessions() as session:
             attempts = (await session.scalars(query)).all()
         for attempt in attempts:
-            if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
-                return name
+            try:
+                if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
+                    return name
+            except Exception:  # noqa: BLE001 -- one lane's refusal leaves the rest to ask
+                logger.warning(
+                    "lost-launch lookup failed for %s %s (attempt %s)",
+                    subject_kind,
+                    subject_id,
+                    attempt.attempt_key,
+                    exc_info=True,
+                )
     # Review (PR 3581): a failed lookup is not retried. Raising would hold every finish,
     # and its secret, behind a lane that refuses the listing; answering "" runs finish
     # exactly as it ran before STA-456.
