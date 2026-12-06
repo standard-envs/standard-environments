@@ -345,10 +345,17 @@ async def test_cli_run_import_refreshes_canonical_task_counts(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("prior", "forks"),
+    [(set(), set()), ({("mercor", "old")}, {("fork", "f")})],
+)
 async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     monkeypatch: pytest.MonkeyPatch,
+    prior: set[tuple[str, str]],
+    forks: set[tuple[str, str]],
 ) -> None:
-    """Publishing locks canonical members before families and refreshes counts."""
+    """Publishing prelocks its new, prior-current and fork families, locks canonical
+    members before families, and refreshes counts."""
     from ge_api.db.tables import Dataset
     from ge_api.services import harbor_dataset_publish, lock_order, publication_ranking
 
@@ -393,12 +400,11 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     monkeypatch.setattr(
         publication_ranking,
         "publication_families_for_name",
-        AsyncMock(return_value=set()),
+        AsyncMock(return_value=prior),
         raising=False,
     )
-    monkeypatch.setattr(
-        publication_ranking, "returned_fork_families", AsyncMock(return_value=set())
-    )
+    fork_lookup = AsyncMock(return_value=forks)
+    monkeypatch.setattr(publication_ranking, "returned_fork_families", fork_lookup)
     monkeypatch.setattr(
         publication_ranking,
         "refresh_publication_run_counts",
@@ -481,9 +487,11 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     assert out_id == dataset_id
     # The ingest locks every member row the publish locks later, before its writes.
     (indexed,) = ingest.await_args_list
-    assert indexed.kwargs["member_families"] == {("mercor", "task-1")}
+    families = {("mercor", "task-1")} | prior
+    assert fork_lookup.await_args.args[1] == families
+    assert indexed.kwargs["member_families"] == families | forks
     lock_members.assert_awaited_once_with(
-        session, families={("mercor", "task-1")}, dataset_ids=[dataset_id]
+        session, families=families | forks, dataset_ids=[dataset_id]
     )
     task_refresh.assert_awaited_once_with(session, dataset_ids=[dataset_id])
     assert events.index("lock_members") < events.index("lock_families")
