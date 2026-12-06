@@ -1,0 +1,27 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T06:08:21.684581Z"
+  kind: reread
+  status: pass
+  method: "Read the harness upload and preview, bundle queue, and repository blob streaming passages against harness_workers, harness_upstream, harnesses, github_app and bundle_stream; did not reread unrelated sections."
+  details: "Source archives stream to parsing; stalled producers close when the consumer finishes, while active worker cleanup is joined."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T06:08:21.684581Z"
+  kind: reread
+  status: pass
+  method: "Read the harness upload and preview, bundle queue, and repository blob streaming passages against harness_workers, harness_upstream, harnesses, github_app and bundle_stream; did not reread unrelated sections."
+  details: "Source archives stream to parsing; stalled producers close when the consumer finishes, while active worker cleanup is joined."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T06:08:21.684581Z"
+  kind: reread
+  status: pass
+  method: "Read the harness upload and preview, bundle queue, and repository blob streaming passages against harness_workers, harness_upstream, harnesses, github_app and bundle_stream; did not reread unrelated sections."
+  details: "Source archives stream to parsing; stalled producers close when the consumer finishes, while active worker cleanup is joined."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T06:10:17.612324Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched its streaming and live-event references; the edited live-events passage describes bundle producer cleanup, not documentation subjects or uploads. The note was not reread in full."

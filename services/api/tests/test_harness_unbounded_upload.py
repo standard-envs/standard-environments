@@ -12,17 +12,26 @@ from ge_api.routers import harnesses
 @pytest.fixture
 def upload_target(monkeypatch):
     """Replace archive work and persistence while exercising the real route."""
-    unpack = AsyncMock(return_value={"se.toml": b"harness"})
+    sizes = []
+
+    def unpack(reader):
+        """Consume the streamed body and record its full size."""
+        total = 0
+        while chunk := reader.read(65536):
+            total += len(chunk)
+        sizes.append(total)
+        return {"se.toml": b"harness"}
+
     result = object()
     ingest = AsyncMock(return_value=result)
-    monkeypatch.setattr(harnesses, "source_thread", unpack)
+    monkeypatch.setattr(harnesses, "unpack", unpack)
     monkeypatch.setattr(harnesses, "ingest", ingest)
     return SimpleNamespace(
         principal=SimpleNamespace(user_id="author"),
         services=SimpleNamespace(
             settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-"))
         ),
-        unpack=unpack,
+        sizes=sizes,
         result=result,
     )
 
@@ -49,8 +58,7 @@ async def test_upload_accepts_more_than_the_old_32_mib_limit(upload_target):
             yield chunk
 
     assert await _upload(upload_target, stream) is upload_target.result
-    body = upload_target.unpack.await_args.args[1]
-    assert len(body) == 33 * 1024 * 1024 and body[:1] == b"x"
+    assert upload_target.sizes == [33 * 1024 * 1024]
 
 
 @pytest.mark.parametrize("users", [("author",) * 3, ("alice", "bob", "carol")])

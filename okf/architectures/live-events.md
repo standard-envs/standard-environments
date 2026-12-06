@@ -1274,8 +1274,9 @@ authorization and durable evidence rules.
     rechecked child and runtime state every 200 ms, and its vendored generator checked a
     cancellation marker. All three files are deleted, so this site has no poll to replace.
 11. `services/api/src/ge_api/services/bundle_stream.py` now waits on an
-    `asyncio.Event` that the reader thread sets when queue capacity returns. This group
-    is already event-driven at this checkout and is not a pending poll site.
+    `asyncio.Event` that the reader thread sets when queue capacity returns. A waiting
+    producer also wakes when the consumer finishes, so a failed parser closes a stalled body.
+    This group is event-driven and is not a pending poll site.
 12. `packages/ge-core/src/ge_core/plugin_session.py` rehashes the native transcript
     every 100 ms for up to 2 s after a turn acknowledgement. Replace the repeated digest
     read only when the CLI exposes a persistence or completion signal.

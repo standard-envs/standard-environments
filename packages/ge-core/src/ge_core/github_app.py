@@ -487,9 +487,10 @@ class GithubApp:
             async for chunk in response.aiter_bytes():
                 yield chunk
 
-    async def archive(self, token: str, full_name: str, revision: str) -> bytes:
-        """Download one commit archive."""
-        data = bytearray()
+    async def archive(
+        self, token: str, full_name: str, revision: str
+    ) -> AsyncIterator[bytes]:
+        """Stream one commit archive."""
         async with self._client.stream(
             "GET",
             f"{API}/repos/{full_name}/tarball/{quote(revision, safe='')}",
@@ -498,8 +499,7 @@ class GithubApp:
         ) as response:
             response.raise_for_status()
             async for chunk in response.aiter_bytes():
-                data.extend(chunk)
-        return bytes(data)
+                yield chunk
 
     async def _write(
         self, method: str, token: str, full_name: str, path: str, **kwargs: object

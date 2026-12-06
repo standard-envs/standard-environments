@@ -513,5 +513,15 @@ async def test_commit_archive_follows_redirect_without_forwarding_credentials():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
         app = GithubApp(CONFIG, client)
-        assert await app.archive("fixture", "example/source", "a" * 40) == b"archive"
+        assert (
+            b"".join(
+                [
+                    chunk
+                    async for chunk in app.archive(
+                        "fixture", "example/source", "a" * 40
+                    )
+                ]
+            )
+            == b"archive"
+        )
     assert len(seen) == 2

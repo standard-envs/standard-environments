@@ -15,5 +15,7 @@ async def test_github_archive_downloads_past_the_old_limit():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         github = GithubApp(GithubAppConfig(1, "test", "key", "id", "secret"), client)
-        archive = await github.archive("token", "owner/repo", "a" * 40)
+        archive = b"".join(
+            [chunk async for chunk in github.archive("token", "owner/repo", "a" * 40)]
+        )
     assert len(archive) == len(payload) and archive == payload

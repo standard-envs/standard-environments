@@ -12,8 +12,14 @@ from ge_api.services import harness_upstream
 async def test_upstream_archive_is_not_rejected_at_old_compressed_limit(monkeypatch):
     """A large source archive reaches parsing without a size-driven fallback."""
     monkeypatch.setattr(harness_upstream, "MAX_ARCHIVE", 8, raising=False)
-    parse = AsyncMock(return_value={"file.py": 10})
-    monkeypatch.setattr(harness_upstream, "source_thread", parse)
+    bodies = []
+
+    def parse(reader):
+        """Record the input delivered to the source-tree parser."""
+        bodies.append(reader.read())
+        return {"file.py": 10}
+
+    monkeypatch.setattr(harness_upstream, "archive_tree", parse)
     session = SimpleNamespace(scalar=AsyncMock(return_value=None), commit=AsyncMock())
     requests = []
 
@@ -28,7 +34,7 @@ async def test_upstream_archive_is_not_rejected_at_old_compressed_limit(monkeypa
         )
     assert result == {"file.py": 10}
     assert requests == ["codeload.github.com"]
-    assert parse.await_args.args[1] == b"0123456789"
+    assert bodies == [b"0123456789"]
 
 
 async def test_explicit_metadata_budget_still_applies():

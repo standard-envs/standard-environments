@@ -26,12 +26,6 @@
   status: pass
   method: "Read the changed harness import paragraph and Harnesses guide description against github_app, harnesses, harness_package and docs_seed/harnesses.json; did not reread unrelated sections."
   details: "The compressed archive cap is removed while expanded source limits and retained-source quotas remain."
-- note: "okf/architectures/live-events.md"
-  by: "codex/sta-489-source-upload-caps"
-  at: "2026-12-06T05:42:18.509435Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Inspected the bridge test diff and searched for live-event changes: the two changed assertions cover harness uploads only; live stream behavior was not reread."
 - note: "okf/architectures/harness-library.md"
   by: "codex/sta-489-source-upload-caps"
   at: "2026-12-06T05:44:01.356191Z"

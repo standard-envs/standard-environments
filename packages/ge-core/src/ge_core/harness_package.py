@@ -12,6 +12,7 @@ import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import PurePosixPath, PureWindowsPath
+from typing import IO
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -115,11 +116,13 @@ class _ArchiveReader(io.BufferedIOBase):
 
 
 @contextmanager
-def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
+def source_archive(data: bytes | IO[bytes]) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
     try:
         with (
-            gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
+            gzip.GzipFile(
+                fileobj=io.BytesIO(data) if isinstance(data, bytes) else data
+            ) as zipped,
             tarfile.open(
                 fileobj=_ArchiveReader(zipped), mode="r|", tarinfo=_HarnessTarInfo
             ) as archive,
@@ -129,12 +132,12 @@ def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
         raise ValueError("Expected a complete .tar.gz harness archive") from None
 
 
-def unpack(data: bytes) -> SourceFiles:
+def unpack(data: bytes | IO[bytes]) -> SourceFiles:
     """Read bounded regular files without extracting onto the API filesystem."""
     return _unpack(data, repository=False)
 
 
-def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
+def _unpack(data: bytes | IO[bytes], *, repository: bool) -> SourceFiles:
     """Apply package limits to relative files after optional repository wrapping."""
     result = SourceFiles()
     root: str | None = None
@@ -342,6 +345,6 @@ def repository_name(url: str) -> str:
     return name
 
 
-def unpack_repository(data: bytes) -> SourceFiles:
+def unpack_repository(data: bytes | IO[bytes]) -> SourceFiles:
     """Strip one validated GitHub archive root before checking source path limits."""
     return _unpack(data, repository=True)

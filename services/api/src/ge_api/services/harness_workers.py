@@ -1,10 +1,11 @@
 """Keep harness admission held until active worker and storage operations finish."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Coroutine
+from typing import IO, Any
 
 from ge_api.async_tasks import await_without_cancelling
+from ge_api.services.bundle_stream import stream_into
 
 
 async def source_operation[Result](operation: Coroutine[Any, Any, Result]) -> Result:
@@ -17,3 +18,22 @@ async def source_thread[Result, **Params](
 ) -> Result:
     """Drain the worker before cancellation, without continuing its caller."""
     return await source_operation(asyncio.to_thread(function, *args, **kwargs))
+
+
+async def source_stream[Result](
+    function: Callable[[IO[bytes]], Result], body: AsyncIterator[bytes]
+) -> Result:
+    """Parse incoming chunks on a worker and consume the complete body."""
+
+    def consume(reader: IO[bytes]) -> Result:
+        """Keep the body open until parsing and the remaining input finish."""
+        result = function(reader)
+        while reader.read(65536):
+            pass
+        return result
+
+    async def parse(reader: IO[bytes]) -> Result:
+        """Run the parser without blocking the event loop."""
+        return await source_thread(consume, reader)
+
+    return await stream_into(parse, body)

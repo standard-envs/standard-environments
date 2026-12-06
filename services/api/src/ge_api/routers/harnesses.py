@@ -29,7 +29,7 @@ from ge_api.services.harness_sources import (
     source_tree,
 )
 from ge_api.services.harness_versions import ingest, owned, version_files
-from ge_api.services.harness_workers import source_thread
+from ge_api.services.harness_workers import source_stream, source_thread
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_core.harness_package import (
     MAX_FILES,
@@ -137,11 +137,8 @@ async def upload(
     settings: ApiConfig,
 ) -> HarnessVersion:
     """Read and ingest a source archive from the authenticated author."""
-    content = bytearray()
-    async for chunk in request.stream():
-        content.extend(chunk)
     try:
-        files = await source_thread(unpack, bytes(content))
+        files = await source_stream(unpack, request.stream())
         return await ingest(
             session,
             storage,
@@ -433,8 +430,9 @@ async def import_repository(
                 "Repository exceeds the harness package limit; "
                 "push a selected folder with the CLI"
             )
-        archive = await github.archive(token, source.full_name, revision)
-        files = await source_thread(unpack_repository, archive)
+        files = await source_stream(
+            unpack_repository, github.archive(token, source.full_name, revision)
+        )
         expected = {entry.path: entry for entry in entries}
         if set(files) != set(expected):
             raise ValueError("Repository archive differs from its commit tree")

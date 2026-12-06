@@ -57,7 +57,7 @@ async def stalled_upload(client, user):
 
     async def body():
         """Deliver one byte, then simulate a client that never finishes."""
-        yield b"x"
+        yield b"\x1f"
         started.set()
         await asyncio.Event().wait()
 

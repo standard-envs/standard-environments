@@ -544,11 +544,24 @@ async def stream_into[T](
 
     try:
         try:
-            async for chunk in body:
-                if consumer.done():
-                    break
-                if chunk:
-                    await put(chunk)
+            while not consumer.done():
+                next_chunk = asyncio.ensure_future(anext(body))
+                try:
+                    done, _ = await asyncio.wait(
+                        (next_chunk, consumer), return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if consumer in done:
+                        break
+                    try:
+                        chunk = next_chunk.result()
+                    except StopAsyncIteration:
+                        break
+                    if chunk:
+                        await put(chunk)
+                finally:
+                    if not next_chunk.done():
+                        next_chunk.cancel()
+                    await asyncio.gather(next_chunk, return_exceptions=True)
         finally:
             # The reader's end is on its way however the body is left, before its close.
             ending = asyncio.ensure_future(finish())
