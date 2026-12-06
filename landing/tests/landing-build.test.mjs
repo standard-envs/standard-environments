@@ -861,8 +861,10 @@ test("the terms page carries the T3 protections and states no hosted-run price",
   assert.match(html, /<h2[^>]*>Limitation of liability<\/h2>/, "limitation of liability is not its own section");
   assert.match(html, /\$100/, "the liability cap is missing");
   assert.match(html, /JAMS/, "the arbitration administrator is missing");
-  assert.match(html, /opt out/i, "the arbitration opt-out is missing");
-  assert.match(html, /30 days/, "the 30-day period is missing");
+  const optOut = html.split("<h3>Opt out</h3>")[1]?.split("<h2")[0] ?? "";
+  assert.match(optOut, /within 30 days after you first accept these terms/, "the arbitration opt-out does not run 30 days from acceptance");
+  const informal = html.split("<h3>Informal resolution</h3>")[1]?.split("<h3>")[0] ?? "";
+  assert.match(informal, /at least 30 days/, "the informal-resolution period is not 30 days");
   assert.match(html, /<p>Effective date: [A-Z][a-z]+ \d{1,2}, 2026<\/p>/, "the effective date is not a calendar date");
   assert.doesNotMatch(html, /November 30, 2026/, "the old effective date is still on the page");
   assert.doesNotMatch(html, /this version merges/, "the effective date is still a merge placeholder");
