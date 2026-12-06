@@ -1032,3 +1032,36 @@ def test_kiro_repeated_call_id_and_late_update_stay_one_observation() -> None:
     )
     assert [c["function_name"] for c in _tool_calls(projection.steps)] == ["fs_write"]
     assert [r["content"] for r in _results(projection.steps)] == ["written"]
+
+
+def test_v2_completed_tool_enriches_pending_call_arguments() -> None:
+    """V2 can emit the tool input only when the pending call completes."""
+    events = [
+        {
+            "type": "tool_use",
+            "part": {
+                "callID": "call-1",
+                "tool": "shell",
+                "state": {"status": "pending", "input": {}},
+            },
+        },
+        {
+            "type": "tool_use",
+            "part": {
+                "callID": "call-1",
+                "tool": "shell",
+                "state": {
+                    "status": "completed",
+                    "input": {"command": "echo hello"},
+                    "output": "hello",
+                },
+            },
+        },
+        {"type": "step_finish", "part": {}},
+    ]
+    projection = shaped(HARNESS_SHAPES["opencode-v2"])().feed(
+        [json.dumps(e) for e in events], finalize=True
+    )
+    [call] = _tool_calls(projection.steps)
+    assert call["arguments"] == {"command": "echo hello"}
+    assert [r["content"] for r in _results(projection.steps)] == ["hello"]

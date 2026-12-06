@@ -432,9 +432,10 @@ def test_every_scored_reward_dimension_is_a_metric():
         # Argument shapes read from production trajectories, 2026-10-20.
         ("grok-build", "run_terminal_command", {"command": "cat a.py"}),
         ("antigravity-cli", "run_command", {"CommandLine": "cat a.py", "Cwd": "/app"}),
+        ("kiro-cli", "run_command", {"command": "cat a.py"}),
     ],
 )
-def test_grok_and_antigravity_shell_calls_count_their_programs(agent, name, args):
+def test_shell_calls_count_programs_using_harness_fields(agent, name, args):
     """Their shell tools record the program, so `cat` is a command and a read."""
     values = _values(agent_name=agent, trace=_trace(agent, (name, args)))
     assert values["commands"] == (1.0, True)

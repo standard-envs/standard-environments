@@ -175,12 +175,13 @@ HARNESS_SHAPES: dict[str, EventShape] = {
 HARNESS_SHAPES["mimo"] = HARNESS_SHAPES["opencode"]
 
 # V2's inherited part paths match V1, but step_start may close an unfinished turn.
-_V2_TOOL = HARNESS_SHAPES["opencode"].rules["tool_use"]
+_V2_TOOL = replace(HARNESS_SHAPES["opencode"].rules["tool_use"], merge_calls_by_id=True)
 HARNESS_SHAPES["opencode-v2"] = EventShape(
     kind=("type", "part.state.status"),
     rules={
         **HARNESS_SHAPES["opencode"].rules,
         "step_start": EventRule(opens=True),
+        "tool_use": _V2_TOOL,
         "tool_use.completed": _V2_TOOL,
         "tool_use.error": replace(_V2_TOOL, result="part.state.error", error=True),
         "tool_use.pending": replace(_V2_TOOL, result=None),

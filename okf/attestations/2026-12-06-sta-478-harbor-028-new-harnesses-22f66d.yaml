@@ -33,3 +33,17 @@
   status: pass
   method: "Read release-catalog version-pick and claude-code row against HARNESS_RELEASES in harness_releases.py. Compared origin/main diff: only the principal-required two-line review note was added directly above the existing bootstrap install_script; release source, version, installer and behavior unchanged. Other sections not reread."
   details: "STA-478 carries the STA-378 accepted review note; no new install-time check or release behavior."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-12-06T03:06:34.878848Z"
+  kind: reread
+  status: pass
+  method: "Read the new V2/Kiro paragraph against the V2 merge-by-ID shape and trace_metrics/trace_tool_metrics harness-specific command-field override. Two review repro tests failed before the fix and passed after; 295 adjacent tests passed. Existing shape and command-field defaults unchanged; no live trial or reprojection."
+  details: "STA-478 review fixes: late V2 tool arguments retained, Kiro shell programs and read/search counted from its native field."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane4"
+  at: "2026-12-06T03:06:36.433958Z"
+  kind: reread
+  status: pass
+  method: "Read the score-projection requeue paragraph and TOOL_CLASSES/SHELL_TOOLS discussion against the additive Kiro shell-field row and trace_metrics call sites. The former default CommandLine remains for all other harnesses; Kiro has no admitted run and old projections are unaffected. No production requeue or writes; rest not reread."
+  details: "Only new Kiro route recognizes its command field."

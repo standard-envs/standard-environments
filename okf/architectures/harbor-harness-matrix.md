@@ -461,8 +461,11 @@ the error-policy and environment changes. For harnesses:
   key or live trial is available. The OPAQUE host-coverage list still includes Kiro;
   V2's named providers use the existing derived endpoint hosts. V2's JSONL matches
   OpenCode's part fields but may omit `step_finish`, so the native trace row retains
-  unfinished text and turn boundaries without filling absent usage. Kiro's ACP
-  session-update stream projects chunks and pairs call updates by ID; its ATIF
+  unfinished text and turn boundaries without filling absent usage, and updates the
+  same tool call with later arguments. Kiro's ACP session-update stream projects
+  chunks and pairs call updates by ID; its `run_command` uses `arguments.command`
+  for program and read/search counts, distinct from Antigravity's `CommandLine`.
+  Its ATIF
   retains reported credits, not token counts, and no dollar cost without an explicit
   credit rate. Both agents' raw log and native trajectory handling have fixture tests.
 - **Rows re-quoted against the new source.** acp's evidence names

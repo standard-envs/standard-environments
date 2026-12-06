@@ -272,8 +272,8 @@ def compact_trajectory(
     observed = metric_number(coverage.get("observed_trajectories"), count=True)
     eligible = int(total) if total is not None else 1
     covered = min(int(observed) if observed is not None else 1, eligible)
-    inner, commands = tool_usage(calls)
     harness = trajectory_harness(document)
+    inner, commands = tool_usage(calls, harness)
     # A turn naming no model ran the trajectory's own, when it names one. A combined
     # multi-step document keeps only the first source's agent, which is right: a trial
     # row carries one agent_name and model_name (ix_trials_agent_model), so every
@@ -323,7 +323,7 @@ def compact_trajectory(
         "tools": dict(tools),
         "inner_tools": inner,
         "commands": commands,
-        "shell_classes": shell_classes(calls),
+        "shell_classes": shell_classes(calls, harness),
         **invocations(calls, harness),
         "stop_reasons": label_counts(
             [mapping(s.get("extra")).get("stop_reason") for s in agents]
