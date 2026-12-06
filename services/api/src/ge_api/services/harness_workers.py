@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import IO, Any
 
 from ge_api.async_tasks import await_without_cancelling
-from ge_api.services.bundle_stream import stream_into
+from ge_api.services.bundle_stream import ARCHIVE_READERS, stream_into
 
 
 async def source_operation[Result](operation: Coroutine[Any, Any, Result]) -> Result:
@@ -34,6 +34,9 @@ async def source_stream[Result](
 
     async def parse(reader: IO[bytes]) -> Result:
         """Run the parser without blocking the event loop."""
-        return await source_thread(consume, reader)
+        work = asyncio.get_running_loop().run_in_executor(
+            ARCHIVE_READERS, consume, reader
+        )
+        return await await_without_cancelling(work)
 
     return await stream_into(parse, body)

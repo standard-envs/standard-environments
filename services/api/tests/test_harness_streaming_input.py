@@ -366,3 +366,46 @@ async def test_real_tar_reader_accepts_a_split_stream():
 
     files = await source_stream(unpack, body())
     assert files == {"main.py": b"print('streamed')\n"}
+
+
+async def test_source_stream_progresses_when_default_executor_is_busy():
+    """A stalled default worker cannot block an independent source reader."""
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from ge_api.services.harness_workers import source_stream
+
+    loop = asyncio.get_running_loop()
+    original = loop._default_executor
+    executor = ThreadPoolExecutor(max_workers=1)
+    loop.set_default_executor(executor)
+    release = Event()
+    started = asyncio.Event()
+
+    def hold_worker():
+        """Occupy the default executor until cleanup."""
+        loop.call_soon_threadsafe(started.set)
+        release.wait(2)
+
+    def parse(reader):
+        """Read the independent source body."""
+        return reader.read()
+
+    async def body():
+        """Deliver one short source chunk."""
+        yield b"archive"
+
+    held = loop.run_in_executor(None, hold_worker)
+    call = None
+    try:
+        await asyncio.wait_for(started.wait(), 0.2)
+        call = asyncio.create_task(source_stream(parse, body()))
+        assert await asyncio.wait_for(asyncio.shield(call), 0.2) == b"archive"
+    finally:
+        release.set()
+        await held
+        if call is not None:
+            await asyncio.gather(call, return_exceptions=True)
+        loop._default_executor = original
+        executor.shutdown(wait=True)

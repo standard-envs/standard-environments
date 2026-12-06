@@ -25,3 +25,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched its streaming and live-event references; the edited live-events passage describes bundle producer cleanup, not documentation subjects or uploads. The note was not reread in full."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T06:13:53.177415Z"
+  kind: reread
+  status: pass
+  method: "Read the harness source streaming paragraph against harness_workers and bundle_stream reader executor; did not reread unrelated sections."
+  details: "Harness source streams share the dedicated bundle reader pool and leave the default executor available."
