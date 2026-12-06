@@ -287,6 +287,9 @@ function shownText(value) {
   let gap = "";
   for (const [type, raw, , , data] of tokens(value)) {
     if (type !== TokenType.String) {
+      // Review finding shown invalid: no comment reaches this gap. Every value read here comes from `declarations()`, which writes
+      // each comment as a space, so `content: "Har"/**/"bor"` arrives as `"har" "bor"` and shows Harbor; a typed `attr()` is read
+      // through the same `valueOf()`, and an untyped one becomes a string.
       gap += raw;
       continue;
     }
