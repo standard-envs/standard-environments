@@ -21,4 +21,5 @@ def word_set(texts: Iterable[str]) -> str:
 
 def matches(words: str, q: str) -> bool:
     """Whether the stored *words* hold every split word of *q*, as the index does."""
-    return all(word in words for word in split_words(q))
+    split = split_words(q)
+    return bool(split) and all(word in words for word in split)

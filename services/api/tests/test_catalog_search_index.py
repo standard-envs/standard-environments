@@ -226,14 +226,20 @@ def test_a_stored_word_set_finds_what_the_index_finds(tmp_path: Path) -> None:
     from ge_api.services.publication_search import matches, word_set
 
     tasks = [
-        _Task(names="Molecular Biology", body="Data about analysis; 50% of tool & API use"),
+        _Task(
+            names="Molecular Biology", body="Data about analysis; 50% of tool & API use"
+        ),
         _Task(body="chemistry .net c++ node.js a/b # --flag"),
         _Task(names="Health", body="heart and artwork"),
     ]
     index = _build(tmp_path, tasks)
-    stored = [word_set([task.names, task.body, task.meta, task.bench]) for task in tasks]
+    stored = [
+        word_set([task.names, task.body, task.meta, task.bench]) for task in tasks
+    ]
 
     for q in (
+        "",
+        "   ",
         "biolog",
         "OLECUL",
         "analysis data",
@@ -249,5 +255,9 @@ def test_a_stored_word_set_finds_what_the_index_finds(tmp_path: Path) -> None:
         "heart",
     ):
         found = _found(index, q)
-        mirrored = {task.task_id for task, words in zip(tasks, stored) if matches(words, q)}
+        mirrored = {
+            task.task_id
+            for task, words in zip(tasks, stored, strict=True)
+            if matches(words, q)
+        }
         assert mirrored == found, q
