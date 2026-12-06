@@ -7,6 +7,8 @@ dependencies = [
     # Dave waived the 14-day rule for LiteLLM 1.109.0 on 2026-11-20 at 23:30 UTC.
     "litellm[proxy]==1.109.0",
     "prisma==0.15.0",
+    # GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25: fixed in 2.14.2; 2.14.4 drops jiter 0.18.0.
+    "pydantic==2.14.4",
     "starlette==1.3.1",
 ]
 
@@ -33,8 +35,6 @@ mcp = "2026-10-02T22:09:00Z"
 msal = "2026-08-30T15:53:00Z"
 polars = "2026-08-30T15:53:00Z"
 polars-runtime-32 = "2026-08-30T15:53:00Z"
-pydantic = "2026-08-30T15:53:00Z"
-pydantic-core = "2026-08-30T15:53:00Z"
 pygments = "2026-08-30T15:53:00Z"
 python-dotenv = "2026-08-30T15:53:00Z"
 restrictedpython = "2026-08-30T15:53:00Z"
