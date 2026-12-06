@@ -21,6 +21,9 @@ test('the reader client bounds every read with the server-side statement timeout
   assert.equal(unbounded.options.connection.statement_timeout, HELD_DEADLINE_MS);
 });
 
+// Review finding (no real-schema test of deactivation) shown invalid: Tests rules 5 and 9 bar a database
+// here (STA-107, STA-445). handler.test.ts refuses an account whose stored list is empty; the trigger that
+// empties it on deactivation is schema code no database-free test reaches.
 test('the reader returns the stored list and role, and an empty list and role for an unknown account', /** Answer the
  *  read from rows the test hands it. */ async () => {
   const bound: unknown[][] = [];
