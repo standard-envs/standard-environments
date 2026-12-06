@@ -11,13 +11,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, Storage
 from ge_api.routers.source_admission import source_slot, uploaded_archive
+from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
 from ge_api.services.harness_sources import SourceTree
 from ge_api.services.harness_versions import (
-    ARCHIVE_BODY,
-    FILE_BODY,
     StoredArchive,
     archive_bytes,
-    file_response,
     version_files,
 )
 from ge_api.services.harness_workers import source_thread

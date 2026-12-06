@@ -19,6 +19,7 @@ from ge_api.routers.source_admission import (
     source_slot,
     uploaded_archive,
 )
+from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
@@ -30,10 +31,7 @@ from ge_api.services.harness_sources import (
     source_tree,
 )
 from ge_api.services.harness_versions import (
-    ARCHIVE_BODY,
-    FILE_BODY,
     archive_bytes,
-    file_response,
     ingest,
     owned,
     version_files,
