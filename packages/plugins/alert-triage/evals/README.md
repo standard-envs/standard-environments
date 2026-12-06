@@ -379,9 +379,10 @@ to the sidecar alone, never into `main`'s environment or files, so `docker inspe
 host shows them. The file in `main`'s HOME holds a placeholder, which the agent may read; the relay swaps it for the
 key in `Authorization` or `x-api-key`, the two headers the gateway reads its key from (any other header goes on as
 sent, except those its `Connection` header names, so `Session-Id`, which the gateway's call records keep, never carries
-it), answers a `Content-Length` that is not a whole number with a 400, and forwards to the configured gateway only. No cap limits the relay. The agent can spend its own reviewer budget for the trial's length, as
-production's agent can. A platform lane's Compose receives only the service channel's names, so a model trial there
-has no reviewer yet.
+it), answers a `Content-Length` that is not a whole number, or a body shorter than it, with a 400, and forwards to
+the configured gateway only. No cap limits the relay. The agent can spend its own reviewer budget for the trial's
+length, as production's agent can. A platform lane's Compose receives only the service channel's names, so a model
+trial there has no reviewer yet.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
 world folder and the files `inputs` lists, at their repo paths, the Python pin with `git` and
 the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a

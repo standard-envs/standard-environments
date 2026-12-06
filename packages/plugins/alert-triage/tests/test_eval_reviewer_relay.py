@@ -261,6 +261,15 @@ def test_a_content_length_that_is_not_a_whole_number_is_a_400_and_reaches_no_gat
     assert response.status == 400 and gateway.seen == []
 
 
+def test_a_body_shorter_than_its_content_length_is_a_400_and_reaches_no_gateway(gateway, relay):
+    """A caller that leaves before its body ends is not forwarded: the gateway would wait for bytes that never come."""
+    with socket.create_connection(("127.0.0.1", relay()), timeout=5) as client:
+        client.sendall(b"POST /v1/messages HTTP/1.1\r\nHost: relay\r\nContent-Length: 10\r\n\r\nabc")
+        client.shutdown(socket.SHUT_WR)
+        raw = b"".join(iter(lambda: client.recv(4096), b""))
+    assert (raw.split(b"\r\n")[0].split()[1], gateway.seen) == (b"400", [])
+
+
 def test_a_head_request_the_relay_refuses_gets_its_status_and_headers_but_no_body(relay):
     """A response to `HEAD` carries no body, the relay's own 400 included."""
     with socket.create_connection(("127.0.0.1", relay()), timeout=5) as client:

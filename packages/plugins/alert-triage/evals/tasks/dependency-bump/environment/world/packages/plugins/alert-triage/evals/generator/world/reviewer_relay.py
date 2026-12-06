@@ -55,7 +55,12 @@ class _Relay(BaseHTTPRequestHandler):
         # note at its code, marked this way in 155 files of this plugin.
         # Review (headless, 2026-12-05), not changed: a chunked request body is not decoded. The fixer's client sends
         # Content-Length, which the real-`reviewer_model` tests in test_eval_reviewer_relay.py read its body by.
+        # Review (PR 3614), not changed: no cap on the body's size or the time to read it (Code rule 12: no cap
+        # without an incident). The relay's one caller is `main`'s agent in the same trial, and a stalled read
+        # holds one daemon thread.
         body = self.rfile.read(length)
+        if len(body) != length:  # the caller left before its body ended; the gateway would wait for the rest
+            return self._refuse(400, "a body shorter than its Content-Length")
         # Review (PR 3614), not changed: the scheme is the operator's gateway address as given, and plain `http` is one
         # it may carry; refusing any other scheme is a new refusal (Code rule 14), as for no scheme at `serve`.
         connect = http.client.HTTPSConnection if gateway.scheme == "https" else http.client.HTTPConnection
