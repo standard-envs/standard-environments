@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import quote
 from uuid import UUID
 
@@ -150,6 +150,21 @@ class StoredArchive(Protocol):
     def size_bytes(self) -> int:
         """The archive's compressed length."""
         ...
+
+
+_BINARY = {"schema": {"type": "string", "format": "binary"}}
+#: OpenAPI success bodies for the source routes, which answer bytes rather than JSON.
+ARCHIVE_BODY: dict[int | str, dict[str, Any]] = {
+    200: {"content": {"application/gzip": _BINARY}}
+}
+FILE_BODY: dict[int | str, dict[str, Any]] = {
+    200: {
+        "content": {
+            "text/plain": {"schema": {"type": "string"}},
+            "application/octet-stream": _BINARY,
+        }
+    }
+}
 
 
 async def archive_bytes(storage: ObjectStorage, row: StoredArchive) -> bytes:

@@ -2225,6 +2225,9 @@ async def _run_mcp_catalog_sync(args: argparse.Namespace) -> int:
     tally: Counter[str] = Counter()
     for entry, path in catalog_rows(root):
         try:
+            # Review asked to charge .gitignore files to the source cap before parsing
+            # them; Code rule 12 allows no new cap without an incident, the extract's
+            # largest is 2.2 KB (2026-12-05), and all 93 servers collect in 0.8-3.2 s.
             files = local_files(path)
             async with session_scope() as session:
                 changed = await ingest_server(

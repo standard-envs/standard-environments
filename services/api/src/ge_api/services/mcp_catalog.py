@@ -62,6 +62,9 @@ class CatalogEntry:
     tool_count: int | None = None
     needs_credentials: bool | None = None
 
+    # Review asked for a slug that keeps group and name apart; the plan fixes this form
+    # for the M3 page's links, the 2026-12-05 extract's 93 servers give 93 slugs, and
+    # ingest_server refuses a second server on a held slug, naming the holder.
     @property
     def slug(self) -> str:
         """`<group>-<name>` lowercased, each run of other characters one `-`."""

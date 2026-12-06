@@ -499,6 +499,20 @@ async def test_the_sync_command_parses_and_dispatches(tmp_path, monkeypatch):
     assert seen == [tmp_path]
 
 
+async def test_sync_without_root_reads_the_configured_index(tmp_path, monkeypatch):
+    """With no --root, GE_API_MCP_CATALOG_INDEX_ROOT names the index folder."""
+    monkeypatch.setattr(
+        cli,
+        "get_api_settings",
+        lambda: SimpleNamespace(mcp_catalog_index_root=tmp_path),
+    )
+    roots = []
+    monkeypatch.setattr(cli, "catalog_rows", lambda root: roots.append(root) or [])
+    _fake_sync_services(monkeypatch, AsyncMock(side_effect=AssertionError))
+    assert await cli._run_mcp_catalog_sync(SimpleNamespace(root=None)) == 0
+    assert roots == [tmp_path]
+
+
 async def test_sync_without_a_root_says_how_to_name_one(monkeypatch, capsys):
     """Neither --root nor the setting: exit 2 before touching storage."""
     monkeypatch.setattr(

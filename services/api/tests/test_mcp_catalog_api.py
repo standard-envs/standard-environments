@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
-from ge_api.routers import mcp_catalog, source_admission
+from ge_api.routers import harnesses, mcp_catalog, source_admission
 from ge_core.harness_package import pack
 from ge_core.ports.identity import Principal, Role
 
@@ -278,6 +278,33 @@ async def test_a_preview_refuses_binary_oversized_and_non_utf8_files(
         )
     assert response.status_code == 422
     assert response.json()["detail"] == detail
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "bodies"),
+    [
+        ("get", "/mcp-catalog/{slug}/archive", ["application/gzip"]),
+        ("head", "/mcp-catalog/{slug}/archive", []),
+        ("get", "/mcp-catalog/{slug}/file", ["text/plain", "application/octet-stream"]),
+        ("get", "/harnesses/versions/{version_id}/archive", ["application/gzip"]),
+        ("head", "/harnesses/versions/{version_id}/archive", []),
+        ("get", "/harnesses/{name}/archive", ["application/gzip"]),
+        ("head", "/harnesses/{name}/archive", []),
+        ("get", "/harnesses/{name}/file", ["text/plain", "application/octet-stream"]),
+        (
+            "get",
+            "/harnesses/versions/{version_id}/file",
+            ["text/plain", "application/octet-stream"],
+        ),
+    ],
+)
+def test_source_routes_publish_the_bytes_they_answer(method, path, bodies):
+    """OpenAPI lists each source route's byte bodies, never a JSON one."""
+    app = FastAPI()
+    app.include_router(mcp_catalog.router)
+    app.include_router(harnesses.router)
+    responses = app.openapi()["paths"][path][method]["responses"]
+    assert sorted(responses["200"].get("content", {})) == sorted(bodies)
 
 
 async def test_the_archive_head_matches_get_without_a_body(client):

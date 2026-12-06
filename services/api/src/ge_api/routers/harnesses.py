@@ -30,6 +30,8 @@ from ge_api.services.harness_sources import (
     source_tree,
 )
 from ge_api.services.harness_versions import (
+    ARCHIVE_BODY,
+    FILE_BODY,
     archive_bytes,
     file_response,
     ingest,
@@ -127,7 +129,12 @@ async def upload(
             raise HTTPException(422, str(exc)) from exc
 
 
-@router.get("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
+@router.get(
+    "/versions/{version_id}/archive",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=ARCHIVE_BODY,
+)
 async def download(
     principal: CurrentUser,
     session: DbSession,
@@ -145,7 +152,11 @@ async def download(
     )
 
 
-@router.head("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
+@router.head(
+    "/versions/{version_id}/archive",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+)
 async def download_head(
     principal: CurrentUser,
     session: DbSession,
@@ -186,7 +197,12 @@ async def tree(
         ) from exc
 
 
-@router.get("/{name}/archive", dependencies=[Depends(source_slot)])
+@router.get(
+    "/{name}/archive",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=ARCHIVE_BODY,
+)
 async def source_archive(
     principal: CurrentUser,
     name: str,
@@ -222,7 +238,9 @@ async def source_archive(
     )
 
 
-@router.head("/{name}/archive", dependencies=[Depends(source_slot)])
+@router.head(
+    "/{name}/archive", dependencies=[Depends(source_slot)], response_class=Response
+)
 async def source_archive_head(
     principal: CurrentUser,
     name: str,
@@ -235,7 +253,12 @@ async def source_archive_head(
     return response
 
 
-@router.get("/{name}/file", dependencies=[Depends(public_file_slot)])
+@router.get(
+    "/{name}/file",
+    dependencies=[Depends(public_file_slot)],
+    response_class=Response,
+    responses=FILE_BODY,
+)
 async def file(
     principal: CurrentUser,
     name: str,
@@ -307,7 +330,12 @@ async def private_tree(
     )
 
 
-@router.get("/versions/{version_id}/file", dependencies=[Depends(source_slot)])
+@router.get(
+    "/versions/{version_id}/file",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=FILE_BODY,
+)
 async def private_file(
     principal: CurrentUser,
     session: DbSession,

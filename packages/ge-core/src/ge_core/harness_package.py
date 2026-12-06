@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import gzip
 import io
 import os
@@ -378,6 +379,25 @@ def git_ignored(root: Path, path: Path, *, directory: bool = False) -> bool:
     return excluded
 
 
+def _read_checked(
+    name: str, directory_fd: int, checked: os.stat_result, relative: str
+) -> bytes:
+    """Read *name* in *directory_fd* without following a link, refusing it when it is
+    no longer the file *checked* describes."""
+    try:
+        descriptor = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd
+        )
+    except OSError as exc:
+        if exc.errno != errno.ELOOP:
+            raise
+        raise ValueError(f"Source path changed while collected: {relative}") from exc
+    with os.fdopen(descriptor, "rb") as handle:
+        if not os.path.samestat(os.fstat(handle.fileno()), checked):
+            raise ValueError(f"Source path changed while collected: {relative}")
+        return handle.read()
+
+
 def local_files(root: Path) -> SourceFiles:
     """Collect regular source files, skipping links and ignored local files."""
     root = root.resolve()
@@ -391,15 +411,17 @@ def local_files(root: Path) -> SourceFiles:
         """Never publish a partial tree when a source directory cannot be read."""
         raise error
 
-    for directory, directories, filenames in os.walk(
-        root, followlinks=False, onerror=refuse_traversal_error
+    # Every check and read goes through the walk's directory descriptors, so a link
+    # swapped in after a check cannot send a read outside the tree.
+    for directory, directories, filenames, directory_fd in os.fwalk(
+        root, follow_symlinks=False, onerror=refuse_traversal_error
     ):
         current = Path(directory)
         directories[:] = [
             name
             for name in directories
             if name not in ignored
-            and not (current / name).is_symlink()
+            and not stat.S_ISLNK(os.lstat(name, dir_fd=directory_fd).st_mode)
             and not git_ignored(root, current / name, directory=True)
         ]
         for name in filenames:
@@ -409,7 +431,7 @@ def local_files(root: Path) -> SourceFiles:
                 for part in file.relative_to(root).parts
             ):
                 continue
-            metadata = file.lstat()
+            metadata = os.lstat(name, dir_fd=directory_fd)
             if stat.S_ISLNK(metadata.st_mode):
                 continue
             relative = safe_path(file.relative_to(root).as_posix())
@@ -422,7 +444,7 @@ def local_files(root: Path) -> SourceFiles:
                 raise ValueError(
                     "Source tree exceeds expanded size or file count limit"
                 )
-            files[relative] = file.read_bytes()
+            files[relative] = _read_checked(name, directory_fd, metadata, relative)
             if metadata.st_mode & 0o111:
                 files.executables.add(relative)
     return files

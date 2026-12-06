@@ -13,6 +13,8 @@ from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, Storage
 from ge_api.routers.source_admission import source_slot, uploaded_archive
 from ge_api.services.harness_sources import SourceTree
 from ge_api.services.harness_versions import (
+    ARCHIVE_BODY,
+    FILE_BODY,
     StoredArchive,
     archive_bytes,
     file_response,
@@ -100,7 +102,12 @@ async def mcp_tree(
     )
 
 
-@router.get("/{slug}/file", dependencies=[Depends(source_slot)])
+@router.get(
+    "/{slug}/file",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=FILE_BODY,
+)
 async def mcp_file(
     _principal: CurrentUser,
     session: DbSession,
@@ -121,7 +128,12 @@ async def mcp_file(
     return file_response(await version_files(storage, archive), path, raw)
 
 
-@router.get("/{slug}/archive", dependencies=[Depends(source_slot)])
+@router.get(
+    "/{slug}/archive",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=ARCHIVE_BODY,
+)
 async def mcp_archive(
     _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
 ) -> Response:
@@ -134,7 +146,9 @@ async def mcp_archive(
     )
 
 
-@router.head("/{slug}/archive", dependencies=[Depends(source_slot)])
+@router.head(
+    "/{slug}/archive", dependencies=[Depends(source_slot)], response_class=Response
+)
 async def mcp_archive_head(
     _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
 ) -> Response:
