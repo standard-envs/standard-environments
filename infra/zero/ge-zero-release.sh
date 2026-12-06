@@ -45,7 +45,12 @@ slot_container() { [ "$1" = legacy ] && echo ge-zero-zero-1 || echo "ge-zero-zer
 set_slot_restart() {
   local name; name="$(slot_container "$1")"
   docker update --restart="$2" "$name" >/dev/null 2>&1 || { echo "ge-zero-release: could not set restart=$2 on $name" >&2; return 1; }
-  [ "$2" = no ] || docker start "$name" >/dev/null 2>&1 || { echo "ge-zero-release: could not start $name" >&2; return 1; }
+}
+
+# Give a held slot unless-stopped back and start it, since it may have exited while held.
+restore_slot() {
+  set_slot_restart "$1" unless-stopped || return 1
+  docker start "$(slot_container "$1")" >/dev/null 2>&1 || { echo "ge-zero-release: could not start $(slot_container "$1")" >&2; return 1; }
 }
 
 # Set a running slot to restart=no before another slot starts; returns 1 when it is not running, 2 when it cannot be held.
@@ -319,7 +324,7 @@ abandon_standby() {
     return 1
   fi
   # A stopped standby that rm could not remove holds nothing; the next swap's teardown removes it.
-  set_slot_restart "$active" unless-stopped
+  restore_slot "$active"
 }
 
 # Restore one optional state file from saved contents during write_slot_state rollback.
@@ -534,6 +539,8 @@ cleanup_stale_standby() {
   [ "$recorded" = "$target_standby" ] || return 0
   if ! abandon_standby "$target_standby" "$current" "$current" "$active"; then
     # The active slot may still be down at restart=no, so the next poll tries again (STA-477).
+    # Review note: no timer is added; this rides the poller's existing pass and stops on the first
+    # success, a failure-only retry under CLAUDE.md Code rule 11. A bound would leave Zero down.
     printf '%s\n' "$target_standby" >"$stale_marker" 2>/dev/null || true
     stale_marker_checked=0
     echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
@@ -669,7 +676,7 @@ case "${1:-}" in
   --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/${2:?slot required}"; exit $? ;;
   --retire-legacy) retire_active_slot legacy; exit $? ;;
   --hold-restart) with_swap_lock hold_running_slot "${2:?slot required}"; exit $? ;;
-  --restore-restart) with_swap_lock set_slot_restart "${2:?slot required}" unless-stopped; exit $? ;;
+  --restore-restart) with_swap_lock restore_slot "${2:?slot required}"; exit $? ;;
   --clear-redirect) rollback_redirect legacy; exit $? ;;
   --redirect) with_swap_lock apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
   --once) apply_once; exit 0 ;;
