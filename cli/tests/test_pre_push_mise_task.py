@@ -8,6 +8,7 @@ import io
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -2063,7 +2064,9 @@ def test_the_task_takes_its_interpreter_from_uv_not_the_shell_python(
     _fast_command(tmp_path, "uv", f"echo {sentinel}")
     port = tmp_path / "gate-env"
     hook = _fast_command(
-        tmp_path, "hook", f'printf "%s|%s" "$GE_PRE_PUSH_PYTHON" "$PWD" > {port}'
+        tmp_path,
+        "hook",
+        f'printf "%s|%s" "$GE_PRE_PUSH_PYTHON" "$PWD" > {shlex.quote(str(port))}',
     )
 
     result = subprocess.run(
