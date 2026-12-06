@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-483-web-json-related"
+  at: "2026-12-06T01:22:16.771516Z"
+  kind: reread
+  status: pass
+  method: "Read the web-selection paragraph (the vitest related inputs and when the full suite runs) against run_touched_tests.related_web_sources, execute and WEB_SETTINGS_JSON after the STA-483 change; the rest of the note was not re-read."
+  details: "A changed JSON file in web/ outside web/src, other than package.json and tsconfig.json, now goes to vitest related as a changed module instead of running the full suite."
