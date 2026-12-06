@@ -309,3 +309,19 @@ def test_lifecycle_updates_lookup_pending_call_without_ordered_list_scan() -> No
     second = projector.feed(lines[2:6], finalize=True)
     assert [c["function_name"] for c in _tool_calls(second.steps)] == ["fs_write"]
     assert [r["content"] for r in _results(second.steps)] == ["written"]
+
+
+def test_kiro_result_falls_back_to_acp_content_blocks() -> None:
+    """Kiro may report result text in content blocks instead of rawOutput."""
+    events = [json.loads(line) for line in _lines("kiro-cli-stream.jsonl")]
+    call, identity, answered = events[2], events[4], events[5]
+    update = answered["data"]["update"]
+    del update["rawOutput"]
+    update["content"] = [
+        {"type": "content", "content": {"type": "text", "text": "first"}},
+        {"type": "content", "content": {"type": "text", "text": "second"}},
+    ]
+    projection = shaped(HARNESS_SHAPES["kiro-cli"])().feed(
+        [json.dumps(e) for e in [call, identity, answered]], finalize=True
+    )
+    assert [r["content"] for r in _results(projection.steps)] == ["first\nsecond"]
