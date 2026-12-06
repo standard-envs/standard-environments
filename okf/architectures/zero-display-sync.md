@@ -15,6 +15,7 @@ sources:
   - resource: "services/zero/src/queries.ts"
   - resource: "services/zero/src/public-schema.ts"
   - resource: "services/zero/src/handler.ts"
+  - resource: "services/zero/tests/publication-events-mocked.test.ts"
   - resource: "services/zero/publication.json"
   - resource: "services/api/src/ge_api/db/tables/member_fork_facts.py"
   - resource: "services/api/src/ge_api/services/member_fork_facts.py"
@@ -449,6 +450,13 @@ another watcher read, then deliver a matching notification and observe one new r
 The launcher source check covers direct publication-read intervals; indirect timer
 flows require implementation review, and deadlines and keepalives remain permitted.
 Migration-preservation assertions name each captured schema property.
+
+`publication-events-mocked.test.ts` drives the real watcher with fake LISTEN and
+snapshot reads to check startup ordering, serialized wakes, reconnect, failures and
+close. It does not prove postgres.js socket reconnect or transactional delivery.
+The launcher stop-then-reconcile lifecycle has no direct test after STA-464 removed
+the real-Postgres launcher test; `publication-fingerprint.test.ts` separately checks
+the replica reconciliation function.
 
 `zero_publication.converge` advances a per-publication generation and queues NOTIFY with
 its ALTER; bootstrap does both with CREATE/ALTER. For an existing publication, the marker
