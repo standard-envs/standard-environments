@@ -754,9 +754,8 @@ async def index_prepared_bundles(
     extend_line: bool = False,
     member_families: Collection[tuple[str, str]] = (),
 ) -> list[IngestResult]:
-    """`index_prepared_bundle` for bundles of distinct identities, one statement a step
-    for the list; the first refused bundle raises what indexing it alone would. A caller
-    that locks *member_families* later in its transaction has them locked here first."""
+    """`index_prepared_bundle` for distinct identities, a statement a step, raising as
+    it would on the first refused one; locks *member_families* a caller locks later."""
     # Identities and digests arrive distinct: `_validate_manifest` refuses a repeated
     # harbor_name, and `_validate_task_snapshot` binds it to task.toml, which is hashed.
     pairs = [(item.metadata.org, item.metadata.name) for item in prepared]

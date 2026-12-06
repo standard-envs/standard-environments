@@ -968,6 +968,9 @@ async def repoint_members(
     from ge_api.services.canonical_task_counts import lock_task_writes
 
     # The move's trigger locks the family's members and the new version's key.
+    # Review (2026-12-05, #3585): both callers insert `new` in this transaction, so the
+    # label write before this refreshes only `new`'s own rows (no member row names it
+    # yet), and no other session can lock its uncommitted key and wait in a cycle.
     await lock_task_writes(session, keys=[new.task_id], task_ids=[old.task_id])
     # Rows first: the member trigger queues the move, which projects with the rest.
     await session.execute(

@@ -101,3 +101,10 @@
   status: pass
   method: "Read the lock-order paragraph against lock_task_writes (FOR KEY SHARE runs for referenced rows, task-ref keys, lock_order.held), bundles.identity_versions and its index_prepared_bundles and ingest lock_batch callers, and task_deletion.lock_versions' predecessor rows at this head. The rest of the note was not re-read."
   details: "Referenced rows now lock FOR KEY SHARE in id order with written rows; rows a write updates (superseded and refreshed versions, rewired predecessors) are locked as written (STA-413 review round 4)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-06T00:56:17.337662Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph against lock_order.reach_all and _bind_unbegun, the awaited-call rule in test_member_lock_writers.py's _unlocked, and the module split at this head. The rest of the note was not re-read."
+  details: "The writer audit now lives in test_member_lock_writers.py and counts only awaited entry-point calls; a stage recorded before the transaction begins binds to it (STA-413 review round 4)."

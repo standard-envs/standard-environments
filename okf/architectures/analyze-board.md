@@ -1927,11 +1927,14 @@ supersedes the newest and a re-index refreshes its own, and a removal locks the
 predecessors it rewires. A family outside its set
 raises `LockOrderError` rather than waiting; a commit by another session that
 adds member rows, a queued run or a return between the lock and that refresh can still
-raise there. `reach_all` records a stage's keys in one pass over the held records.
+raise there. `reach_all` records a stage's keys in one pass over the held records; a
+record made before the session's transaction begins binds to the one its lock statement
+begins next.
 Task identity and org advisory locks come before all of these: a dataset publication
 takes its member rows after `org_refusals` locks its orgs, as an ingest batch does.
-`test_member_lock_order.py` fails when a service function writes a trigger source
-table without the entry point on every path before that write in that transaction: a
+`test_member_lock_writers.py` fails when a service function writes a trigger source
+table without an awaited entry-point call on every path before that write in that
+transaction: a
 call inside a branch covers only later writes in that branch, or in a later branch on
 the same parameter the function never rebinds (`if apply:`). It reads a row a service
 fetched with `session.get` from such a table, then deletes, as a write. A `return` or

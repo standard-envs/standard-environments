@@ -77,6 +77,19 @@ def _forget_rolled_back(session: Session, transaction: Any) -> None:
 sa.event.listen(Session, "after_soft_rollback", _forget_rolled_back)
 
 
+def _bind_unbegun(session: Session, transaction: Any) -> None:
+    """A record made before any transaction began belongs to the one its lock statement
+    begins next, so a later call in that transaction still reads it."""
+    if transaction.parent is None:
+        session.info[_LOCKS] = [
+            (stage, key, transaction if held is None else held)
+            for stage, key, held in session.info.get(_LOCKS, ())
+        ]
+
+
+sa.event.listen(Session, "after_transaction_create", _bind_unbegun)
+
+
 def reach(session: AsyncSession | Session, stage: Stage, key: str = "") -> bool:
     """Begin *stage* for lock *key*; False when the whole transaction holds it already.
     A stage earlier than one begun raises, since no retry makes the held locks safe."""
