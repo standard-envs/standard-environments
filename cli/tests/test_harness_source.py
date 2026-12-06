@@ -402,6 +402,25 @@ def test_local_files_refuses_a_file_that_grows_after_its_checks(tmp_path, monkey
         _harness.local_files(tmp_path)
 
 
+def test_local_files_refuses_a_file_that_shrinks_after_its_checks(
+    tmp_path, monkeypatch
+):
+    """A file truncated in place after its size is charged is refused, never read
+    short."""
+    (tmp_path / "main.py").write_bytes(b"inside\n")
+
+    def shrink():
+        """Truncate the checked file, keeping its inode."""
+        with (tmp_path / "main.py").open("r+b") as handle:
+            handle.truncate(2)
+
+    _swap_before_read(monkeypatch, tmp_path / "main.py", shrink)
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: main.py$"
+    ):
+        _harness.local_files(tmp_path)
+
+
 def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
     tmp_path, monkeypatch
 ):

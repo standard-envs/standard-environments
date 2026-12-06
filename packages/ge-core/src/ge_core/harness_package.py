@@ -411,7 +411,7 @@ def _read_checked(
     entry: str, directory_fd: int | None, checked: os.stat_result, relative: str
 ) -> bytes:
     """Read *entry* without following a link, refusing it when it is no longer the file
-    *checked* describes or has grown past the size the tree budget charged."""
+    *checked* describes or its length differs from the size the tree budget charged."""
     changed = f"Source path changed while collected: {relative}"
     try:
         descriptor = os.open(entry, _READ_FLAGS, dir_fd=directory_fd)
@@ -423,7 +423,7 @@ def _read_checked(
         if not os.path.samestat(os.fstat(handle.fileno()), checked):
             raise ValueError(changed)
         content = handle.read(checked.st_size + 1)
-    if len(content) > checked.st_size:
+    if len(content) != checked.st_size:
         raise ValueError(changed)
     return content
 
