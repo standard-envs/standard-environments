@@ -416,38 +416,32 @@ async def test_a_store_answering_other_bytes_refuses_the_index_write():
 
 
 def _sync(monkeypatch, outcomes: dict[str, object]):
-    """Point the sync at fake rows whose ingest returns or raises *outcomes*."""
-    rows = [(CatalogEntry(name, "g", "py", "stdio"), Path(name)) for name in outcomes]
+    """Point the CLI at a fake tally for each server's planned outcome."""
+    from ge_api.services.mcp_catalog import SyncTally
 
-    async def ingest(session, storage, entry, files, **kwargs):
-        """Answer each server's planned outcome."""
-        result = outcomes[entry.name]
-        if isinstance(result, Exception):
-            raise result
-        return result
+    refused, failed = [], []
+    stored = unchanged = 0
+    for name, result in outcomes.items():
+        if isinstance(result, CredentialsFound):
+            refused.append((f"g-{name}", str(result)))
+        elif isinstance(result, Exception):
+            failed.append((f"g-{name}", str(result)))
+        elif result:
+            stored += 1
+        else:
+            unchanged += 1
 
-    monkeypatch.setattr(cli, "catalog_rows", lambda root: rows)
-    monkeypatch.setattr(cli, "local_files", lambda path: {"main.py": b""})
-    _fake_sync_services(monkeypatch, ingest)
+    async def sync(root, **kwargs):
+        """Return the tally the outcomes describe."""
+        return SyncTally(
+            stored=stored,
+            unchanged=unchanged,
+            refused=tuple(refused),
+            failed=tuple(failed),
+        )
+
+    monkeypatch.setattr(cli, "sync_catalog", sync)
     return cli._run_mcp_catalog_sync(SimpleNamespace(root=Path("index")))
-
-
-def _fake_sync_services(monkeypatch, ingest) -> None:
-    """Mock the sync's ingest, transactions, store and settings around *ingest*."""
-
-    @asynccontextmanager
-    async def scope():
-        """One mocked transaction per server."""
-        yield Mock()
-
-    monkeypatch.setattr(cli, "ingest_server", ingest)
-    monkeypatch.setattr(cli, "session_scope", scope)
-    monkeypatch.setattr(cli, "build_object_storage", lambda core: Mock())
-    monkeypatch.setattr(
-        cli,
-        "get_settings",
-        lambda: SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-")),
-    )
 
 
 async def test_sync_succeeds_when_only_the_credential_scan_refused(monkeypatch, capsys):
@@ -479,9 +473,11 @@ async def test_sync_reports_any_other_error_and_carries_on(monkeypatch, capsys):
 
 
 async def test_sync_collects_a_server_the_index_places_outside_its_folder(
-    tmp_path, monkeypatch, capsys
+    tmp_path, monkeypatch
 ):
     """The operator's index names servers on other mounts, as the real extract does."""
+    from ge_api.services import mcp_catalog
+
     elsewhere, root = tmp_path / "staging" / "srv", tmp_path / "extract"
     elsewhere.mkdir(parents=True)
     root.mkdir()
@@ -491,13 +487,19 @@ async def test_sync_collects_a_server_the_index_places_outside_its_folder(
     )
     collected = []
 
+    @asynccontextmanager
+    async def scope():
+        yield Mock()
+
     async def ingest(session, storage, entry, files, **kwargs):
         """Record what the sync collected for the server."""
         collected.append((entry.slug, dict(files)))
         return True
 
-    _fake_sync_services(monkeypatch, ingest)
-    assert await cli._run_mcp_catalog_sync(SimpleNamespace(root=root)) == 0
+    monkeypatch.setattr(mcp_catalog, "session_scope", scope)
+    monkeypatch.setattr(mcp_catalog, "ingest_server", ingest)
+    tally = await mcp_catalog.sync_catalog(root, storage=Mock())
+    assert tally.stored == 1
     assert collected == [("g-srv", {"main.py": b"x\n"})]
 
 
@@ -524,8 +526,15 @@ async def test_sync_without_root_reads_the_configured_index(tmp_path, monkeypatc
         lambda: SimpleNamespace(mcp_catalog_index_root=tmp_path),
     )
     roots = []
-    monkeypatch.setattr(cli, "catalog_rows", lambda root: roots.append(root) or [])
-    _fake_sync_services(monkeypatch, AsyncMock(side_effect=AssertionError))
+
+    async def sync(root, **kwargs):
+        """Record the configured root."""
+        roots.append(root)
+        from ge_api.services.mcp_catalog import SyncTally
+
+        return SyncTally()
+
+    monkeypatch.setattr(cli, "sync_catalog", sync)
     assert await cli._run_mcp_catalog_sync(SimpleNamespace(root=None)) == 0
     assert roots == [tmp_path]
 
@@ -538,3 +547,23 @@ async def test_sync_without_a_root_says_how_to_name_one(monkeypatch, capsys):
     monkeypatch.setattr(cli, "build_object_storage", Mock(side_effect=AssertionError))
     assert await cli._run_mcp_catalog_sync(SimpleNamespace(root=None)) == 2
     assert "GE_API_MCP_CATALOG_INDEX_ROOT" in capsys.readouterr().err
+
+
+async def test_mcp_catalog_start_dispatches(monkeypatch, capsys):
+    """`ge-ingest mcp-catalog-start` starts the workflow and prints its id."""
+
+    class Workflow:
+        async def start_mcp_catalog_sync(self):
+            """Return the stable handle without a Temporal server."""
+
+            class Handle:
+                id = "mcp-catalog-sync"
+
+            return Handle()
+
+    monkeypatch.setattr(
+        cli, "TemporalDatasetWorkflowClient", lambda settings: Workflow()
+    )
+    monkeypatch.setattr(cli, "dispose_engine", AsyncMock())
+    assert await cli._main(["mcp-catalog-start"]) == 0
+    assert "mcp-catalog-sync" in capsys.readouterr().out

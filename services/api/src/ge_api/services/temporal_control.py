@@ -425,6 +425,19 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             start_signal_args=[True] if run_finished else [],
         )
 
+    async def start_mcp_catalog_sync(self) -> Any:
+        """Start the MCP catalogue sync on the dataset worker; a second start joins
+        the running one, and the caller does not wait for the walk."""
+        client = await self._client()
+        return await client.start_workflow(
+            "McpCatalogSyncWorkflow",
+            {},
+            id="mcp-catalog-sync",
+            task_queue=self._settings.dataset_task_queue,
+            execution_timeout=dataset_queue.MCP_CATALOG_SYNC_TIMEOUT,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        )
+
     async def start_catalog_search_build(self) -> None:
         """Start the one catalog search build, or ask the running one for one more."""
         client = await self._client()

@@ -165,6 +165,20 @@ class CatalogSyncWorkflow:
 
 
 @workflow.defn
+class McpCatalogSyncWorkflow:
+    """Runs the MCP catalogue ingest on the dataset worker; one attempt per start."""
+
+    @workflow.run
+    async def run(self) -> dict:
+        return await workflow.execute_activity(
+            "mcp_catalog_sync",
+            start_to_close_timeout=dataset_queue.MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT,
+            retry_policy=RetryPolicy(maximum_attempts=1),
+            result_type=dict,
+        )
+
+
+@workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
     async def run(self, request: DatasetWorkflowInput) -> DatasetWorkflowResult:
@@ -269,6 +283,7 @@ class DatasetPublishWorkflow:
 __all__ = [
     "CatalogSyncResult",
     "CatalogSyncWorkflow",
+    "McpCatalogSyncWorkflow",
     "ClassificationResult",
     "CurationResult",
     "DatasetCancellationInput",
