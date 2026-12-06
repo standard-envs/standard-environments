@@ -60,8 +60,9 @@ def test_the_installer_verifies_and_uploads_both_files(monkeypatch) -> None:
     assert "--tunnel-through-iap" in scp and "--quiet" in scp
     ssh = next(call for call in calls if "ssh" in call)
     command = ssh[ssh.index("--command") + 1]
-    assert "compose.yaml.previous" in command
-    assert "ge-release.previous" in command
+    assert "previous=/opt/ge/runtime.previous" in command
+    assert 'cp -p "$previous/compose"' in command
+    assert 'cp -p "$previous/watcher"' in command
     assert "restoring previous runtime" in command
     assert "main-vm runtime already current" in command
     assert "cmp -s /opt/ge/compose.yaml" in command
@@ -93,10 +94,8 @@ def test_a_failed_restart_restores_both_previous_files(monkeypatch) -> None:
     assert remote.index("cp -p /opt/ge/compose.yaml") < remote.index(
         "mv /opt/ge/compose.yaml.new"
     )
-    assert "sudo mv /opt/ge/compose.yaml.previous /opt/ge/compose.yaml" in remote
-    assert (
-        "sudo mv /usr/local/bin/ge-release.previous /usr/local/bin/ge-release" in remote
-    )
+    assert 'cp -p "$previous/compose" /opt/ge/compose.yaml' in remote
+    assert 'cp -p "$previous/watcher" /usr/local/bin/ge-release' in remote
     assert remote.index("restoring previous runtime") < remote.rindex("exit 1")
 
 

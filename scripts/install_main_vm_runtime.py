@@ -63,26 +63,33 @@ def _remote_command() -> str:
     """The one swap-and-restart command, with restore on a failed restart."""
     return (
         "set -eu; "
+        "previous=/opt/ge/runtime.previous; "
+        'if [ -d "$previous" ]; then '
+        'sudo cp -p "$previous/compose" /opt/ge/compose.yaml && '
+        'sudo cp -p "$previous/watcher" /usr/local/bin/ge-release && '
+        'sudo rm -rf "$previous" || '
+        "{ echo 'cannot restore interrupted install' >&2; exit 1; }; fi; "
         'sudo install -m 0644 "$HOME/ge-compose.new" /opt/ge/compose.yaml.new; '
         'sudo install -m 0755 "$HOME/ge-release.new" /usr/local/bin/ge-release.new; '
         "sudo bash -n /usr/local/bin/ge-release.new; "
         "if sudo cmp -s /opt/ge/compose.yaml /opt/ge/compose.yaml.new && "
         "sudo cmp -s /usr/local/bin/ge-release /usr/local/bin/ge-release.new; then "
-        "if ! sudo systemctl is-active --quiet ge-release; then "
         "sudo systemctl restart ge-release && "
-        "sudo systemctl is-active --quiet ge-release || exit 1; fi; "
+        "sudo systemctl is-active --quiet ge-release || exit 1; "
         "echo 'main-vm runtime already current'; exit 0; fi; "
-        "restore() { sudo mv /opt/ge/compose.yaml.previous /opt/ge/compose.yaml && "
-        "sudo mv /usr/local/bin/ge-release.previous /usr/local/bin/ge-release && "
+        'restore() { sudo cp -p "$previous/compose" /opt/ge/compose.yaml && '
+        'sudo cp -p "$previous/watcher" /usr/local/bin/ge-release && '
         "sudo systemctl restart ge-release || echo 'restore failed' >&2; }; "
-        "sudo cp -p /opt/ge/compose.yaml /opt/ge/compose.yaml.previous; "
-        "sudo cp -p /usr/local/bin/ge-release /usr/local/bin/ge-release.previous; "
+        'sudo rm -rf "$previous.new" && sudo mkdir -p "$previous.new" && '
+        'sudo cp -p /opt/ge/compose.yaml "$previous.new/compose" && '
+        'sudo cp -p /usr/local/bin/ge-release "$previous.new/watcher" && '
+        'sudo rm -rf "$previous" && sudo mv "$previous.new" "$previous"; '
         "if ! sudo mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml || "
         "! sudo mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release; "
         "then restore; exit 1; fi; "
         "if sudo systemctl restart ge-release && "
         "sudo systemctl is-active --quiet ge-release; "
-        "then echo 'main-vm runtime installed'; exit 0; fi; "
+        "then sudo rm -rf \"$previous\"; echo 'main-vm runtime installed'; exit 0; fi; "
         "echo 'restart failed; restoring previous runtime' >&2; "
         "restore; exit 1"
     )
