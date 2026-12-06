@@ -25,6 +25,7 @@ from migration_dml_guard_walk import (
     escaped_container_names,
     flush_bind_snaps,
     invalidate_container_escapes,
+    invalidate_prior_closures,
     merge_fn_side_effects,
     scope_state,
 )
@@ -395,6 +396,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             scope_effects=st.effects,
             check_def_calls=True,
             escaped_out=block_esc,
+            closure_defs=st.closures,
         )
         seen = walk_stmts(block, b_env, b_aliases, ctx)
         _sql.merge_aliases(st.aliases, seen)
@@ -489,6 +491,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 closure_shadows=fn_shadows,
                 enclosing_vars=st.vars | fn_args,
                 scope_effects=dict(st.effects),
+                closure_defs=None,
             ),
         )
         summarize_fn_effects(
@@ -538,6 +541,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             scope_shadows=ctx.closure_shadows | _sa.scope_introspect_shadows(stmt.body),
             enclosing_vars=st.vars,
             scope_effects=dict(st.effects),
+            closure_defs=None,
         )
         _sql.merge_aliases(
             st.aliases, walk_stmts(stmt.body, cls_env, cls_aliases, cls_ctx)
@@ -729,12 +733,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 | _sa.mutated_names(stmts, include_calls=False)
             ),
             ctx=ctx,
+            closures=ctx.closure_defs if ctx.closure_defs is not None else [],
         )
         for idx, stmt in enumerate(stmts):
             later_stmts = [*stmts[idx + 1 :], *ctx.enclosing_trailing]
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                st.closures.append(stmt)
                 _walk_fn_stmt(st, stmt, later_stmts)
             elif isinstance(stmt, ast.ClassDef):
+                st.closures.append(stmt)
                 _walk_cls_stmt(st, stmt, later_stmts)
             else:
                 calls, bind_snaps = check_stmt_calls(
@@ -764,6 +771,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 if esc and ctx.escaped_out is not None:
                     ctx.escaped_out.update(esc)
+                pre_dicts = set(st.dicts)
                 bind_assignment(
                     stmt,
                     st.env,
@@ -774,6 +782,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         call_overrides=calls,
                         alias_overrides=bind_snaps,
                     ),
+                )
+                added_dicts = st.dicts - pre_dicts
+                invalidate_prior_closures(
+                    stmt,
+                    st.closures,
+                    added_dicts,
+                    st.env,
+                    st.dicts,
+                    ctx.escaped_out,
+                    get_container_shadows() if added_dicts else (),
                 )
                 _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
                 _sql.merge_aliases(st.seen, st.aliases)
@@ -830,10 +848,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         ):
             mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
     mod_dicts: set[str] = set()
+    mod_closures: list[ast.AST] = []
     mod_vars = _sa.mutated_names(tree.body, include_calls=False)
     top_defs: list[tuple[int, ast.stmt, dict[str, str]]] = []
     for top_idx, top in enumerate(tree.body):
         if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            mod_closures.append(top)
             check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
             _ast.invalidate_fresh_loads(top, mod_aliases, mod_vars)
             mod_env.pop(top.name, None)
@@ -861,6 +881,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 closure_shadows=mod_shadows,
                 enclosing_vars=mod_vars,
                 escaped_out=top_escaped,
+                closure_defs=mod_closures,
             )
             top_seen = walk_stmts([top], mod_env, mod_aliases, mod_ctx)
             _sql.merge_aliases(mod_aliases, top_seen)
@@ -881,6 +902,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             invalidate_container_escapes(
                 top, mod_env, mod_dicts, get_container_shadows() if mod_dicts else ()
             )
+            pre_mod_dicts = set(mod_dicts)
             bind_assignment(
                 top,
                 mod_env,
@@ -891,6 +913,16 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     call_overrides=calls,
                     alias_overrides=bind_snaps,
                 ),
+            )
+            added_mod_dicts = mod_dicts - pre_mod_dicts
+            invalidate_prior_closures(
+                top,
+                mod_closures,
+                added_mod_dicts,
+                mod_env,
+                mod_dicts,
+                None,
+                get_container_shadows() if added_mod_dicts else (),
             )
             _ast.invalidate_fresh_loads(top, mod_aliases, mod_vars)
     global_rebound = _sa.assigned_global_names(tree, has_global, include_calls=True)

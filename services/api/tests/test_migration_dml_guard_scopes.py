@@ -962,6 +962,30 @@ _SCOPE_AND_FLOW_CASES: list[tuple[str, str]] = [
         "    run = op.execute\n"
         '    (lambda: ((run := print), (run := op.execute), run("DELETE FROM t")))()\n',
     ),
+    (
+        "closure_before_container_def_dml",
+        "from alembic import op\ndef upgrade():\n    def push():\n        stmts.append("
+        '"DELETE FROM t")\n    stmts = ["SELECT 1"]\n    push()\n    for s in stmts:\n'
+        "        op.execute(s)\n",
+    ),
+    (
+        "closure_before_container_rebind_dml",
+        'from alembic import op\ndef upgrade():\n    stmts = ["SELECT 0"]\n'
+        '    def push():\n        stmts.append("DELETE FROM t")\n'
+        '    stmts = ["SELECT 1"]\n    push()\n    for s in stmts:\n'
+        "        op.execute(s)\n",
+    ),
+    (
+        "closure_before_container_lambda_dml",
+        "from alembic import op\ndef upgrade():\n    push = lambda: stmts.append("
+        '"DELETE FROM t")\n    stmts = ["SELECT 1"]\n    push()\n    for s in stmts:\n'
+        "        op.execute(s)\n",
+    ),
+    (
+        "closure_before_container_module_dml",
+        'from alembic import op\ndef push():\n    stmts.append("DELETE FROM t")\n'
+        'stmts = ["SELECT 1"]\npush()\nfor s in stmts:\n    op.execute(s)\n',
+    ),
 ]
 
 

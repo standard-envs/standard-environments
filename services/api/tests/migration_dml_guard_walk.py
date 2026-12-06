@@ -28,6 +28,7 @@ class WalkCtx:
     enclosing_vars: Iterable[str] = ()
     scope_effects: dict[str, dict[str, str]] | None = None
     escaped_out: set[str] | None = None
+    closure_defs: list[ast.AST] | None = None
 
 
 @dataclass(slots=True)
@@ -41,6 +42,7 @@ class BlockState:
     effects: dict[str, dict[str, str]]
     vars: set[str]
     ctx: WalkCtx
+    closures: list[ast.AST]
     branch_escaped: set[str] | None = None
 
 
@@ -499,6 +501,31 @@ def invalidate_container_escapes(
         _sql.drop_names(env, escaped)
         dict_vars.difference_update(escaped)
     return escaped
+
+
+def invalidate_prior_closures(
+    stmt: ast.AST,
+    closure_defs: list[ast.AST],
+    newly_tracked: set[str],
+    env: _sql.SqlEnv,
+    dicts: set[str],
+    escaped_out: set[str] | None,
+    shadows: Collection[str],
+) -> None:
+    """Drop newly tracked containers captured by prior closures and record lambdas."""
+    for node in _ast.stmt_nodes(stmt):
+        if isinstance(node, ast.Lambda):
+            closure_defs.append(node)
+    if newly_tracked and closure_defs:
+        pending = set(newly_tracked)
+        for cdef in closure_defs:
+            esc = invalidate_container_escapes(cdef, env, pending, shadows)
+            if esc:
+                dicts.difference_update(esc)
+                if escaped_out is not None:
+                    escaped_out.update(esc)
+                if not pending:
+                    break
 
 
 def flush_bind_snaps(

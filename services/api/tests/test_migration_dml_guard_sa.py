@@ -800,3 +800,18 @@ def test_stmt_sa_patch_cands_does_not_retain_stmt_in_cache() -> None:
     del stmt
     gc.collect()
     assert stmt_ref() is None
+
+
+def test_dml_guard_allows_readonly_closure_before_container() -> None:
+    """Read-only closure before container binding keeps static safe resolution."""
+    src = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def inspect_all():\n"
+        "        return [s for s in stmts]\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    inspect_all()\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n"
+    )
+    assert migration_dml_violations(src, "m.py") == []
