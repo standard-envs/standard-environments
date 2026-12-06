@@ -1,4 +1,5 @@
-"""A `mcp` image pins pydantic in that RUN, and no pin is older than main's."""
+"""A `mcp` image pins pydantic in that RUN, no pin is older than main's, and
+the demo's sources use the names of the mcp major it pins."""
 
 import re
 import subprocess
@@ -18,6 +19,14 @@ FLOOR_PACKAGES = ("pydantic", "mcp", "fastmcp")
 # CVE-2026-133424 and CVE-2026-133429 (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25) hit
 # pydantic 2.14.0 and 2.14.1; 2.14.2 fixes both.
 ADVISORY_FLOORS = {"pydantic": Version("2.14.2")}
+DEMO_DOCKERFILE = "cli/example/demo-mcp/environment/Dockerfile"
+DEMO_SERVER = "cli/example/demo-mcp/environment/server.py"
+DEMO_SOLVE = "cli/example/demo-mcp/solution/solve.sh"
+# The names that differ between mcp majors: the server's module, the result's error.
+SDK_NAMES = {
+    1: ("mcp.server.fastmcp", "isError"),
+    2: ("mcp.server.mcpserver", "is_error"),
+}
 WORLD = re.compile(
     r"packages/plugins/benchmark-builder/evals/tasks/[^/]+/environment/world/Dockerfile"
 )
@@ -63,6 +72,25 @@ def _locked_version(lock_text: str, name: str) -> Version:
     return Version(
         next(entry["version"] for entry in packages if entry["name"] == name)
     )
+
+
+def _mcp_major(dockerfile_text: str) -> int:
+    """The major version of the `mcp==` pin in the RUN that installs `mcp`."""
+    pin = re.compile(r"(?<![\w./-])mcp(?:\[[^\]]*\])?==(\d+)")
+    return int(
+        next(m for run in _mcp_runs(dockerfile_text) if (m := pin.search(run))).group(1)
+    )
+
+
+def _sdk_drift(major: int, server_text: str, solve_text: str) -> list[str]:
+    """The names of other mcp majors left in the demo, or this major's names missing."""
+    drift = []
+    for other, (module, field) in SDK_NAMES.items():
+        if (module in server_text) != (other == major):
+            drift.append(f"server.py: {module} for mcp {major}")
+        if (field in solve_text) != (other == major):
+            drift.append(f"solve.sh: {field} for mcp {major}")
+    return drift
 
 
 def _floors(lock_text: str) -> dict[str, Version]:
@@ -114,6 +142,48 @@ def test_no_pin_is_older_than_the_floor(dockerfile: str) -> None:
     """An image's pydantic, mcp and fastmcp pins are no older than main's (rule 4)."""
     floors = _floors((ROOT / "uv.lock").read_text())
     assert _pins_below((ROOT / dockerfile).read_text(), floors) == []
+
+
+def test_the_demo_uses_the_sdk_names_of_the_mcp_it_pins() -> None:
+    """Moving the pin without the server and solution broke the oracle on `isError`."""
+    major = _mcp_major((ROOT / DEMO_DOCKERFILE).read_text())
+    assert major in SDK_NAMES, f"add an SDK_NAMES row for mcp {major}"
+    drift = _sdk_drift(
+        major, (ROOT / DEMO_SERVER).read_text(), (ROOT / DEMO_SOLVE).read_text()
+    )
+    assert drift == []
+
+
+@pytest.mark.parametrize(
+    ("major", "server", "solve", "drifted"),
+    [
+        (2, "from mcp.server.mcpserver import MCPServer", "if r.is_error:", False),
+        (1, "from mcp.server.fastmcp import FastMCP", "if r.isError:", False),
+        (2, "from mcp.server.fastmcp import FastMCP", "if r.is_error:", True),
+        (2, "from mcp.server.mcpserver import MCPServer", "if r.isError:", True),
+        (1, "from mcp.server.mcpserver import MCPServer", "if r.isError:", True),
+    ],
+)
+def test_the_sdk_drift_check_names_a_demo_left_on_another_major(
+    major: int, server: str, solve: str, drifted: bool
+) -> None:
+    """A server or solution on the other major's names is drift, in either direction."""
+    assert bool(_sdk_drift(major, server, solve)) is drifted
+
+
+@pytest.mark.parametrize(
+    ("run", "major"),
+    [
+        ("RUN pip install --no-cache-dir mcp==2.3.0 pydantic==2.14.2", 2),
+        ("RUN pip install 'mcp[cli]==1.30.0' pydantic==2.14.2", 1),
+        ("RUN pip install fastmcp==2.14.5 mcp==1.30.0", 1),
+    ],
+)
+def test_the_mcp_major_is_read_from_the_mcp_pin_not_fastmcp(
+    run: str, major: int
+) -> None:
+    """`fastmcp==2.14.5` does not stand in for the `mcp==` pin."""
+    assert _mcp_major(run + "\n") == major
 
 
 def test_the_matcher_flags_an_mcp_install_with_no_pydantic_pin() -> None:
