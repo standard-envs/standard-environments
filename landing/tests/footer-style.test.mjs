@@ -436,6 +436,26 @@ test("a namespaced href is not the call to action", () => {
   assert.deepEqual(headerNavLinks(`<nav><a xlink:href="/#access" class="button">Ns</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Ns"]);
 });
 
+/** Checks a call to action whose other attribute nests braces three deep is still found, so a valid nav does not fail. */
+test("a call to action with a deeply nested braced attribute is still found", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a href="/#access" data-meta={foo({a: {b: 1}})} class="button">Join</a><a href="/join/" class="button">Other</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Other"]);
+});
+
+/** Checks a custom element whose name starts with `a-` does not hide the call to action inside it. */
+test("a custom element named a-something does not hide the call to action", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a-icon><a href="/#access" class="button">Join</a></a-icon><a href="/join/" class="button">Other</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Other"]);
+});
+
+/** Checks an uppercase `HREF` to `/#access` is the call to action, since HTML attribute names are case-insensitive. */
+test("an uppercase HREF to /#access is the call to action", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a HREF="/#access" class="button">Join</a><a href="/join/" class="button">Other</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Other"]);
+});
+
+/** Checks `{...` inside a quoted attribute value is text, so a plain link carrying it is not flagged as a spread. */
+test("a spread-looking text inside a quoted attribute is not a spread", () => {
+  assert.equal(buttonClassed('<a href="/x" title="{...example}">Link</a>'), false);
+});
+
 /** Checks a braced destination that concatenates more than `/#access` is not the call to action, since it names another link. */
 test("a braced destination that concatenates more than /#access is not the call to action", () => {
   assert.throws(/** Reads a nav whose only /#access is a concatenation. */ () => headerNavMarkup(`<nav><a href={"/#access" + "-other"} class="button">Other</a></nav>`), /exactly one link to/);
@@ -455,6 +475,11 @@ test("a JavaScript escape in a class expression's string is read as its characte
   assert.equal(buttonClassed('<a class:list={["but\\x74on"]} href="/b">B</a>'), true);
   assert.equal(buttonClassed('<a class:list={["but\\u{74}on"]} href="/c">C</a>'), true);
   assert.equal(buttonClassed('<a class:list={["not\\u002dbutton"]} href="/d">D</a>'), false);
+});
+
+/** Checks an escaped backslash is one backslash, so `\\u0062` stays text and is not read as the letter `b`. */
+test("an escaped backslash before u is not read as a unicode escape", () => {
+  assert.equal(buttonClassed('<a class={"foo\\\\u0062utton"} href="/x">X</a>'), false);
 });
 
 /** Checks the call to action is found by its destination, so a link labelled Get early access but pointing elsewhere is still checked. */
@@ -489,4 +514,84 @@ test("no style gives a header nav link other than the call to action the button'
   // A scoped rule therefore reaches no more elements than its plain selector, which this check matches, so it may over-flag a scoped rule but cannot miss one.
   const styles = dividerless([...css, styleBlocks(source)].join("\n"));
   assert.deepEqual(footerReach(buttonAim, styles, [["Header.astro", page]]), [], "these styles give header nav links the button styling");
+});
+
+/** Checks a backtick string holding an apostrophe does not end the scan early, so the button link beside it is still listed. */
+test("a backtick string with an apostrophe does not hide a link from the check", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a title={\`don't\`} class='button' href='/x'>X</a><a href='/#access'>G</a></nav>`).map(/** Reads a link's label. */ (link) => link.label), ["X"]);
+});
+
+/** Checks a backslash before an ordinary letter reads as that letter, and `\t` reads as a tab, the way JavaScript reads a class string. */
+test("a backslash before an ordinary letter or a tab escape reads as JavaScript does", () => {
+  assert.equal(buttonClassed('<a class={"butt\\on"} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class={"\\tbutton"} href="/b">B</a>'), true);
+});
+
+/** Checks a spread after a quote inside a braced value still counts, since that quote is a JavaScript string, not an attribute value. */
+test("a spread after a quote inside a braced value is still a spread", () => {
+  assert.equal(buttonClassed(`<a data-x={'="'} {...p} data-y={'"'}>X</a>`), true);
+});
+
+/** Checks an unquoted call to action, or one in a backtick string, is the call to action rather than a link that fails the check. */
+test("an unquoted or backtick call to action is read as the call to action", () => {
+  assert.deepEqual(headerNavLinks('<nav><a href=/#access>G</a><a href="/x">X</a></nav>').map(/** Reads a link's label. */ (link) => link.label), ["X"]);
+  assert.deepEqual(headerNavLinks('<nav><a href={`/#access`}>G</a><a href="/x">X</a></nav>').map(/** Reads a link's label. */ (link) => link.label), ["X"]);
+});
+
+/** Checks a closing tag with a space before its `>` still closes its link, so the link is listed rather than dropped. */
+test("a closing tag with a space before its > still closes its link", () => {
+  assert.deepEqual(headerNavLinks('<nav><a class="button" href="/x">X</a ><a href="/#access">G</a></nav>').map(/** Reads a link's label. */ (link) => link.label), ["X"]);
+});
+
+/** Checks an anchor inside an Astro comment or an HTML comment is not read as a link, so a commented-out call to action does not fail the count. */
+test("an anchor inside a comment is not a link", () => {
+  assert.deepEqual(headerNavLinks('<nav>{/* <a href="/#access">old</a> */}<a href="/x">X</a><a class="button" href="/#access">G</a></nav>').map(/** Reads a link's label. */ (link) => link.label), ["X"]);
+  assert.deepEqual(headerNavLinks('<nav><!-- <a href="/#access">old</a> --><a href="/x">X</a><a class="button" href="/#access">G</a></nav>').map(/** Reads a link's label. */ (link) => link.label), ["X"]);
+});
+
+/** Checks a link with no closing tag fails the check instead of being skipped unread, so no link slips past it. */
+test("a link with no closing tag fails the check instead of being skipped", () => {
+  assert.throws(/** Reads a nav whose last link has no closing tag. */ () => headerNavLinks('<nav><a href="/x">X</a><a href="/#access">G</a><a href="/y">Y</nav>'), /cannot be read/);
+});
+
+/** Checks a `<!--` inside a quoted attribute is text, not a comment, so the button link between it and a later `-->` is still listed. */
+test("a comment opener inside a quoted attribute does not hide the links after it", () => {
+  const source = '<nav><a href="/docs" title="<!--">Docs</a><a class="button" href="/pricing">Pricing</a><a href="/x" title="-->">X</a><a href="/#access">Get</a></nav>';
+  assert.deepEqual(headerNavLinks(source).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Pricing"]);
+});
+
+/** Checks a link nested in the call to action is still read, since removing the call to action must not drop the links inside it. */
+test("a link nested in the call to action is still read", () => {
+  const source = '<nav><a href="/#access">Get <a class="button" href="/join/">Join</a></a><a href="/x">X</a></nav>';
+  assert.deepEqual(headerNavLinks(source).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+});
+
+/** Checks a bare less-than sign in a link's label is text, so the scan does not run on past the label's closing tag. */
+test("a bare less-than sign in a link label does not hide the links after it", () => {
+  const source = '<nav><a href="/#access">Get a < b</a><a href="/x">X</a></nav>';
+  assert.deepEqual(headerNavLinks(source).map(/** Reads a link's label. */ ({ label }) => label), ["X"]);
+});
+
+/** Checks a quote escaped with a backslash inside a braced string does not end the string early, so a `>` inside it does not end the tag. */
+test("an escaped quote inside a braced string does not end the tag early", () => {
+  const source = '<nav><a href="/#access">Get</a><a title={"say \\" > here"} href="/x">X</a><a class="button" href="/pricing">P</a></nav>';
+  assert.deepEqual(headerNavLinks(source).map(/** Reads a link's label. */ ({ label }) => label), ["X", "P"]);
+});
+
+/** Checks an escaped apostrophe inside a braced string does not hide a spread after it, so the link still counts as a button. */
+test("an escaped apostrophe in a braced string does not hide the spread after it", () => {
+  const source = "<nav><a href=\"/#access\">Get</a><a title={'don\\'t'} {...props} href='/x'>X</a></nav>";
+  assert.deepEqual(headerNavLinks(source).map(/** Tells whether a link has the button class. */ ({ html }) => buttonClassed(html)), [true]);
+});
+
+/** Checks a comment opener inside braced text is text, not a comment, so a spread on an element after it still counts. */
+test("a comment opener inside braced text does not hide a spread after it", () => {
+  const source = '<nav><a href="/#access">Get</a><a href="/x">{\'<!--\'}<span {...props}>X</span>{\'-->\'}</a></nav>';
+  assert.deepEqual(headerNavLinks(source).map(/** Tells whether a link has the button class. */ ({ html }) => buttonClassed(html)), [true]);
+});
+
+/** Checks a closing tag inside braced text is text, so it does not end its link early and the link is read whole. */
+test("a closing tag inside braced text does not end its link early", () => {
+  const source = '<nav><a href="/#access">Get</a><a href="/x">{\'</a>\'}Y</a><a class="button" href="/p">P</a></nav>';
+  assert.deepEqual(headerNavLinks(source).map(/** Reads a link's label. */ ({ label }) => label), ["{'</a>'}Y", "P"]);
 });

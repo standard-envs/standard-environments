@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the header paragraph's call-to-action sentence, its JavaScript line-continuation sentence and its spread-attribute sentence against landing/tests/footer-style.mjs (ANCHOR, ATTRIBUTE, ACCESS, isCallToAction and headerNavMarkup; the jsText continuation regex; styleBlocks; buttonClassed's spread check) and the call-to-action and continuation tests in landing/tests/footer-style.test.mjs. Not reread: the other footer and header sentences, and landing-build.test.mjs."
   details: "Header paragraph: the call to action is read quote-aware, so a title-hidden /#access and a braced concatenation do not count; a backslash before LF, CR, CRLF, U+2028 or U+2029 joins the line; a spread on any element inside a nav link counts."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3"
+  at: "2026-12-05T15:22:55.552907Z"
+  kind: reread
+  status: pass
+  method: "Read the header guard in landing/tests/footer-style.mjs (tagEnd, anchorElements, attributeList, valueEnd, isCallToAction, headerNavMarkup, headerNavLinks, the buttonClassed spread check) and its tests in footer-style.test.mjs; ran node --test (44 of 44) and four probes against the current functions."
+  details: "Section paragraph at line 283 updated: the CTA scan reads quoted and braced values to any brace depth, the href name matches in any case, a <a-icon> tag is not a link, and a {... inside a quoted value does not count as a spread."
