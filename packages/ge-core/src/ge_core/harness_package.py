@@ -451,6 +451,9 @@ def local_files(root: Path) -> SourceFiles:
 
     # Each folder the filter keeps must be the one the walk lists: walking by path can
     # list a link swapped in after the check, and either walk skips one in silence.
+    # No-fwalk platforms re-check a folder at descent and after each by-path read, so a
+    # swap during the loop is refused (reproduced 2026-12-06); the gap inside one read
+    # needs a directory descriptor those platforms do not expose.
     kept: dict[str, os.stat_result] = {}
     # Where the walk has folder descriptors, every check and read goes through them, so
     # a link swapped in after a check cannot send a read outside the tree.
