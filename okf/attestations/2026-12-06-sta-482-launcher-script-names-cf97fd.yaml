@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-482-launcher-script-names"
+  at: "2026-12-06T01:17:30.052724Z"
+  kind: reread
+  status: pass
+  method: "Read the child-Python launcher paragraphs (the hook's child rules and the literal-filename sentence) against run_touched_tests._child_entries and _launcher_reads after the STA-482 change; the rest of the note was not re-read."
+  details: "A literal .py filename or *.py glob in a test now selects only the repo-root scripts/ file or one in the test's own package; -m and -c are unchanged."

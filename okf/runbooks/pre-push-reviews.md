@@ -493,7 +493,16 @@ alert-triage's graph package linked to a test (`surface_map.include_roots`). The
 from the tree being mapped (`surface_map.mapping`, entered by `pick` and by `run_touched_tests`'
 module maps), not the script's own checkout, because every worktree runs the root checkout's hook scripts.
 Literal child Python filenames select same-named scripts without resolving a dynamic
-working directory. Literal pytest plugin declarations and `-p` arguments select script
+working directory. Every `scripts/` folder gives its files the same `scripts.<name>`
+module name: the repo root's, each plugin's `src/scripts/` and each eval task copy's. So a
+filename or `*.py` glob in a test selects only the repo root's script of that name or one
+inside the test's own package, the folder above its `tests/` (STA-482). Before this, the
+`*.py` globs in `cli/tests/test_repo_tooling.py` and `test_polling_parser_setup.py`
+selected both files for a change to any of 413 plugin and eval scripts. A test that runs another
+package's script by file name, as ge-core's `test_plugin_exec.py` runs run-analysis's
+`ra_report.py`, is no launcher of it; the hook's other rules still select it. `-m` targets and
+`-c` imports are import names and still resolve anywhere. Literal pytest plugin
+declarations and `-p` arguments select script
 and package module readers, including tests launching a declaring helper, even when
 the plugin was deleted. A tracked root conftest or literal root pyproject
 pytest `addopts` selects every affected test root. Other pytest configuration
