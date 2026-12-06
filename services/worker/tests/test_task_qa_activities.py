@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.activity import ActivityCancellationDetails
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 from test_plugin_run_activities import LAUNCH_CANCELS, LeakedJobs, RefusingJobs
 from test_plugin_run_activities import store as store
 
@@ -88,15 +88,28 @@ async def test_the_sweep_wakes_lost_access_before_it_reads_held_rows() -> None:
 
 
 async def test_workflow_always_retires_generation(monkeypatch):
-    """Empty launches and failed polls both execute durable generation cleanup."""
+    """Empty launches, failed polls and drained launches all run durable cleanup; a
+    drain's reason reaches finish with no handle (STA-457 review)."""
     from unittest.mock import AsyncMock
 
     from ge_core.adapters.cloud_run_jobs import ExecutionState
     from ge_worker.plugin_runs import Seen
     from ge_worker.workflows import task_qa
 
+    reason = "launch cancelled (worker shutdown); cancellation failed: 503"
+    drained = ActivityError(
+        "Activity task failed",
+        scheduled_event_id=5,
+        started_event_id=6,
+        identity="worker",
+        activity_type="task_qa_launch",
+        activity_id="1",
+        retry_state=None,
+    )
+    drained.__cause__ = ApplicationError(reason, non_retryable=True)
     for results, execution, error in [
         (["", None, None], "", ""),
+        ([drained, None, None], "", reason),
         (
             [
                 "execution",
