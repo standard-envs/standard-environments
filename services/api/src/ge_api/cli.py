@@ -2374,6 +2374,8 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
 
 
 async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
+    """Run the backfill as an admin, write its report JSON and print its counts:
+    `skipped` in memberships, `changed` and `unchanged` in label values."""
     principal = await _pipeline_operator(args.as_user)
     if principal is None:
         return 2

@@ -1026,7 +1026,8 @@ catalog's evidence. With `--apply` it first locks every such task with
 `lock_task_writes`. Since 2026-12-06 (STA-485) a task that a membership committed after
 that lock adds to the per-dataset read is left for the next run, and each such
 membership is counted in `skipped` (the report JSON's `skipped` and the printed
-`skipped=`), not in `errors`; `unchanged` and `errors` count memberships too.
+`skipped=`), not in `errors`. `skipped` counts memberships, while `changed` and
+`unchanged` count label values (a domain or a category).
 
 The Benchmarks index lists only the published catalog and does not fetch
 `GET /custom-benchmarks`. Private collections remain under My tasks and are

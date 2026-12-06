@@ -81,6 +81,9 @@ class TaxonomyBackfillError:
 
 @dataclass(frozen=True, slots=True)
 class TaxonomyBackfillReport:
+    """One backfill's outcome: `changed` and `unchanged` count label values (a domain
+    or a category), and `skipped` counts memberships left for the next run."""
+
     apply: bool
     datasets: tuple[TaxonomyDatasetAudit, ...]
     decisions: tuple[TaxonomyBackfillDecision, ...]
@@ -201,8 +204,9 @@ async def _backfill_task_taxonomy(
                 unchanged += len(_KINDS)
             elif apply and task.task_id not in locked:
                 # A membership committed after the lock is read here unlocked: next run.
-                # Review (2026-12-06, pre-push): this counts memberships, as `unchanged`
-                # and `errors` do; a task labelled before the lock reads as labelled.
+                # Review (2026-12-06, pre-push): this counts memberships, while
+                # `unchanged` counts label values. A task labelled before the lock
+                # reads as labelled.
                 skipped += 1
             else:
                 pending_rows.append((membership, task))
