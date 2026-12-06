@@ -271,6 +271,9 @@ jobs:
           fi
           infra/zero/set-zero-release.sh "$instance" "$zone" "$MAIN_VM_RELEASE_BUCKET" "$image" "$COMMIT"
 
+      - name: Install the main VM's runtime files
+        if: env.SUPERSEDED != 'true'
+        run: uv run python scripts/install_main_vm_runtime.py "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE"
       - name: Release to the main VM and wait for its report
         if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
