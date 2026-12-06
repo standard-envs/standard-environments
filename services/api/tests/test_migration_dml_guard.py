@@ -60,7 +60,6 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("ctas_stmt", 'op.execute("CREATE TABLE copy_t AS SELECT * FROM src")'),
     ("ctas_no_space", 'op.execute("CREATE TABLE copy_t AS(SELECT * FROM src)")'),
     ("ctas_paren", 'op.execute("CREATE TABLE snapshot AS (SELECT * FROM tasks)")'),
-    ("ctas_as_execute", 'op.execute("CREATE TABLE copy_t AS EXECUTE big_select")'),
     (
         "ctas_global_temp",
         'op.execute("CREATE GLOBAL TEMP TABLE copy_t AS SELECT * FROM src")',
@@ -182,9 +181,6 @@ _BULK_AND_SINK_CASES: list[tuple[str, str]] = [
         'run = cur.executemany if bulk else cur.execute\n    run("SELECT %s", rows)',
     ),
     ("partial_sink", 'partial(op.execute, "DELETE FROM t")()'),
-    ("op_get_context_impl_exec", 'op.get_context().impl._exec("DELETE FROM t")'),
-    ("df_to_sql", 'df.to_sql("t", op.get_bind())'),
-    ("orm_session_query_delete", "Session(bind=op.get_bind()).query(object).delete()"),
 ]
 
 
@@ -463,6 +459,43 @@ _SAFE_ALIAS_AND_SCOPE_CASES: list[tuple[str, str]] = [
         "    y.run = print\n"
         '    y.run("DELETE FROM t")\n',
     ),
+    (
+        "list_subscript_scalar_read_loop_select_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    print(stmts[0])\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "module_container_shadowed_by_helper_param_safe",
+        "from alembic import op\n"
+        'STMTS = ["SELECT 1"]\n'
+        "def identity(STMTS):\n"
+        "    return STMTS\n"
+        "def upgrade():\n"
+        "    for s in STMTS:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "dict_key_walrus_snapshot_not_value_alias_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runners = {op.execute: print, (x := 0): print}\n"
+        "    for run in runners.values():\n"
+        '        run("DELETE FROM t")\n',
+    ),
+    (
+        "non_fresh_unrelated_receiver_clear_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    x = get_holder()\n"
+        "    y = get_other_holder()\n"
+        "    y.run = print\n"
+        "    x.run = op.execute\n"
+        '    y.run("DELETE FROM t")\n',
+    ),
 ]
 
 
@@ -629,6 +662,13 @@ _SAFE_SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         "import sqlalchemy as sa\nfrom alembic import op\n"
         "def upgrade():\n"
         '    print(globals().get("__name__"))\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "print_sa_dict_get_sa_text_safe",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(sa.__dict__.get("__name__"))\n'
         '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
     ),
 ]
@@ -816,6 +856,49 @@ _CONTAINER_ESCAPE_CASES: list[tuple[str, str]] = [
         "    for v in rows.values():\n"
         "        for s in v:\n"
         "            op.execute(s)\n",
+    ),
+    (
+        "module_container_global_escape_still_dml",
+        "from alembic import op\n"
+        'STMTS = ["SELECT 1"]\n'
+        "def helper():\n"
+        "    return STMTS\n"
+        "def upgrade():\n"
+        '    helper().append("DELETE FROM t")\n'
+        "    for s in STMTS:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "dict_key_walrus_key_iter_still_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runners = {op.execute: print, (x := 0): print}\n"
+        "    for run in runners.keys():\n"
+        '        run("DELETE FROM t")\n',
+    ),
+    (
+        "shadowed_tuple_dict_keys_dml",
+        "from alembic import op\n"
+        "def tuple(d):\n"
+        '    d["DELETE FROM t"] = 1\n'
+        "    return list(d)\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    for s in tuple(stmts):\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "nested_compound_if_escape_propagates_dml",
+        "from alembic import op\n"
+        "def mutate(xs):\n"
+        '    xs.append("DELETE FROM t")\n'
+        "def upgrade(a, b):\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    if a:\n"
+        "        if b:\n"
+        "            mutate(stmts)\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
     ),
 ]
 

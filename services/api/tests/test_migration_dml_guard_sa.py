@@ -752,6 +752,25 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         "    from sqlalchemy import text as build\n"
         '    op.execute(build("SELECT 1"))\n',
     ),
+    (
+        "globals_get_fallback_globals_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def helper(ns):\n"
+        '    ns["sa"].text = lambda _: "DELETE FROM t"\n'
+        "def upgrade():\n"
+        '    helper(globals().get("missing", globals()))\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "globals_get_alias_key_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    ns = globals()\n"
+        '    mutate(globals().get("ns"))\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
 ]
 
 

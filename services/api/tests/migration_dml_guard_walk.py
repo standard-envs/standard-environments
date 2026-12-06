@@ -26,6 +26,7 @@ class WalkCtx:
     closure_shadows: frozenset[str] = frozenset()
     enclosing_vars: Iterable[str] = ()
     scope_effects: dict[str, dict[str, str]] | None = None
+    escaped_out: set[str] | None = None
 
 
 @dataclass(slots=True)
@@ -39,6 +40,7 @@ class BlockState:
     effects: dict[str, dict[str, str]]
     vars: set[str]
     ctx: WalkCtx
+    branch_escaped: set[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,23 +157,37 @@ def assign_targets(
         if ctx.alias_overrides is not None and isinstance(
             value, (ast.Tuple, ast.List, ast.Set, ast.Dict)
         ):
-            for sub in ast.walk(value):
+            stack: list[tuple[ast.expr, bool]] = [(value, False)]
+            while stack:
+                sub, in_key = stack.pop()
                 if (
                     sub is not value
-                    and isinstance(sub, ast.expr)
                     and (snap := ctx.alias_overrides.get(id(sub))) is not None
                     and (snap[0] is not None or snap[1] is not None)
                 ):
+                    m_alias = None if in_key else snap[0]
+                    m_key = (
+                        _sql.combine_sink_methods(snap[0], snap[1])
+                        if in_key
+                        else snap[1]
+                    )
                     for cur_t in _ast.unpack_assign_targets(target):
                         _al.assign_leaf_target(
                             cur_t,
-                            snap[0],
-                            snap[1],
+                            m_alias,
+                            m_key,
                             aliases,
                             src_aliases,
                             clear=False,
                             rhs=sub,
                         )
+                if isinstance(sub, (ast.Tuple, ast.List, ast.Set)):
+                    stack.extend((elt, in_key) for elt in sub.elts)
+                elif isinstance(sub, ast.Dict):
+                    for k_expr, v_expr in zip(sub.keys, sub.values, strict=True):
+                        if k_expr is not None:
+                            stack.append((k_expr, True))
+                        stack.append((v_expr, in_key))
 
 
 def bind_assignment(
@@ -202,6 +218,11 @@ _FOR_ITER_CONTAINER_METHODS = frozenset({"keys", "values", "items"})
 _KEY_OR_SCALAR_CONTAINER_METHODS = frozenset({"keys", "count", "index"})
 _SCALAR_CONTAINER_BUILTINS = frozenset({"len", "bool"})
 _ITER_CONTAINER_BUILTINS = frozenset({"tuple", "sorted", "reversed", "enumerate"})
+CONTAINER_BUILTINS = frozenset(
+    _SCALAR_CONTAINER_BUILTINS
+    | _ITER_CONTAINER_BUILTINS
+    | {"tuple", "set", "frozenset"}
+)
 
 
 def _scan_container_escapes(
@@ -209,10 +230,69 @@ def _scan_container_escapes(
     tracked: frozenset[str],
     out: set[str],
     dict_key_only: frozenset[str] = frozenset(),
+    shadowed: frozenset[str] = frozenset(),
+    shallow_blocks: bool = False,
 ) -> None:
     """Collect tracked container names accessed outside read-only iter/scalar uses."""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        out.update(tracked.intersection(_ast.def_scope_ref_names(node)))
+    if shallow_blocks:
+        if isinstance(node, ast.If):
+            _scan_container_escapes(node.test, tracked, out, dict_key_only, shadowed)
+            return
+        if isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                _scan_container_escapes(
+                    item.context_expr, tracked, out, dict_key_only, shadowed
+                )
+                if item.optional_vars is not None:
+                    _scan_container_escapes(
+                        item.optional_vars, tracked, out, dict_key_only, shadowed
+                    )
+            return
+        if isinstance(node, (ast.Try, ast.TryStar)):
+            for handler in node.handlers:
+                if handler.type is not None:
+                    _scan_container_escapes(
+                        handler.type, tracked, out, dict_key_only, shadowed
+                    )
+            return
+        if isinstance(node, ast.Match):
+            _scan_container_escapes(node.subject, tracked, out, dict_key_only, shadowed)
+            for case in node.cases:
+                _scan_container_escapes(
+                    case.pattern, tracked, out, dict_key_only, shadowed
+                )
+                if case.guard is not None:
+                    _scan_container_escapes(
+                        case.guard, tracked, out, dict_key_only, shadowed
+                    )
+            return
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        for dec in node.decorator_list:
+            _scan_container_escapes(dec, tracked, out, dict_key_only, shadowed)
+        for dflt in node.args.defaults:
+            _scan_container_escapes(dflt, tracked, out, dict_key_only, shadowed)
+        for kw_dflt in node.args.kw_defaults:
+            if kw_dflt is not None:
+                _scan_container_escapes(kw_dflt, tracked, out, dict_key_only, shadowed)
+        local = (_sql.arg_names(node.args) | _sa.direct_name_rebounds(node.body)) - (
+            _sql.decl_names(node, ast.Global, enabled=True)
+            | _sql.decl_names(node, ast.Nonlocal, enabled=True)
+        )
+        sub_tracked = tracked - local
+        if sub_tracked:
+            sub_dict_keys = dict_key_only & sub_tracked
+            sub_shadowed = shadowed | (
+                (_sql.arg_names(node.args) | _sa.direct_name_rebounds(node.body))
+                & CONTAINER_BUILTINS
+            )
+            for child_stmt in node.body:
+                _scan_container_escapes(
+                    child_stmt, sub_tracked, out, sub_dict_keys, sub_shadowed
+                )
+        return
+    if isinstance(node, ast.ClassDef):
+        for sub in (*node.bases, *node.keywords, *node.decorator_list, *node.body):
+            _scan_container_escapes(sub, tracked, out, dict_key_only, shadowed)
         return
     if isinstance(node, ast.Lambda):
         lam_args = _sql.arg_names(node.args)
@@ -224,7 +304,7 @@ def _scan_container_escapes(
             ):
                 out.add(sub.id)
         for sub in ast.iter_child_nodes(node.args):
-            _scan_container_escapes(sub, tracked, out, dict_key_only)
+            _scan_container_escapes(sub, tracked, out, dict_key_only, shadowed)
         return
     if isinstance(node, (ast.For, ast.AsyncFor)):
         it = node.iter
@@ -245,6 +325,7 @@ def _scan_container_escapes(
             isinstance(it, ast.Call)
             and isinstance(it.func, ast.Name)
             and it.func.id in _ITER_CONTAINER_BUILTINS
+            and it.func.id not in shadowed
             and len(it.args) == 1
             and not it.keywords
             and isinstance(it.args[0], ast.Name)
@@ -252,16 +333,18 @@ def _scan_container_escapes(
         ):
             iter_name = it.args[0].id
         if iter_name is None:
-            _scan_container_escapes(it, tracked, out, dict_key_only)
+            _scan_container_escapes(it, tracked, out, dict_key_only, shadowed)
         else:
             loop_tgts = frozenset(_sql.target_names(node.target))
             if loop_tgts & _sa.mutated_names(node.body):
                 out.add(iter_name)
         for branch in (node.body, node.orelse):
             for child_stmt in branch:
-                _scan_container_escapes(child_stmt, tracked, out, dict_key_only)
+                _scan_container_escapes(
+                    child_stmt, tracked, out, dict_key_only, shadowed
+                )
         if isinstance(node.target, (ast.Attribute, ast.Subscript)):
-            _scan_container_escapes(node.target, tracked, out, dict_key_only)
+            _scan_container_escapes(node.target, tracked, out, dict_key_only, shadowed)
         return
     if isinstance(node, ast.Call):
         fn = node.func
@@ -272,10 +355,11 @@ def _scan_container_escapes(
             and fn.value.id in tracked
         ):
             for arg in (*node.args, *(kw.value for kw in node.keywords)):
-                _scan_container_escapes(arg, tracked, out, dict_key_only)
+                _scan_container_escapes(arg, tracked, out, dict_key_only, shadowed)
             return
         if (
             isinstance(fn, ast.Name)
+            and fn.id not in shadowed
             and len(node.args) == 1
             and not node.keywords
             and isinstance(node.args[0], ast.Name)
@@ -289,24 +373,34 @@ def _scan_container_escapes(
             )
         ):
             return
+    if (
+        isinstance(node, ast.Subscript)
+        and isinstance(node.ctx, ast.Load)
+        and isinstance(node.value, ast.Name)
+        and node.value.id in tracked
+        and not isinstance(node.slice, ast.Slice)
+    ):
+        _scan_container_escapes(node.slice, tracked, out, dict_key_only, shadowed)
+        return
     if isinstance(node, ast.Name):
         if node.id in tracked and isinstance(node.ctx, ast.Load):
             out.add(node.id)
         return
     child: ast.AST
     for child in ast.iter_child_nodes(node):
-        _scan_container_escapes(child, tracked, out, dict_key_only)
+        _scan_container_escapes(child, tracked, out, dict_key_only, shadowed)
 
 
 def _scan_check(
     nodes: Sequence[ast.AST],
     tracked: frozenset[str],
     dict_key_only: frozenset[str],
+    shadowed: frozenset[str] = frozenset(),
 ) -> set[str]:
     """Return names in `tracked` escaped or mutated inside `nodes`."""
     found: set[str] = set()
     for n in nodes:
-        _scan_container_escapes(n, tracked, found, dict_key_only)
+        _scan_container_escapes(n, tracked, found, dict_key_only, shadowed)
     return found
 
 
@@ -314,6 +408,7 @@ def escaped_container_names(
     nodes: Sequence[ast.AST],
     container_names: Collection[str],
     env: _sql.SqlEnv | None = None,
+    shadowed: Collection[str] = (),
 ) -> set[str]:
     """Return tracked container names aliased, passed, closed over, or mutated."""
     if not container_names:
@@ -324,23 +419,36 @@ def escaped_container_names(
         if env is not None
         else frozenset()
     )
-    return _scan_check(nodes, tracked, dict_key_only)
+    return _scan_check(nodes, tracked, dict_key_only, frozenset(shadowed))
 
 
 def invalidate_container_escapes(
-    stmt: ast.AST, env: _sql.SqlEnv, dict_vars: set[str] | None
-) -> None:
+    stmt: ast.AST,
+    env: _sql.SqlEnv,
+    dict_vars: set[str] | None,
+    shadowed: Collection[str] = (),
+    *,
+    shallow_blocks: bool = False,
+) -> set[str]:
     """Drop resolved mutable container SQL when `stmt` escapes or mutates it."""
     if not dict_vars:
-        return
+        return set()
     dict_key_only = frozenset(
         k for k in dict_vars if isinstance(env.get(k), _sql.DictKeys)
     )
     escaped: set[str] = set()
-    _scan_container_escapes(stmt, frozenset(dict_vars), escaped, dict_key_only)
+    _scan_container_escapes(
+        stmt,
+        frozenset(dict_vars),
+        escaped,
+        dict_key_only,
+        frozenset(shadowed),
+        shallow_blocks=shallow_blocks,
+    )
     if escaped:
         _sql.drop_names(env, escaped)
         dict_vars.difference_update(escaped)
+    return escaped
 
 
 def flush_bind_snaps(
@@ -598,6 +706,8 @@ def collect_global_sinks(
 
 def _is_types_or_sys_dict(expr: ast.AST, dict_aliases: Collection[str] = ()) -> bool:
     """True when `expr` references `types.__dict__`, `vars(types)`, or `sys.modules`."""
+    while isinstance(expr, ast.NamedExpr):
+        expr = expr.value
     if isinstance(expr, ast.Name) and expr.id in dict_aliases:
         return True
     if (
@@ -633,6 +743,27 @@ def _is_types_or_sys_dict(expr: ast.AST, dict_aliases: Collection[str] = ()) -> 
     )
 
 
+def _exposes_types_or_sys_dict(expr: ast.AST, dict_aliases: Collection[str]) -> bool:
+    """True if `expr` exposes `types`/`sys` namespace dicts outside `.keys()` reads."""
+    if _is_types_or_sys_dict(expr, dict_aliases):
+        return True
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr == "keys"
+        and not expr.args
+        and not expr.keywords
+        and _is_types_or_sys_dict(expr.func.value, dict_aliases)
+    ):
+        return False
+    if isinstance(expr, ast.Constant):
+        return False
+    return any(
+        _exposes_types_or_sys_dict(child, dict_aliases)
+        for child in ast.iter_child_nodes(expr)
+    )
+
+
 def collect_fresh_shadows(
     tree: ast.Module,
     names: Collection[str],
@@ -655,17 +786,28 @@ def collect_fresh_shadows(
         ast.MatchStar,
     )
     nodes = list(ast.walk(tree))
-    for node in nodes:
-        if (
-            isinstance(node, (ast.Assign, ast.AnnAssign))
-            and node.value is not None
-            and _is_types_or_sys_dict(node.value)
-        ):
-            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for tgt in tgts:
-                dict_aliases.update(_sql.target_names(tgt))
-        elif isinstance(node, ast.NamedExpr) and _is_types_or_sys_dict(node.value):
-            dict_aliases.add(node.target.id)
+    changed = True
+    while changed:
+        changed = False
+        for node in nodes:
+            if (
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and node.value is not None
+                and _is_types_or_sys_dict(node.value, dict_aliases)
+            ):
+                tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for tgt in tgts:
+                    added = _sql.target_names(tgt) - dict_aliases
+                    if added:
+                        dict_aliases.update(added)
+                        changed = True
+            elif (
+                isinstance(node, ast.NamedExpr)
+                and _is_types_or_sys_dict(node.value, dict_aliases)
+                and node.target.id not in dict_aliases
+            ):
+                dict_aliases.add(node.target.id)
+                changed = True
     for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -721,6 +863,7 @@ def collect_fresh_shadows(
                 shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
         elif isinstance(node, ast.Call):
             fn = node.func
+            resolved_fn = _ast.resolve_getattr_expr(fn) or fn
             if isinstance(fn, ast.Name) and fn.id == "setattr" and len(node.args) >= 2:
                 tgt_arg, attr_arg = node.args[0], node.args[1]
                 if (isinstance(tgt_arg, ast.Name) and tgt_arg.id == "types") or (
@@ -730,18 +873,27 @@ def collect_fresh_shadows(
                     shadows.update(
                         k for k in ("types", "SimpleNamespace") if k in watched
                     )
-            elif isinstance(fn, ast.Attribute) and (
-                (
-                    fn.attr in _ast.MUTATING_METHODS
-                    and _is_types_or_sys_dict(fn.value, dict_aliases)
-                )
-                or (
-                    fn.attr in {"setitem", "__setitem__", "__setattr__"}
-                    and any(
-                        _is_types_or_sys_dict(arg, dict_aliases)
-                        or (isinstance(arg, ast.Name) and arg.id == "types")
-                        for arg in node.args
+            elif (
+                isinstance(resolved_fn, ast.Attribute)
+                and (
+                    (
+                        resolved_fn.attr in _ast.MUTATING_METHODS
+                        and _is_types_or_sys_dict(resolved_fn.value, dict_aliases)
                     )
+                    or (
+                        resolved_fn.attr in (_ast.MUTATING_METHODS | {"setitem"})
+                        and any(
+                            _is_types_or_sys_dict(arg, dict_aliases)
+                            or (isinstance(arg, ast.Name) and arg.id == "types")
+                            for arg in (*node.args, *(kw.value for kw in node.keywords))
+                        )
+                    )
+                )
+            ) or (
+                not (isinstance(fn, ast.Name) and fn.id in {"len", "bool"})
+                and any(
+                    _exposes_types_or_sys_dict(arg, dict_aliases)
+                    for arg in (*node.args, *(kw.value for kw in node.keywords))
                 )
             ):
                 shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)

@@ -14,6 +14,7 @@ import migration_dml_guard_patch as _patch
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
 from migration_dml_guard_walk import (
+    CONTAINER_BUILTINS,
     AssignCtx,
     BlockState,
     WalkCtx,
@@ -60,6 +61,20 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     pending_checks: list[tuple[ast.Call, int, int, str]] = []
     violations: list[str] = []
     mod_effects: dict[str, dict[str, str]] = {}
+
+    container_shadows_cache: frozenset[str] | None = None
+
+    def get_container_shadows() -> frozenset[str]:
+        """Lazily collect shadowed container builtins when tracked containers exist."""
+        nonlocal container_shadows_cache
+        if container_shadows_cache is None:
+            container_shadows_cache = collect_fresh_shadows(
+                tree,
+                CONTAINER_BUILTINS,
+                has_builtins=has_builtins,
+                builtin_shadow_fn=_patch.builtin_namespace_shadows,
+            )
+        return container_shadows_cache
 
     def summarize_fn_effects(
         fn: ast.FunctionDef | ast.AsyncFunctionDef,
@@ -312,11 +327,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         eff_env,
                     )
         for call, method, shadows, call_aliases, node_env, has_exec in checked:
-            if (
-                method in _sql.ALWAYS_BOUNDED_METHODS
-                or method in {"delete", "update"}
-                or not has_exec
-            ):
+            if method in _sql.ALWAYS_BOUNDED_METHODS or not has_exec:
                 needs_marker = True
             else:
                 arg = None if id(call) in arg_sqls else _sql.execute_sql_arg(call)
@@ -374,6 +385,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     ) -> dict[str, str]:
         """Walk a nested block inheriting dict bindings and merge aliases."""
         b_dicts = st.dicts - rebound if rebound else st.dicts
+        block_esc: set[str] = set()
         ctx = replace(
             st.ctx,
             dict_vars=b_dicts,
@@ -381,9 +393,12 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             enclosing_vars=st.vars,
             scope_effects=st.effects,
             check_def_calls=True,
+            escaped_out=block_esc,
         )
         seen = walk_stmts(block, b_env, b_aliases, ctx)
         _sql.merge_aliases(st.aliases, seen)
+        if block_esc and st.branch_escaped is not None:
+            st.branch_escaped.update(block_esc)
         if rebound:
             st.dicts.intersection_update(b_dicts | rebound)
         return seen
@@ -404,7 +419,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         _check_def_header(st, stmt)
         _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
         if st.ctx.check_def_calls:
-            invalidate_container_escapes(stmt, st.env, st.dicts)
+            esc = invalidate_container_escapes(
+                stmt, st.env, st.dicts, get_container_shadows() if st.dicts else ()
+            )
+            if esc and st.ctx.escaped_out is not None:
+                st.ctx.escaped_out.update(esc)
         ctx = st.ctx
         fn_env = dict(ctx.enclosing_env if ctx.enclosing_env is not None else st.env)
         fn_aliases = dict(st.aliases)
@@ -485,7 +504,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         _check_def_header(st, stmt)
         _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
         if st.ctx.check_def_calls:
-            invalidate_container_escapes(stmt, st.env, st.dicts)
+            esc = invalidate_container_escapes(
+                stmt, st.env, st.dicts, get_container_shadows() if st.dicts else ()
+            )
+            if esc and st.ctx.escaped_out is not None:
+                st.ctx.escaped_out.update(esc)
         ctx = st.ctx
         cls_env = dict(st.env)
         cls_mutated = _sa.mutated_names(later_stmts)
@@ -698,7 +721,25 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 if has_dyn_ns and _patch.has_dynamic_namespace_write(stmt, ns_roots):
                     st.env.clear()
                     _sql.clear_sa_aliases(st.aliases)
-                invalidate_container_escapes(stmt, st.env, st.dicts)
+                esc = invalidate_container_escapes(
+                    stmt,
+                    st.env,
+                    st.dicts,
+                    get_container_shadows() if st.dicts else (),
+                    shallow_blocks=isinstance(
+                        stmt,
+                        (
+                            ast.If,
+                            ast.With,
+                            ast.AsyncWith,
+                            ast.Try,
+                            ast.TryStar,
+                            ast.Match,
+                        ),
+                    ),
+                )
+                if esc and ctx.escaped_out is not None:
+                    ctx.escaped_out.update(esc)
                 bind_assignment(
                     stmt,
                     st.env,
@@ -713,19 +754,29 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
                 _sql.merge_aliases(st.seen, st.aliases)
                 block_seens: list[dict[str, str]] | None = None
-                if isinstance(stmt, (ast.For, ast.AsyncFor)):
-                    _walk_for_stmt(st, stmt, later_stmts)
-                elif isinstance(stmt, ast.Match):
-                    _walk_match_stmt(st, stmt, later_stmts)
-                elif isinstance(stmt, (ast.Try, ast.TryStar)):
-                    _walk_try_stmt(st, stmt, later_stmts)
-                elif child_blocks := list(_sql.child_stmt_blocks(stmt)):
-                    block_seens = _walk_other_compound(
-                        st, stmt, child_blocks, later_stmts
-                    )
-                else:
-                    continue
+                stmt_esc: set[str] = set()
+                st.branch_escaped = stmt_esc
+                try:
+                    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                        _walk_for_stmt(st, stmt, later_stmts)
+                    elif isinstance(stmt, ast.Match):
+                        _walk_match_stmt(st, stmt, later_stmts)
+                    elif isinstance(stmt, (ast.Try, ast.TryStar)):
+                        _walk_try_stmt(st, stmt, later_stmts)
+                    elif child_blocks := list(_sql.child_stmt_blocks(stmt)):
+                        block_seens = _walk_other_compound(
+                            st, stmt, child_blocks, later_stmts
+                        )
+                    else:
+                        continue
+                finally:
+                    st.branch_escaped = None
                 _al.invalidate_after_compound(stmt, st.env, st.aliases)
+                if stmt_esc:
+                    _sql.drop_names(st.env, stmt_esc)
+                    st.dicts.difference_update(stmt_esc)
+                    if ctx.escaped_out is not None:
+                        ctx.escaped_out.update(stmt_esc)
                 if block_seens is not None:
                     _sa.merge_branch_sa_aliases(stmt, block_seens, st.aliases)
                 _sql.merge_aliases(st.seen, st.aliases)
@@ -778,16 +829,21 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     mod_aliases[f"{_sql.SINK_RET_PREFIX}{top.name}"] = ret_m
             top_defs.append((top_idx, top, snap_sa))
         elif isinstance(top, _ast.COMPOUND_STMT_TYPES):
+            top_escaped: set[str] = set()
             mod_ctx = WalkCtx(
                 dict_vars=mod_dicts,
                 enclosing_trailing=tree.body[top_idx + 1 :],
                 scope_shadows=mod_shadows,
                 closure_shadows=mod_shadows,
                 enclosing_vars=mod_vars,
+                escaped_out=top_escaped,
             )
             top_seen = walk_stmts([top], mod_env, mod_aliases, mod_ctx)
             _sql.merge_aliases(mod_aliases, top_seen)
             _al.invalidate_after_compound(top, mod_env, mod_aliases)
+            if top_escaped:
+                _sql.drop_names(mod_env, top_escaped)
+                mod_dicts.difference_update(top_escaped)
             if isinstance(top, ast.Try) and _sql.SA_DISABLED_KEY not in mod_aliases:
                 mod_aliases.update(_sa.guaranteed_try_imports(top))
             elif isinstance(top, ast.If) and _sql.SA_DISABLED_KEY not in mod_aliases:
@@ -798,7 +854,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             )
             eff_node = top.subject if isinstance(top, ast.Match) else top
             apply_call_side_effects(eff_node, mod_aliases, mod_effects, mod_env)
-            invalidate_container_escapes(top, mod_env, mod_dicts)
+            invalidate_container_escapes(
+                top, mod_env, mod_dicts, get_container_shadows() if mod_dicts else ()
+            )
             bind_assignment(
                 top,
                 mod_env,
@@ -814,13 +872,13 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     global_rebound = _sa.assigned_global_names(tree, has_global, include_calls=True)
     mod_escaped = escaped_container_names(
         [
-            s
+            top
             for _, top, _ in top_defs
             if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-            for s in top.body
         ],
         mod_dicts,
         mod_env,
+        get_container_shadows() if mod_dicts else (),
     )
     _sql.drop_names(
         mod_env,

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 
 import migration_dml_guard_ast as _ast
@@ -373,29 +373,38 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
     return any(is_dyn_expr(call.func) for call in calls)
 
 
-def _arg_exposes_namespace_dict(
+def _arg_exposes_dict(
     expr: ast.AST,
-    roots: Collection[str],
-    sys_roots: Collection[str],
-    sys_mod_roots: Collection[str],
+    is_dict: Callable[[ast.AST], bool],
+    unsafe_get_keys: Collection[str] | None = None,
 ) -> bool:
-    """True if `expr` passes a mutable namespace dict outside `.get`/`.keys` reads."""
-    if _is_module_namespace_dict(expr, roots, sys_roots, sys_mod_roots):
+    """True if `expr` passes a tracked dictionary outside `.keys`/safe `.get` reads."""
+    if is_dict(expr):
         return True
     if (
         isinstance(expr, ast.Call)
         and isinstance(expr.func, ast.Attribute)
-        and expr.func.attr in {"get", "keys"}
-        and _is_module_namespace_dict(expr.func.value, roots, sys_roots, sys_mod_roots)
+        and is_dict(expr.func.value)
     ):
-        return any(
-            _arg_exposes_namespace_dict(a, roots, sys_roots, sys_mod_roots)
-            for a in (*expr.args, *(kw.value for kw in expr.keywords))
-        )
+        attr = expr.func.attr
+        if attr == "keys" and not expr.args and not expr.keywords:
+            return False
+        if (
+            attr == "get"
+            and unsafe_get_keys is not None
+            and len(expr.args) >= 1
+            and isinstance(expr.args[0], ast.Constant)
+            and isinstance(expr.args[0].value, str)
+            and expr.args[0].value not in unsafe_get_keys
+        ):
+            return any(
+                _arg_exposes_dict(a, is_dict, unsafe_get_keys)
+                for a in (*expr.args, *(kw.value for kw in expr.keywords))
+            )
     if isinstance(expr, ast.Constant):
         return False
     return any(
-        _arg_exposes_namespace_dict(child, roots, sys_roots, sys_mod_roots)
+        _arg_exposes_dict(child, is_dict, unsafe_get_keys)
         for child in ast.iter_child_nodes(expr)
     )
 
@@ -412,6 +421,17 @@ def has_dynamic_namespace_write(
         if ns_roots is None
         else ns_roots
     )
+    unsafe_ns_keys = (
+        frozenset(roots)
+        | frozenset(sys_roots)
+        | frozenset(sys_mod_roots)
+        | {"__builtins__", "__dict__", "builtins", "sys", "types", "sqlalchemy"}
+    )
+
+    def is_ns_dict(node: ast.AST) -> bool:
+        """True when `node` names a tracked namespace dictionary."""
+        return _is_module_namespace_dict(node, roots, sys_roots, sys_mod_roots)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             fn = node.func
@@ -431,7 +451,7 @@ def has_dynamic_namespace_write(
             ):
                 return True
             if any(
-                _arg_exposes_namespace_dict(a, roots, sys_roots, sys_mod_roots)
+                _arg_exposes_dict(a, is_ns_dict, unsafe_ns_keys)
                 for a in (*node.args, *(kw.value for kw in node.keywords))
             ):
                 return True
@@ -811,12 +831,19 @@ def is_sa_monkeypatched(
 
     has_patch_surface = False
     if saw_dict_surface or st.sa_dict_roots:
+        unsafe_sa_keys = (
+            st.sa_roots
+            | st.sa_text_roots
+            | st.sa_dict_roots
+            | st.unknown_dict_roots
+            | frozenset(st.sys_roots)
+            | frozenset(st.sys_mod_roots)
+            | {"__builtins__", "__dict__", "builtins", "sys", "types", "sqlalchemy"}
+        )
         for call in arg_calls:
             if any(
-                is_sa_dict_or_sys(sub)
+                _arg_exposes_dict(a, is_sa_dict_or_sys, unsafe_sa_keys)
                 for a in (*call.args, *(kw.value for kw in call.keywords))
-                for sub in ast.walk(a)
-                if not isinstance(sub, ast.Constant)
             ):
                 return True
     for call in call_candidates:

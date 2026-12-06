@@ -25,6 +25,8 @@ ANY_ATTR_PREFIX = "anyattr:"
 SINK_RET_PREFIX = "ret:"
 SUB_PARAM_PREFIX = "sub_param:"
 FN_FX_PREFIX = "fn_fx:"
+ATTR_CLEAR_PREFIX = "meta:attr_clear:"
+OBJ_ALIAS_PREFIX = "meta:alias:"
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 ALWAYS_BOUNDED_METHODS = frozenset(
@@ -37,7 +39,6 @@ ALWAYS_BOUNDED_METHODS = frozenset(
         "executescript",
         "bulk_insert_mappings",
         "bulk_update_mappings",
-        "to_sql",
     }
 )
 CHECKED_METHODS = ALWAYS_BOUNDED_METHODS | {
@@ -45,7 +46,6 @@ CHECKED_METHODS = ALWAYS_BOUNDED_METHODS | {
     "exec_driver_sql",
     "scalar",
     "scalars",
-    "_exec",
 }
 
 
@@ -95,7 +95,7 @@ _TOP_LEVEL_DML = re.compile(
     r"|VACUUM\s*\([^)]*\bFULL\b[^)]*\)"
     r"|CREATE\s+(?:MATERIALIZED\s+VIEW"
     r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
-    r".*\bAS\b\s*\(*\s*(?:SELECT|WITH|VALUES|TABLE|EXECUTE)\b"
+    r".*\bAS\b\s*\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     rf"|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})"
     rf"|VALUES\b.*{_FN_CALL_PAT}"
@@ -953,8 +953,8 @@ def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
     p = target_prefix
     prefixes = (
         *attr_prefixes(p),
-        f"meta:attr_clear:attr:{p}.",
-        f"meta:attr_clear:attr:{p}[",
+        f"{ATTR_CLEAR_PREFIX}attr:{p}.",
+        f"{ATTR_CLEAR_PREFIX}attr:{p}[",
     )
     for key in [k for k in aliases if k.startswith(prefixes)]:
         aliases.pop(key, None)

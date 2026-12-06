@@ -9,10 +9,12 @@ import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
+    ATTR_CLEAR_PREFIX,
     CHECKED_METHODS,
     FN_FX_PREFIX,
     FRESH_PREFIX,
     KEY_ALIAS_PREFIX,
+    OBJ_ALIAS_PREFIX,
     SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
@@ -83,7 +85,7 @@ def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | N
                     combined = combine_sink_methods(combined, method)
     if (
         f"{FRESH_PREFIX}{root}" not in aliases
-        and f"meta:attr_clear:{exact_key}" not in aliases
+        and f"{ATTR_CLEAR_PREFIX}{exact_key}" not in aliases
     ):
         attr_suffix = f".{node.attr}"
         for key, method in aliases.items():
@@ -542,6 +544,36 @@ def fn_sink_return(
     return combined
 
 
+def _drop_obj_aliases(aliases: dict[str, str], root: str) -> None:
+    """Remove recorded object-aliasing edges incident to `root`."""
+    pfx = f"{OBJ_ALIAS_PREFIX}{root}:"
+    sfx = f":{root}"
+    for key in [
+        k
+        for k in aliases
+        if k.startswith(OBJ_ALIAS_PREFIX) and (k.startswith(pfx) or k.endswith(sfx))
+    ]:
+        aliases.pop(key, None)
+
+
+def _alias_peers(aliases: dict[str, str], root: str) -> set[str]:
+    """Return `root` and every receiver transitively linked via `OBJ_ALIAS_PREFIX`."""
+    peers = {root}
+    queue = [root]
+    edges = [
+        k[len(OBJ_ALIAS_PREFIX) :] for k in aliases if k.startswith(OBJ_ALIAS_PREFIX)
+    ]
+    while queue:
+        cur = queue.pop()
+        for edge in edges:
+            lhs, rhs = edge.split(":", 1)
+            other = rhs if lhs == cur else lhs if rhs == cur else None
+            if other is not None and other not in peers:
+                peers.add(other)
+                queue.append(other)
+    return peers
+
+
 def assign_leaf_target(
     target: ast.AST,
     alias: str | None,
@@ -579,8 +611,11 @@ def assign_leaf_target(
                 fn_pfx = f"{FN_FX_PREFIX}{target.id}:"
                 for key in [k for k in aliases if k.startswith(fn_pfx)]:
                     aliases.pop(key, None)
+                _drop_obj_aliases(aliases, target.id)
         if isinstance(rhs, ast.Name):
             _sa.copy_fn_fx_aliases(src_aliases, rhs.id, aliases, target.id)
+            if rhs.id != target.id:
+                aliases[f"{OBJ_ALIAS_PREFIX}{target.id}:{rhs.id}"] = "1"
         if clear:
             if sa_prov == SA_MOD_PREFIX:
                 aliases[f"{SA_MOD_PREFIX}{target.id}"] = "sqlalchemy"
@@ -615,20 +650,21 @@ def assign_leaf_target(
                 akey = attr_alias_key(target)
                 set_name_alias(aliases, akey, alias, clear=True)
                 if alias is not None:
-                    aliases.pop(f"meta:attr_clear:{akey}", None)
-                    for ck in [
-                        k
-                        for k in aliases
-                        if k.startswith("meta:attr_clear:")
-                        and k.endswith(f".{target.attr}")
-                    ]:
-                        aliases.pop(ck, None)
+                    aliases.pop(f"{ATTR_CLEAR_PREFIX}{akey}", None)
+                    t_root = attr_root_name(target)
+                    peers = (
+                        _alias_peers(aliases, t_root) if t_root is not None else set()
+                    )
+                    for peer in peers:
+                        aliases.pop(
+                            f"{ATTR_CLEAR_PREFIX}attr:{peer}.{target.attr}", None
+                        )
                 elif rhs is not None and not isinstance(
                     rhs, (ast.Dict, ast.List, ast.Set)
                 ):
-                    aliases[f"meta:attr_clear:{akey}"] = "1"
+                    aliases[f"{ATTR_CLEAR_PREFIX}{akey}"] = "1"
                 if isinstance(rhs, ast.Attribute) and attr_root_name(rhs) is not None:
-                    aliases.pop(f"meta:attr_clear:{attr_alias_key(rhs)}", None)
+                    aliases.pop(f"{ATTR_CLEAR_PREFIX}{attr_alias_key(rhs)}", None)
         elif isinstance(target, ast.Subscript):
             if (dict_obj := obj_dict_target(target.value)) is not None:
                 if isinstance(dict_obj, ast.Name):
@@ -712,22 +748,6 @@ def checked_call_method(
         ) and call.func.args:
             recv = call.args[0] if call.args else None
             method = _getattr_method(call.func.args[0], recv, aliases)
-    if (
-        method is None
-        and isinstance(call.func, ast.Attribute)
-        and call.func.attr
-        in {
-            "delete",
-            "update",
-        }
-    ):
-        cur_recv: ast.AST = call.func.value
-        while isinstance(cur_recv, ast.Call) and isinstance(
-            cur_recv.func, ast.Attribute
-        ):
-            if cur_recv.func.attr == "query":
-                return call.func.attr
-            cur_recv = cur_recv.func.value
     if method in {"scalar", "scalars"} and not call.args and not call.keywords:
         return None
     if method is not None:

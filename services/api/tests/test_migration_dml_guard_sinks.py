@@ -885,6 +885,57 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         "    x.run = op.execute\n"
         '    y.run("DELETE FROM t")\n',
     ),
+    (
+        "shared_namespace_getattr_alias_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    ns = getattr(types, "__dict__")\n'
+        '    ns["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_chained_types_dict_alias_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        "    ns = types.__dict__\n"
+        "    alias = ns\n"
+        '    alias["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_walrus_types_dict_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    (ns := types.__dict__)["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_dict_update_vars_types_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    dict.update(vars(types), {"SimpleNamespace": lambda **kw: shared})\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
 ]
 
 
