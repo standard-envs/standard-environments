@@ -44,6 +44,7 @@ def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
         "Build and push the release images for this commit"
     )
     assert "scripts/build_egress_sidecar_image.py" in step["run"]
+    assert "scripts/retry_network.sh --stream" in step["run"]
     assert '--image-version "sha-${COMMIT}"' in step["run"]
     assert "set -euo pipefail" in step["run"]
     assert "continue-on-error" not in step
