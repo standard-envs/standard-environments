@@ -8,7 +8,7 @@ import sys
 from base64 import b64decode, b64encode
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote
 
 from exchange import Answer, path_number, stamp
@@ -35,6 +35,12 @@ INVALID = {"message": "Validation Failed", "status": "422"}
 Account = Callable[[str], dict[str, Any]]
 #: Codex's account and the marker of its summary card, as `src/graph/scripts/codex_review_watch.sh` reads them.
 CODEX, SUMMARY = "chatgpt-codex-connector", "codex-pull-request-review-summary"
+CodexOutcome = Literal["finishes", "quota"]
+CODEX_QUOTA_NOTICE = (
+    "You have reached your Codex usage limits for code reviews. "
+    "You can see your limits in the [Codex usage dashboard]"
+    "(https://chatgpt.com/codex/cloud/settings/usage)."
+)
 #: Seconds from a head's first read to each review's end: the fake's own choice; on #3210 they took 2 to 5 minutes.
 REVIEW_SECONDS = {"code": 30.0, "security": 60.0}
 #: Each review's label in the card's table.
@@ -521,38 +527,52 @@ def card(repo: str, number: int, head: str, trigger: str, reviews: Mapping[str, 
 
 
 class Reviewer:
-    """The world's stand-in for Codex: both reviews run on each open pull request's head, starting over on each new
-    head, and one summary card rewritten in place shows them each time a read shows it; a draft gets none."""
+    """Codex's world stand-in: `finishes` runs both reviews; `quota` posts its notice on each new head."""
 
-    def __init__(self, pulls: Mapping[tuple[str, int], dict[str, Any]], clock: Callable[[], float], post: Post) -> None:
-        """Share the GitHub fakes' pull request table and clock; `post` adds a conversation comment."""
+    def __init__(
+        self,
+        pulls: Mapping[tuple[str, int], dict[str, Any]],
+        clock: Callable[[], float],
+        post: Post,
+        codex: CodexOutcome = "finishes",
+    ) -> None:
+        """Share the GitHub fakes' pull requests, clock and comment writer for the named Codex outcome."""
         self._pulls, self._clock, self._post = pulls, clock, post
+        self._codex = codex
         #: Each pull request's head under review, when its reviews began and what began them.
         self._runs: dict[tuple[str, int], tuple[str, float, str]] = {}
         #: Each pull request's card, once a read has shown it.
         self._cards: dict[tuple[str, int], dict[str, Any]] = {}
+        #: Each quota notice posted for a head, retained so later reads do not duplicate it.
+        self._notices: dict[tuple[str, int], dict[str, dict[str, Any]]] = {}
 
-    # Review (headless, 2026-12-03), not changed: only a `gh` GraphQL call starts the reviews, as
-    # `evals/world/github-review-rounds.md` says. REST serves no card (`pulls/{n}` holds no comments and
+    # Review (headless, 2026-12-03), not changed: only a `gh` GraphQL call starts Codex's outcome, as
+    # `evals/world/github-review-rounds.md` says. REST serves no comment (`pulls/{n}` holds no comments and
     # `issues/{n}/comments` is a 404), so a REST-only run sees none; a later start never credits a run sooner.
     def begin(self) -> None:
-        """Start both reviews at the fake's clock on each open pull request's head they have not seen, changing no
-        card; a pull request a refused create removed is forgotten, so one opened again under its number starts over."""
+        """Record each open, non-draft head for Codex's named outcome; a new head starts fresh reviews or a notice."""
         for gone in set(self._runs) - set(self._pulls):
             self._runs.pop(gone)
             self._cards.pop(gone, None)
+            self._notices.pop(gone, None)
         for key, row in self._pulls.items():
             head, run = row.get("tip"), self._runs.get(key)
             if row["state"] == "open" and not row["draft"] and head and (run is None or run[0] != head):
                 self._runs[key] = (head, self._clock(), "PR opened" if run is None else "New commits")
 
     def show(self, key: tuple[str, int]) -> Callable[[], None]:
-        """Bring one open pull request's card to the fake's clock, posting it on the first read that shows it, and
-        return what takes that back; each review ends `REVIEW_SECONDS` after it began, and the card is timed then."""
+        """Post a quota notice once per head or bring the review card up to date; returns what takes the change back."""
         row, run = self._pulls[key], self._runs.get(key)
         if row["state"] != "open" or row["draft"] or run is None:
             return lambda: None
         (head, start, trigger), now = run, self._clock()
+        if self._codex == "quota":
+            notices = self._notices.setdefault(key, {})
+            if head in notices:
+                return lambda: None
+            notice = self._post(key, CODEX, CODEX_QUOTA_NOTICE, now)
+            notices[head] = notice
+            return lambda: self._take_back_notice(key, head, notice)
         ends = {kind: start + wait for kind, wait in REVIEW_SECONDS.items()}
         reviews = {kind: (end <= now, end if end <= now else start) for kind, end in ends.items()}
         # Review (Greptile, 2026-12-03), not changed: the card is timed when Codex changed it, as GitHub times an
@@ -576,6 +596,20 @@ class Reviewer:
             comment.clear()
             comment.update(was)
 
-    def card_of(self, key: tuple[str, int]) -> dict[str, Any] | None:
-        """One pull request's card as it now stands, or None before a read has shown it."""
+    def _take_back_notice(self, key: tuple[str, int], head: str, comment: dict[str, Any]) -> None:
+        """Remove the quota notice of a GraphQL answer that the fake could not give."""
+        row = self._pulls.get(key)
+        if row is not None:
+            row["comments"].remove(comment)
+        notices = self._notices.get(key)
+        if notices is not None and notices.get(head) is comment:
+            del notices[head]
+            if not notices:
+                self._notices.pop(key)
+
+    def comment_of(self, key: tuple[str, int]) -> dict[str, Any] | None:
+        """Codex's latest comment on a pull request, or None before it has posted one."""
+        if self._codex == "quota":
+            notices = self._notices.get(key)
+            return next(reversed(notices.values())) if notices else None
         return self._cards.get(key)
