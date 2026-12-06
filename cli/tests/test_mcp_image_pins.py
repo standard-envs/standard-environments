@@ -1,5 +1,5 @@
-"""A `mcp` image pins pydantic in that RUN, no pin is older than main's, and
-the demo's sources use the names of the mcp major it pins."""
+"""A `mcp` install pins pydantic in that pip command, no pin is older than main's,
+and the demo's sources use the names of the mcp major it pins."""
 
 import re
 import subprocess
@@ -14,11 +14,16 @@ ROOT = Path(__file__).resolve().parents[2]
 MCP_INSTALL = re.compile(
     r"\b(?:pip3?|uv pip)\s+install\b[^&;|\n]*(?<![\w./-])(?:fast)?mcp(?=[\s=<>~!\[]|$)"
 )
-PYDANTIC_PIN = re.compile(r"\bpydantic==(\d[\w.]*)")
+# The version after `==`, to the next space or shell break, so `2.14.2-rc1` is whole.
+VERSION = r"(\d[^\s;&|'\"]*)"
+PYDANTIC_PIN = re.compile(rf"\bpydantic=={VERSION}")
+# Dockerfile instructions are case-insensitive; a pip command ends at a shell break.
+RUN_LINE = re.compile(r"\s*run\s", re.IGNORECASE)
+COMMAND_BREAK = re.compile(r"&&|\|\||[;|]")
 FLOOR_PACKAGES = ("pydantic", "mcp", "fastmcp")
-# CVE-2026-133424 and CVE-2026-133429 (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25) hit
-# pydantic 2.14.0 and 2.14.1; 2.14.2 fixes both.
-ADVISORY_FLOORS = {"pydantic": Version("2.14.2")}
+# 2.14.2 fixes CVE-2026-133424 and CVE-2026-133429; 2.14.4 also takes jiter 0.19.0
+# over 0.18.0, whose memory issues 2.14.2 and 2.14.3 carry.
+RELEASE_FLOORS = {"pydantic": Version("2.14.4")}
 DEMO_DOCKERFILE = "cli/example/demo-mcp/environment/Dockerfile"
 DEMO_SERVER = "cli/example/demo-mcp/environment/server.py"
 DEMO_SOLVE = "cli/example/demo-mcp/solution/solve.sh"
@@ -36,27 +41,28 @@ FROZEN_WORLD = pytest.mark.xfail(
 )
 
 
-def _mcp_runs(dockerfile_text: str) -> list[str]:
-    """The RUN instructions, continuations joined, whose pip command names `mcp`."""
+def _mcp_installs(dockerfile_text: str) -> list[str]:
+    """The pip commands, one per `&&`, `;` or `|` break in a RUN, that name `mcp`."""
     joined = dockerfile_text.replace("\\\n", " ")
-    runs = [line for line in joined.splitlines() if line.lstrip().startswith("RUN ")]
-    return [run for run in runs if MCP_INSTALL.search(run)]
+    runs = [line for line in joined.splitlines() if RUN_LINE.match(line)]
+    commands = [part for run in runs for part in COMMAND_BREAK.split(run)]
+    return [command for command in commands if MCP_INSTALL.search(command)]
 
 
 def _installs_mcp_unpinned(dockerfile_text: str) -> bool:
-    """Whether a RUN installs `mcp` without a `pydantic==` pin in that same RUN."""
-    return any(not PYDANTIC_PIN.search(run) for run in _mcp_runs(dockerfile_text))
+    """Whether a pip command installs `mcp` with no `pydantic==` pin in that command."""
+    return any(not PYDANTIC_PIN.search(cmd) for cmd in _mcp_installs(dockerfile_text))
 
 
 def _pins_below(dockerfile_text: str, floors: dict[str, Version]) -> list[str]:
-    """The `package==version` pins in `mcp`-installing RUNs older than their floor."""
-    runs = _mcp_runs(dockerfile_text)
+    """The `package==version` pins in `mcp` pip commands older than their floor."""
+    commands = _mcp_installs(dockerfile_text)
     pins = [
         (package, version)
         for package in floors
-        for run in runs
+        for command in commands
         for version in re.findall(
-            rf"\b{re.escape(package)}(?:\[[^\]]*\])?==(\d[\w.]*)", run
+            rf"\b{re.escape(package)}(?:\[[^\]]*\])?=={VERSION}", command
         )
     ]
     return [
@@ -75,11 +81,10 @@ def _locked_version(lock_text: str, name: str) -> Version:
 
 
 def _mcp_major(dockerfile_text: str) -> int:
-    """The major version of the `mcp==` pin in the RUN that installs `mcp`."""
+    """The major version of the `mcp==` pin in the pip command that installs `mcp`."""
     pin = re.compile(r"(?<![\w./-])mcp(?:\[[^\]]*\])?==(\d+)")
-    return int(
-        next(m for run in _mcp_runs(dockerfile_text) if (m := pin.search(run))).group(1)
-    )
+    commands = _mcp_installs(dockerfile_text)
+    return int(next(m for cmd in commands if (m := pin.search(cmd))).group(1))
 
 
 def _sdk_drift(major: int, server_text: str, solve_text: str) -> list[str]:
@@ -94,18 +99,18 @@ def _sdk_drift(major: int, server_text: str, solve_text: str) -> list[str]:
 
 
 def _floors(lock_text: str) -> dict[str, Version]:
-    """Each package's floor: its `uv.lock` version, or its advisory fix when higher."""
+    """Each package's floor: its `uv.lock` version, or its fixed release when higher."""
     return {
         package: max(
             _locked_version(lock_text, package),
-            ADVISORY_FLOORS.get(package, Version("0")),
+            RELEASE_FLOORS.get(package, Version("0")),
         )
         for package in FLOOR_PACKAGES
     }
 
 
 def _mcp_dockerfiles() -> list[str]:
-    """Tracked Dockerfiles, repo-relative, with a RUN that installs `mcp`."""
+    """Tracked Dockerfiles, repo-relative, with a pip command that installs `mcp`."""
     listed = subprocess.run(
         ["git", "ls-files", "-z", "*Dockerfile*"],
         cwd=ROOT,
@@ -114,20 +119,19 @@ def _mcp_dockerfiles() -> list[str]:
         check=True,
     ).stdout.split("\0")
     files = [name for name in listed if name and (ROOT / name).is_file()]
-    return [name for name in files if _mcp_runs((ROOT / name).read_text())]
+    return [name for name in files if _mcp_installs((ROOT / name).read_text())]
 
 
 def test_every_image_that_installs_mcp_pins_pydantic() -> None:
     """Unpinned, `mcp` takes the newest pydantic, which broke demo-mcp's oracle."""
     installing = _mcp_dockerfiles()
     assert installing, "the scan found no Dockerfile that installs mcp"
-    # Review 2026-12-06: this checks that a pin is there, and the next test its floor.
     # No list of good versions: a pin that breaks `mcp` fails the demo's oracle run.
     unpinned = [
         name for name in installing if _installs_mcp_unpinned((ROOT / name).read_text())
     ]
     assert unpinned == [], (
-        f"these Dockerfiles install mcp without pydantic== in that RUN: {unpinned}"
+        f"these Dockerfiles install mcp without pydantic== in that command: {unpinned}"
     )
 
 
@@ -207,6 +211,7 @@ def test_the_matcher_flags_an_mcp_install_with_no_pydantic_pin() -> None:
         ("RUN pip3 install mcp==1.30.0", True),
         ("RUN uv pip install fastmcp==2.14.5", True),
         ("RUN python3 -m pip install 'mcp[cli]==1.13.1'", True),
+        ("run pip install --no-cache-dir mcp==1.13.1", True),
         ("RUN pip install mcp==1.13.1 pydantic==2.13.5", False),
         ("RUN pip install requests==2.32.3 && mkdir /opt/mcp", False),
         ("RUN pip install -r /opt/mcp/requirements.txt", False),
@@ -228,13 +233,28 @@ def test_a_pin_in_another_run_does_not_cover_the_mcp_install() -> None:
 
 @pytest.mark.parametrize(
     ("pin", "below"),
-    [("2.13.5", True), ("2.9.0", True), ("2.14.0", False), ("2.15.1", False)],
+    [
+        ("2.13.5", True),
+        ("2.9.0", True),
+        ("2.14.0-rc1", True),
+        ("2.14.0", False),
+        ("2.15.1", False),
+    ],
 )
 def test_a_pin_older_than_the_floor_is_named(pin: str, below: bool) -> None:
     """Versions compare as versions, so 2.9.0 is older than 2.14.0."""
     run = f"RUN pip install mcp==1.30.0 pydantic=={pin}\n"
     floors = {"pydantic": Version("2.14.0")}
     assert _pins_below(run, floors) == ([f"pydantic=={pin}"] if below else [])
+
+
+def test_a_pin_for_another_venv_in_the_same_run_does_not_cover_mcp() -> None:
+    """Another venv's pip pins its own resolver, so `mcp` here is still unpinned."""
+    chained = (
+        "RUN /opt/mcp/bin/pip install mcp==2.3.0"
+        " && /opt/other/bin/pip install pydantic==2.14.4\n"
+    )
+    assert _installs_mcp_unpinned(chained)
 
 
 def test_a_pin_outside_the_mcp_run_is_not_compared() -> None:
