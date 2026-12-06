@@ -67,6 +67,8 @@ async def test_replayed_waits_get_fresh_patch_ids_and_preserve_admission(
         events.append(("patch", patch_id))
         return patch_id == "continue-after-wait-v1/2"
 
+    # Review note: STA-264 and Tests rule 9 exclude a slow live wake-chain test.
+    # This case checks per-wait patch outcomes and continuation input instead.
     def continued(value):
         """Stop at Temporal's continuation boundary with the actual payload."""
         events.append(("continue", value))
@@ -152,4 +154,6 @@ async def test_recorded_history_replays_across_the_upgrade() -> None:
     )
     history = WorkflowHistory.from_json("job-upgraded", path.read_text())
 
+    # Review note: STA-264 and Tests rule 9 exclude a slow live-upgrade test.
+    # This replay checks the saved upgrade history, not an active run.
     await Replayer(workflows=[subject.JobWorkflow]).replay_workflow(history)
