@@ -30,7 +30,7 @@ describe("NAV", /** Group the Registry removal checks on the nav. */ () => {
     }
   });
 
-  it("hides Review from every identity and keeps the row",/** RouteStub refuses /review from this row, so deleting it would open the page (#2475). */ () => {
+  it("hides Review from every identity and keeps the row", /** RouteStub refuses /review from this row, so deleting it would open the page (#2475). */ () => {
     const review = NAV.find(/** Find the Review row RouteStub reads. */ (item) => item.href === "/review");
     expect(review).toBeDefined();
     for (const identity of identities) {

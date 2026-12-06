@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { DERIVED_CORPUS_ID } from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { customBenchmarkSource, datasetSource } from "@/data/run-groups-client";
 import type { Run, RunPage } from "@/data/runs-client";
@@ -144,6 +145,26 @@ it.each([
   const hrefs = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
   expect(hrefs.includes(`/runs?q=${original}`)).toBe(linked);
   expect(hrefs.includes(`/runs?q=${replacement}`)).toBe(linked);
+});
+
+/** The derived corpus names no benchmark, so its runs are the all-runs list only an admin may ask for (STA-450). */
+it.each([
+  ["admin", true],
+  ["contributor", false],
+] as const)("asks for the derived corpus's runs for an admin only: %s", async (role, asked) => {
+  identityStore.setIdentity(identityStore.PRESETS[role]);
+  const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
+
+  renderRuns(datasetSource(DERIVED_CORPUS_ID));
+
+  if (asked) {
+    await waitFor(() => expect(fetchRuns).toHaveBeenCalled());
+    expect(fetchRuns.mock.calls[0]?.[0]).toMatchObject({ grouped: false });
+  } else {
+    await act(async () => {});
+    expect(fetchRuns).not.toHaveBeenCalled();
+    expect(runsApi.fetchActiveRuns).not.toHaveBeenCalled();
+  }
 });
 
 it("keeps a dataset's individual runs to those outside run groups", async () => {

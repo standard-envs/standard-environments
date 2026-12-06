@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
   details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:11:08.100527Z"
+  kind: reread
+  status: pass
+  method: "Read the derived corpus sentence in Who may list every run against BenchmarkRuns in benchmark-runs.tsx and its mayOpenRuns gate, and DERIVED_CORPUS_ID in dataset-client.ts. The rest of the note was not re-read."
+  details: "STA-450 review round 1: the derived corpus Runs tab renders nothing for a non-admin."

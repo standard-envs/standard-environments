@@ -16,7 +16,8 @@ export interface NavItem {
 
 const always = () => true;
 
-/** Whether a viewer may open the Runs page (STA-450): the one answer its nav row, its route and every link into it share. */
+/** Whether a viewer may open the Runs page (STA-450): the one answer its nav row, its route and every link into it share.
+ *  It takes the identity because `NavItem.visible` does; a one-argument function would not fit that slot. */
 export function mayOpenRuns(_identity: Identity, capabilities: ModuleCapabilities): boolean {
   return capabilities.isAdmin;
 }

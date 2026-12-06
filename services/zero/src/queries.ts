@@ -325,6 +325,7 @@ function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext): RunRows {
 /** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing, and with no dataset or custom
  *  benchmark a viewer the server knows is no admin reads none, as `GET /runs` refuses (STA-450). */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
+  // Review finding (STA-450): Zero has no refusal to send, so a non-admin reads an empty list where REST says 403, and no page asks it unscoped.
   let scoped = scope.datasetId || scope.customBenchmarkId || mayReadAdminRows(ctx) !== false ? rows : rows.where(/** No row: an empty OR. */ ({or}) => or());
   if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
   if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx);

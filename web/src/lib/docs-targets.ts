@@ -77,7 +77,7 @@ export const DOCS_TARGETS = [
   { key: "benchmark-tabs", label: "Benchmark: Tabs", href: "/benchmarks", hostPaths: ["/benchmarks"], excludedPathPatterns: BENCHMARK_TABS_EXCLUDED, slug: "benchmarks", contextNotice: "Open a benchmark to see its tabs." },
   { key: "trial-transcript", label: "Trial: Transcript and files", href: "/benchmarks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
   { key: "trial-grades", label: "Trial: Grades", href: "/benchmarks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: TRIAL_NOTICE },
-  { key: "trial-analyze", label: "Trial: SE analyze", href: "/benchmarks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice:"Open a finished trial from a run to see its SE analyze control." },
+  { key: "trial-analyze", label: "Trial: SE analyze", href: "/benchmarks", hostPaths: ["/trials"], slug: "read-a-trial", contextNotice: "Open a finished trial from a run to see its SE analyze control." },
   { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "run-setup", contextNotice: RUN_SETUP_NOTICE },
