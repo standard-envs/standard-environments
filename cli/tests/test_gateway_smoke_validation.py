@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -298,3 +299,58 @@ async def test_smoke_gateway_skips_gateway_token_fallback_when_judge_shares_key(
     assert not proof_path.exists()
     assert runner.cleaned is True
     scoped_gateway_key.key_usage.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_during_key_usage_revokes_key_without_recording(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key, warm_registry
+) -> None:
+    """Cancelling while reading key_usage must still clean secrets and revoke key."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    payload = _trial_result()
+    payload["agent_result"] = {"n_input_tokens": 0, "n_output_tokens": 0}
+    (trial / "result.json").write_text(json.dumps(payload))
+    runner = _Runner(output)
+    usage_started = asyncio.Event()
+
+    async def blocked_usage(_token_id: str) -> GatewayUsage | None:
+        """Block key_usage until the surrounding smoke task is cancelled."""
+        usage_started.set()
+        await asyncio.Event().wait()
+        return None
+
+    scoped_gateway_key.key_usage.side_effect = blocked_usage
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    proof_path = tmp_path / "gateway-smokes.json"
+    record_dir = tmp_path / "jobs"
+    execution = asyncio.create_task(
+        _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=proof_path,
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+            record_dir=record_dir,
+        )
+    )
+    await usage_started.wait()
+    execution.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await execution
+
+    scoped_gateway_key.revoke.assert_awaited_once_with("test-scoped-token-id")
+    assert runner.cleaned is True
+    assert not proof_path.exists()
+    assert not record_dir.exists()

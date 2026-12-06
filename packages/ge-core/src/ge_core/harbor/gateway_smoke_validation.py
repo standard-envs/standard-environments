@@ -10,21 +10,24 @@ from typing import Any
 
 def exception_label(info: object) -> str:
     """Return a safe exception type label without raw messages or secrets."""
-    if isinstance(info, Mapping):
-        raw = info.get("exception_type") or info.get("type")
-        if isinstance(raw, str) and raw.strip():
-            first_line = raw.strip().splitlines()[0]
-            if len(first_line) <= 80 and "sk-" not in first_line:
-                return first_line
-    return "present"
+    if not isinstance(info, Mapping):
+        return "present"
+    raw = info.get("exception_type") or info.get("type")
+    if not isinstance(raw, str):
+        return "present"
+    stripped = raw.strip()
+    if not stripped:
+        return "present"
+    first_line = stripped.splitlines()[0]
+    if "sk-" in first_line or any(ch.isspace() for ch in first_line):
+        return "present"
+    return first_line
 
 
 def check_trial_reward(trial: Mapping[str, Any]) -> None:
     """Require an explicitly valid verifier reward of 1.0."""
-    # Review note: smoke proofs require a single-step pass/fail task scoring 1.0
-    # (partial-score graded tasks and multi-step aggregation are intentionally
-    # not admitted; --judge is no longer the self-hosted gate per
-    # okf/architectures/self-hosted-model-relay.md).
+    # Single-step pass/fail smokes require reward 1.0; partial scores and
+    # multi-step aggregation are excluded (--judge is not the self-hosted gate).
     verifier = trial.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     score = rewards.get("reward") if isinstance(rewards, Mapping) else None

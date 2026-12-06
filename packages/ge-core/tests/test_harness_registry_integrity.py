@@ -1049,6 +1049,23 @@ def test_gateway_smoke_refuses_exception_without_leaking_secret_message() -> Non
     assert "sk-secret-leak" not in str(exc_info.value)
 
 
+def test_gateway_smoke_preserves_long_exception_type_name() -> None:
+    """Long exception class names are kept verbatim rather than dropped by a cap."""
+    long_type = "CustomHarborAdapterTransportVerificationTimeoutException" * 2
+    trial = json.loads(_successful_goose_trial())
+    trial["exception_info"] = {"exception_type": long_type}
+
+    with pytest.raises(ValueError) as exc_info:
+        gateway_smoke_proof_from_trial_result(
+            json.dumps(trial).encode(),
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        )
+
+    assert f"exception={long_type}" in str(exc_info.value)
+
+
 @pytest.mark.parametrize(
     ("agent_result", "expected"),
     [
