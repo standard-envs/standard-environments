@@ -5,3 +5,10 @@
   status: pass
   method: "Read the header guard in landing/tests/footer-style.mjs (jsText, attributeList, valueEnd, isCallToAction, headerNavLinks) and the table tests in footer-style.test.mjs; ran node --test (45 of 45) and a probe of each review thread against this head."
   details: "Runbook sentence on JavaScript escapes now says escapes are read left to right in one pass, so an escaped backslash is one backslash and \\u0062 stays text."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3"
+  at: "2026-12-05T20:56:28.184555Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook sentence on the header guard (line 283) and the guard code it describes in landing/tests/footer-style.mjs (anchorElements, ACCESS, headerNavMarkup, expressionEnd, jsText, hasSpread, buttonClassed); ran node --test tests/footer-style.test.mjs in landing/ (52 of 52, the 7 new tests red before the fix); probed each review finding against this head. The rest of the runbook was not re-read."
+  details: "Header guard follow-up for the review of de6741f19a: bare and backtick call-to-action values, comments taken out before reading links, </a > closing tags, a link with an unreadable tag or closing tag now fails the test, backtick strings in expressions, identity and control JavaScript escapes, and a spread after a quote inside braces."

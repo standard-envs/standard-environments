@@ -515,3 +515,41 @@ test("no style gives a header nav link other than the call to action the button'
   const styles = dividerless([...css, styleBlocks(source)].join("\n"));
   assert.deepEqual(footerReach(buttonAim, styles, [["Header.astro", page]]), [], "these styles give header nav links the button styling");
 });
+
+/** Checks a backtick string holding an apostrophe does not end the scan early, so the button link beside it is still listed. */
+test("a backtick string with an apostrophe does not hide a link from the check", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a title={\`don't\`} class='button' href='/x'>X</a><a href='/#access'>G</a></nav>`).map((link) => link.label), ["X"]);
+});
+
+/** Checks a backslash before an ordinary letter reads as that letter, and `\t` reads as a tab, the way JavaScript reads a class string. */
+test("a backslash before an ordinary letter or a tab escape reads as JavaScript does", () => {
+  assert.equal(buttonClassed('<a class={"butt\\on"} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class={"\\tbutton"} href="/b">B</a>'), true);
+});
+
+/** Checks a spread after a quote inside a braced value still counts, since that quote is a JavaScript string, not an attribute value. */
+test("a spread after a quote inside a braced value is still a spread", () => {
+  assert.equal(buttonClassed(`<a data-x={'="'} {...p} data-y={'"'}>X</a>`), true);
+});
+
+/** Checks an unquoted call to action, or one in a backtick string, is the call to action rather than a link that fails the check. */
+test("an unquoted or backtick call to action is read as the call to action", () => {
+  assert.deepEqual(headerNavLinks('<nav><a href=/#access>G</a><a href="/x">X</a></nav>').map((link) => link.label), ["X"]);
+  assert.deepEqual(headerNavLinks('<nav><a href={`/#access`}>G</a><a href="/x">X</a></nav>').map((link) => link.label), ["X"]);
+});
+
+/** Checks a closing tag with a space before its `>` still closes its link, so the link is listed rather than dropped. */
+test("a closing tag with a space before its > still closes its link", () => {
+  assert.deepEqual(headerNavLinks('<nav><a class="button" href="/x">X</a ><a href="/#access">G</a></nav>').map((link) => link.label), ["X"]);
+});
+
+/** Checks an anchor inside an Astro comment or an HTML comment is not read as a link, so a commented-out call to action does not fail the count. */
+test("an anchor inside a comment is not a link", () => {
+  assert.deepEqual(headerNavLinks('<nav>{/* <a href="/#access">old</a> */}<a href="/x">X</a><a class="button" href="/#access">G</a></nav>').map((link) => link.label), ["X"]);
+  assert.deepEqual(headerNavLinks('<nav><!-- <a href="/#access">old</a> --><a href="/x">X</a><a class="button" href="/#access">G</a></nav>').map((link) => link.label), ["X"]);
+});
+
+/** Checks a link with no closing tag fails the check instead of being skipped unread, so no link slips past it. */
+test("a link with no closing tag fails the check instead of being skipped", () => {
+  assert.throws(() => headerNavLinks('<nav><a href="/x">X</a><a href="/#access">G</a><a href="/y">Y</nav>'), /cannot be read/);
+});
