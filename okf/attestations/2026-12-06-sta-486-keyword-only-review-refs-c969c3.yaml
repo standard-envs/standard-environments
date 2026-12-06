@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-486-keyword-only-review-refs"
+  at: "2026-12-06T02:31:04.978653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because scripts/review_receipt.py and cli/tests/test_review_rebase.py changed. Searched both notes for _rebased_review_matches, keyword and positional: no hits, and neither note describes the helper's signature or how refusal() calls it. The change makes that private helper's arguments keyword-only, with no behavior change. The rest of each note was not read."
+  details: "STA-486: _rebased_review_matches takes keyword-only arguments and refusal() passes each by name; a new test records the refs each Git read receives."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-486-keyword-only-review-refs"
+  at: "2026-12-06T02:31:04.978653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because scripts/review_receipt.py and cli/tests/test_review_rebase.py changed. Searched both notes for _rebased_review_matches, keyword and positional: no hits, and neither note describes the helper's signature or how refusal() calls it. The change makes that private helper's arguments keyword-only, with no behavior change. The rest of each note was not read."
+  details: "STA-486: _rebased_review_matches takes keyword-only arguments and refusal() passes each by name; a new test records the refs each Git read receives."

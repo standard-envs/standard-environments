@@ -756,6 +756,7 @@ def _same_edits(old: Diffs, new: Diffs, selected: Callable[[], set[str]]) -> boo
 
 
 def _rebased_review_matches(
+    *,
     head: str,
     sha: str,
     base: str,
@@ -765,7 +766,8 @@ def _rebased_review_matches(
     stacked: str | None = None,
     series: Callable[[str, str], list[tuple[str, Diffs]] | None] = _series,
 ) -> bool:
-    """Match the reviewed edits as a whole, else commit by commit in order (STA-476)."""
+    """Match the reviewed edits as a whole, else commit by commit in order (STA-476).
+    Keyword-only arguments make a call name each ref, not its position (STA-486)."""
     try:
         reviewed_base = _merge_base(head, main)
         if not reviewed_base or reviewed_base == head:
@@ -830,7 +832,14 @@ def refusal(
             head is not None
             and not _contains(base, head)
             and _rebased_review_matches(
-                head, sha, base, main, manifest, classifier, stacked, series
+                head=head,
+                sha=sha,
+                base=base,
+                main=main,
+                manifest=manifest,
+                classifier=classifier,
+                stacked=stacked,
+                series=series,
             )
         ):
             return None

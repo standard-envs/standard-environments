@@ -432,6 +432,39 @@ def test_refusal_reads_the_pushed_commits_once_for_every_receipt(
     ]
 
 
+def test_rebased_review_hands_each_ref_to_the_git_reads_that_need_it(
+    stacked_review, monkeypatch
+):
+    """The merge base is read from the reviewed head and main, and each range from its
+    own base and head; a call that swaps base with main, or head with sha, fails."""
+    module, review, commits, _, _ = stacked_review
+    # A later fix makes the whole diffs differ, so the commit series are read too.
+    commits["pushed"] = ["p1", "p2", "fix"]
+    reads: list[tuple[str, ...]] = []
+
+    def recorded(name, read):
+        """Wrap one Git read so the test sees the refs each call was handed."""
+
+        def call(*refs):
+            """Note the refs, then answer as the fixture's fake does."""
+            reads.append((name, *refs))
+            return read(*refs)
+
+        return call
+
+    for name in ("_merge_base", "_review_diffs", "_commits"):
+        monkeypatch.setattr(module, name, recorded(name, getattr(module, name)))
+    assert module.refusal(review, "pushed", "new-base", main="trunk") is None
+    # A commit's diff against its parent (`commit^`) is left out: no ref is passed in.
+    assert [read for read in reads if not read[1].endswith("^")] == [
+        ("_merge_base", "reviewed", "trunk"),
+        ("_review_diffs", "old-base", "reviewed"),
+        ("_review_diffs", "new-base", "pushed"),
+        ("_commits", "old-base", "reviewed"),
+        ("_commits", "new-base", "pushed"),
+    ]
+
+
 @pytest.mark.parametrize("fix_first", [False, True], ids=["fix-after", "fix-before"])
 def test_older_hook_without_the_pushed_ref_accepts_only_a_later_fix(
     stacked_review, monkeypatch, fix_first
