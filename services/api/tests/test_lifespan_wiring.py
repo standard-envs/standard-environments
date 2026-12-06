@@ -139,13 +139,23 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(
             lifespan_stubs.events.append("close failed")
             raise RuntimeError("listener close failed")
 
+    async def close_publisher(_publisher) -> None:
+        """Record publisher shutdown without starting a real recount."""
+        lifespan_stubs.events.append("publisher closed")
+
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", FailingListener)
+    monkeypatch.setattr(main_module.SiteCountsPublisher, "close", close_publisher)
 
     with pytest.raises(RuntimeError, match="listener close failed"):
         async with lifespan(create_app(ApiSettings())):
             pass
 
-    assert lifespan_stubs.events == ["started", "close failed", "engine disposed"]
+    assert lifespan_stubs.events == [
+        "started",
+        "close failed",
+        "publisher closed",
+        "engine disposed",
+    ]
 
 
 async def test_lifespan_ends_its_start_pass_before_disposing_the_engine(
