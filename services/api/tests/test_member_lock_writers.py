@@ -437,6 +437,24 @@ def _reached(
     return places, flags
 
 
+_LOOPS = (ast.For, ast.AsyncFor, ast.While)
+
+
+def _leaves(
+    call: ast.AST, loop: ast.AST, parents: dict[ast.AST, ast.AST], top: ast.AST
+) -> bool:
+    """Whether the body holding *call* then leaves *loop*: a `break` leaves only the
+    innermost loop around it, a `return` or `raise` every loop."""
+    owner, field, _ = _places(call, parents, top)[0]
+    last = getattr(owner, field)[-1]
+    if isinstance(last, ast.Return | ast.Raise):
+        return True
+    innermost = parents[call]
+    while not isinstance(innermost, _LOOPS):
+        innermost = parents[innermost]
+    return isinstance(last, ast.Break) and innermost is loop
+
+
 def _unlocked(
     function: ast.AST,
     cover: str,
@@ -474,19 +492,14 @@ def _unlocked(
         (call.lineno, _exits(_places(call, parents, function)[0])) for call in ends
     ]
     # A commit in a loop also precedes, in its next pass, each write in that loop.
-    again = [
-        call
-        for call in ends
-        if not isinstance(
-            getattr(*_places(call, parents, function)[0][:2])[-1],
-            ast.Break | ast.Return | ast.Raise,
-        )
-    ]
     looped: list[tuple[int, set[int]]] = []
     for loop in ast.walk(function):
-        if isinstance(loop, ast.For | ast.AsyncFor | ast.While):
+        if isinstance(loop, _LOOPS):
             inside = {id(node) for node in ast.walk(loop)}
-            if any(id(call) in inside for call in again):
+            if any(
+                id(call) in inside and not _leaves(call, loop, parents, function)
+                for call in ends
+            ):
                 looped.append((loop.lineno, inside))
     # An async lock call that is not awaited makes a coroutine and takes no lock.
     covers = [
@@ -667,6 +680,17 @@ def test_a_delegated_writer_called_by_an_alias_is_found(tmp_path: Path) -> None:
         (
             "await lock_task_writes(s)\n    for x in v:\n        task.visibility = x",
             [],
+        ),
+        (
+            "await lock_task_writes(s)\n    for x in v:\n        task.visibility = x\n"
+            "        await s.commit()\n        break",
+            [],
+        ),
+        (
+            "await lock_task_writes(s)\n    for x in v:\n        for y in other:\n"
+            "            task.visibility = y\n            await s.commit()\n"
+            "            break",
+            [5],
         ),
         (
             "for x in v:\n        await lock_task_writes(s)\n"

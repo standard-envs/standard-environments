@@ -1950,7 +1950,8 @@ fetched with `session.get` from such a table, then deletes, as a write. A `retur
 raises, returns or takes the lock again, and one in a `session.begin()` block covers
 nothing after the block, which commits. An awaited `rollback()` ends cover like a
 commit, and a commit in a loop ends, for the writes in that loop, the cover taken before
-it. A raw SQL `SET` names its columns in any case. A writer whose callers lock for it is
+it, unless its body then leaves that loop (a `break` leaves only the innermost loop
+around it, a `return` or `raise` every loop). A raw SQL `SET` names its columns in any case. A writer whose callers lock for it is
 listed with them in `DELEGATED`, and the test fails when a call to it comes from an
 unlisted caller, including one importing it under an alias, or one that does not take
 its named lock on every path first. `reach` records each stage a session's transaction begins and
