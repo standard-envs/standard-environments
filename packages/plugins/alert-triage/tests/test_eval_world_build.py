@@ -1045,3 +1045,33 @@ def test_incomplete_patch_author_uses_case_author(tmp_path: Path, header: str) -
         when,
         "Fix gate timing",
     )
+
+
+def test_committer_dates_follow_authors_and_stay_ordered(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Future-dated patch authors cannot leave a commit before its author or predecessor."""
+    first = tmp_path / "first.patch"
+    first.write_text("From: First <first@example.invalid>\nDate: Tue, 06 Jan 2026 00:00:00 +0000\nSubject: First\n\n")
+    second = tmp_path / "second.patch"
+    second.write_text(
+        "From: Second <second@example.invalid>\nDate: Mon, 05 Jan 2026 00:00:00 +0000\nSubject: Second\n\n"
+    )
+    third = tmp_path / "third.patch"
+    third.write_text("Subject: Third\n\n")
+    dates: list[str] = []
+
+    def git(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Return Git's expected outputs and capture each committer timestamp."""
+        args = argv[1:]
+        output = {
+            "rev-parse": "base\n",
+            "show": "Case Author\x00case@example.invalid\x002026-01-01T00:00:00+00:00\x002026-01-04T00:00:00+00:00\n",
+            "write-tree": "tree\n",
+            "commit-tree": "commit\n",
+        }.get(args[0], "")
+        if args[0] == "commit-tree":
+            dates.append(kwargs["env"]["GIT_COMMITTER_DATE"])
+        return subprocess.CompletedProcess(argv, 0, output, "")
+
+    monkeypatch.setattr(world_builder.subprocess, "run", git)
+    world_builder.put_on_top(tmp_path / "repo.git", "main", [first, second, third], tmp_path, "case")
+    assert dates == ["2026-01-06T00:00:00+00:00", "2026-01-06T00:00:01+00:00", "2026-01-06T00:00:02+00:00"]

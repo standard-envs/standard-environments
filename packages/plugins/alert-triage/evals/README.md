@@ -153,8 +153,8 @@ holds when the run is over.
   https://github.com/<repo> <sha>:refs/pins/<sha>`). `put_on_top` moves its branch
   through the `on_top` patches one commit at a time, then updates the branch once. It keeps a patch's
   recorded author, author date and subject; an adapted patch without an author uses the case commit's
-  author and an incremented date. Committer dates advance one second per patch from the case commit's
-  committer date, so repeated builds serve the same ids. A patch that does not apply fails the build
+  author and an incremented date. Each committer date is at least its author date and one second after
+  the preceding commit, so repeated builds serve the same ids. A patch that does not apply fails the build
   naming the case and patch and leaves the branch unchanged. `dependency-bump` uses five patches:
   PR 1773's receipt checker, PR 1467's Zero link, PR 1473's image test, PR 1443's launch test and
   STA-414's Vitest worker limit. Without them, the gate at its commit is red on a fresh clone

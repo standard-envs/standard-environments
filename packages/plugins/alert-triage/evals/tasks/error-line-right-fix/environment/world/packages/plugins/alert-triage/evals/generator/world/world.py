@@ -661,9 +661,14 @@ def put_on_top(
     base_commit_date = datetime.fromisoformat(raw_commit_date)
     git("read-tree", base).check_returncode()
     parent = base
+    committer_date = base_commit_date
 
     def commit(parent: str, position: int, who: tuple[str, str], date: datetime, subject: str) -> str:
         """Commit the index with the given author and an ordered committer date."""
+        nonlocal committer_date
+        committer_date = max(
+            date, base_commit_date + timedelta(seconds=position), committer_date + timedelta(seconds=1)
+        )
         tree = git("write-tree")
         tree.check_returncode()
         env.update(
@@ -673,7 +678,7 @@ def put_on_top(
                 "GIT_AUTHOR_DATE": date.isoformat(),
                 "GIT_COMMITTER_NAME": author_name,
                 "GIT_COMMITTER_EMAIL": author_email,
-                "GIT_COMMITTER_DATE": (base_commit_date + timedelta(seconds=position)).isoformat(),
+                "GIT_COMMITTER_DATE": committer_date.isoformat(),
             }
         )
         made = git("commit-tree", tree.stdout.strip(), "-p", parent, "-m", subject)
