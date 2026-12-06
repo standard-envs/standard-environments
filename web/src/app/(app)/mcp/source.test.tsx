@@ -394,6 +394,10 @@ it("clears file copy confirmation when the source tree revision changes", /** Ve
         return Response.json({ ...sampleTree, revision: digest });
       }
       if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+        const revision = new URL(url, "http://localhost").searchParams.get("revision");
+        if (revision !== digest) {
+          return Response.json({ detail: `Unexpected revision: ${revision}` }, { status: 400 });
+        }
         return new Response(`content for ${digest}\n`);
       }
       if (url === "/api/ge/mcp-catalog/github-mcp") {
@@ -416,6 +420,9 @@ it("clears file copy confirmation when the source tree revision changes", /** Ve
   digest = "sha256:newdigest0002";
   await client.invalidateQueries({ queryKey: ["mcp-server"] });
   expect(await screen.findByText("github-mcp · sha256:newdigest0002")).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Preview README.md" })).toHaveTextContent(
+    "content for sha256:newdigest0002",
+  );
   expect(await screen.findByRole("button", { name: "Copy" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
 });
