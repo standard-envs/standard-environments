@@ -9,15 +9,6 @@ from dataclasses import dataclass, field
 import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
-from migration_dml_guard_ast import (
-    ISOLATED_CTOR_NAMES as ISOLATED_CTOR_NAMES,
-)
-from migration_dml_guard_ast import (
-    invalidate_fresh_loads as invalidate_fresh_loads,
-)
-from migration_dml_guard_ast import (
-    is_isolated_fresh_call as is_isolated_fresh_call,
-)
 
 
 @dataclass(slots=True)
@@ -38,6 +29,43 @@ class _MutatorState:
     sys_mod_roots: Collection[str] = ()
 
 
+def _is_types_or_sys_dict(expr: ast.AST, dict_aliases: Collection[str] = ()) -> bool:
+    """True when `expr` references `types.__dict__`, `vars(types)`, or `sys.modules`."""
+    if isinstance(expr, ast.Name) and expr.id in dict_aliases:
+        return True
+    if (
+        isinstance(expr, ast.Call)
+        and (
+            (isinstance(expr.func, ast.Name) and expr.func.id == "getattr")
+            or (isinstance(expr.func, ast.Attribute) and expr.func.attr == "getattr")
+        )
+        and len(expr.args) >= 2
+        and isinstance(expr.args[0], ast.Name)
+        and expr.args[0].id in {"types", "sys"}
+        and not (
+            isinstance(expr.args[1], ast.Constant)
+            and expr.args[1].value not in {"__dict__", "modules"}
+        )
+    ):
+        return True
+    resolved = _ast.resolve_getattr_expr(expr) or expr
+    return (
+        isinstance(resolved, ast.Attribute)
+        and isinstance(resolved.value, ast.Name)
+        and (
+            (resolved.value.id == "types" and resolved.attr == "__dict__")
+            or (resolved.value.id == "sys" and resolved.attr == "modules")
+        )
+    ) or (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Name)
+        and expr.func.id == "vars"
+        and bool(expr.args)
+        and isinstance(expr.args[0], ast.Name)
+        and expr.args[0].id in {"types", "sys"}
+    )
+
+
 def collect_fresh_shadows(
     tree: ast.Module, names: Collection[str], *, has_builtins: bool = True
 ) -> frozenset[str]:
@@ -45,6 +73,7 @@ def collect_fresh_shadows(
     watched = frozenset(names)
     shadows: set[str] = set()
     saw_builtin = False
+    dict_aliases: set[str] = set()
     named_nodes = (
         ast.FunctionDef,
         ast.AsyncFunctionDef,
@@ -53,7 +82,19 @@ def collect_fresh_shadows(
         ast.MatchAs,
         ast.MatchStar,
     )
-    for node in ast.walk(tree):
+    nodes = list(ast.walk(tree))
+    for node in nodes:
+        if (
+            isinstance(node, (ast.Assign, ast.AnnAssign))
+            and node.value is not None
+            and _is_types_or_sys_dict(node.value)
+        ):
+            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for tgt in tgts:
+                dict_aliases.update(_sql.target_names(tgt))
+        elif isinstance(node, ast.NamedExpr) and _is_types_or_sys_dict(node.value):
+            dict_aliases.add(node.target.id)
+    for node in nodes:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "builtins":
@@ -104,23 +145,7 @@ def collect_fresh_shadows(
         elif isinstance(node, ast.Subscript) and isinstance(
             node.ctx, (ast.Store, ast.Del)
         ):
-            val = node.value
-            is_types_dict = (
-                isinstance(val, ast.Attribute)
-                and isinstance(val.value, ast.Name)
-                and (
-                    (val.value.id == "types" and val.attr == "__dict__")
-                    or (val.value.id == "sys" and val.attr == "modules")
-                )
-            ) or (
-                isinstance(val, ast.Call)
-                and isinstance(val.func, ast.Name)
-                and val.func.id == "vars"
-                and bool(val.args)
-                and isinstance(val.args[0], ast.Name)
-                and val.args[0].id == "types"
-            )
-            if is_types_dict:
+            if _is_types_or_sys_dict(node.value, dict_aliases):
                 shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
         elif isinstance(node, ast.Call):
             fn = node.func
@@ -133,31 +158,17 @@ def collect_fresh_shadows(
                     shadows.update(
                         k for k in ("types", "SimpleNamespace") if k in watched
                     )
-            elif (
-                isinstance(fn, ast.Attribute)
-                and fn.attr in _ast.MUTATING_METHODS
-                and (
-                    (
-                        isinstance(fn.value, ast.Attribute)
-                        and isinstance(fn.value.value, ast.Name)
-                        and (
-                            (
-                                fn.value.value.id == "types"
-                                and fn.value.attr == "__dict__"
-                            )
-                            or (
-                                fn.value.value.id == "sys"
-                                and fn.value.attr == "modules"
-                            )
-                        )
-                    )
-                    or (
-                        isinstance(fn.value, ast.Call)
-                        and isinstance(fn.value.func, ast.Name)
-                        and fn.value.func.id == "vars"
-                        and bool(fn.value.args)
-                        and isinstance(fn.value.args[0], ast.Name)
-                        and fn.value.args[0].id == "types"
+            elif isinstance(fn, ast.Attribute) and (
+                (
+                    fn.attr in _ast.MUTATING_METHODS
+                    and _is_types_or_sys_dict(fn.value, dict_aliases)
+                )
+                or (
+                    fn.attr in {"setitem", "__setitem__", "__setattr__"}
+                    and any(
+                        _is_types_or_sys_dict(arg, dict_aliases)
+                        or (isinstance(arg, ast.Name) and arg.id == "types")
+                        for arg in node.args
                     )
                 )
             ):

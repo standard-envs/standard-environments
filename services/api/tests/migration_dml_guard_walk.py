@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 
 import migration_dml_guard_aliases as _al
 import migration_dml_guard_ast as _ast
-import migration_dml_guard_patch as _patch
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
 
@@ -125,7 +124,7 @@ def assign_targets(
                 _al.exec_alias_method(value, src_aliases),
                 _al.dict_key_alias_method(value, src_aliases),
             )
-            is_fresh = ctx.allow_fresh and _patch.is_isolated_fresh_call(
+            is_fresh = ctx.allow_fresh and _ast.is_isolated_fresh_call(
                 value, src_aliases, known_vars
             )
         _ast.invalidate_sql_target(target, env)

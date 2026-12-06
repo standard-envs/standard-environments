@@ -6,7 +6,6 @@ import ast
 from collections.abc import Collection
 
 import migration_dml_guard_ast as _ast
-import migration_dml_guard_patch as _patch
 import migration_dml_guard_sa as _sa
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
@@ -638,7 +637,7 @@ def assign_leaf_target(
                 if isinstance(base, ast.Name):
                     if rhs is None or (
                         isinstance(rhs, ast.Constant)
-                        or _patch.is_isolated_fresh_call(rhs, src_aliases, set())
+                        or _ast.is_isolated_fresh_call(rhs, src_aliases, set())
                     ):
                         clear_attr_prefix(aliases, ast.unparse(target))
                     if alias is not None:

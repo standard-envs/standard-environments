@@ -1,5 +1,10 @@
 """SQLAlchemy provenance, text() aliasing, and monkeypatch bypass guard tests."""
 
+import ast
+import gc
+import weakref
+
+import migration_dml_guard_sa as _sa
 import pytest
 from migration_dml_guard_support import migration_dml_violations
 
@@ -729,3 +734,13 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
 def test_dml_guard_rejects_sa_provenance_bypasses(case_id: str, source: str) -> None:
     """Untrusted, rebound, or monkeypatched SQLAlchemy builders fail closed."""
     assert len(migration_dml_violations(source, "m.py")) == 1, case_id
+
+
+def test_stmt_sa_patch_cands_does_not_retain_stmt_in_cache() -> None:
+    """Cached patch-candidate entries must not strongly retain the WeakKey stmt key."""
+    stmt = ast.parse("x = 1").body[0]
+    stmt_ref = weakref.ref(stmt)
+    _ = _sa.drop_sa_attr_and_star([stmt], {"sa_mod:sa": "sa"})
+    del stmt
+    gc.collect()
+    assert stmt_ref() is None

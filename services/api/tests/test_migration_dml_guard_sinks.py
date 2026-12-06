@@ -848,6 +848,18 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         "    chosen, ignored = run, (run := print)\n"
         '    chosen("DELETE FROM t")\n',
     ),
+    (
+        "shared_namespace_getattr_types_dict_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    getattr(types, "__dict__")["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
 ]
 
 

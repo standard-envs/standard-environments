@@ -542,7 +542,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     ) -> None:
         """Walk a nested function definition with closure and sink isolation."""
         _check_def_header(st, stmt)
-        _patch.invalidate_fresh_loads(stmt, st.aliases, st.vars)
+        _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
         ctx = st.ctx
         fn_env = dict(ctx.enclosing_env if ctx.enclosing_env is not None else st.env)
         fn_aliases = dict(st.aliases)
@@ -621,7 +621,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     ) -> None:
         """Walk a class definition body while keeping enclosing bindings separate."""
         _check_def_header(st, stmt)
-        _patch.invalidate_fresh_loads(stmt, st.aliases, st.vars)
+        _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
         ctx = st.ctx
         cls_env = dict(st.env)
         cls_mutated = _sa.mutated_names(later_stmts)
@@ -841,7 +841,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         alias_overrides=bind_snaps,
                     ),
                 )
-                _patch.invalidate_fresh_loads(stmt, st.aliases, st.vars)
+                _ast.invalidate_fresh_loads(stmt, st.aliases, st.vars)
                 _sql.merge_aliases(st.seen, st.aliases)
                 block_seens: list[dict[str, str]] | None = None
                 if isinstance(stmt, (ast.For, ast.AsyncFor)):
@@ -880,7 +880,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     if _FRESH_CTOR_RE.search(source):
         for cname in _patch.collect_fresh_shadows(
             tree,
-            _patch.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"},
+            _ast.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"},
             has_builtins=has_builtins,
         ):
             mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
@@ -890,7 +890,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     for top_idx, top in enumerate(tree.body):
         if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
-            _patch.invalidate_fresh_loads(top, mod_aliases, mod_vars)
+            _ast.invalidate_fresh_loads(top, mod_aliases, mod_vars)
             mod_env.pop(top.name, None)
             _sql.clear_alias_name(mod_aliases, top.name)
             snap_sa = _ast.sa_only(mod_aliases)
@@ -939,7 +939,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     alias_overrides=bind_snaps,
                 ),
             )
-            _patch.invalidate_fresh_loads(top, mod_aliases, mod_vars)
+            _ast.invalidate_fresh_loads(top, mod_aliases, mod_vars)
     global_rebound = _sa.assigned_global_names(tree, has_global, include_calls=True)
     _sql.drop_names(
         mod_env,
