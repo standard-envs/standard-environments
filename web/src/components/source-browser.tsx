@@ -78,6 +78,25 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
 const actionButtonClass =
   "inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60 disabled:opacity-50";
 
+/** Allow only public HTTPS URLs without embedded credentials. */
+export function safeHttpsUrl(
+  url: string | null | undefined,
+  excludedHosts: readonly string[] = [],
+): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" &&
+      !excludedHosts.includes(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Choose the explicit path when available, otherwise entrypoint, README, or first path. */
 export function selectSourcePath(
   tree: { paths: readonly string[]; entrypoints?: readonly string[] } | undefined,

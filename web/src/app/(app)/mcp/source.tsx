@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { selectSourcePath, SourceBrowser } from "@/components/source-browser";
+import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import {
   fetchMcpFile,
   fetchMcpServer,
@@ -14,17 +14,6 @@ import {
   type McpServer,
 } from "@/data/mcp-catalog-client";
 import { useIdentity } from "@/lib/identity";
-
-/** Allow only safe HTTPS upstream URLs without embedded credentials. */
-function safeUpstreamUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" && !parsed.username && !parsed.password ? parsed.href : null;
-  } catch {
-    return null;
-  }
-}
 
 /** Build a Harbor `[[environment.mcp_servers]]` template for supported transports. */
 function taskTomlSnippet(server: McpServer): string | null {
@@ -135,7 +124,7 @@ export function McpSource({
     }
   }
 
-  const upstream = safeUpstreamUrl(server.data?.upstream);
+  const upstream = safeHttpsUrl(server.data?.upstream);
   const snippet = server.data ? taskTomlSnippet(server.data) : null;
   const copyFileKey = tree.data && path ? `${tree.data.revision}:${path}` : null;
 
