@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import multiprocessing
 import subprocess
 import threading
 from contextlib import contextmanager
@@ -10,6 +11,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "build_egress_sidecar_image.py"
+
+
+def _hold_commit_lock(version: str, root: str, entered, release) -> None:
+    """Hold one commit lock in a separate process."""
+    module = _module()
+    module.LOCK_ROOT = Path(root)
+    with module._tag_lock(version):
+        entered.set()
+        release.wait(2)
+
+
+def _take_commit_lock(version: str, root: str, attempted, acquired) -> None:
+    """Attempt the same commit lock from another process."""
+    module = _module()
+    module.LOCK_ROOT = Path(root)
+    attempted.set()
+    with module._tag_lock(version):
+        acquired.set()
 
 
 def _module():
@@ -184,3 +203,29 @@ def test_main_serializes_concurrent_publication(monkeypatch, tmp_path: Path) -> 
     one.join(1)
     two.join(1)
     assert len(entered) == 2
+
+
+def test_a_commit_lock_serializes_separate_processes(tmp_path: Path) -> None:
+    """The file lock, not a process-local lock, serializes Build processes."""
+    context = multiprocessing.get_context("fork")
+    version = "sha-" + "a" * 40
+    entered = context.Event()
+    attempted = context.Event()
+    acquired = context.Event()
+    release = context.Event()
+    one = context.Process(
+        target=_hold_commit_lock, args=(version, str(tmp_path), entered, release)
+    )
+    two = context.Process(
+        target=_take_commit_lock,
+        args=(version, str(tmp_path), attempted, acquired),
+    )
+    one.start()
+    assert entered.wait(2)
+    two.start()
+    assert attempted.wait(2)
+    assert not acquired.is_set()
+    release.set()
+    one.join(2)
+    two.join(2)
+    assert acquired.is_set()
