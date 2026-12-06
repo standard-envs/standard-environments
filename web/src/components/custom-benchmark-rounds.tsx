@@ -193,7 +193,7 @@ function RoundRow({
         <CountedLines lines={judgeLines(configuration.judges, round.coveredTasks)} />
       </td>
       <td className="px-2 py-2" title={Object.keys(configuration.agentOptions).length ? optionsText(configuration.agentOptions) : undefined}>
-        {optionsCell(configuration.agentOptions, configuration.reasoningEffort)}
+        {optionsCell(configuration.agentOptions, configuration)}
       </td>
       <td className="px-2 py-2">#{round.roundNumber}</td>
       <td className="px-2 py-2" title={round.complete ? "Complete" : "In progress"}>

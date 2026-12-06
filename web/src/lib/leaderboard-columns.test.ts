@@ -1,8 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { parseHiddenColumns, toggleColumn } from "./leaderboard-columns";
+import { parseHiddenColumns, toggleColumn, useHiddenColumns } from "./leaderboard-columns";
+
+afterEach(() => localStorage.clear());
 
 describe("leaderboard column choice", () => {
+  it("shows every column again when browser storage is cleared in another tab", () => {
+    localStorage.setItem("ge.leaderboard-columns:u1", '["judge"]');
+    const { result } = renderHook(() => useHiddenColumns("u1"));
+    expect(result.current.hidden).toEqual(["judge"]);
+    localStorage.clear();
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    });
+    expect(result.current.hidden).toEqual([]);
+  });
+
   it("shows every column until the viewer hides one", () => {
     expect(parseHiddenColumns(null)).toEqual([]);
     expect(parseHiddenColumns(undefined)).toEqual([]);

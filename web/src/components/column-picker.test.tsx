@@ -21,6 +21,12 @@ it("opens a checklist that ticks every column not hidden", async () => {
   expect(screen.getByRole("checkbox", { name: "Judge" })).not.toBeChecked();
 });
 
+/** A stored id that no column carries any more is not counted as hidden. */
+it("counts only the hidden columns that exist", () => {
+  render(<ColumnPicker columns={COLUMNS} hidden={["removed-column"]} onToggle={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Columns" })).toBeInTheDocument();
+});
+
 /** A tick reports the column it names, once, and nothing else changes. */
 it("reports the column a viewer ticks", async () => {
   const user = userEvent.setup();

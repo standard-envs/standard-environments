@@ -62,11 +62,11 @@ interface LeaderboardColumn {
 
 /** The completed-rounds table, left to right; the Columns picker lists these and hides them by id. */
 const LEADERBOARD_COLUMNS: readonly LeaderboardColumn[] = [
-  { id: "score", heading: "Mean score", align: "right", className: "font-medium text-ok", cell: (row) => row.score.toFixed(3) },
+  { id: "score", heading: "Mean score", align: "right", className: "font-medium text-ok", cell: /** The mean score to three decimals. */ (row) => row.score.toFixed(3) },
   {
     id: "model",
     heading: "Model",
-    cell: (row) => (
+    cell: /** The model with its quantization and frozen values. */ (row) => (
       <>
         {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
         {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
@@ -74,28 +74,28 @@ const LEADERBOARD_COLUMNS: readonly LeaderboardColumn[] = [
       </>
     ),
   },
-  { id: "harness", heading: "Harness", className: "whitespace-nowrap", cell: (row) => `${row.configuration.harness} ${row.configuration.harnessVersion}` },
-  { id: "reasoning", heading: "Reasoning", cell: (row) => effortLabel(row.configuration) },
+  { id: "harness", heading: "Harness", className: "whitespace-nowrap", cell: /** The harness and its version. */ (row) => `${row.configuration.harness} ${row.configuration.harnessVersion}` },
+  { id: "reasoning", heading: "Reasoning", cell: /** The effort the run ran at. */ (row) => effortLabel(row.configuration) },
   {
     id: "judge",
     heading: "Judge",
-    title: (row) => judgesText(row.configuration.judges),
-    cell: (row) => <CountedLines lines={judgeLines(row.configuration.judges, row.taskCount)} />,
+    title: /** Every judge in full, with its tasks. */ (row) => judgesText(row.configuration.judges),
+    cell: /** One short line per judge. */ (row) => <CountedLines lines={judgeLines(row.configuration.judges, row.taskCount)} />,
   },
   {
     id: "options",
     heading: "Options",
-    title: (row) => (Object.keys(row.configuration.agentOptions).length ? optionsText(row.configuration.agentOptions) : undefined),
-    cell: (row) => optionsCell(row.configuration.agentOptions, row.configuration.reasoningEffort),
+    title: /** Every option in full, when any is set. */ (row) => (Object.keys(row.configuration.agentOptions).length ? optionsText(row.configuration.agentOptions) : undefined),
+    cell: /** The options the Reasoning cell does not already show. */ (row) => optionsCell(row.configuration.agentOptions, row.configuration),
   },
-  { id: "round", heading: "Round", className: "text-faint", title: () => "Recomputed from currently eligible trials", cell: (row) => `#${row.roundNumber}` },
-  { id: "contributors", heading: "Contributors", cell: (row) => <CountedLines lines={contributorLines(row.contributors, row.taskCount)} /> },
+  { id: "round", heading: "Round", className: "text-faint", title: /** Why the number can change. */ () => "Recomputed from currently eligible trials", cell: /** The round's number. */ (row) => `#${row.roundNumber}` },
+  { id: "contributors", heading: "Contributors", cell: /** One line per contributor. */ (row) => <CountedLines lines={contributorLines(row.contributors, row.taskCount)} /> },
   {
     id: "attempts",
     heading: "Attempts",
     align: "right",
     className: "whitespace-nowrap",
-    cell: (row) => {
+    cell: /** The attempt count, with a hover text for attempts beyond one per task. */ (row) => {
       const attempts = attemptsCell(row.attemptCount, row.taskCount);
       return <span title={attempts.title}>{attempts.text}</span>;
     },
@@ -104,7 +104,7 @@ const LEADERBOARD_COLUMNS: readonly LeaderboardColumn[] = [
     id: "evidence",
     heading: "Evidence",
     className: "min-w-56",
-    cell: (row) => (
+    cell: /** Whether the round is attested or imported, and how many tasks are on an older version. */ (row) => (
       <>
         {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
         {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
@@ -118,34 +118,37 @@ const LEADERBOARD_COLUMNS: readonly LeaderboardColumn[] = [
     className: "whitespace-nowrap",
     // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
     // so this suffix (like the time column's) is the only sign some tasks reported none.
-    title: (row) => row.retainedMetrics?.pricing_basis ?? `${row.costCoveredTasks}/${row.taskCount} tasks reported cost`,
-    cell: (row) => <>{leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {row.costCoveredTasks}/{row.taskCount}</>,
+    title: /** The pricing basis, else how many tasks reported cost. */ (row) => row.retainedMetrics?.pricing_basis ?? `${row.costCoveredTasks}/${row.taskCount} tasks reported cost`,
+    cell: /** The total cost with the tasks that reported one. */ (row) => <>{leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {row.costCoveredTasks}/{row.taskCount}</>,
   },
   {
     id: "runtime",
     heading: "Runtime",
     align: "right",
     className: "whitespace-nowrap",
-    title: (row) => `${row.runtimeCoveredTasks}/${row.taskCount} tasks reported runtime`,
-    cell: (row) => <>{formatSeconds(row.runtimeSeconds)} · {row.runtimeCoveredTasks}/{row.taskCount}</>,
+    title: /** How many tasks reported runtime. */ (row) => `${row.runtimeCoveredTasks}/${row.taskCount} tasks reported runtime`,
+    cell: /** The total runtime with the tasks that reported one. */ (row) => <>{formatSeconds(row.runtimeSeconds)} · {row.runtimeCoveredTasks}/{row.taskCount}</>,
   },
-  { id: "completed", heading: "Completed", className: "whitespace-nowrap", cell: (row) => formatViewerDate(row.completedAt) },
+  { id: "completed", heading: "Completed", className: "whitespace-nowrap", cell: /** The completion date in the viewer's format. */ (row) => formatViewerDate(row.completedAt) },
   {
     id: "analysis",
     heading: "Analysis",
     className: "whitespace-nowrap",
-    cell: (row, canAnalyze) => (
-      <>
-        {row.latestAnalysisId ? (
-          <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
-            View analysis
-          </Link>
-        // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
-        ) : canAnalyze && row.roundId ? null : "—"}
-        {/* Only contributors and admins may launch a round analysis. */}
-        {canAnalyze && row.roundId ? <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} /> : null}
-      </>
-    ),
+    cell: /** The analysis link, and the Analyze button for a viewer who may launch one. */ (row, canAnalyze) => {
+      // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
+      const noAnalysis = canAnalyze && row.roundId ? null : "—";
+      return (
+        <>
+          {row.latestAnalysisId ? (
+            <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
+              View analysis
+            </Link>
+          ) : noAnalysis}
+          {/* Only contributors and admins may launch a round analysis. */}
+          {canAnalyze && row.roundId ? <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} /> : null}
+        </>
+      );
+    },
   },
 ];
 
@@ -161,7 +164,10 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const { hidden, toggle: toggleColumn } = useHiddenColumns(identity.userId);
-  const columns = LEADERBOARD_COLUMNS.filter((column) => !hidden.includes(column.id));
+  // Review finding (unticking every column leaves a blank table) shown invalid: the Columns button stays above it
+  // reading "Columns (N hidden)" with every box re-tickable, and refusing the last tick or captioning the blank
+  // table would add a refusal (Code rule 14) and a note about the page (UI rule 3).
+  const columns = LEADERBOARD_COLUMNS.filter(/** Keep a column its viewer has not hidden. */ (column) => !hidden.includes(column.id));
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
@@ -262,7 +268,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
             <thead className="sticky top-0 z-10 bg-elev text-faint">
               <tr>
-                {columns.map(({ id, heading, align }) => (
+                {columns.map(/** One header cell per shown column. */ ({ id, heading, align }) => (
                   <th key={id} className={cn("whitespace-nowrap px-3 py-2 font-normal", align === "right" && "text-right")}>{heading}</th>
                 ))}
               </tr>
@@ -270,7 +276,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
             <tbody>
               {page.items.map((row, index) => (
                 <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft hover:bg-elev" title={row.configuration.digest}>
-                  {columns.map(({ id, cell, className, align, title }) => (
+                  {columns.map(/** One cell per shown column. */ ({ id, cell, className, align, title }) => (
                     <td key={id} title={title?.(row)} className={cn("px-3 py-2 align-top", align === "right" && "text-right tabular-nums", className)}>
                       {cell(row, canAnalyze)}
                     </td>

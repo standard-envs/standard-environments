@@ -5,3 +5,17 @@
   status: pass
   method: "Read the Leaderboard-tab paragraphs (Contributors, Cost and the new cell-format paragraph) against benchmark-leaderboard.tsx, leaderboard-format.ts, column-picker.tsx, leaderboard-columns.ts and custom-benchmark-rounds.tsx; the rest of the note was not re-read."
   details: "STA-335: Judge, Contributors, Attempts and Options cell formats, the Columns picker and its storage key; the custom rounds table shares the Judge and Options cells and has no picker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:17:02.615300Z"
+  kind: reread
+  status: pass
+  method: "Read the docs-authoring paragraph on the Benchmarks guide's Open a benchmark section against docs_seed/benchmarks.json's new benchmarks-open-a-benchmark-columns block, and the dataset-taxonomy-publication Leaderboard-tab cell paragraph against leaderboard-format.ts, column-picker.tsx, leaderboard-columns.ts and custom-benchmark-rounds.tsx after the review fixes; the rest of both notes was not re-read."
+  details: "STA-335: Columns guide paragraph; Options cell keeps a reasoning_effort the Reasoning cell does not read the same."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:17:02.615300Z"
+  kind: reread
+  status: pass
+  method: "Read the docs-authoring paragraph on the Benchmarks guide's Open a benchmark section against docs_seed/benchmarks.json's new benchmarks-open-a-benchmark-columns block, and the dataset-taxonomy-publication Leaderboard-tab cell paragraph against leaderboard-format.ts, column-picker.tsx, leaderboard-columns.ts and custom-benchmark-rounds.tsx after the review fixes; the rest of both notes was not re-read."
+  details: "STA-335: Columns guide paragraph; Options cell keeps a reasoning_effort the Reasoning cell does not read the same."

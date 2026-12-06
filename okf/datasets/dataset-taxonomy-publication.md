@@ -700,8 +700,8 @@ A judge is one line by model with the harness backend dropped unless it routed t
 quantization and effort appended, and the full `judgesText` string in the hover title; a judge's or
 contributor's task count is a muted figure beside it unless that one judge or person covers every task of the
 round. Attempts reads `<n> (+<extra>)` with `<extra> extra attempts` in the hover title. Options omits a
-`reasoning_effort` equal to the row's own reasoning effort, which the Reasoning column already shows, and prints
-a dash when no option is left; the hover title keeps every option. The custom benchmark's completed-rounds table
+`reasoning_effort` that reads the same as the Reasoning column (a request that ran at a different effective level
+stays listed), and prints a dash when no option is left; the hover title keeps every option. The custom benchmark's completed-rounds table
 (`custom-benchmark-rounds.tsx`) builds its Judge and Options cells the same way and has no Columns picker. The
 Columns checklist (`column-picker.tsx`) hides any Leaderboard-tab column for the viewer alone: every column
 shows by default, and the choice is kept in browser storage under `ge.leaderboard-columns:<user id>`

@@ -16,7 +16,7 @@ const unstored = new Map<string, string>();
 export function parseHiddenColumns(value: string | null | undefined): string[] {
   try {
     const parsed: unknown = JSON.parse(value ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === "string") : [];
+    return Array.isArray(parsed) ? parsed.filter(/** Keep the entries that are names. */ (name): name is string => typeof name === "string") : [];
   } catch {
     return [];
   }
@@ -24,7 +24,7 @@ export function parseHiddenColumns(value: string | null | undefined): string[] {
 
 /** *hidden* with *id* added when absent and taken out when present. */
 export function toggleColumn(hidden: readonly string[], id: string): string[] {
-  return hidden.includes(id) ? hidden.filter((name) => name !== id) : [...hidden, id];
+  return hidden.includes(id) ? hidden.filter(/** Drop the toggled id. */ (name) => name !== id) : [...hidden, id];
 }
 
 /** Server markup shows every column; the client's stored choice follows. */
@@ -37,9 +37,9 @@ function serverSnapshot(): string | null {
 export function useHiddenColumns(userId: string) {
   const key = columnsKey(userId);
   const subscribe = useCallback(/** Follow this key's choices from this tab and others. */ (listener: () => void) => {
-    /** Re-read on this key's change; another tab's write supersedes an unstored choice. */
+    /** Re-read on this key's change or a storage clear (a null key); another tab's write supersedes an unstored choice. */
     const changed = (event: Event) => {
-      if (event instanceof StorageEvent && event.key !== key) return;
+      if (event instanceof StorageEvent && event.key !== null && event.key !== key) return;
       if (event instanceof StorageEvent) unstored.delete(key);
       listener();
     };
@@ -58,7 +58,7 @@ export function useHiddenColumns(userId: string) {
     }
   }, [key]);
   const stored = useSyncExternalStore(subscribe, read, serverSnapshot);
-  const hidden = useMemo(() => parseHiddenColumns(stored), [stored]);
+  const hidden = useMemo(/** Parse the stored list once per change. */ () => parseHiddenColumns(stored), [stored]);
   const toggle = useCallback(/** Flip one column and tell this tab's readers. */ (id: string) => {
     const next = JSON.stringify(toggleColumn(parseHiddenColumns(read()), id));
     try {

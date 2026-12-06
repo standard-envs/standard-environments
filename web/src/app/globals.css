@@ -248,6 +248,7 @@
   --text: oklch(0.95 0.002 260);
   --muted: oklch(0.82 0.003 260);
   --faint: oklch(0.74 0.004 260);
+  color: var(--text);
 }
 [data-theme="light"] .table-neutral {
   --panel: oklch(1 0 0);

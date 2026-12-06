@@ -44,7 +44,7 @@ export interface CountedLine {
 /** One line per judge: its model, a harness backend dropped and a routed one kept, then any quantization or
  *  effort set; the tasks it graded count unless one judge graded all *taskCount* of them. */
 export function judgeLines(judges: readonly RoundJudge[], taskCount: number): CountedLine[] {
-  return judges.map((judge) => {
+  return judges.map(/** One judge's line and its count. */ (judge) => {
     const backend = displayModelName(judge.backend);
     const model = displayModelName(judge.model);
     const quantization = judge.modelQuantization ? ` · ${judge.modelQuantization}` : "";
@@ -58,7 +58,7 @@ export function judgeLines(judges: readonly RoundJudge[], taskCount: number): Co
 
 /** One line per contributor, largest share first as the API orders them; the task count shows unless one person covers all *taskCount*. */
 export function contributorLines(contributors: readonly DatasetLeaderboardContributor[], taskCount: number): CountedLine[] {
-  return contributors.map((share) => ({
+  return contributors.map(/** One contributor's line and its count. */ (share) => ({
     text: share.name,
     count: contributors.length > 1 || share.taskCount !== taskCount ? share.taskCount : null,
   }));
@@ -72,10 +72,17 @@ export function attemptsCell(attemptCount: number, taskCount: number): { text: s
     : { text: `${attemptCount}` };
 }
 
-/** Agent options as "name=value" pairs without a `reasoning_effort` that only repeats the Reasoning cell, or "—" when none remain. */
-export function optionsCell(options: Readonly<Record<string, unknown>>, reasoningEffort: string | null): string {
+/** Agent options as "name=value" pairs without a `reasoning_effort` the Reasoning cell already reads the same, or "—" when none remain. */
+export function optionsCell(
+  options: Readonly<Record<string, unknown>>,
+  configuration: { readonly reasoningEffort: string | null; readonly effectiveReasoningEffort?: string | null },
+): string {
+  const shown = effortLabel(configuration);
   const kept = Object.fromEntries(
-    Object.entries(options).filter(([name, value]) => !(name === "reasoning_effort" && value === reasoningEffort)),
+    Object.entries(options).filter(
+      /** Keep every option but a requested effort whose label is the one the Reasoning cell shows. */
+      ([name, value]) => !(name === "reasoning_effort" && typeof value === "string" && effortLabel({ reasoningEffort: value }) === shown),
+    ),
   );
   return Object.keys(kept).length ? optionsText(kept) : "—";
 }

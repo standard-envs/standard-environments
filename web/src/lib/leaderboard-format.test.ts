@@ -93,9 +93,15 @@ describe("leaderboard table cells", () => {
   });
 
   it("drops a reasoning option that only repeats the Reasoning cell", () => {
-    expect(optionsCell({ reasoning_effort: "high" }, "high")).toBe("—");
-    expect(optionsCell({ max_turns: 80, reasoning_effort: "medium" }, "medium")).toBe("max_turns=80");
-    expect(optionsCell({ reasoning_effort: "high" }, "low")).toBe('reasoning_effort="high"');
-    expect(optionsCell({}, null)).toBe("—");
+    expect(optionsCell({ reasoning_effort: "high" }, { reasoningEffort: "high" })).toBe("—");
+    expect(optionsCell({ max_turns: 80, reasoning_effort: "medium" }, { reasoningEffort: "medium" })).toBe("max_turns=80");
+    expect(optionsCell({ reasoning_effort: "high" }, { reasoningEffort: "low" })).toBe('reasoning_effort="high"');
+    expect(optionsCell({}, { reasoningEffort: null })).toBe("—");
+  });
+
+  it("keeps a requested reasoning option when the Reasoning cell shows a different effective level", () => {
+    const ranAtMedium = { reasoningEffort: "high", effectiveReasoningEffort: "medium" };
+    expect(optionsCell({ reasoning_effort: "high" }, ranAtMedium)).toBe('reasoning_effort="high"');
+    expect(optionsCell({ reasoning_effort: "provider_default" }, { reasoningEffort: "provider_default" })).toBe("—");
   });
 });

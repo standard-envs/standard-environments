@@ -137,6 +137,9 @@ Its Open a benchmark paragraph also says a Library benchmark's Standard leaderbo
 across readers, updates after a run's end build or a publish lands (staying marked as updating
 while a public run is still in progress), and shows the Building notice until its first or
 publish build finishes (2026-12-01, STA-135).
+Its Columns paragraph under Open a benchmark lists the Leaderboard tab's columns, how the Judge, Contributors,
+Attempts and Options cells read, and the Columns checklist a viewer uses to hide columns in this browser
+(2026-12-05, STA-335).
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is
 a source ref). It also says a round whose Complete this round confirm is open stays on screen
 through those refreshes until Cancel or Done, whatever the launch's result, and that moving to

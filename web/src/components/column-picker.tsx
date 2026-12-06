@@ -22,6 +22,7 @@ export function ColumnPicker({
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const hiddenCount = columns.filter(/** Count a hidden id only while a column still carries it. */ ({ id }) => hidden.includes(id)).length;
   useEffect(() => {
     if (!open) return;
     /** Close on Escape or on a press outside the picker, wherever focus sits. */
@@ -38,14 +39,14 @@ export function ColumnPicker({
   }, [open]);
   return (
     <div ref={root} className="relative">
-      <Button type="button" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {hidden.length ? `Columns (${hidden.length} hidden)` : "Columns"}
+      <Button type="button" size="sm" aria-expanded={open} onClick={/** Open or close the checklist. */ () => setOpen(!open)}>
+        {hiddenCount ? `Columns (${hiddenCount} hidden)` : "Columns"}
       </Button>
       {open ? (
         <div role="group" aria-label="Columns shown" className="absolute right-0 z-20 mt-1 grid min-w-44 gap-1.5 rounded-lg border border-border bg-panel p-3 shadow-lg">
-          {columns.map(({ id, heading }) => (
+          {columns.map(/** One tick box per column. */ ({ id, heading }) => (
             <label key={id} className="flex items-center gap-2 whitespace-nowrap">
-              <input type="checkbox" checked={!hidden.includes(id)} onChange={() => onToggle(id)} />
+              <input type="checkbox" checked={!hidden.includes(id)} onChange={/** Report this column's tick. */ () => onToggle(id)} />
               {heading}
             </label>
           ))}
