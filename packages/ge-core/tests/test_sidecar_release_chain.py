@@ -1,0 +1,83 @@
+"""Release-chain sidecar behavior: immutable build and payload-bound launch."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+WORKFLOWS = ROOT / ".github" / "workflows"
+
+
+def _workflow(path: Path) -> dict:
+    """Parse one workflow file."""
+    return yaml.safe_load(path.read_text())
+
+
+def _load_deploy_decide():
+    """Load deploy_decide for its deployable-path registry."""
+    spec = importlib.util.spec_from_file_location(
+        "deploy_decide", ROOT / "scripts" / "deploy_decide.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
+    """Build publishes a commit-tagged sidecar; no release tag is moved."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
+    steps = build["jobs"]["build"]["steps"]
+    names = [step.get("name") for step in steps]
+    (step,) = [
+        step
+        for step in steps
+        if step.get("name") == "Build and push the egress sidecar"
+    ]
+    assert names.index("Build and push the egress sidecar") > names.index(
+        "Build and push the release images for this commit"
+    )
+    assert "scripts/build_egress_sidecar_image.py" in step["run"]
+    assert '--image-version "sha-${COMMIT}"' in step["run"]
+    assert "set -euo pipefail" in step["run"]
+    assert "continue-on-error" not in step
+    assert "if" not in step
+
+
+def test_deploy_records_the_sidecar_digest_in_the_release() -> None:
+    """The release payload carries the sidecar digest the launch path reads."""
+    deploy = _workflow(WORKFLOWS / "deploy.yml")
+    steps = deploy["jobs"]["build"]["steps"]
+    (resolve,) = [
+        step
+        for step in steps
+        if step.get("name") == "Resolve the egress sidecar digest"
+    ]
+    assert "harbor-egress-sidecar:sha-${COMMIT}" in resolve["run"]
+    assert "Manifest.Digest" in resolve["run"]
+    (payload,) = [
+        step for step in steps if step.get("name") == "Assemble the release payload"
+    ]
+    assert "--arg sidecar" in payload["run"]
+    assert "sidecar: $sidecar" in payload["run"]
+
+
+def test_the_launch_path_reads_the_payload_sidecar() -> None:
+    """api and worker take the release digest, falling back for old payloads."""
+    compose = yaml.safe_load((ROOT / "infra/main-vm/compose.yaml").read_text())
+    for name in ("api", "worker"):
+        value = compose["services"][name]["environment"][
+            "GE_GCPBATCH__EGRESS_SIDECAR_IMAGE"
+        ]
+        assert value.startswith("${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-")
+        assert "harbor-egress-sidecar:main" in value
+
+
+def test_the_sidecar_builder_is_deployable() -> None:
+    """A merge that changes only the sidecar builder still starts Build."""
+    assert _load_deploy_decide().deployable(["scripts/build_egress_sidecar_image.py"])

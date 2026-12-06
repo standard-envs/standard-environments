@@ -97,6 +97,12 @@ jobs:
           fi
           jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             '{run_attempt: $attempt, images: .}' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
+      # Release-critical, immutable: a failed sidecar build fails Build before
+      # Migrate and Deploy. Deploy alone moves the live :main tag.
+      - name: Build and push the egress sidecar
+        run: |
+          set -euo pipefail
+          scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${COMMIT}"
       - name: Retain the hosted image build record
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

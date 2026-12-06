@@ -50,6 +50,7 @@ services:
     <<: *control-plane
     environment:
       <<: *temporal
+      GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       # The landing's counts KV key (landing/worker/counts.ts); the API pushes once a token
       # is set as GE_API_LANDING_KV_TOKEN in control-plane.env.
       GE_API_LANDING_KV_ACCOUNT_ID: d923e70dc1ffa79a72b0b5356e6e66bd
@@ -81,6 +82,7 @@ services:
     stop_grace_period: 150s
     environment:
       <<: *temporal
+      GE_GCPBATCH__EGRESS_SIDECAR_IMAGE: ${GE_GCPBATCH__EGRESS_SIDECAR_IMAGE:-us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:main}
       GE_RUNNER_PUBLICATION__ADMISSION_SIGNING_KEY_FILE: /etc/ge/runner-admission/runner-admission-private.pem
       # No host queue: its marker, lock and run trees would sit on this worker's disk.
       # Set here so it arrives with the tmpfs, not at the next secret write.

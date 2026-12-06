@@ -25,6 +25,7 @@ from ge_core.gcp_batch.egress import sidecar_context_path, sidecar_local_name
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = REPO_ROOT / "images" / "egress-sidecar" / "Dockerfile"
+DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 DEFAULT_REPOSITORY = "harbor-egress-sidecar"
 DEFAULT_IMAGE_VERSION = "main"
 
@@ -67,13 +68,36 @@ def pushed_digest(tag: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--registry", required=True, help="<host>/<project>/<repo>")
+    parser.add_argument(
+        "--registry", default=DEFAULT_REGISTRY, help="<host>/<project>/<repo>"
+    )
     parser.add_argument("--repository", default=DEFAULT_REPOSITORY)
     parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
     parser.add_argument("--no-push", action="store_true")
     args = parser.parse_args(argv)
 
     tag = f"{args.registry}/{args.repository}:{args.image_version}"
+    if not args.no_push and args.image_version.startswith("sha-"):
+        existing = subprocess.run(
+            ["docker", "buildx", "imagetools", "inspect", tag],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if existing.returncode == 0:
+            print(f"reusing immutable sidecar tag {tag}")
+            return 0
+        output = (existing.stdout or "") + (existing.stderr or "")
+        if not any(
+            word in output.lower()
+            for word in ("manifest unknown", "not found", "no such manifest")
+        ):
+            print(output, file=sys.stderr, end="")
+            print(
+                f"cannot tell whether {tag} exists; refusing to rebuild",
+                file=sys.stderr,
+            )
+            return existing.returncode or 1
     with tempfile.TemporaryDirectory(prefix="egress-sidecar-ctx-") as tmp:
         context = Path(tmp)
         shutil.copytree(sidecar_context_path(), context / "harbor-sidecar")

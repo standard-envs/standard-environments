@@ -179,6 +179,8 @@ To change the pin:
    (`harbor-docker-egress-control-sidecar/`), add a `COPY` for it to
    `images/egress-sidecar/Dockerfile`; the pinned fork carries `bin/dns-snoop` (added by #21 at `2b214569`) and `bin/egress-proxy` (added by #122 at `34f9697d`), and
    `test_gcp_batch_egress` asserts the context and the Dockerfile COPY lines list the same files.
+   The Dockerfile pins the direct Debian packages (`ca-certificates`, `curl`, `nftables`) behind
+   ARGs so a release rebuild cannot silently float them.
 4. Retained proofs stay admitted, and discovery re-derives each harness's facts from
    the new Harbor, failing only on real provider drift. When it fails, update that row's
    `evidence` or `gateway_evidence` in `provider_support.py` to the new source and say
@@ -204,3 +206,35 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 Current pin: `a3dc04104c487902438ffe051921954447b67092` (`2026-12-05`, `harbor-patches#125` -- `SingleStepTrial._run_agent` records an error whose policy row is `reward_valid` and goes on, so a host-process agent that runs out of context or output tokens is graded instead of ending its one-machine trial void, and `GRADED_AGENT_ERRORS` keeps only `NonZeroAgentExitCodeError`; the pin before it, `38fc06e7` from `harbor-patches#120/#122/#123`, dropped `NET_RAW`, replaced `gost` with a fail-closed `bin/egress-proxy` and added opt-in `blocked_hosts`, see [harbor-fork-pin-history.md](harbor-fork-pin-history.md)).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).
+
+## 2026-12-05 sidecar rollout for `#122`
+
+The pin moved to `38fc06e7` on 2026-12-04, but the published
+`GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` (`harbor-egress-sidecar:main`) was still the
+2026-11-02 build: index `sha256:18c1dc762fc435a012a3e7027a2951602571e58c6fed7ee3ad721988162bb7cf`,
+linux/amd64 `sha256:b54cb9f7471092d1b5c53063179260c9d305d5bf9bafd9f974aa959ab4a74e93`.
+That image has no `/usr/local/bin/egress-proxy`, and its entrypoint still used
+`gost`, so `#122`'s allowlist fix was not live even though the pin was.
+
+The sidecar was rebuilt from `a3dc0410` with
+`scripts/build_egress_sidecar_image.py --image-version main` and pushed as index
+`sha256:9eb8fd7531f06904acf32f0032694a376e7262c91057c43f72b9d610b9ab4575`
+(linux/amd64 `sha256:a415ed56dcd3186f33610a4da9239366833db48bf2b2dfa537ba16ca81be7dab`).
+The image check found `/usr/local/bin/egress-proxy` and an entrypoint that invokes
+it. Production smoke jobs all recorded the new index digest in their batch job
+`image_digests`: a no-network task (`5847cf5a`, trial `6a705fbe`, reward 1.0), an
+allowlist task (`a9983d6f`, trial `98179ad4`, reward 1.0), and a public task
+(`c69dbcb0`, trial `39c10fb8`, reward 1.0). One public task (`1ec7dd95`, trial
+`c191b4df`) failed in verifier artifact collection with
+`RewardFileNotFoundError` after `docker compose cp` could not find
+`/harbor/rewardkit`. Its verifier phase is an allowlist, so the sidecar is in
+that path, but the same task failed with the same error on the old image
+(`c89553fb` on 2026-11-29 and `81ef18bd` on 2026-11-30, both sidecar
+`18c1dc76`), and a rerun on `f91f10fb` (`52fd5d4a`) reproduced it. The failure is
+therefore in verifier artifact collection, not the rebuilt sidecar. Across
+`17,359` retained trials, `686` carry `RewardFileNotFoundError`; the 24 hours
+before the rebuild had no finished trials, and the five since include the two
+above. A second public task (`c69dbcb0`, trial `39c10fb8`) passed. The smoke
+route was `claude-code` / `anthropic/claude-haiku-5-5` at medium effort through
+`anthro_4_2_api`. The old index remains the rollback target.
+

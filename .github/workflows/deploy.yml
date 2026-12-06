@@ -99,6 +99,13 @@ jobs:
           uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse --json \
             | tail -n 1 > "$RUNNER_TEMP/zero.json" \
             || { echo "::warning title=Zero image not built::with Zero on, the web waits at the Zero step"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
+      - name: Resolve the egress sidecar digest
+        id: sidecar
+        run: |
+          set -euo pipefail
+          reference="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:sha-${COMMIT}"
+          digest="$(docker buildx imagetools inspect "$reference" --format '{{.Manifest.Digest}}')"
+          echo "ref=us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar@${digest}" >> "$GITHUB_OUTPUT"
       - name: Assemble the release payload
         id: payload
         run: |
@@ -107,8 +114,9 @@ jobs:
           payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
             --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" --slurpfile zero "$RUNNER_TEMP/zero.json" \
+            --arg sidecar "${{ steps.sidecar.outputs.ref }}" \
             '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
-              zero: $zero[0].ref, billing_job: $control[0].ref, alembic_head: $head}')"
+              zero: $zero[0].ref, sidecar: $sidecar, billing_job: $control[0].ref, alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
@@ -267,8 +275,6 @@ jobs:
         if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
-      # Terraform ignores the job's template: its provider has no sandbox launcher field,
-      # so each release sets the image and the launcher together. An older rollback has none.
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |

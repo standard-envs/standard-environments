@@ -884,6 +884,8 @@ def test_a_build_names_the_billing_job_image_in_its_release() -> None:
     ]
 
     assert "billing_job: $control[0].ref" in step["run"]
+    assert "--arg sidecar" in step["run"]
+    assert "sidecar: $sidecar" in step["run"]
 
 
 def test_a_vm_naming_no_billing_job_changes_no_job(tmp_path: Path) -> None:

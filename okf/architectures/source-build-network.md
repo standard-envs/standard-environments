@@ -264,6 +264,14 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
   uv run pytest -c pyproject.toml packages/ge-core/tests/test_source_network.py -m docker
 ```
 
+The release chain also runs this script: Build images publishes the immutable
+`ge/harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. Deploy records
+that image's digest in the release payload, and `ge-release.sh` passes it to the
+API/worker as `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`; old payloads fall back to the
+configured `:main` tag. A Build cannot change the network runtime of a release. The registry
+defaults to the platform's Artifact Registry; the `--registry` form above is for
+a local rehearsal.
+
 Local Docker proof does not establish GCP VM acceptance. Keep source-build
 rollout pending provider-specific agent/grader metadata-token and private-service
 probes, exact deployed image/config revisions, cancellation evidence, and the

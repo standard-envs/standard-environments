@@ -111,7 +111,7 @@ stop() {
 }
 
 apply() {
-  local release="$1" commit registry image repository ref sql temporal refs=()
+  local release="$1" commit registry image repository ref sql temporal sidecar refs=()
   local plugin_project plugin_account plugin_job plugin_region
   [[ "${release}" == none ]] && { stop; return 0; }
   commit="$(jq -er '.commit | select(type == "string" and test("^[0-9a-f]{7,40}$"))' \
@@ -128,6 +128,11 @@ apply() {
     report "${commit} failed:config"
     return 0
   fi
+  sidecar="$(jq -r '.sidecar // "" | strings' <<<"${release}")"
+  if [[ -n "${sidecar}" && ! "${sidecar}" =~ ^"${registry}"/harbor-egress-sidecar@sha256:[0-9a-f]{64}$ ]]; then
+    report "${commit} refused:sidecar is not a digest in ${registry}/harbor-egress-sidecar"
+    return 0
+  fi
   for image in control_plane web; do
     # Each key names its own repository, never another image in the same registry.
     repository="${registry}/${image//_/-}"
@@ -141,11 +146,19 @@ apply() {
 
   (
     umask 077
-    printf '%s\n' "GE_RELEASE_COMMIT=${commit}" "GE_CONTROL_PLANE_IMAGE=${refs[0]}" \
-      "GE_WEB_IMAGE=${refs[1]}" "GE_CLOUD_SQL_INSTANCE=${sql}" \
-      "GE_TEMPORAL_ENDPOINT=${temporal}" "GE_PLUGIN_RUN_PROJECT=${plugin_project}" \
-      "GE_PLUGIN_RUN_SERVICE_ACCOUNT=${plugin_account}" "GE_PLUGIN_RUN_JOB=${plugin_job}" \
-      "GE_PLUGIN_RUN_REGION=${plugin_region}" >"${ROOT}/deploy.env.new"
+    lines=(
+      "GE_RELEASE_COMMIT=${commit}"
+      "GE_CONTROL_PLANE_IMAGE=${refs[0]}"
+      "GE_WEB_IMAGE=${refs[1]}"
+      "GE_CLOUD_SQL_INSTANCE=${sql}"
+      "GE_TEMPORAL_ENDPOINT=${temporal}"
+      "GE_PLUGIN_RUN_PROJECT=${plugin_project}"
+      "GE_PLUGIN_RUN_SERVICE_ACCOUNT=${plugin_account}"
+      "GE_PLUGIN_RUN_JOB=${plugin_job}"
+      "GE_PLUGIN_RUN_REGION=${plugin_region}"
+    )
+    [[ -z "${sidecar}" ]] || lines+=("GE_GCPBATCH__EGRESS_SIDECAR_IMAGE=${sidecar}")
+    printf '%s\n' "${lines[@]}" >"${ROOT}/deploy.env.new"
   )
   # The previous release stays on disk for a rollback by hand; a re-apply of the same
   # commit and digests (a retry, or a boot rerun with new config) keeps the older one.

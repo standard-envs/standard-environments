@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-01T08:10:00Z"
+timestamp: "2026-12-05T20:35:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -946,13 +946,19 @@ did not move, and RewardKit is unchanged.
 - `harbor-patches#122` replaces `gost` in `harbor-docker-egress-control-sidecar` with stdlib
   `asyncio` `bin/egress-proxy` and sidecar-private Unix control sockets; `images/egress-sidecar/Dockerfile`
   adds `COPY --chmod=755 harbor-sidecar/bin/egress-proxy /usr/local/bin/egress-proxy` (verified by
-  `test_gcp_batch_egress.py`). Rebuild and publish `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` via
-  `scripts/build_egress_sidecar_image.py` before deploying this pin.
+  `test_gcp_batch_egress.py`). Build images publishes an immutable sidecar tag from this pin; Deploy records its
+  digest in the release payload, which the VM's API/worker read. The 2026-12-05
+  sidecar rollout below records the first rebuild.
 - `harbor-patches#123` adds opt-in `blocked_hosts` on `public` `NetworkPolicy` (enforced fail-closed
   on Docker/Podman/TensorLake; refused on the other 31 backends; disables provider web tools when
   non-empty). `egress_controlled_phases()` in `compose_networks.py` now counts `public` with
   non-empty `blocked_hosts` as egress-controlled, and `_check_egress_sidecar` refuses `NET_RAW` and
   `ALL` alongside `NET_ADMIN`.
+
+### 2026-12-05 sidecar rollout for `#122`
+
+The sidecar was rebuilt from `a3dc0410` and the old/new digests, image check and
+production smoke evidence are recorded in [harbor-fork-chain.md](harbor-fork-chain.md).
 
 ## 2026-12-05 pin move for spent budgets graded on the one-machine trial
 
