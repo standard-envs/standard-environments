@@ -290,5 +290,8 @@ async def source_file(
         return contents[path]
     if not is_exact_commit(revision):
         raise ValueError("File reads require an exact commit")
+    # Review (2026-12-06): a release can remove an old repo, as before this change.
+    # The full commit pins Git content; always resolve the current allowlist, not a
+    # client-supplied repo. A removed commit may refuse, not return a different tree.
     repo = repository_name(location.repository)
     return await harness_upstream.file_bytes(client, repo, revision, path)
