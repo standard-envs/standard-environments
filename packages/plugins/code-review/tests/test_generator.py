@@ -564,7 +564,7 @@ def test_every_committed_grader_bakes_its_judge_clis_at_the_platform_pin():
     graders = [path for path in sorted(plugins.glob("*/evals/**/tests/Dockerfile"))
                if "@anthropic-ai/claude-code@" in path.read_text()]  # fmt: skip
     assert {path.relative_to(plugins).parts[0] for path in graders} == {
-        "benchmark-builder", "code-review", "run-analysis"}  # fmt: skip
+        "alert-triage", "benchmark-builder", "code-review", "run-analysis"}  # fmt: skip
     for path in graders:
         found = re.search(r"@anthropic-ai/claude-code@(\S+) @openai/codex@(\S+)", path.read_text())
         assert found and found.groups() == (want["claude-code"], want["codex"]), path
