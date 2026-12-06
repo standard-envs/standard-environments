@@ -204,7 +204,7 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `463b2365a3356bed0cef00eddc23f1dc290905a9` (`2026-12-06`, `harbor-patches#127`, `patched/v0.28.0`, `F-agent-install-drift`): fixes install drift across `hermes` (`HERMES_HOME` exported before `install.sh`, `--skip-computer-use`, pinned `v0.23.3`), `openhands` (`'mcp<2.0'` across pip/git specs), `trae-agent` (`e839e559ac` + `--with 'pydantic<2.14.0'`), and `kimi-cli` (`1.51.0`). The pin before it, `6d79379682fafda4f44d8aa4258c9f0de924006f` (`2026-12-05`, `harbor-patches#126`), replayed the fork's patches onto upstream Harbor v0.28.0 as `patched/v0.28.0` (STA-377/STA-378). See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
+Current pin: `c6c3af613578d24c37ece1d6cebe1db19824ceaf` (`2026-12-06`, `sta-398-verifier-use`, held, no PR): a separate verifier records cgroup `memory.peak` and container `SizeRw` before its container is deleted. The pin before it, `463b2365a3356bed0cef00eddc23f1dc290905a9` (`2026-12-06`, `harbor-patches#127`, `patched/v0.28.0`, `F-agent-install-drift`): fixes install drift across `hermes` (`HERMES_HOME` exported before `install.sh`, `--skip-computer-use`, pinned `v0.23.3`), `openhands` (`'mcp<2.0'` across pip/git specs), `trae-agent` (`e839e559ac` + `--with 'pydantic<2.14.0'`), and `kimi-cli` (`1.51.0`). The pin before that, `6d79379682fafda4f44d8aa4258c9f0de924006f` (`2026-12-05`, `harbor-patches#126`), replayed the fork's patches onto upstream Harbor v0.28.0 as `patched/v0.28.0` (STA-377/STA-378). See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).
 

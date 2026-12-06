@@ -1071,3 +1071,13 @@ no transitive dependency versions change.
 - Verified on beast at GE `df0321eb31` (`72b7b9ba`, byte-identical tree to `463b2365`): all four
   gateway smokes passed with `reward 1.0` and `exception None` (`hermes`: `0/0` tokens, no-token
   adapter; `kimi-cli`: `35650/270` tokens; `openhands`: `13299/157` tokens; `trae-agent`: `9104/365` tokens).
+
+## 2026-12-06 pin move for separate-verifier resource use
+
+The pin moved from `463b2365` to `c6c3af613` (`sta-398-verifier-use`, held, no PR).
+`packages/ge-core/pyproject.toml`, `packages/ge-criteria/pyproject.toml`, and `uv.lock`
+move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `c6c3af613`).
+
+A separate verifier records cgroup `memory.peak` and container `SizeRw` on the trial
+result before its container is deleted. The shared verifier path is unchanged. No
+platform trial has run on this pin.

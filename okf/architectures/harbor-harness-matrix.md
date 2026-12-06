@@ -451,7 +451,8 @@ build does not constitute a cloud rollout.
 
 GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
 STA-377; GE's port is STA-378), now updated to `463b2365` (`patched/v0.28.0`,
-harbor-patches#127, `F-agent-install-drift`). [Harbor fork pin history](harbor-fork-pin-history.md)
+harbor-patches#127, `F-agent-install-drift`), then to `c6c3af613` (`sta-398-verifier-use`,
+held): a separate verifier records `memory.peak` and `SizeRw` before deletion. [Harbor fork pin history](harbor-fork-pin-history.md)
 holds the error-policy, environment, and agent install-drift changes. For harnesses:
 
 - **Two new agents, unproven.** `opencode-v2` (`harbor.agents.installed.opencode_v2`, a

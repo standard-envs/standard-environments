@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent8/sta-398-harbor-pin"
+  at: "2026-12-06T08:33:41.423246Z"
+  kind: reread
+  status: pass
+  method: "Read the current-pin paragraph and the Changing the pin steps in harbor-fork-chain.md, the new 2026-12-06 section in harbor-fork-pin-history.md, and the Harbor 0.28 pin paragraph in harbor-harness-matrix.md, and compared them to the three pin lines and uv.lock. Did not re-read the rest of those notes."
+  details: "Pin moved from 463b2365 to c6c3af613. A separate verifier records memory.peak and SizeRw before deletion."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "agent8/sta-398-harbor-pin"
+  at: "2026-12-06T08:33:41.423246Z"
+  kind: reread
+  status: pass
+  method: "Read the current-pin paragraph and the Changing the pin steps in harbor-fork-chain.md, the new 2026-12-06 section in harbor-fork-pin-history.md, and the Harbor 0.28 pin paragraph in harbor-harness-matrix.md, and compared them to the three pin lines and uv.lock. Did not re-read the rest of those notes."
+  details: "Pin moved from 463b2365 to c6c3af613. A separate verifier records memory.peak and SizeRw before deletion."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent8/sta-398-harbor-pin"
+  at: "2026-12-06T08:33:41.423246Z"
+  kind: reread
+  status: pass
+  method: "Read the current-pin paragraph and the Changing the pin steps in harbor-fork-chain.md, the new 2026-12-06 section in harbor-fork-pin-history.md, and the Harbor 0.28 pin paragraph in harbor-harness-matrix.md, and compared them to the three pin lines and uv.lock. Did not re-read the rest of those notes."
+  details: "Pin moved from 463b2365 to c6c3af613. A separate verifier records memory.peak and SizeRw before deletion."
