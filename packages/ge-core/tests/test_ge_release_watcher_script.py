@@ -438,6 +438,32 @@ def test_an_unset_release_does_nothing(watcher: Watcher) -> None:
     assert watcher.state.reports == []
 
 
+def test_a_release_sidecar_digest_is_written_for_the_launch_path(
+    watcher: Watcher,
+) -> None:
+    """The payload's sidecar digest reaches deploy.env exactly as recorded."""
+    sidecar = f"{REGISTRY}/harbor-egress-sidecar@{DIGEST}"
+    watcher.state.release = json.dumps({**RELEASE, "sidecar": sidecar})
+
+    watcher.once()
+
+    assert watcher.deploy_env()["GE_GCPBATCH__EGRESS_SIDECAR_IMAGE"] == sidecar
+
+
+def test_a_sidecar_outside_the_registry_is_refused(watcher: Watcher) -> None:
+    """A payload cannot point the launch path at another registry."""
+    watcher.state.release = json.dumps(
+        {**RELEASE, "sidecar": f"evil.example/ge/harbor-egress-sidecar@{DIGEST}"}
+    )
+
+    watcher.once()
+
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} refused:sidecar is not a digest in "
+        f"{REGISTRY}/harbor-egress-sidecar"
+    ]
+
+
 def test_each_report_names_the_generation_it_answers(watcher: Watcher) -> None:
     """set-release.sh waits on ge/release-generation, not on the report text."""
     watcher.state.release = json.dumps(RELEASE)

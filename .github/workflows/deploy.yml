@@ -99,6 +99,13 @@ jobs:
           uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse --json \
             | tail -n 1 > "$RUNNER_TEMP/zero.json" \
             || { echo "::warning title=Zero image not built::with Zero on, the web waits at the Zero step"; echo '{"ref": ""}' > "$RUNNER_TEMP/zero.json"; }
+      - name: Resolve the egress sidecar digest
+        id: sidecar
+        run: |
+          set -euo pipefail
+          reference="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar:sha-${COMMIT}"
+          digest="$(docker buildx imagetools inspect "$reference" --format '{{.Manifest.Digest}}')"
+          echo "ref=us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar@${digest}" >> "$GITHUB_OUTPUT"
       - name: Assemble the release payload
         id: payload
         run: |
@@ -107,8 +114,9 @@ jobs:
           payload="$(jq -cn --arg commit "$COMMIT" --arg head "$head" \
             --slurpfile control "$RUNNER_TEMP/control-plane.json" --slurpfile web "$RUNNER_TEMP/web.json" \
             --slurpfile plugin "$RUNNER_TEMP/plugin-run.json" --slurpfile zero "$RUNNER_TEMP/zero.json" \
+            --arg sidecar "${{ steps.sidecar.outputs.ref }}" \
             '{commit: $commit, control_plane: $control[0].ref, web: $web[0].ref, plugin_run: $plugin[0].ref,
-              zero: $zero[0].ref, billing_job: $control[0].ref, alembic_head: $head}')"
+              zero: $zero[0].ref, sidecar: $sidecar, billing_job: $control[0].ref, alembic_head: $head}')"
           echo "payload=$payload" >> "$GITHUB_OUTPUT"
 
   apply:
@@ -263,53 +271,10 @@ jobs:
           fi
           infra/zero/set-zero-release.sh "$instance" "$zone" "$MAIN_VM_RELEASE_BUCKET" "$image" "$COMMIT"
 
-      - name: Check the egress sidecar for this release
-        if: env.SUPERSEDED != 'true'
-        env:
-          EVENT: ${{ github.event_name }}
-          MIGRATE_EVENT: ${{ github.event.workflow_run.event }}
-        run: |
-          set -euo pipefail
-          commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
-          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
-          [[ "$control" =~ ^[a-z0-9-]+-docker\.pkg\.dev/.+/control-plane@sha256:[0-9a-f]{64}$ ]] \
-            || { echo "::error title=Egress sidecar registry refused::control_plane is not a registry digest"; exit 1; }
-          registry="${control%/control-plane@*}"
-          source="${registry}/harbor-egress-sidecar:sha-${commit}"
-          unset_creds=(env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS)
-          outcome=0
-          output="$("${unset_creds[@]}" scripts/retry_network.sh docker buildx imagetools inspect "$source" 2>&1)" || outcome=$?
-          if [ "$outcome" -ne 0 ]; then
-            if grep -qiE 'manifest unknown|not found|no such manifest' <<<"$output"; then
-              if { [ "$EVENT" = workflow_dispatch ] || [ "$MIGRATE_EVENT" = workflow_dispatch ]; } \
-                && [ "$commit" = "$(git rev-parse HEAD)" ]; then
-                "${unset_creds[@]}" scripts/retry_network.sh uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${commit}"
-              else
-                echo "::error title=Egress sidecar missing::no sidecar image for ${commit}; refusing to move the VM"
-                exit 1
-              fi
-            else
-              echo "$output" >&2
-              echo "::error title=Egress sidecar unreadable::cannot tell whether ${source} exists"
-              exit 1
-            fi
-          fi
       - name: Release to the main VM and wait for its report
         if: env.SUPERSEDED != 'true'
         run: infra/main-vm/set-release.sh "$MAIN_VM_INSTANCE" "$MAIN_VM_ZONE" "$MAIN_VM_RELEASE_BUCKET" "$(cat "$RUNNER_TEMP/payload.json")"
 
-      - name: Point the egress sidecar at this release
-        if: env.SUPERSEDED != 'true'
-        run: |
-          set -euo pipefail
-          commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
-          control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
-          [[ "$control" =~ ^[a-z0-9-]+-docker\.pkg\.dev/.+/control-plane@sha256:[0-9a-f]{64}$ ]] \
-            || { echo "::error title=Egress sidecar registry refused::control_plane is not a registry digest"; exit 1; }
-          registry="${control%/control-plane@*}"
-          repository="${registry}/harbor-egress-sidecar"
-          env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
-            scripts/retry_network.sh docker buildx imagetools create --tag "${repository}:main" "${repository}:sha-${commit}"
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |

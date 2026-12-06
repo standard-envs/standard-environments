@@ -946,9 +946,9 @@ did not move, and RewardKit is unchanged.
 - `harbor-patches#122` replaces `gost` in `harbor-docker-egress-control-sidecar` with stdlib
   `asyncio` `bin/egress-proxy` and sidecar-private Unix control sockets; `images/egress-sidecar/Dockerfile`
   adds `COPY --chmod=755 harbor-sidecar/bin/egress-proxy /usr/local/bin/egress-proxy` (verified by
-  `test_gcp_batch_egress.py`). Build images now publishes an immutable sidecar tag from this pin, and Deploy
-  moves `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`'s `:main` tag after the VM reports the release
-  healthy; the 2026-12-05 sidecar rollout below records the first rebuild.
+  `test_gcp_batch_egress.py`). Build images publishes an immutable sidecar tag from this pin; Deploy records its
+  digest in the release payload, which the VM's API/worker read. The 2026-12-05
+  sidecar rollout below records the first rebuild.
 - `harbor-patches#123` adds opt-in `blocked_hosts` on `public` `NetworkPolicy` (enforced fail-closed
   on Docker/Podman/TensorLake; refused on the other 31 backends; disables provider web tools when
   non-empty). `egress_controlled_phases()` in `compose_networks.py` now counts `public` with
