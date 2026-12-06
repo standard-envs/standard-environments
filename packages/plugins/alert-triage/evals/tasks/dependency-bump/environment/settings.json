@@ -1,8 +1,0 @@
-{
-  "case": "dependency-bump",
-  "mail": "1a185c8971a79804",
-  "analysis_id": "9b95eb2a-58c6-57b4-8611-0ae90fffb1ee",
-  "inputs": "/var/replay/inputs",
-  "work": "/var/replay/work",
-  "home": "/home/triage"
-}

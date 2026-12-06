@@ -1,0 +1,21 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/eval/alert-triage-apps-only"
+  at: "2026-12-06T11:33:22.641926Z"
+  kind: reread
+  status: pass
+  method: "Read 'The eval' and 'Known gaps' of alert-triage.md against evals/apps/ (server.py, exchange.py, authority.py, each fake's module docstring) and tests/at_support.py; read the OWNED_TREES paragraph of pre-push-reviews.md against GENERATED_TREES in scripts/run_touched_tests.py. Other sections of either note were not re-read."
+  details: "The eval section now says the five-task eval was deleted and only the fake apps remain in evals/apps/; the eval-trial gap is gone; the runbook no longer names the alert-triage tasks row."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/eval/alert-triage-apps-only"
+  at: "2026-12-06T11:33:22.641926Z"
+  kind: reread
+  status: pass
+  method: "Read 'The eval' and 'Known gaps' of alert-triage.md against evals/apps/ (server.py, exchange.py, authority.py, each fake's module docstring) and tests/at_support.py; read the OWNED_TREES paragraph of pre-push-reviews.md against GENERATED_TREES in scripts/run_touched_tests.py. Other sections of either note were not re-read."
+  details: "The eval section now says the five-task eval was deleted and only the fake apps remain in evals/apps/; the eval-trial gap is gone; the runbook no longer names the alert-triage tasks row."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eval/alert-triage-apps-only"
+  at: "2026-12-06T11:34:54.730648Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy row's prune paragraph against the keep-bundle glob in .github/workflows/deploy.yml; the rest of main-vm.md was not re-read."
+  details: "Says alert-triage has had no eval bundle since 2026-12-06, so the prune holds no digest for it."

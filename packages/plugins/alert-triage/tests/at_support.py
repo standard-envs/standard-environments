@@ -1,7 +1,6 @@
 """What the alert-triage tests share: the plugin's paths, the recorded data, and a served world's TLS and names."""
 
 import importlib
-import importlib.util
 import socket
 import sys
 from collections.abc import Iterable
@@ -17,35 +16,15 @@ DATA = HERE / "data"
 REPO_ROOT = PLUGIN.parents[2]
 
 
-WORLD = PLUGIN / "evals" / "generator" / "world"
+APPS = PLUGIN / "evals" / "apps"
 
 
-def world_module(name: str) -> ModuleType:
-    """One of the eval's fakes, imported as its sidecar does, from the one world folder."""
-    if str(WORLD) not in sys.path:
-        sys.path.insert(0, str(WORLD))
+def app_module(name: str) -> ModuleType:
+    """One of the fake apps, imported from the one apps folder."""
+    if str(APPS) not in sys.path:
+        sys.path.insert(0, str(APPS))
     module = importlib.import_module(name)
-    assert Path(module.__file__ or "").parent == WORLD, f"{name} came from {module.__file__}, not the eval's world"
-    return module
-
-
-def generator() -> ModuleType:
-    """The eval's generator, imported from its own folder as `python generate.py` runs it."""
-    folder = WORLD.parent
-    if str(folder) not in sys.path:
-        sys.path.append(str(folder))  # last, so its `world/` and `replay/` folders never hide the modules inside them
-    module = importlib.import_module("generate")
-    assert Path(module.__file__ or "").parent == folder, f"generate came from {module.__file__}"
-    return module
-
-
-def oracle() -> ModuleType:
-    """The eval's oracle, loaded from its file under a name no other `solve` module takes."""
-    spec = importlib.util.spec_from_file_location("alert_triage_eval_oracle", WORLD.parent / "oracle" / "solve.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    assert Path(module.__file__ or "").parent == APPS, f"{name} came from {module.__file__}, not the apps folder"
     return module
 
 
@@ -54,8 +33,8 @@ def plugin_root() -> Path:
     return PLUGIN.parent
 
 
-#: The world's own authority and leaf maker, as its sidecar runs it; the tests use the same one.
-certificate = world_module("authority").certificate
+#: The apps' own authority and leaf maker, which every TLS test uses.
+certificate = app_module("authority").certificate
 
 
 def send_to_loopback(monkeypatch: pytest.MonkeyPatch, names: Iterable[str], port: int) -> None:

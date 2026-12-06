@@ -2403,16 +2403,6 @@ def test_a_generated_eval_task_file_is_owned_by_the_generator_test(
             "test_eval_generator.py",
             "tasks/new-case/steps/helper-1/workdir/setup.sh",
         ),
-        (
-            "alert-triage",
-            "test_eval_generate.py",
-            "tasks/new-case/environment/start.sh",
-        ),
-        (
-            "alert-triage",
-            "test_eval_generate.py",
-            "tasks/new-case/steps/triage/solution/solve.sh",
-        ),
     ],
 )
 def test_each_plugins_eval_tasks_are_owned_by_its_own_generator_test(

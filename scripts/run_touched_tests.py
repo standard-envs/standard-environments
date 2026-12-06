@@ -1487,9 +1487,6 @@ GENERATED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
     ),
-    "packages/plugins/alert-triage/evals/tasks/": (
-        "packages/plugins/alert-triage/tests/test_eval_generate.py"
-    ),
 }
 OWNED_TREES = {
     **GENERATED_TREES,
