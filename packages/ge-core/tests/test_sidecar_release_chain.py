@@ -163,10 +163,8 @@ def test_sidecar_promotion_handles_missing_and_unreadable_images(
         commit=commit,
     )
     assert done.returncode == 0, done.stderr
-    assert (
-        f"uv run python scripts/build_egress_sidecar_image.py --image-version sha-{commit}"
-        in calls
-    )
+    build = f"uv run python scripts/build_egress_sidecar_image.py --image-version sha-{commit}"
+    assert build in calls
 
     done, calls = _run_sidecar_promotion(
         tmp_path,
