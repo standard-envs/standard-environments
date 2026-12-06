@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T04:08:41.667698Z"
+  kind: reread
+  status: pass
+  method: "Read the Logging filter parser, fake response path, cloud-logging contract and generator bundle against the RE2 source and exact dependency pin. Exercised benign old-engine red regressions and the affected Logging, generator and world tests."
+  details: "Use google-re2 for user regex comparison syntax and linear matching; preserve Unparseable errors after the dated sidecar incident."

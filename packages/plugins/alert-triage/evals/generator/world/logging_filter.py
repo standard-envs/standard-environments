@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
-import warnings
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
+
+import re2
 
 Entry = dict[str, Any]
 Test = Callable[[Entry], bool]
@@ -118,12 +119,12 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         operator = "="  # `:` finds a part of text; a time or a severity it matches as a whole, as a number
     if path in TIMES and operator in ("=", "!=", "<", "<=", ">", ">=") and DAY.fullmatch(value):
         value += "T00:00:00Z"  # Logging reads a day alone as its midnight in UTC
-    with warnings.catch_warnings():
-        # Logging's expressions are RE2, where `[[]` is plain; Python reads it the same and only warns.
-        # Review (bot, 2026-11-15), not changed: Python's engine stays. RE2 would be a new dependency for
-        # forms no recorded filter uses; the contract says a pattern only RE2 or only Python takes can differ.
-        warnings.simplefilter("ignore", FutureWarning)
-        pattern = re.compile(value) if operator in ("=~", "!~") else None
+    # STA-432 (2026-12-05): Python re blocked the sidecar's other threads; use Logging's linear engine.
+    pattern = None
+    if operator in ("=~", "!~"):
+        options = re2.Options()
+        options.log_errors = False
+        pattern = re2.compile(value, options=options)
 
     def test(entry: Entry) -> bool:
         """Whether the entry's field stands in this relation to the value."""
@@ -149,8 +150,7 @@ def _compare(path: list[str], operator: str, value: str, bare: bool = False) -> 
         if held is None or null:  # `=NULL_VALUE` finds a null and nothing else; `!=NULL_VALUE` finds the rest
             return null and operator in ("=", "!=") and (held is None) == (operator == "=")
         if pattern is not None:  # Logging matches an expression against a text field and nothing else
-            # Review (OpenCodeReview, 2026-12-05), not changed: Python's regex engine stays per line 123 and
-            # `evals/world/cloud-logging.md` (RE2 would be a new dependency for forms no recorded filter uses).
+            # STA-432 (2026-12-05): search the RE2 pattern compiled above after the sidecar incident.
             return text and isinstance(held, str) and (pattern.search(held) is not None) == (operator == "=~")
         if not _converts(path, held, value):
             return False
@@ -322,7 +322,7 @@ class _Reader:
             raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'")
         try:
             return _compare(path, operator, value, bare=not self.quoted)
-        except (re.error, OverflowError):  # a repetition count too large to compile
+        except (re2.error, OverflowError):  # invalid syntax or a repetition count too large to compile
             raise Unparseable(f"Unparseable filter: syntax error at line 1, token '{value}'") from None
 
 

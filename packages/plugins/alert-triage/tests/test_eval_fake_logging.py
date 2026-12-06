@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -248,7 +250,7 @@ def test_the_recorded_unparseable_filter_gets_the_recorded_refusal(wired):
         "logName=()",
         "logName=(a OR)",
         "AND",
-        'textPayload=~"a{9999999999}"',
+        'textPayload=~"a{1001}"',
         "= 3",
         'logName="a" AND OR logName="b"',
         "NOT",
@@ -673,3 +675,39 @@ def test_newest_first_keeps_entries_of_one_moment_in_the_order_of_their_ids(tmp_
     answer = fake.answer(Call("POST", HOST, "/v2/entries:list", {"authorization": "Bearer x"}, body))
 
     assert [entry["insertId"] for entry in answer.body["entries"]] == ["k", "a", "z"]
+
+
+@pytest.mark.parametrize("operator", ["=~", "!~"])
+def test_logging_rejects_lookahead_as_re2_does(wired: Wired, operator: str) -> None:
+    """A benign lookahead is accepted by Python re but is outside Logging's RE2 syntax."""
+    answer = wired.post({"resourceNames": [f"projects/{PROJECT}"], "filter": f'textPayload{operator}"(?=hello)hello"'})
+    assert answer.status == 400
+    assert answer.body["error"]["status"] == "INVALID_ARGUMENT"
+
+
+def test_re2_unicode_filter_keeps_another_thread_responsive() -> None:
+    """A RE2 Unicode property matches benign text while another thread can finish a short sleep."""
+    completed = threading.Event()
+
+    def rest() -> None:
+        """Record the end of a short independent wait."""
+        time.sleep(0.02)
+        completed.set()
+
+    thread = threading.Thread(target=rest)
+    started = time.monotonic()
+    thread.start()
+    try:
+        accepts = filters.compiled(r'textPayload=~"\\p{L}+"')
+        assert accepts({"textPayload": "hello " * 10000})
+        assert completed.wait(0.5)
+        assert time.monotonic() - started < 0.5
+    finally:
+        thread.join()
+
+
+def test_re2_treats_unrepresentable_repetition_as_literal_text() -> None:
+    """Logging uses RE2's interpretation of an unrepresentable repetition as literal text."""
+    accepts = filters.compiled('textPayload=~"a{9999999999}"')
+    assert accepts({"textPayload": "a{9999999999}"})
+    assert not accepts({"textPayload": "aaa"})

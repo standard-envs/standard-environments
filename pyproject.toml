@@ -77,6 +77,8 @@ dev = [
     "pynacl==1.6.2",
     "ruff==0.16.3",
     "graphql-core==3.3.2",
+    # Logging eval sidecar (STA-432); released 2025-11-05 with CPython 3.13 wheels.
+    "google-re2==1.1.20251105",
 ]
 
 [tool.ruff]

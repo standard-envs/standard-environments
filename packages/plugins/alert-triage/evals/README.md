@@ -101,7 +101,8 @@ holds when the run is over.
   `entries:list`. `logging_filter.py` reads the common part of Logging's query language
   (comparisons, `:` and regular expressions, quoted field names, bracketed `OR` lists,
   `AND`, `OR`, `NOT`), which covers the plugin's time window and all five log-based metric
-  filters recorded from the project. Its test drives the plugin's own `LoggingClient` and
+  filters recorded from the project. Regex comparisons use the pinned `google-re2` engine,
+  with an invalid RE2 pattern returned as an `Unparseable filter` 400. Its test drives the plugin's own `LoggingClient` and
   its continuation merge over the recorded entries (`world/cloud-logging.md`, "What the
   fake answers").
   `fake_resource_manager.py` is the eleventh: one project's IAM policy behind

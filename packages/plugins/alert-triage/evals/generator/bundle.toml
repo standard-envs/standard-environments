@@ -29,7 +29,7 @@ build_hosts = ["deb.debian.org", "pypi.org", "files.pythonhosted.org"]
 
 # The sidecar's own packages, the third-party imports of world/; uv.lock gives each its version.
 [world]
-packages = ["cryptography", "graphql-core", "pyjwt"]
+packages = ["cryptography", "graphql-core", "pyjwt", "google-re2"]
 
 [agent]
 user = "triage"
