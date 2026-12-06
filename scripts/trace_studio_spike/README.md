@@ -53,3 +53,47 @@ make test-trace-studio-local
 For a manual browser check, start the macOS fixture and use a disposable
 Chromium profile. Connect, refresh the dashboard, and verify that a scoped
 dashboard request succeeds while the terminal stays attached.
+
+## Disposable hosted fixture (STA-279 phase 2)
+
+`phase2.py` is an experiment entrypoint, not a deployed GE feature. It has two
+fixed Cloud Run modes (relay and job) and requires an explicitly configured
+synthetic session, exact HTTPS relay origin, and separate ephemeral launcher and
+browser authority. The synthetic app origin is not a real app login or deployment.
+The browser ticket is one-use and checked before the WebSocket upgrade; the
+launcher uses a separate trusted-parent bearer. The dashboard cookie is Secure,
+HttpOnly and scoped to the session path. A browser that blocks the cross-site
+cookie is not given a fallback that weakens its privacy settings.
+
+The job starts one named sandbox without network egress. Its fixed helper
+checks protected credential paths by existence only, closes inherited extra
+file descriptors, then drops real/effective/saved UID and GID to the existing
+65534 identity with no supplementary groups. Every sandbox action uses this
+boundary; the echo and dashboard children assert that same identity. The
+probe checks non-root, isolated HOME, credential absence, and denied metadata
+and relay connectivity before starting the fixture. The terminal is a fixed byte-echo program inside
+private tmux, not an arbitrary command shell. The dashboard request adapter
+accepts only the pinned synthetic dashboard's exact methods and paths over the
+provider command channel. No model or private traces are needed for this test.
+Both hosted listeners share the signal-driven shutdown path, without polling.
+The provider CLI is required; unsupported isolation or command transport fails
+closed. Refused isolation emits only a fixed category, known boolean check results,
+and an allowlisted failing step and symbolic errno if available. No provider
+output, environment values or credential material crosses this receipt. The job deletes its
+owned sandbox on exit and reports cleanup independently.
+
+`phase2-assets.json` records the immutable parent image and upstream asset pins;
+`prepare_image.py` checks clean committed source and hashes of those exact inputs
+before staging an offline build context. `Dockerfile.phase2` is separate from
+shared release images. The default image command verifies imports rather than
+starting a listener. The fixture must never be used as a general remote terminal.
+
+The host-only experiment controller and manual Chromium harness live with this
+source, not inside the deployed image. The controller requires an explicitly
+approved disposable launch and verifies the clean source and image provenance.
+It configures the provider-reported exact origin while the relay is private,
+checks that profile before opening public transport, verifies the effective job
+profile before execution, and waits for confirmed isolation admission before
+starting the browser. Control requests ignore ambient proxies. Teardown steps are independent
+so recording an execution or cleanup receipt cannot prevent later owned-resource
+deletes. A failed hosted isolation check is not a browser acceptance result.

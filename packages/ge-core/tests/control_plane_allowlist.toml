@@ -510,6 +510,18 @@ uses = 1
 reason = "runs inside a task container: the default path of the archive it hands back"
 
 [[outside]]
+path = "scripts/trace_studio_spike/cloud_sandbox.py"
+names = ["/tmp"]
+uses = 1
+reason = "the disposable egress-off execution sandbox's fixed isolated HOME, removed with its owned sandbox; never on the control plane"
+
+[[outside]]
+path = "scripts/trace_studio_spike/phase2.py"
+names = ["tempfile"]
+uses = 1
+reason = "the disposable hosted fixture's Cloud Run job scratch directory, removed by TemporaryDirectory when the job exits; never on the control plane"
+
+[[outside]]
 path = "scripts/build_egress_sidecar_image.py"
 names = ["tempfile"]
 uses = 1

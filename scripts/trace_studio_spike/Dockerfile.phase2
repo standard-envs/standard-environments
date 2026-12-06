@@ -1,0 +1,16 @@
+FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run@sha256:9b9c6cea5006b4a7306ed4fe08f8a9010b10fad5d37c2df22a41762920ec540d
+
+LABEL org.opencontainers.image.title="sta-279-phase2-spike"
+USER 0:0
+WORKDIR /opt/trace-studio
+RUN --mount=type=bind,source=.,target=/context \
+    python /context/source/scripts/trace_studio_spike/prepare_image.py --verify-context /context \
+    && dpkg -i /context/debs/*.deb \
+    && python /context/source/scripts/trace_studio_spike/prepare_image.py --verify-installed \
+    && cp -r /context/source/scripts /opt/trace-studio/scripts \
+    && cp -r /context/tts /opt/trace-studio/tts \
+    && cp -r /context/assets /opt/trace-studio/assets \
+    && cp -r /context/provenance /opt/trace-studio/provenance
+ENV PYTHONPATH=/opt/trace-studio:/opt/trace-studio/tts/src
+ENTRYPOINT ["/usr/local/bin/python"]
+CMD ["-c", "import scripts.trace_studio_spike.relay, trace_to_skill.dashboard; print('phase2 image imports verified; supply an approved adapter command to launch')"]

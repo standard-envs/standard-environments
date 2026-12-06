@@ -24,7 +24,10 @@ from urllib.parse import unquote, urlsplit
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from scripts.trace_studio_spike.browser_origins import validate_browser_origin
+from scripts.trace_studio_spike.browser_origins import (
+    SyntheticHttpsProfile,
+    validate_browser_origin,
+)
 
 CHILD_ENV_KEYS = frozenset(
     {"PATH", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SHELL", "USER", "LOGNAME"}
@@ -34,6 +37,20 @@ REQUEST_HEADERS = frozenset(
 )
 READ_ONLY_DASHBOARD_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 WRITE_OUTCOME_UNKNOWN_CODE = "write_outcome_unknown"
+SYNTHETIC_DASHBOARD_ENDPOINTS = frozenset(
+    {
+        ("GET", path)
+        for path in (
+            "/",
+            "/app.js",
+            "/style.css",
+            "/api/state",
+            "/api/session",
+            "/api/graph",
+        )
+    }
+    | {("POST", "/api/spike-write")}
+)
 RESPONSE_HEADERS = frozenset(
     {
         "content-type",
@@ -262,34 +279,51 @@ class LauncherConfig:
     relay_origin: str
     reconnect_delay: float = 0.1
     refresh_terminal: Callable[[], Awaitable[None]] | None = None
+    https_profile: SyntheticHttpsProfile | None = None
+    dashboard_request: Callable[[dict], Awaitable[dict]] | None = None
 
     def __post_init__(self) -> None:
-        """Reject non-loopback endpoints before creating a child or connection."""
-        parsed = urlsplit(self.relay_url)
-        if (
-            parsed.scheme != "ws"
-            or parsed.hostname != "127.0.0.1"
-            or parsed.port is None
-            or not 0 < parsed.port < 65536
-            or parsed.netloc != f"127.0.0.1:{parsed.port}"
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError("relay must use a numeric 127.0.0.1 ws URL")
-        if not parsed.path.startswith("/launcher/") or not self.token:
-            raise ValueError("launcher endpoint and token are required")
+        """Reject unapproved endpoints before creating a child or connection."""
         object.__setattr__(
             self,
             "dashboard_origin",
             _loopback_origin(self.dashboard_origin, scheme="http"),
         )
-        object.__setattr__(
-            self,
-            "relay_origin",
-            validate_browser_origin(self.relay_origin, role="relay"),
-        )
-        if parsed.port != (urlsplit(self.relay_origin).port or 80):
-            raise ValueError("relay transport and browser ports must match")
+        if self.https_profile is None:
+            if self.dashboard_request is not None:
+                raise ValueError(
+                    "The dashboard bridge requires the synthetic HTTPS profile."
+                )
+            parsed = urlsplit(self.relay_url)
+            if (
+                parsed.scheme != "ws"
+                or parsed.hostname != "127.0.0.1"
+                or parsed.port is None
+                or not 0 < parsed.port < 65536
+                or parsed.netloc != f"127.0.0.1:{parsed.port}"
+                or parsed.query
+                or parsed.fragment
+            ):
+                raise ValueError("relay must use a numeric 127.0.0.1 ws URL")
+            if not parsed.path.startswith("/launcher/") or not self.token:
+                raise ValueError("launcher endpoint and token are required")
+            object.__setattr__(
+                self,
+                "relay_origin",
+                validate_browser_origin(self.relay_origin, role="relay"),
+            )
+            if parsed.port != (urlsplit(self.relay_origin).port or 80):
+                raise ValueError("relay transport and browser ports must match")
+        elif (
+            self.relay_origin != self.https_profile.relay_origin
+            or self.dashboard_origin != "http://127.0.0.1:9093"
+            or self.relay_url != self.https_profile.launcher_url
+            or not self.token
+            or not callable(self.dashboard_request)
+        ):
+            raise ValueError(
+                "An exact TLS generation and dashboard bridge are required."
+            )
         if self.reconnect_delay < 0:
             raise ValueError("reconnect delay must be nonnegative")
 
@@ -316,31 +350,80 @@ def _dashboard_path(value: str) -> str:
     return value
 
 
+def _prepare_dashboard_request(config: LauncherConfig, message: dict) -> dict:
+    """Validate dashboard policy before either fixed transport sees the request."""
+    method = message["method"]
+    if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
+        raise ValueError("invalid dashboard method")
+    path = _dashboard_path(message["path"])
+    incoming = {key.lower(): value for key, value in message["headers"].items()}
+    origin = incoming.get("origin")
+    if origin is not None and origin != config.relay_origin:
+        raise ValueError("untrusted dashboard origin")
+    if method not in READ_ONLY_DASHBOARD_METHODS and origin != config.relay_origin:
+        raise ValueError("dashboard writes require the trusted relay origin")
+    headers = {key: value for key, value in incoming.items() if key in REQUEST_HEADERS}
+    if origin is not None:
+        headers["origin"] = origin
+    body = message.get("body", "")
+    base64.b64decode(body, validate=True)
+    if (
+        config.https_profile is not None
+        and (method, path) not in SYNTHETIC_DASHBOARD_ENDPOINTS
+    ):
+        raise ValueError("unsupported synthetic dashboard endpoint")
+    return {
+        "id": message.get("id"),
+        "method": method,
+        "path": path,
+        "headers": headers,
+        "body": body,
+    }
+
+
+async def dispatch_dashboard_request(config: LauncherConfig, message: dict) -> dict:
+    """Use the fixed command bridge only for the explicit synthetic HTTPS profile."""
+    if config.https_profile is None:
+        return await asyncio.to_thread(_dashboard_request, config, message)
+    try:
+        prepared = _prepare_dashboard_request(config, message)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return {
+            "type": "dashboard_response",
+            "id": message.get("id"),
+            "status": 400,
+            "headers": {},
+            "body": "",
+        }
+    assert config.dashboard_request is not None
+    try:
+        response = await config.dashboard_request(prepared)
+    except OSError:
+        response = {"status": 502, "headers": {}, "body": ""}
+        if prepared["method"] not in READ_ONLY_DASHBOARD_METHODS:
+            response["error"] = WRITE_OUTCOME_UNKNOWN_CODE
+    return {**response, "type": "dashboard_response", "id": message.get("id")}
+
+
 def _dashboard_request(config: LauncherConfig, message: dict) -> dict:
     """Forward a request to one fixed upstream while retaining its review token."""
     request_id = message.get("id")
     write_started = False
     try:
-        method = message["method"]
-        if method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}:
-            raise ValueError("invalid dashboard method")
-        path = _dashboard_path(message["path"])
-        incoming = {key.lower(): value for key, value in message["headers"].items()}
-        origin = incoming.get("origin")
-        if origin is not None and origin != config.relay_origin:
-            raise ValueError("untrusted dashboard origin")
-        if method not in READ_ONLY_DASHBOARD_METHODS and origin != config.relay_origin:
-            raise ValueError("dashboard writes require the trusted relay origin")
-        headers = {
-            key: value for key, value in incoming.items() if key in REQUEST_HEADERS
-        }
-        if origin is not None:
+        if config.https_profile is not None:
+            raise ValueError("Synthetic HTTPS dashboards require the command bridge.")
+        prepared = _prepare_dashboard_request(config, message)
+        method, path, incoming = (
+            prepared[key] for key in ("method", "path", "headers")
+        )
+        headers = dict(incoming)
+        if "origin" in headers:
             headers["origin"] = config.dashboard_origin
         upstream = urlsplit(config.dashboard_origin)
         hostname = upstream.hostname
         assert hostname is not None
         headers["host"] = upstream.netloc
-        body = base64.b64decode(message.get("body", ""), validate=True)
+        body = base64.b64decode(prepared["body"], validate=True)
         connection = http.client.HTTPConnection(
             "127.0.0.1" if hostname == "localhost" else hostname,
             upstream.port,
@@ -394,7 +477,7 @@ async def _receive_commands(
 
     async def respond(message: dict) -> None:
         """Send a dashboard result without blocking terminal command receipt."""
-        response = await asyncio.to_thread(_dashboard_request, config, message)
+        response = await dispatch_dashboard_request(config, message)
         with contextlib.suppress(ConnectionClosed):
             await websocket.send(json.dumps(response))
 
@@ -473,8 +556,14 @@ async def run_launcher(config: LauncherConfig, terminal: PtySession) -> None:
                     config.relay_url,
                     proxy=None,
                     ping_interval=None,
+                    additional_headers=(
+                        {"Authorization": f"Bearer {config.token}"}
+                        if config.https_profile is not None
+                        else None
+                    ),
                 ) as websocket:
-                    await websocket.send(config.token)
+                    if config.https_profile is None:
+                        await websocket.send(config.token)
                     if await _exchange(websocket, terminal, config, pending):
                         return
             except InvalidStatus as error:

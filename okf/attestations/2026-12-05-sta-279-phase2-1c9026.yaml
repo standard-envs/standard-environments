@@ -1,0 +1,77 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T17:52:40.123402Z"
+  kind: reread
+  status: pass
+  method: "Read TM-39 against local and hosted synthetic relay, launcher, sandbox admission, dashboard fixture, and focused tests; hosted provider verification remains separate"
+  details: "Record isolated hosted fixture security scope and limits"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T18:35:26.628672Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against retained fail-closed named-sandbox predicate, sanitized refusal logging, exact private-first origin controller and independent cleanup, plus mocked tests; no hosted proof claim"
+  details: "Record attempt3 diagnostic and controller scope"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T18:53:39.414022Z"
+  kind: reread
+  status: pass
+  method: "Validated independent review findings against controller direct HTTP and effective job profile, then red-first mocked refusal cases; no provider execution"
+  details: "Document direct control path and pre-execution profile check"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T19:31:34.945752Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against shared fixed sandbox privilege-drop boundary, root-only credential existence checks, nonroot child guards and mocked red-first tests; no hosted claim"
+  details: "Record irreversible fixed nonroot action identity"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T19:59:04.970472Z"
+  kind: reread
+  status: pass
+  method: "Read TM-39 against fixed per-stage probe refusal and strict nonzero diagnostic parsing, host receipt filtering and red-first mocked tests; no hosted claim"
+  details: "Record structured failure stages and unchanged fail-closed admission"
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:12:50.120383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
+  details: "Register exact execution-host temp uses; no control-plane storage change"
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:12:50.120383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
+  details: "Register exact execution-host temp uses; no control-plane storage change"
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:12:50.120383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched control_plane_allowlist references and temp-folder rules. Two outside rows record only disposable Cloud Run job/sandbox scratch; existing CAS, Skill2Env and VM SCRATCH rows and behavior are unchanged. Rest not reread."
+  details: "Register exact execution-host temp uses; no control-plane storage change"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T21:31:26.033780Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against shared event-driven uvicorn relay/dashboard listener, focused red-first startup selection test; hosted acceptance unchanged"
+  details: "Eliminate recurring uvicorn state checks in hosted relay too"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-05T22:11:17.709369Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against absolute asset root preflight, authenticated exact transport rejection tests and actual hosted refusal before PTY; no new cloud run"
+  details: "Pin preflight and transport checks; fixed inner resize is not claimed"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-06T01:19:59.573923Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against observed hosted refusal, exact image/run authority cleanup guard and mocked ambiguous create, registry and signal/task shutdown tests; no new cloud run"
+  details: "Record fail-closed ownership and unverified ambiguous creation cleanup"
