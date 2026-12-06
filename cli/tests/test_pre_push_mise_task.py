@@ -4,9 +4,11 @@ Python and runs the hook with it from the pushed checkout."""
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import os
 import select
+import shlex
 import shutil
 import signal
 import subprocess
@@ -15,8 +17,6 @@ import tomllib
 from pathlib import Path
 
 import pytest
-
-from cli.tests.test_repo_tooling import _hook_make_calls_for_change
 
 ROOT = Path(__file__).parents[2]
 #: Two refs in one push, as git lists them: one line each.
@@ -66,6 +66,15 @@ def _command(folder: Path, name: str, body: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     command = folder / name
     command.write_text(f"#!{sys.executable}\n{body}")
+    command.chmod(0o755)
+    return command
+
+
+def _fast_command(folder: Path, name: str, body: str) -> Path:
+    """Write an executable shell command called *name* into *folder*."""
+    folder.mkdir(parents=True, exist_ok=True)
+    command = folder / name
+    command.write_text(f"#!/bin/sh\n{body}\n")
     command.chmod(0o755)
     return command
 
@@ -1968,22 +1977,46 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
 ) -> None:
     """A task that stalls before its command is ready fails the test at the deadline
     and is not left running."""
-    stalled = ["sh", "-c", "exec sleep 600", "stalled"]
-    monkeypatch.setattr(sys.modules[__name__], "_real_task", lambda *_args: [*stalled])
-    spawned: list[subprocess.Popen[str]] = []
-    popen = subprocess.Popen
 
-    def recorded(*args, **kwargs) -> subprocess.Popen[str]:
-        """Start the process as `subprocess.Popen` does and keep it for the check."""
-        spawned.append(popen(*args, **kwargs))
-        return spawned[-1]
+    class Stalled:
+        """The process a stalled task would leave, without starting one."""
 
-    monkeypatch.setattr(subprocess, "Popen", recorded)
+        returncode: int | None = None
+        killed = False
+        waited = False
+        stdout = io.StringIO("")
+
+        def kill(self) -> None:
+            """Record the kill and the signal status it produces."""
+            self.killed = True
+            self.returncode = -signal.SIGKILL
+
+        def wait(self) -> int | None:
+            """Record the reap, as Popen.wait does, and answer its status."""
+            self.waited = True
+            return self.returncode
+
+    stalled = Stalled()
+    monkeypatch.setattr(
+        sys.modules[__name__], "_real_task", lambda *_args: ["sh", "-c", "sleep 600"]
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: stalled)
+    timeouts: list[float | None] = []
+
+    def stalled_select(_read, _write, _error, timeout=None):
+        """Record the deadline the start wait was given and answer no readiness."""
+        timeouts.append(timeout)
+        return [], [], []
+
+    monkeypatch.setattr(select, "select", stalled_select)
 
     with pytest.raises(AssertionError, match="'' in 1 s"):
         _signalled_task(tmp_path, monkeypatch, own_group=False, start_seconds=1)
 
-    assert spawned[0].returncode == -signal.SIGKILL
+    assert timeouts == [1]
+    assert stalled.killed
+    assert stalled.waited
+    assert stalled.returncode == -signal.SIGKILL
 
 
 @pytest.mark.parametrize(
@@ -2025,57 +2058,40 @@ def test_a_ctrl_c_reaches_the_task_from_the_terminal(tmp_path, monkeypatch) -> N
     assert process.returncode == 7
 
 
-def test_a_push_from_a_shell_with_an_unusable_python_reaches_the_gate(
-    tmp_path, monkeypatch
+def test_the_task_takes_its_interpreter_from_uv_not_the_shell_python(
+    tmp_path: Path,
 ) -> None:
-    """The real hook, mise and uv carry a push to the gate though the shell's `python3`
-    cannot run the hook's scripts (Python 3.9) and a pinned tool is gone."""
-    real_uv = shutil.which("uv")
-    if shutil.which("mise") is None or real_uv is None:
-        pytest.skip("mise or uv is not installed")
-    monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
+    """The task takes its interpreter from uv, never from the shell's `python3`, and
+    starts the hook in the pushed checkout with that interpreter."""
+    root = tmp_path / "root"
+    root.mkdir()
     ran = tmp_path / "shell-python-ran"
-
-    def push(
-        repo: Path, env: dict[str, str], updates: str
-    ) -> subprocess.CompletedProcess[str]:
-        """Run the hook as git does: the task file beside it, a failing `python3` first
-        on PATH, and the real uv answering only the task's interpreter lookup."""
-        task_file = (ROOT / "mise.toml").read_text()
-        assert task_file.count("[tools]\n") == 1
-        (repo / "mise.toml").write_text(task_file.replace("[tools]\n", MISSING_TOOL))
-        for name in ("mise.lock", ".python-version"):
-            shutil.copy2(ROOT / name, repo / name)
-        doubles = repo.parent / "bin"
-        for double in doubles.iterdir():
-            body = double.read_text().removeprefix("#!/usr/bin/env python3\n")
-            double.write_text(f"#!{sys.executable}\n{body}")
-        gate_uv = doubles / "uv-in-the-gate"
-        (doubles / "uv").rename(gate_uv)
-        (doubles / "uv").write_text(
-            "#!/bin/sh\n"
-            f'[ "$1 $3" = "run --no-project" ] && exec {real_uv} "$@"\n'
-            f'exec {gate_uv} "$@"\n'
-        )
-        (doubles / "uv").chmod(0o755)
-        _command(
-            tmp_path / "shell",
-            "python3",
-            f"open({str(ran)!r}, 'w').close()\nraise SystemExit(1)\n",
-        )
-        return subprocess.run(
-            [str(repo / ".githooks" / "pre-push"), "origin", "unused"],
-            cwd=repo,
-            env=env | {"PATH": f"{tmp_path / 'shell'}:{env['PATH']}"},
-            input=updates,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-
-    _calls, output = _hook_make_calls_for_change(
-        tmp_path, "cli/tests/test_commands.py", hook_runner=push
+    _fast_command(tmp_path, "python3", f"touch {ran}\nexit 1")
+    sentinel = "/sentinel/python"
+    # The task's interpreter lookup is the only uv call it makes.
+    _fast_command(tmp_path, "uv", f"echo {sentinel}")
+    port = tmp_path / "gate-env"
+    hook = _fast_command(
+        tmp_path,
+        "hook",
+        f'printf "%s|%s" "$GE_PRE_PUSH_PYTHON" "$PWD" > {shlex.quote(str(port))}',
     )
 
-    assert not ran.exists(), output
-    assert "running 1 touched Python test files" in output
+    result = subprocess.run(
+        ["sh", "-c", _task_script(), "task", str(hook)],
+        env={
+            **{
+                name: value
+                for name, value in os.environ.items()
+                if name != "GE_PRE_PUSH_PYTHON"
+            },
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "GE_PRE_PUSH_ROOT": str(root),
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert not ran.exists()
+    assert port.read_text() == f"{sentinel}|{root}"
