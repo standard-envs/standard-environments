@@ -10,11 +10,11 @@ variable "environment_name" {
   default = "poc"
 }
 
-# Built from litellm proxy source sha256:70594575ec75c939aac1de131b514af56ba55ea526f3a3d35b5a427fae9ec19b
-# Built by scripts/build_litellm_proxy_image.py on the mirrored litellm-database:v1.109.0 (STA-382).
+# Built from litellm proxy source sha256:1910b051c54a890c99a789040a762e025a5f0d89cc8783cb4e2c93705f45ac59
+# Built by scripts/build_litellm_proxy_image.py on the mirrored litellm-database:v1.109.0 (STA-382, F-litellm-pydantic-cves).
 variable "litellm_image" {
   type    = string
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-proxy@sha256:7975c4d388413ef61fbfc955167a5dd4e596af528ebabec8783a48dab757680c"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-proxy@sha256:cd0c14c38a350aac587ff9d67d4a744b94392a676359343b0b19e4008ac14249"
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.litellm_image))
     error_message = "litellm_image must be digest-pinned."

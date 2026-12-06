@@ -54,7 +54,7 @@ generated:
 
 ## Out of scope, same cause
 
-Upstream's image also locks `pydantic` 2.13.4 and `cryptography` 50.0.0, older than the workspace's 2.14.0 and 50.0.2 on 2026-12-05; F-pydantic-2142-cves moves the workspace to pydantic 2.14.4. This change replaces FastAPI only.
+Upstream's image also locks `pydantic` 2.13.4 and `cryptography` 50.0.0, older than the workspace's 2.14.0 and 50.0.2 on 2026-12-05; F-pydantic-2142-cves moved the workspace to pydantic 2.14.4, and follow-up `F-litellm-pydantic-cves` extended the `images/litellm-proxy/` overlay to swap `pydantic` 2.14.4, `pydantic-core` 2.50.5, `typing-inspection` 0.4.4, and `typing-extensions` 4.16.0 alongside FastAPI (`litellm-proxy@sha256:cd0c14c3…`).
 
 ## Verified
 

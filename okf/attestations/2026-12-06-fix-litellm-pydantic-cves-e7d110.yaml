@@ -1,0 +1,14 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-06T11:16:14.978391Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/platform-gateway.md for litellm_image, litellm-proxy, 7975c4d3, pydantic, and fastapi; only 'litellm-proxy v1.109.0' (line 258) appears and stays unchanged. The rest of the note was not re-read."
+  details: "Updated litellm_image digest in infra/litellm/gcp/variables.tf to the rebuilt litellm-proxy image overlaying pydantic 2.14.4 and dependencies."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-06T11:16:16.247458Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/research/litellm-runtime-route-inventory.md for litellm_image, litellm-proxy, 7975c4d3, pydantic, and fastapi (0 matches); the runtime route inventory is unchanged. The body was not re-read."
+  details: "Updated litellm_image digest in infra/litellm/gcp/variables.tf for F-litellm-pydantic-cves."
