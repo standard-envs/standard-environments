@@ -176,7 +176,9 @@ async def test_the_recorder_answers_the_key_it_filed_the_attempt_under(shape, ke
 
 async def test_the_recorder_answers_its_key_when_the_commit_raises(caplog):
     """STA-505: a commit whose reply is lost may still have written the attempt, so the
-    recorder logs the failure and still answers the key `run` marks the launch with."""
+    recorder logs the failure and still answers the key `run` marks the launch with.
+    Review (STA-505): ge-core's `test_run_marks_the_execution_with_only_its_attempt_key`
+    covers `run` putting that key in the `:run` env."""
     session = AsyncMock()
     session.commit.side_effect = ConnectionError("connection reset after COMMIT")
 
@@ -316,7 +318,9 @@ async def test_launched_execution_falls_back_when_the_database_cannot_be_read(
     refuses, caplog
 ):
     """STA-505: if the session or query raises, the lookup logs the subject and answers
-    "", so the finishes still close usage and delete secrets, as on a refused lane."""
+    "", so the finishes still close usage and delete secrets, as on a refused lane.
+    Review (STA-505): coverage asked for by PR 3581's review; it fails with the outer
+    `except` in `lost_launches.py` removed, though no code changed for it."""
     session = AsyncMock()
     session.scalars.side_effect = ConnectionError("database unreachable")
 

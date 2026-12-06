@@ -19,7 +19,8 @@ class _Launches(Protocol):
     """The part of `LaneJobs` that finds a launch whose response was lost."""
 
     async def launched(self, attempt_key: str, since: datetime) -> str | None:
-        """The execution launched under *attempt_key* at or after *since*."""
+        """The execution launched under *attempt_key*; *since* is the attempt's start,
+        which no lane filters by (STA-505)."""
         ...
 
 

@@ -210,8 +210,10 @@ class CloudRunJobs:
         """The execution whose env carries *attempt_key*, found by reading the listing
         to its end; *since* is unused (STA-505)."""
         del since
-        # Cloud Run's `createTime` is not happens-before ordered, so stopping at a page
-        # older than the worker's *since* could miss the marked execution (STA-505).
+        # Review (STA-505): no early stop or cap. Cloud Run does not set `createTime` in
+        # happens-before order, so a page older than *since* may precede the marked one.
+        # The walk runs only when finish lost its handle, and dev's whole listing (238
+        # executions, about 3 pages) read in 2.0 s; no incident backs a cap (Code 12).
         token = ""
         while True:
             body = await self._page(token)
