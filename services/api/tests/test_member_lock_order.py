@@ -244,6 +244,81 @@ async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
     assert held == [written, other]
 
 
+def _members_of_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every expanded family hold member rows."""
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_member_families",
+        AsyncMock(side_effect=lambda session, expanded: sorted(expanded)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_entry_point_follows_a_queue_chain_across_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """J1, queued on a, runs on a and b; J2, queued on b, runs on b and c. The drain
+    finds J2 only after J1 adds b, so a write to a holds c too and the drain passes."""
+    a, b, c = ("o", "a"), ("o", "b"), ("o", "c")
+    j1, j2 = UUID(int=1), UUID(int=2)
+    runs = {j1: {a, b}, j2: {b, c}}
+
+    async def expand(
+        session: Any, *, families: Any = (), run_job_ids: Any = (), **_: Any
+    ) -> set[tuple[str, str]]:
+        """The named families and every family a named job's run touches."""
+        return {*families, *(f for job in run_job_ids for f in runs[job])}
+
+    async def run(statement: Any) -> MagicMock:
+        """Answer a queue scan with the jobs queued on the families it names."""
+        sql = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        if "FROM score_refresh_queue" not in sql:
+            return _result([])
+        queued = ((j1, "a"), (j2, "b"))
+        return _result([(job,) for job, on in queued if f"'{on}'" in sql])
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session()
+    session.execute = run
+    await canonical_task_counts.lock_task_writes(session, families=[a])
+    # As `_drain` asks at commit for a's queued row and its run.
+    held = await canonical_task_counts.lock_canonical_members(
+        session, families=[a], run_job_ids=[j1]
+    )
+    assert held == [a, b, c]
+
+
+@pytest.mark.asyncio
+async def test_the_entry_point_holds_the_hop_of_a_family_the_drain_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """f returns to p, g to p and h to g. A refresh of p queues the custom-only g, and
+    the drain expands g one hop to h, so a write to f holds h too."""
+    f, g, h, p = ("o", "f"), ("o", "g"), ("o", "h"), ("o", "p")
+    returns = {f: p, g: p, h: g}
+
+    async def expand(
+        session: Any, *, families: Any = (), **_: Any
+    ) -> list[tuple[str, str]]:
+        """One hop over the returns from the named families, as `_expand_families`."""
+        seed = set(families)
+        parents = {returns[family] for family in seed if family in returns}
+        return sorted(seed | parents | {x for x, to in returns.items() if to in seed})
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session()
+    await canonical_task_counts.lock_task_writes(session, families=[f])
+    # As `_drain` asks at commit for the family `_defer_custom_only` queued.
+    held = await canonical_task_counts.lock_canonical_members(session, families=[g])
+    assert held == [f, g, h, p]
+
+
 def test_member_records_take_one_pass_over_the_held_locks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

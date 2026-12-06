@@ -691,6 +691,25 @@ def _reach_members(
     reach_all(session, "members", [f"custom_members:{o}/{n}" for o, n in families])
 
 
+async def _queued_jobs(session: AsyncSession, families: Sequence[Family]) -> set[UUID]:
+    """The jobs of score-refresh rows queued on *families*."""
+    if not families:
+        return set()
+    rows = await session.execute(
+        sa.select(ScoreRefreshQueue.job_id)
+        .where(
+            in_arrays(
+                (ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name),
+                text_array(org for org, _ in families),
+                text_array(name for _, name in families),
+            ),
+            ScoreRefreshQueue.job_id.is_not(None),
+        )
+        .distinct()
+    )
+    return {job for (job,) in rows.all()}
+
+
 # Review (2026-12-05, #3585): kept beside the count refresh, not in its own module.
 # `lock_canonical_members` and this entry point take one order through the same
 # `_expand_families`, `_reach_members` and `_lock_member_rows`; a split would import
@@ -750,30 +769,16 @@ async def lock_task_writes(
         dataset_ids=dataset_ids,
         run_job_ids=run_jobs,
     )
-    # The commit's drain also locks the families of runs queued on these (`_drain`).
-    queued = set(session.info.get(SETTLED_KEY) or ())
-    if expanded:
-        orgs = text_array(org for org, _ in expanded)
-        names = text_array(name for _, name in expanded)
-        rows = await session.execute(
-            sa.select(ScoreRefreshQueue.job_id)
-            .where(
-                in_arrays(
-                    (ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name),
-                    orgs,
-                    names,
-                ),
-                ScoreRefreshQueue.job_id.is_not(None),
-            )
-            .distinct()
-        )
-        queued.update(job for (job,) in rows.all())
-    if queued - run_jobs:
-        expanded = await _expand_families(
-            session, families=expanded, run_job_ids=queued - run_jobs
-        )
-    # A refresh of any of these takes one hop more: a fork's parent, its other forks.
-    expanded = await _expand_families(session, families=expanded)
+    # The commit's drain expands any family queued here (a refresh queues its fork hop)
+    # by its queued and settled runs and a fork hop, so the set closes under all three.
+    settled = set(session.info.get(SETTLED_KEY) or ())
+    while True:
+        jobs = (settled | await _queued_jobs(session, expanded)) - run_jobs
+        grown = await _expand_families(session, families=expanded, run_job_ids=jobs)
+        if not jobs and set(grown) <= set(expanded):
+            break
+        run_jobs |= jobs
+        expanded = grown
     # A family whose member rows this transaction writes later is held already.
     _reach_members(session, expanded, sorted(keyed))
     target_families = await _member_families(session, expanded)
