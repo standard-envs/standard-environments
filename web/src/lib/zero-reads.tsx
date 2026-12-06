@@ -656,6 +656,27 @@ export type ZeroVaultCredential = Row<typeof schema.tables.userCredentials>;
 export type ZeroVaultEndpoint = Row<typeof schema.tables.vaultEndpoints>;
 export type ZeroVaultOptions = Row<typeof schema.tables.credentialVaultOptions>;
 
+export type ZeroAgentVerdict = Row<typeof schema.tables.agentVerdicts>;
+export type ZeroAgentVerdictViewer = Row<typeof schema.tables.agentVerdictViewers> & { readonly verdicts: readonly ZeroAgentVerdict[] };
+
+/** Open a marker with its trial verdicts as one replica view. */
+const openTrialVerdicts = (zero: Zero<Schema>) =>
+  zero.materialize(queries.agentVerdicts.list({ plugin: false }), { ttl: 60 }) as FileView;
+/** Open a marker with its plugin verdicts as one replica view. */
+const openPluginVerdicts = (zero: Zero<Schema>) =>
+  zero.materialize(queries.agentVerdicts.list({ plugin: true }), { ttl: 60 }) as FileView;
+/** Copy the related rows while the view is live. */
+const pickAgentVerdictViewer = (row: ZeroAgentVerdictViewer): ZeroAgentVerdictViewer => ({ ...row, verdicts: [...(row.verdicts ?? [])] });
+/** Wait for the first committed build, even if its roster is empty. */
+export function useZeroAgentVerdicts(userId: string, plugin: boolean, enabled = true) {
+  const rows = useZeroRows(userId, plugin ? openPluginVerdicts : openTrialVerdicts, pickAgentVerdictViewer, !!userId && enabled,
+    { emptyIsPending: true, fallbackOnDisconnect: true, read: "agentVerdicts.list" });
+  const waiting = Array.isArray(rows) && rows.some(/** A dirty marker is still awaiting its first build. */ (row) => row.dirtyVersion !== null);
+  const pending = useZeroPendingDeadline(waiting ? ZERO_PENDING : undefined,
+    `agent-verdict-build:${userId}:${plugin}`, false, "agentVerdicts.list");
+  return waiting ? pending : rows;
+}
+
 /** Open the signed-in account's live credential rows. */
 const openVaultCredentials = (zero: Zero<Schema>) =>
   zero.materialize(queries.vault.credentials({}), { ttl: 60 }) as FileView;

@@ -1,0 +1,105 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:34.360901Z"
+  kind: reread
+  status: pass
+  method: "Read the roster and Vault paragraphs, stored verdict and reprobe passages, and changed guide descriptions against schema, query and hook code; other passages were not re-read."
+  details: "The viewer reads deferred verdicts from Zero with a build wait, fallback and demand-driven reprobe; the guides describe live availability."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:34.360901Z"
+  kind: reread
+  status: pass
+  method: "Read the roster and Vault paragraphs, stored verdict and reprobe passages, and changed guide descriptions against schema, query and hook code; other passages were not re-read."
+  details: "The viewer reads deferred verdicts from Zero with a build wait, fallback and demand-driven reprobe; the guides describe live availability."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:34.360901Z"
+  kind: reread
+  status: pass
+  method: "Read the roster and Vault paragraphs, stored verdict and reprobe passages, and changed guide descriptions against schema, query and hook code; other passages were not re-read."
+  details: "The viewer reads deferred verdicts from Zero with a build wait, fallback and demand-driven reprobe; the guides describe live availability."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:42.670853Z"
+  kind: reread
+  status: pass
+  method: "Read the relay endpoint service reprobe description and searched these notes for agent roster and verdict readers against the changed client and hook; other passages were not re-read."
+  details: "The endpoint POST now has a browser caller; the endpoint behavior and the other notes remain unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:42.670853Z"
+  kind: reread
+  status: pass
+  method: "Read the relay endpoint service reprobe description and searched these notes for agent roster and verdict readers against the changed client and hook; other passages were not re-read."
+  details: "The endpoint POST now has a browser caller; the endpoint behavior and the other notes remain unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:42.670853Z"
+  kind: reread
+  status: pass
+  method: "Read the relay endpoint service reprobe description and searched these notes for agent roster and verdict readers against the changed client and hook; other passages were not re-read."
+  details: "The endpoint POST now has a browser caller; the endpoint behavior and the other notes remain unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:42.670853Z"
+  kind: reread
+  status: pass
+  method: "Read the relay endpoint service reprobe description and searched these notes for agent roster and verdict readers against the changed client and hook; other passages were not re-read."
+  details: "The endpoint POST now has a browser caller; the endpoint behavior and the other notes remain unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:49.551455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Zero and roster references after the display-sync note changed; neither note was fully re-read."
+  details: "The change affects the deferred roster, not campaign data or the historical comparison."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:01:49.551455Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Zero and roster references after the display-sync note changed; neither note was fully re-read."
+  details: "The change affects the deferred roster, not campaign data or the historical comparison."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:25:34.807992Z"
+  kind: reread
+  status: pass
+  method: "Read the changed reprobe passages against useAgentRoster and its failure and later-update tests; other passages were not re-read."
+  details: "One request covers stale trial rows; failed requests retry twice and can restart after a later verdict change."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:25:34.807992Z"
+  kind: reread
+  status: pass
+  method: "Read the changed reprobe passages against useAgentRoster and its failure and later-update tests; other passages were not re-read."
+  details: "One request covers stale trial rows; failed requests retry twice and can restart after a later verdict change."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T22:37:59.243493Z"
+  kind: reread
+  status: pass
+  method: "Read the call-site and drift sections against the regenerated inventory and reprobe client; other passages were not re-read."
+  details: "The inventory records the roster reprobe POST caller."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T23:24:32.023151Z"
+  kind: reread
+  status: pass
+  method: "Read the roster reprobe and picked-card passages against the changed hook and event tests; other passages were not re-read."
+  details: "New stale harness events trigger a fresh probe, and picked-card models retain event invalidation."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-228"
+  at: "2026-12-04T23:24:32.023151Z"
+  kind: reread
+  status: pass
+  method: "Read the roster reprobe and picked-card passages against the changed hook and event tests; other passages were not re-read."
+  details: "New stale harness events trigger a fresh probe, and picked-card models retain event invalidation."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-228"
+  at: "2026-12-05T00:18:18.288184Z"
+  kind: reread
+  status: pass
+  method: "Read the roster fallback passage against the pending-state event subscription and regression test; other passages were not re-read."
+  details: "Events invalidate a cached REST roster while Zero is pending without triggering a GET."

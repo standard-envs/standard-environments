@@ -99,6 +99,8 @@ const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 const viewerArgs = z.strictObject({});
 /** One plugin's stored source display; authority always comes from the verified context. */
 const pluginSourcesArgs = z.strictObject({plugin: z.string()});
+/** One deferred roster context for the signed-in viewer. */
+const agentVerdictArgs = z.strictObject({plugin: z.boolean()});
 /** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
 export const GITHUB_MEMBERSHIP_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -233,6 +235,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
+  'agentVerdicts.list': agentVerdictArgs,
   'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
   'plugins.sharedRuns': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
@@ -610,6 +613,11 @@ export const queries = defineQueries({
     // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.
     own: defineQuery(viewerArgs, ({ctx}) => zql.apiKeys.where('userId', ctx.userId)
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
+  },
+  agentVerdicts: {
+    list: defineQuery(agentVerdictArgs, /** Read the viewer's marker and one ordered verdict context together. */ ({ctx, args}) =>
+      zql.agentVerdictViewers.where('userId', ctx.userId).related('verdicts', /** Select one context in roster order. */ rows => rows
+        .where('context', args.plugin ? 'plugin' : 'trial').orderBy('position', 'asc').orderBy('harness', 'asc'))),
   },
   vault: {
     endpoints: defineQuery(viewerArgs, /** Read the verified owner's live endpoints in REST order. */ ({ctx}) => zql.vaultEndpoints.where('userId', ctx.userId).where('revokedAt', 'IS', null)
