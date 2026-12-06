@@ -186,14 +186,17 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
 
 
 def _reloading(task: SimpleNamespace, stored: tuple[str, str], events: list[str]):
-    """An `execute` that, on a reload of the tasks table, sets *task* to the *stored*
+    """An `execute` that, on a reload of *task*'s own row, sets it to the *stored*
     labels another writer committed, as `populate_existing` does."""
 
     async def execute(statement):
         if statement.get_execution_options().get("populate_existing"):
             assert "FROM tasks" in str(statement)
-            task.domain, task.category = stored
-            events.append("reload")
+            bound = statement.compile().params.values()
+            asked = [v for p in bound for v in (p if isinstance(p, list) else [p])]
+            if task.task_id in asked:
+                task.domain, task.category = stored
+                events.append("reload")
         return MagicMock()
 
     return execute

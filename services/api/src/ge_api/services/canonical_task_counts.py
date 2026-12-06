@@ -804,6 +804,10 @@ async def lock_task_writes(
             break
         run_jobs |= jobs
         expanded = grown
+    # Review (2026-12-06, #3619): a run another session queues after this scan can
+    # still widen the drain and raise `LockOrderError`, as `analyze-board.md` states
+    # (STA-413). It fails fast rather than deadlocking; closing it would need every
+    # queue writer to take this order.
     # A family whose member rows this transaction writes later is held already.
     _reach_members(session, expanded, sorted(keyed))
     target_families = await _member_families(session, expanded)
