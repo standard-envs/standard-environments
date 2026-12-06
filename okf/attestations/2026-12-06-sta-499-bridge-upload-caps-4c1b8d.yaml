@@ -1,0 +1,33 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-499-bridge-upload-caps"
+  at: "2026-12-06T06:32:06.750522Z"
+  kind: reread
+  status: pass
+  method: "Read each changed bridge upload, API admission and video passage against api-transport and its tests; did not reread unrelated sections."
+  details: "Removed bridge upload slots and body deadlines; documented the remaining body-size, API admission and response-header limits."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-499-bridge-upload-caps"
+  at: "2026-12-06T06:32:06.750522Z"
+  kind: reread
+  status: pass
+  method: "Read each changed bridge upload, API admission and video passage against api-transport and its tests; did not reread unrelated sections."
+  details: "Removed bridge upload slots and body deadlines; documented the remaining body-size, API admission and response-header limits."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-499-bridge-upload-caps"
+  at: "2026-12-06T06:32:06.750522Z"
+  kind: reread
+  status: pass
+  method: "Read each changed bridge upload, API admission and video passage against api-transport and its tests; did not reread unrelated sections."
+  details: "Removed bridge upload slots and body deadlines; documented the remaining body-size, API admission and response-header limits."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-499-bridge-upload-caps"
+  at: "2026-12-06T06:32:08.064946Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for harness guides, uploads and body deadlines; the changed harness sentence adds the bridge body-deadline behavior and does not change this note. The rest was not read."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-499-bridge-upload-caps"
+  at: "2026-12-06T06:32:09.263474Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for api-transport, bridge deadlines and credential expiry; the edited tests retire upload throttles, while the live credential expiry and disconnect behavior remains. The rest was not read."
