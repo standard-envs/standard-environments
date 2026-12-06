@@ -95,7 +95,15 @@ function dockerStub(dockerFailsOn?: string): string {
   return `#!/usr/bin/env bash
 service=""
 for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;;
-  ge-zero-zero-blue-1) service=zero-blue ;; ge-zero-zero-green-1) service=zero-green ;; esac; done
+  ge-zero-zero-blue-1|"name=^/ge-zero-zero-blue-1$") service=zero-blue ;;
+  ge-zero-zero-green-1|"name=^/ge-zero-zero-green-1$") service=zero-green ;; esac; done
+# Record whether the swap lock is held: 1 means the script holds it, 0 means it is free.
+probe_lock() {
+  [ -f "$TEST_STATE/probe-swap-lock" ] || return 0
+  probed=0
+  python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$(cat "$TEST_STATE/probe-swap-lock")" || probed=$?
+  printf '%s\\n' "$probed" >"$TEST_STATE/probe-swap-lock-status"
+}
 if [ "$1" = login ] && [ -f "$TEST_STATE/signal-login" ]; then
   echo "HOOK_LOGIN"
 fi
@@ -115,6 +123,8 @@ containers="$TEST_STATE/containers"
 case "$verb" in
   update)
     test ! -f "$TEST_STATE/update-fails" || exit 1
+    probe_lock
+    if [ -f "$TEST_STATE/restore-fails-once" ] && [[ " $* " != *" --restart=no "* ]]; then rm -f "$TEST_STATE/restore-fails-once"; exit 1; fi
     case " $* " in *" --restart=no "*) echo no >"$TEST_STATE/policy-$service" ;; *) rm -f "$TEST_STATE/policy-$service" ;; esac
     exit 0 ;;
   start)
@@ -171,11 +181,7 @@ case "$verb" in
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
     [ ! -f "$TEST_STATE/up-errors" ] || [ "$image" != "$(cat "$TEST_STATE/up-errors")" ] || exit 1
-    if [ -f "$TEST_STATE/probe-swap-lock" ]; then
-      probed=0
-      python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$(cat "$TEST_STATE/probe-swap-lock")" || probed=$?
-      printf '%s\n' "$probed" >"$TEST_STATE/probe-swap-lock-status"
-    fi
+    probe_lock
     if [ -p "$TEST_STATE/up-gate-$service" ]; then
       echo "HOOK_UP_$service"
       read -r _ <"$TEST_STATE/up-gate-$service" || true
@@ -382,6 +388,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     restartPolicy: (service: string) => read(`policy-${service}`).trim() || 'unless-stopped',
     /** Fail every docker update so no restart policy can be changed. */
     failUpdate: () => writeFileSync(join(directory, 'update-fails'), ''),
+    /** Fail the next docker update that sets any policy other than no. */
+    failRestoreOnce: () => writeFileSync(join(directory, 'restore-fails-once'), ''),
     /** Return true when a path exists inside the VM data directory. */
     dataExists: (rel: string) => existsSync(join(dataDir, rel)),
     /** Seed a Litestream lineage directory and optionally mark it active. */

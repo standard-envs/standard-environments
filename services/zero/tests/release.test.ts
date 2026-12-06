@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import {readFileSync, rmSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, OLD, REGISTRY, THIRD, composed, vm} from './release-helpers.ts';
+import {NEW, OLD, REGISTRY, THIRD, composed, script, vm} from './release-helpers.ts';
 
 test('a new digest swaps to standby, redirects 4848 atomically before reporting, then retires old slot',
   /** Verify new digest triggers green swap, atomic redirect, report, and blue retirement. */
@@ -162,6 +163,87 @@ test('a poller killed after the standby starts gives the old slot back on the ne
     assert.equal(zero.run().status, 0);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a retried swap whose old standby cannot be removed gives the old slot back first',
+  /** Verify the next poll of the same release restores the slot a killed poller left at restart=no. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.killAfterUp('zero-green');
+    zero.run();
+    assert.equal(zero.restartPolicy('zero-blue'), 'no');
+    zero.failRm('zero-green');
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a restart policy that could not be restored is tried again on the next poll',
+  /** Verify a failed restore keeps the stale marker, so a failed-image poll still restarts the old slot. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.failRestoreOnce();
+    zero.run();
+    assert.deepEqual(zero.runningContainers(), {});
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('restoring a restart policy from the command line takes the swap lock',
+  /** Verify --restore-restart cannot change a policy while the poller is mid-swap. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'probe-swap-lock'), join(zero.directory, 'ge-zero-swap.lock'));
+    const res = spawnSync('bash', [script, '--restore-restart', 'blue'], {encoding: 'utf8', env: zero.spawnEnv()});
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readFileSync(join(zero.directory, 'probe-swap-lock-status'), 'utf8').trim(), '1');
+  });
+
+/** Leave a VM as a reboot mid-swap does: blue stopped at restart=no, green running at unless-stopped. */
+function rebootedMidSwap() {
+  const zero = vm(undefined);
+  renameSync(join(zero.directory, 'containers', 'zero-blue'), join(zero.directory, 'containers', 'zero-blue.stopped'));
+  writeFileSync(join(zero.directory, 'policy-zero-blue'), 'no\n');
+  writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+  return zero;
+}
+
+test('a boot after a reboot mid-swap starts the active slot without a fight for the change log',
+  /** Verify start.sh holds the running standby at restart=no and gives the active slot its policy back. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    const res = zero.start();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+    assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
+  });
+
+test('a boot whose active slot fails to start gives the held slot its restart policy back',
+  /** Verify start.sh restores the slot it held when compose up fails, so something still serves. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'up-errors'), OLD);
+    assert.notEqual(zero.start().status, 0);
+    assert.equal(zero.runningContainers()['zero-green'], NEW);
+    assert.equal(zero.restartPolicy('zero-green'), 'unless-stopped');
+  });
+
+test('a legacy cutover at boot keeps the legacy container from taking the change log back',
+  /** Verify start.sh holds ge-zero-zero-1 at restart=no before zero-blue starts. */
+  t => {
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    const res = zero.start();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.order().includes('restart:ge-zero-zero-1'), false);
   });
 
 test('the image already running calls nothing',

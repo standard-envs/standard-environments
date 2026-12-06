@@ -52,10 +52,16 @@ other="$( [ "$slot" = green ] && echo blue || echo green )"
 GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" pull "zero-$slot" \
   || docker image inspect "$slot_image" >/dev/null 2>&1
-GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"
-# A reboot mid-swap can leave the active slot at restart=no; the /run stale marker does not survive it (STA-477).
+held="$other"; [ -z "$legacy" ] || held=legacy
+# The slot starting next takes the change log; one still running at unless-stopped would take it back (STA-477).
+held_rc=0; "$release_bin" --hold-restart "$held" || held_rc=$?
+# A reboot mid-swap can leave the active slot at restart=no; the /run stale marker does not survive it.
 "$release_bin" --restore-restart "$slot" || true
+if ! GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"; then
+  [ "$held_rc" -ne 0 ] || "$release_bin" --restore-restart "$held" || true
+  exit 1
+fi
 "$release_bin" --redirect "$slot"
 
 if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Polls GCS zero.json and atomically swaps Zero blue/green slots on port 4848 via nftables.
-# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --retire-legacy | --redirect <slot> | --lock-fd]
+# Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --retire-legacy | --redirect <slot> | --lock-fd
+#   | --hold-restart <slot> | --restore-restart <slot>]
 set -uo pipefail
 umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
@@ -36,6 +37,8 @@ report() {
 compose() { docker compose --project-directory "$config_dir" "$@"; }
 
 # Name the Docker container compose runs for a slot.
+# Review (2026-12-05), shown invalid: compose names these from project ge-zero, the basename of the
+# only production config_dir (/etc/ge-zero); start.sh and retire already name ge-zero-zero-1 this way.
 slot_container() { [ "$1" = legacy ] && echo ge-zero-zero-1 || echo "ge-zero-zero-$1-1"; }
 
 # Set a slot's restart policy; "no" keeps it down after its standby takes the change log (STA-477).
@@ -43,6 +46,21 @@ set_slot_restart() {
   local name; name="$(slot_container "$1")"
   docker update --restart="$2" "$name" >/dev/null 2>&1 || { echo "ge-zero-release: could not set restart=$2 on $name" >&2; return 1; }
   [ "$2" = no ] || docker start "$name" >/dev/null 2>&1 || { echo "ge-zero-release: could not start $name" >&2; return 1; }
+}
+
+# Set a running slot to restart=no before another slot starts; returns 1 when it is not running.
+hold_running_slot() {
+  [ -n "$(docker ps -q --filter "name=^/$(slot_container "$1")\$" --filter status=running 2>/dev/null)" ] || return 1
+  set_slot_restart "$1" no
+}
+
+# Run one command line helper under the swap lock unless the caller already holds it.
+with_swap_lock() {
+  if [ "${GE_ZERO_LOCK_HELD:-0}" = 1 ]; then
+    "$@"
+  else
+    ( acquire_lock && "$@" ) 9>"$lock_file"
+  fi
 }
 
 # Remove every image no container references; never fail a swap if prune errors.
@@ -300,7 +318,7 @@ abandon_standby() {
     echo "ge-zero-release: zero-$standby still running; leaving $(slot_container "$active") at restart=no" >&2
     return 1
   fi
-  set_slot_restart "$active" unless-stopped || true
+  set_slot_restart "$active" unless-stopped || return 1
   return "$rc"
 }
 
@@ -415,7 +433,7 @@ swap_to_standby() {
       name_lineages "$standby" "$new_image" "$keep_image" unknown
       if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
         if rollback_redirect "$active"; then
-          abandon_standby "$standby" "$new_image" "$keep_image" "$active"
+          abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
         else
           echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
         fi
@@ -451,31 +469,34 @@ swap_to_standby() {
     || { rm -f "$stale_marker.new"; return 1; }
   pre_lineages="$(list_lineages)"
   # Zero ends the old slot once the standby takes the change log; a Docker restart would take it back (STA-477).
+  # Review (2026-12-05), shown invalid: with no ge-zero-zero-1 left, refusing keeps the blue that serves
+  # running; going ahead would leave it at unless-stopped to take the change log back from green (STA-477).
   if ! set_slot_restart "$active" no; then
     rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   # Nothing serves 4848 from the takeover until the standby is healthy; restarting the old slot here is STA-477 itself.
   # Twice: on 2026-12-01 one exit, which Docker restarted, rolled back a good image.
+  # A failed abandon keeps the stale marker, so the next poll's cleanup gives the active slot back.
   if ! wait_healthy "$standby" "$new_image" "$keep_image" && ! wait_healthy "$standby" "$new_image" "$keep_image"; then
-    abandon_standby "$standby" "$new_image" "$keep_image" "$active"
+    abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
     rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   if ! apply_redirect "$standby_port"; then
-    abandon_standby "$standby" "$new_image" "$keep_image" "$active"
+    abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
     rm -f "$stale_marker" 2>/dev/null || true
     return 1
   fi
   name_lineages "$standby" "$new_image" "$keep_image" "$(resolve_new_lineage "$pre_lineages")"
   if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
+    verified_new_lineage=""
     if rollback_redirect "$active"; then
-      abandon_standby "$standby" "$new_image" "$keep_image" "$active"
+      abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
     else
       echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
     fi
     rm -f "$stale_marker" 2>/dev/null || true
-    verified_new_lineage=""
     return 1
   fi
   rm -f "$stale_marker" 2>/dev/null || true
@@ -499,7 +520,7 @@ retire_active_slot() {
   fi
 }
 
-# Consume the pre-redirect crash marker before tearing down standby so cleanup never repeats across polls or crashes.
+# Consume the pre-redirect crash marker before tearing down standby; only a failed teardown or restore puts it back.
 cleanup_stale_standby() {
   local target_standby="$1" current="$2" active="$3" recorded=""
   [ "$stale_marker_checked" -eq 0 ] && [ ! -s "$config_dir/pending-retire" ] || return 0
@@ -512,7 +533,10 @@ cleanup_stale_standby() {
   fi
   [ "$recorded" = "$target_standby" ] || return 0
   if ! abandon_standby "$target_standby" "$current" "$current" "$active"; then
-    echo "ge-zero-release: stale standby $target_standby teardown failed; marker consumed" >&2
+    # The active slot may still be down at restart=no, so the next poll tries again (STA-477).
+    printf '%s\n' "$target_standby" >"$stale_marker" 2>/dev/null || true
+    stale_marker_checked=0
+    echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
   fi
 }
 
@@ -574,6 +598,10 @@ apply_locked() {
   if [ "$image" = "$current" ]; then
     reconcile_active_slot "$active_slot" "$standby" "$current" "$running"
     return 0
+  fi
+  # A swap that died or failed mid-way left the active slot at restart=no; give it back before anything else.
+  if live_port="$(redirected_port)" && [ "$live_port" != "$(slot_port "$standby")" ]; then
+    cleanup_stale_standby "$standby" "$current" "$active_slot"
   fi
   if [ "$release" = "$(cat "$config_dir/failed-image" 2>/dev/null)" ]; then
     live_port="$(redirected_port)" || return 0
@@ -640,16 +668,10 @@ case "${1:-}" in
   --lock-fd) acquire_lock 9<&9; exit $? ;;
   --ensure-slot-dirs) ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/${2:?slot required}"; exit $? ;;
   --retire-legacy) retire_active_slot legacy; exit $? ;;
-  --restore-restart) set_slot_restart "${2:?slot required}" unless-stopped; exit $? ;;
+  --hold-restart) with_swap_lock hold_running_slot "${2:?slot required}"; exit $? ;;
+  --restore-restart) with_swap_lock set_slot_restart "${2:?slot required}" unless-stopped; exit $? ;;
   --clear-redirect) rollback_redirect legacy; exit $? ;;
-  --redirect)
-    if [ "${GE_ZERO_LOCK_HELD:-0}" = 1 ]; then
-      apply_redirect "$(slot_port "${2:?slot required}")"
-    else
-      ( acquire_lock && apply_redirect "$(slot_port "${2:?slot required}")" ) 9>"$lock_file"
-    fi
-    exit $?
-    ;;
+  --redirect) with_swap_lock apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
   --once) apply_once; exit 0 ;;
 esac
 while :; do apply_once; sleep "$poll"; done
