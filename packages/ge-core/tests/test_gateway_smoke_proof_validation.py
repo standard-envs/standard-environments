@@ -6,7 +6,10 @@ import json
 
 import pytest
 
-from ge_core.harbor.gateway_smoke_validation import trial_agent_tokens
+from ge_core.harbor.gateway_smoke_validation import (
+    check_trial_reward,
+    trial_agent_tokens,
+)
 from ge_core.harbor.harness_registry import gateway_smoke_proof_from_trial_result
 from ge_core.ports.gateway_route import GatewayProtocol
 
@@ -50,6 +53,13 @@ def _successful_goose_trial() -> bytes:
         (None, {}, "reward=None"),
         ({"rewards": {"reward": 1.0}, "reward_valid": False}, {}, "reward_valid=False"),
         ({"rewards": {"reward": 1.0}}, {"reward_valid": False}, "reward_valid=False"),
+        ({"rewards": {"reward": 10**1000}}, {}, "reward=<int overflow>"),
+        ({"rewards": {"reward": -(10**1000)}}, {}, "reward=<int overflow>"),
+        (
+            {"rewards": {"reward": 10**1000}, "reward_valid": False},
+            {},
+            "reward=<int overflow> (reward_valid=False)",
+        ),
     ],
 )
 def test_gateway_smoke_refuses_non_passing_reward_and_names_value(
@@ -71,6 +81,14 @@ def test_gateway_smoke_refuses_non_passing_reward_and_names_value(
     assert "reward" in str(exc_info.value)
     assert expected_fragment in str(exc_info.value)
     assert "sk-secret-value" not in str(exc_info.value)
+
+
+def test_check_trial_reward_refuses_huge_int_beyond_str_digit_limit() -> None:
+    """An integer beyond Python's int-to-str digit cap still raises invalid reward."""
+    trial = {"verifier_result": {"rewards": {"reward": 10**5000}}}
+
+    with pytest.raises(ValueError, match="reward=<int overflow>"):
+        check_trial_reward(trial)
 
 
 def test_gateway_smoke_refuses_exception_without_leaking_secret_message() -> None:

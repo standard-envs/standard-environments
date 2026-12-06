@@ -28,6 +28,21 @@ def exception_label(info: object) -> str:
     return first_line
 
 
+def _numeric_reward(score: object) -> tuple[float | None, str]:
+    """Convert *score* to a finite float and safe label, or None when invalid."""
+    if score is None or isinstance(score, bool):
+        return None, repr(score)
+    if not isinstance(score, (int, float)):
+        return None, f"<{type(score).__name__}>"
+    try:
+        numeric = float(score)
+    except OverflowError:
+        return None, "<int overflow>"
+    if not math.isfinite(numeric):
+        return None, repr(score)
+    return numeric, repr(score)
+
+
 def check_trial_reward(trial: Mapping[str, Any]) -> None:
     """Require an explicitly valid verifier reward of 1.0."""
     # Single-step pass/fail smokes require reward 1.0; partial scores and
@@ -35,11 +50,7 @@ def check_trial_reward(trial: Mapping[str, Any]) -> None:
     verifier = trial.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     score = rewards.get("reward") if isinstance(rewards, Mapping) else None
-    score_label = (
-        repr(score)
-        if score is None or isinstance(score, (bool, int, float))
-        else f"<{type(score).__name__}>"
-    )
+    numeric, score_label = _numeric_reward(score)
     if trial.get("reward_valid") is False or (
         isinstance(verifier, Mapping) and verifier.get("reward_valid") is False
     ):
@@ -47,12 +58,7 @@ def check_trial_reward(trial: Mapping[str, Any]) -> None:
             f"gateway smoke trial failed verification: reward={score_label} "
             "(reward_valid=False)"
         )
-    if (
-        isinstance(score, bool)
-        or not isinstance(score, (int, float))
-        or not math.isfinite(score)
-        or float(score) != 1.0
-    ):
+    if numeric is None or numeric != 1.0:
         raise ValueError(
             f"gateway smoke trial failed verification: reward={score_label} "
             "(expected 1.0)"
