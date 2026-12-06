@@ -1011,7 +1011,11 @@ const REPROBE_ATTEMPTS = 3;
 /** The viewer's verdicts from Zero, or the event-backed REST read when Zero cannot answer. */
 export function useAgentRoster(devUserId: string, pluginPicks = false, enabled = true) {
   const rows = useZeroAgentVerdicts(devUserId, pluginPicks, enabled);
-  const fromZero = Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
+  // Review finding (PR #3475), shown equivalent: dropping the userId test changes no reachable answer. ZeroReadProvider serves
+  // only the current identity's client, whose agentVerdicts.list reads that viewer's own marker, and useZeroRows keys rows by
+  // client and id without keepWhilePending, so after a viewer switch this hook sees pending, never the last viewer's marker;
+  // every caller's devUserId is identity.userId.
+  const fromZero =Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
   const pending = rows === ZERO_PENDING;
   const rest = enabled && !fromZero && !pending;
   // Events keep a cached fallback current while Zero waits, without starting a GET.
