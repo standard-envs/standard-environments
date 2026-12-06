@@ -79,6 +79,8 @@ def publish_reviewer_placeholder(keys: Path, env: Mapping[str, str] = os.environ
 def reviewer_relay_servers(port: int, env: Mapping[str, str] = os.environ) -> list[ThreadingHTTPServer]:
     """Start the relay on `port`, holding the host's key and calling its gateway, only when the host set both."""
     key, gateway = env.get(REVIEWER_KEY_ENV, ""), env.get(REVIEWER_GATEWAY_ENV, "")
+    # Review (headless, 2026-12-05), not changed: a key with no gateway still gets a placeholder and no relay. Compose's
+    # `:?` stops that pairing before the sidecar runs, and a new refusal here is a new gate (Code rule 14).
     return [serve_relay(gateway, key, ("0.0.0.0", port))] if key and gateway else []
 
 

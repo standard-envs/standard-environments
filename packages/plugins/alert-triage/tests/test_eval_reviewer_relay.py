@@ -114,9 +114,9 @@ def relay(gateway: SimpleNamespace) -> Iterator[Callable[..., int]]:
     """A function that starts a relay calling the gateway (or a given base address) with `KEY` and returns its port."""
     started = []
 
-    def start(base: str | None = None) -> int:
+    def start(base: str | None = None, key: str = KEY) -> int:
         """One relay on a free loopback port; it is stopped when the test ends."""
-        started.append(relay_module.serve(base or gateway.url, KEY, ("127.0.0.1", 0)))
+        started.append(relay_module.serve(base or gateway.url, key, ("127.0.0.1", 0)))
         return int(started[-1].server_port)
 
     yield start
@@ -216,3 +216,10 @@ def test_a_gateway_that_cannot_be_reached_is_a_502_naming_the_error_type_only(re
     """The caller gets a 502 whose body names the exception's type, never its text."""
     response = _call(relay("http://127.0.0.1:1"))
     assert (response.status, json.loads(response.body)) == (502, {"error": "ConnectionRefusedError"})
+
+
+def test_a_key_with_a_trailing_newline_is_sent_stripped_as_the_fixer_strips_its_key_file(gateway, relay):
+    """`fixer.reviewer_model` strips its key file, so the relay strips the host's key and a newline breaks no header."""
+    _call(relay(key=f"{KEY}\n"), headers={"X-Api-Key": relay_module.PLACEHOLDER})
+    (seen,) = gateway.seen
+    assert _sent(seen)["x-api-key"] == KEY

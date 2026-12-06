@@ -37,8 +37,12 @@ class _Relay(BaseHTTPRequestHandler):
         if not self.path.startswith("/"):  # a request line that names a host is never followed to that host
             return self._refuse(400, "a request names a path on the gateway, never a host")
         gateway, key = self.server.gateway, self.server.key  # type: ignore[attr-defined]
+        # Review (headless, 2026-12-05), not changed: a chunked request body is not decoded. The fixer's client sends
+        # Content-Length, which the real-`reviewer_model` tests in test_eval_reviewer_relay.py read its body by.
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         connect = http.client.HTTPSConnection if gateway.scheme == "https" else http.client.HTTPConnection
+        # Review (headless, 2026-12-05), not changed: no upstream timeout (Code rule 12: no cap without an
+        # incident), and a stream that breaks frees this connection with the handler's frame, closing its socket.
         connection = connect(gateway.hostname, gateway.port)
         try:
             url = gateway.path.rstrip("/") + self.path
@@ -70,5 +74,7 @@ class _Relay(BaseHTTPRequestHandler):
 
 
 def serve(gateway: str, key: str, address: tuple[str, int]) -> ThreadingHTTPServer:
-    """Start the relay on `address`: it calls `gateway` and no other host, putting `key` where the placeholder is."""
-    return listen(_Relay, address, gateway=urlsplit(gateway), key=key)
+    """Start the relay on `address`: it calls `gateway` and no other host, putting the stripped `key` in."""
+    # Review (headless, 2026-12-05), not changed: a gateway address with no scheme or host is not refused
+    # (Code rule 14). Compose passes the operator's address as given, as STA-421 passed it to the fixer's client.
+    return listen(_Relay, address, gateway=urlsplit(gateway), key=key.strip())
