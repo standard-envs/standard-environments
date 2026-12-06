@@ -944,7 +944,8 @@ def _child_entries(text: str) -> set[str]:
     for node in ast.walk(module):
         constant = node.value if isinstance(node, ast.Constant) else None
         if isinstance(constant, str) and constant.endswith(".py"):
-            entries.add(f"scripts.{Path(constant).stem}")
+            # Every `scripts/` folder shares this name, so `_launcher_reads` narrows it.
+            entries.add(f"@named:scripts.{Path(constant).stem}")
         if not isinstance(node, ast.List | ast.Tuple):
             continue
         for index, executable in enumerate(node.elts):
@@ -1028,21 +1029,28 @@ def _launcher_reads(
     reached: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
     imports: dict[str, frozenset[str]] = {}
 
-    def closure(entries: set[str]) -> frozenset[str]:
+    def allowed(name: str, path: str, home: str) -> bool:
+        """Whether *name* may resolve to *path*: a script the test names by file is the
+        repo root's or one in the test's own package *home*, never another package's."""
+        return not name.startswith("@named:") or path.startswith(("scripts/", home))
+
+    def closure(entries: set[str], home: str) -> frozenset[str]:
         """Every tracked file the *entries* import, their parent packages included."""
         files: set[str] = set()
         pending = list(entries)
         while pending:
-            name = pending.pop()
-            if name.startswith("@script:"):
+            entry = pending.pop()
+            if entry.startswith("@script:"):
                 continue
+            name = entry.removeprefix("@named:")
             if name.endswith(".*"):
-                pending.extend(n for n in modules if n.startswith(name[:-1]))
+                marker = entry[: len(entry) - len(name)]
+                pending.extend(marker + n for n in modules if n.startswith(name[:-1]))
                 continue
             parts = name.split(".")
             for end in range(1, len(parts) + 1):
                 for path in modules.get(".".join(parts[:end]), ()):
-                    if path in files:
+                    if path in files or not allowed(entry, path, home):
                         continue
                     files.add(path)
                     # Launchers share most of their closures, so each file parses once.
@@ -1053,22 +1061,24 @@ def _launcher_reads(
                     pending.extend(imports[path])
         return frozenset(files)
 
-    def started(entries: set[str]) -> frozenset[str]:
+    def started(entries: set[str], home: str) -> frozenset[str]:
         """The file each of the *entries* names, without the packages above it."""
         files: set[str] = set()
-        for name in entries:
+        for entry in entries:
+            name = entry.removeprefix("@named:")
             if name.endswith(".*"):
                 files.update(
                     path
                     for module, paths in modules.items()
                     if module.startswith(name[:-1])
                     for path in paths
+                    if allowed(entry, path, home)
                 )
                 continue
             parts = name.split(".")
             for end in range(len(parts), 0, -1):
                 if found := modules.get(".".join(parts[:end])):
-                    files.update(found)
+                    files.update(p for p in found if allowed(entry, p, home))
                     break
         return frozenset(files)
 
@@ -1076,7 +1086,11 @@ def _launcher_reads(
         if "sys.executable" in text:
             entries = _child_entries(text)
             scripts = frozenset(e for e in entries if e.startswith("@script:"))
-            reached[test] = (closure(entries) | scripts, started(entries) | scripts)
+            home = python_test_root(test).removesuffix("tests")
+            reached[test] = (
+                closure(entries, home) | scripts,
+                started(entries, home) | scripts,
+            )
     return tuple(
         (test, files, named) for test, (files, named) in reached.items() if files
     )

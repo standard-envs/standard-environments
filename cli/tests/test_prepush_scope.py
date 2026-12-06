@@ -462,6 +462,39 @@ def test_a_test_that_starts_python_selects_on_what_its_child_starts(
     ]
 
 
+def test_a_named_script_is_the_repo_roots_or_the_tests_own_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every `scripts/` folder gives its files one module name, so a `.py` name or glob
+    a test passes its child Python is the repo root's or its own package's (STA-482)."""
+    launch = (
+        "import subprocess, sys\nfrom pathlib import Path\n\n\ndef test_it():\n"
+        "    subprocess.run([sys.executable, Path(__file__).parent / {!r}])\n"
+    )
+    files = {
+        "scripts/tally.py": "VALUE = 1\n",
+        "packages/plugins/demo/src/scripts/tally.py": "VALUE = 2\n",
+        "packages/plugins/other/src/scripts/tally.py": "VALUE = 3\n",
+        "cli/tests/test_tally.py": launch.format("tally.py"),
+        # Split, or the gate's scan of this file reads a glob of every repo-root script.
+        "cli/tests/test_every_script.py": launch.format("*.p" + "y"),
+        "packages/plugins/demo/tests/test_tally.py": launch.format(
+            "../src/scripts/tally.py"
+        ),
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate.launchers_starting("scripts/tally.py") == [
+        "cli/tests/test_every_script.py",
+        "cli/tests/test_tally.py",
+        "packages/plugins/demo/tests/test_tally.py",
+    ]
+    assert gate.launchers_starting("packages/plugins/demo/src/scripts/tally.py") == [
+        "packages/plugins/demo/tests/test_tally.py"
+    ]
+    assert gate.launchers_starting("packages/plugins/other/src/scripts/tally.py") == []
+    assert gate.launchers_reading("packages/plugins/other/src/scripts/tally.py") == []
+
+
 def test_a_module_deleted_but_still_indexed_does_not_stop_the_selection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
