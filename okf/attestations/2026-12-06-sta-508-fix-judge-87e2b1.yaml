@@ -1,0 +1,21 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent8/sta-508-fix-judge"
+  at: "2026-12-06T09:31:47.683243Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml ruff exclude gained packages/plugins/alert-triage/evals/tasks. Impact named these notes only because pyproject.toml changed. The notes were not read."
+  details: "Generated eval tasks are excluded from ruff, as the other eval task trees already are."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent8/sta-508-fix-judge"
+  at: "2026-12-06T09:31:47.683243Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml ruff exclude gained packages/plugins/alert-triage/evals/tasks. Impact named these notes only because pyproject.toml changed. The notes were not read."
+  details: "Generated eval tasks are excluded from ruff, as the other eval task trees already are."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent8/sta-508-fix-judge"
+  at: "2026-12-06T09:31:47.683243Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: pyproject.toml ruff exclude gained packages/plugins/alert-triage/evals/tasks. Impact named these notes only because pyproject.toml changed. The notes were not read."
+  details: "Generated eval tasks are excluded from ruff, as the other eval task trees already are."
