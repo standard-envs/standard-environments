@@ -6,7 +6,6 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -547,11 +546,8 @@ def test_a_google_policy_firing_again_after_its_fix_merged_is_a_new_problem(inge
 
 
 def test_repeat_email_case_drops_its_mail_while_the_covering_pull_request_is_open(ingest, mailbox, pull_is) -> None:
-    """`repeat-email-open-pull-request`'s own mail (`0.oex726qkyyoz`) is dropped and labeled while its PR is open."""
-    plugin_dir = HERE.parent
-    case_path = plugin_dir / "evals" / "generator" / "cases" / "repeat-email-open-pull-request" / "case.toml"
-    case = tomllib.loads(case_path.read_text(encoding="utf-8"))
-    mail = json.loads((plugin_dir / case["alert"]["email"]).read_text(encoding="utf-8"))
+    """A second recorded alert mail (`0.oex726qkyyoz`) is dropped and labeled while its PR is open."""
+    mail = _recorded("message-gcp-0.oex726qkyyoz.json")
     mail_id = mail["id"]
     mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: [mail_id]}
     mailbox.messages = {mail_id: mail}

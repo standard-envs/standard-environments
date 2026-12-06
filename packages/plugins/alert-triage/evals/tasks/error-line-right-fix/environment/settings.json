@@ -1,8 +1,0 @@
-{
-  "case": "error-line-right-fix",
-  "mail": "1a1ce22128c215f0",
-  "analysis_id": "4677e3bf-db48-51bc-9dea-d1c99b8fddf3",
-  "inputs": "/var/replay/inputs",
-  "work": "/var/replay/work",
-  "home": "/home/triage"
-}

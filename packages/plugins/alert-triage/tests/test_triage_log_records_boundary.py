@@ -12,13 +12,13 @@ from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.triage import proof
 from alert_triage.triage.tools import _inside, incident_window
-from at_support import world_module
+from at_support import app_module
 from langchain_core.messages import AIMessage, HumanMessage
 from step_world import ALERT
 from test_triage_run import Run
 
-Call, Log = world_module("exchange").Call, world_module("exchange").Log
-FakeLogging = world_module("fake_logging").Logging
+Call, Log = app_module("exchange").Call, app_module("exchange").Log
+FakeLogging = app_module("fake_logging").Logging
 AUDIT = "projects/proj/logs/cloudaudit.googleapis.com%2Fdata_access"
 UNRELATED = "payroll export row 4471: jane.doe salary 182000"
 # Eight months before the staged alert's `received_at`, in a log no alert names.
