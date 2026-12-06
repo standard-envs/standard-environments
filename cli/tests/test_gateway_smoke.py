@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tomllib
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,8 +21,9 @@ from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.ports.runner import RunHandle, RunStatus
 
 
-@pytest.fixture(autouse=True)
-def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
+@contextmanager
+def scoped_gateway_key_stub(monkeypatch: pytest.MonkeyPatch):
+    """Stub LiteLLM scoped key lifecycle calls and assert cleanup on exit."""
     mint = AsyncMock(
         return_value=SimpleNamespace(
             secret=SecretStr("sk-test-scoped-smoke"),
@@ -30,6 +32,7 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
     )
     revoke = AsyncMock()
     revoke_alias = AsyncMock()
+    key_usage = AsyncMock(return_value=None)
     monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "mint_scoped_key", mint)
     monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "revoke_virtual_key", revoke)
     monkeypatch.setattr(
@@ -37,13 +40,26 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
         "revoke_virtual_key_alias",
         revoke_alias,
     )
-    yield SimpleNamespace(mint=mint, revoke=revoke, revoke_alias=revoke_alias)
+    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "key_usage", key_usage)
+    yield SimpleNamespace(
+        mint=mint,
+        revoke=revoke,
+        revoke_alias=revoke_alias,
+        key_usage=key_usage,
+    )
     if mint.await_count:
         mint.assert_awaited_once()
         assert revoke.await_count + revoke_alias.await_count == 1
     else:
         revoke.assert_not_awaited()
         revoke_alias.assert_not_awaited()
+
+
+@pytest.fixture(autouse=True)
+def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
+    """Stub LiteLLM scoped key lifecycle calls for offline smoke tests."""
+    with scoped_gateway_key_stub(monkeypatch) as stub:
+        yield stub
 
 
 @pytest.fixture(scope="module")
@@ -66,6 +82,7 @@ def _trial_result() -> dict:
         "id": "72f348f9-0c98-4ee0-85df-70d84b31b6ab",
         "finished_at": "2026-08-30T15:00:00Z",
         "exception_info": None,
+        "verifier_result": {"rewards": {"reward": 1.0}},
         "agent_info": {
             "name": "goose",
             "model_info": {

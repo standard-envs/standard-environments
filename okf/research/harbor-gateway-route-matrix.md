@@ -120,6 +120,9 @@ platform gateway and a working Docker execution environment. Retain the resultin
 trial proof, refresh the registry, and verify `/agents` and launch admission agree.
 A smoke failure remains unavailable; do not manufacture a ledger entry or route a
 caller's credentials through shared host environment variables to bypass it.
+`se registry smoke-gateway` refuses to retain a proof unless `exception_info` is
+null, verifier `reward == 1.0` (with `reward_valid` not false), and token usage is
+positive in `agent_result` or a single pre-revocation LiteLLM `key_usage` read.
 
 
 ## Historical follow-up: 72b1ef55 source fixes and acceptance

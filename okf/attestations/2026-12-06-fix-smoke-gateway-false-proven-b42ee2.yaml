@@ -1,0 +1,14 @@
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "agent9/fix-smoke-gateway-false-proven"
+  at: "2026-12-06T03:15:43.193702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/agents/qualification-2026-09-10.md for _gateway_smoke, smoke-gateway and test_gateway_smoke and read lines 120-166; historical qualification evidence, timeout/cancellation and revocation claims are unchanged. The rest of the historical body was not re-read."
+  details: "run_gateway_smoke now requires positive token usage from agent_result or a single pre-revocation LiteLLM key_usage read after gateway_smoke_proof_from_trial_result validates reward==1.0 and exception_info is None."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/fix-smoke-gateway-false-proven"
+  at: "2026-12-06T03:15:45.748880Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/live-events.md for _gateway_smoke and read item 16 (lines 1317-1319); the 1 s status poll, 250 ms cancellation loop, timeout and cancellation acknowledgement are unchanged and no retry loop or wait was added for key_usage. The rest of the note was not re-read."
+  details: "Added a single non-retried pre-revocation proxy.key_usage read in _gateway_smoke.py when agent_result reports no positive tokens."

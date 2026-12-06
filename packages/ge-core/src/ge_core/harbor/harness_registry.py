@@ -19,6 +19,11 @@ from ge_core.harbor.custom_agent_loader import (
     load_custom_agent_class,
 )
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.gateway_smoke_validation import (
+    check_trial_reward,
+    exception_label,
+    trial_agent_tokens,
+)
 from ge_core.harbor.import_environment import (
     local_litellm_model_cost_map,
     serialized_harbor_imports,
@@ -600,10 +605,16 @@ def gateway_smoke_proof_from_trial_result(
         not isinstance(trial, dict)
         or finished_at.tzinfo is None
         or finished_at.utcoffset() is None
-        or trial.get("exception_info") is not None
-        or not isinstance(trial.get("agent_result"), dict)
     ):
         raise ValueError("gateway smoke trial did not succeed")
+    exception_info = trial.get("exception_info")
+    if exception_info is not None:
+        raise ValueError(
+            f"gateway smoke trial failed: exception={exception_label(exception_info)}"
+        )
+    if not isinstance(trial.get("agent_result"), dict):
+        raise ValueError("gateway smoke trial did not succeed: agent_result is missing")
+    check_trial_reward(trial)
     agent_info = trial.get("agent_info")
     config = trial.get("config")
     configured = config.get("agent") if isinstance(config, dict) else None
@@ -1023,5 +1034,6 @@ __all__ = [
     "record_gateway_smoke_proof",
     "refresh_harness_registry",
     "stale_harness_registry",
+    "trial_agent_tokens",
     "write_harness_registry",
 ]

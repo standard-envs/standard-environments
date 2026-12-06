@@ -845,6 +845,7 @@ def _successful_goose_trial() -> bytes:
             "id": "72f348f9-0c98-4ee0-85df-70d84b31b6ab",
             "finished_at": "2026-08-30T15:00:00Z",
             "exception_info": None,
+            "verifier_result": {"rewards": {"reward": 1.0}},
             "agent_info": {
                 "name": "goose",
                 "model_info": {
@@ -889,6 +890,7 @@ def test_claude_trial_result_preserves_exact_gateway_identity() -> None:
             "id": "1424e193-46c1-4d22-9722-90176ee07ae8",
             "finished_at": "2026-09-02T00:15:38Z",
             "exception_info": None,
+            "verifier_result": {"rewards": {"reward": 1.0}},
             "agent_info": {
                 "name": "claude-code",
                 "model_info": {
@@ -968,7 +970,7 @@ def test_refresh_reloads_proofs_after_acquiring_registry_lock(
 @pytest.mark.parametrize(
     ("path", "value", "message"),
     [
-        (("exception_info",), {"type": "RuntimeError"}, "did not succeed"),
+        (("exception_info",), {"type": "RuntimeError"}, "exception=RuntimeError"),
         (("agent_result",), None, "did not succeed"),
         (("agent_info", "name"), "codex", "harness identity"),
         (("agent_info", "model_info", "provider"), "openrouter", "model identity"),
