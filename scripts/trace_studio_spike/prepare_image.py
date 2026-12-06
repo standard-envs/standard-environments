@@ -28,7 +28,8 @@ SOURCE_FILES = (
     "prepare_image.py",
     "phase2-assets.json",
 )
-# Exact pinned-base metadata, 2026-12-05; these caches do not serve the fixture.
+# Inventory observed on 2026-12-05 for the immutable pinned base, not a deadline.
+# These caches do not serve the disposable fixture.
 ROOT_HOME_LAYOUT = {
     "/root": {
         ".bashrc": stat.S_IFREG,

@@ -19,3 +19,10 @@
   status: pass
   method: "Reread credential entry guard and runtime lstat against red-first dangling-link regression; no hosted claim"
   details: "Reject dangling credential-path links as present"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-nonroot-image"
+  at: "2026-12-06T07:35:07.326749Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against reviewed nested root-home metadata fixtures; three forged nested-layout cases fail if nested traversal is omitted, no runtime change"
+  details: "Pin nested root layout verification and historical provenance"

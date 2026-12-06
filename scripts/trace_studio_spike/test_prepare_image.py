@@ -310,3 +310,47 @@ def test_disposable_root_removal_is_bracketed_by_both_verifiers() -> None:
     assert len(before) == len(removal) == len(after) == 1
     assert before[0] < removal[0] < after[0]
     assert end < lines.index("USER 65534:65534")
+
+
+@pytest.mark.parametrize(
+    "unexpected", [None, "/root/.cache", "/root/.local", "/root/.local/state"]
+)
+def test_root_verifier_checks_each_reviewed_nested_directory(
+    monkeypatch: pytest.MonkeyPatch, unexpected: str | None
+) -> None:
+    """A nested unknown entry must prevent authorization of root-home removal."""
+    layout = {
+        "/root": [".cache", ".local"],
+        "/root/.cache": ["uv"],
+        "/root/.local": ["state"],
+        "/root/.local/state": ["gh"],
+    }
+    directories = set(layout) | {"/root/.cache/uv", "/root/.local/state/gh"}
+
+    def metadata(path: Path) -> SimpleNamespace:
+        """Expose only reviewed directories, not credential contents."""
+        if str(path) in directories:
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o700)
+        raise FileNotFoundError(errno.ENOENT, "missing")
+
+    def entries(path: Path):
+        """Return the exact fixture layout, optionally with one foreign child."""
+        names = layout[str(path)]
+        if str(path) == unexpected:
+            names = [*names, "unexpected"]
+        return iter(path / name for name in names)
+
+    monkeypatch.setattr(prepare_image.os, "geteuid", Mock(return_value=0))
+    monkeypatch.setattr(
+        prepare_image,
+        "__file__",
+        "/context/source/scripts/trace_studio_spike/prepare_image.py",
+    )
+    monkeypatch.setattr(prepare_image, "verify_context", Mock())
+    monkeypatch.setattr(Path, "lstat", metadata)
+    monkeypatch.setattr(Path, "iterdir", entries)
+    if unexpected is None:
+        prepare_image.verify_root_home()
+    else:
+        with pytest.raises(ValueError, match="unreviewed root-home entry"):
+            prepare_image.verify_root_home()
