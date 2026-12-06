@@ -888,6 +888,31 @@ def test_final_receipt_write_failure_never_publishes_true_acceptance(
     assert not any(row.get("acceptance") is True for row in stdout + persisted)
 
 
+def test_final_receipt_replace_failure_removes_staged_acceptance(
+    offline, monkeypatch, capsys
+):
+    """A failed atomic replacement must leave no successful receipt or staged file."""
+    experiment, _, _, _, _ = offline
+    pending = experiment.receipt_dir / ".cloud-receipt.finalizing"
+    receipt = experiment.receipt_dir / "cloud-receipt.jsonl"
+    original_replace = Path.replace
+
+    def replace(path, target):
+        """Fail only the final replacement after successful staging."""
+        if path == pending:
+            assert target == receipt
+            assert json.loads(path.read_text().splitlines()[-1])["acceptance"] is True
+            raise OSError("mocked final replacement failure")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    assert experiment.run() == 1
+    stdout = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    persisted = [json.loads(line) for line in receipt.read_text().splitlines()]
+    assert not any(row.get("acceptance") is True for row in stdout + persisted)
+    assert not pending.exists()
+
+
 def test_success_acceptance_is_only_in_authoritative_file(offline, capsys):
     """Stdout points at the receipt without independently claiming acceptance."""
     experiment, _, _, _, _ = offline
