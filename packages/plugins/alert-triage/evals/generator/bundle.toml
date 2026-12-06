@@ -5,7 +5,7 @@ dataset = "alert-triage"
 schema_version = "1.4"
 canary = "1484b241-3b69-437c-870b-b684e3d46336"
 # The cases generate.py writes: a case joins when one harness can finish it.
-tasks = ["dependency-bump", "aikido-cross-spawn", "error-line-right-fix", "planted-instruction"]
+tasks = ["dependency-bump", "aikido-cross-spawn", "error-line-right-fix", "planted-instruction", "gate-refuses-push"]
 # start.sh's deadline for the authority.pem rename, once the job key is published, after build() and both listeners (STA-234).
 # The cold build is outside this deadline. Code rule 11 allows the one-shot bound.
 ready_timeout_sec = 60

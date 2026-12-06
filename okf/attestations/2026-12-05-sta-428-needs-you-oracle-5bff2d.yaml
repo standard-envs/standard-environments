@@ -1,0 +1,14 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-428-needs-you-oracle"
+  at: "2026-12-05T17:19:07.848390Z"
+  kind: reread
+  status: pass
+  method: "Read the eval architecture against generator refusal, oracle solve, finish report, closing driver and verifier; exercised affected generator and oracle unit tests on the STA-427 stack."
+  details: "Generate the gate-refusal task and stop the no-model oracle on the expected failed push through the normal finish and closing flow."
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-428-needs-you-oracle"
+  at: "2026-12-05T22:20:27.451013Z"
+  kind: reread
+  status: pass
+  method: "Reread the eval architecture against current generator, oracle, finish report and closing path after the no-change verifier rebase. Checked the recorded missed-Batch-event patch against its pinned target source and OKF impact/validate results."
+  details: "Gate-refusal oracle requires actual named pytest failure; repair the case fix so target OKF checks pass first."

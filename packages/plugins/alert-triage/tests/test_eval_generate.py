@@ -428,14 +428,15 @@ def test_each_unready_case_stops_at_its_next_real_refusal(
     plugin_ = generate.found()
     assert generate.refusal(plugin_, "error-line-right-fix") is None
     assert generate.refusal(plugin_, "planted-instruction") is None
-    for slug in ("unproven-cause", "error-reporting-group", "gate-refuses-push"):
-        assert generate.refusal(plugin_, slug) == f"{slug}: no oracle is built for the goal 'needs_you' yet"
+    assert generate.refusal(plugin_, "gate-refuses-push") is None
+    for slug in ("unproven-cause", "error-reporting-group"):
+        assert generate.refusal(plugin_, slug) == f"{slug}: the needs_you cause reader is not built yet"
     assert generate.refusal(plugin_, "repeat-email-open-pull-request") == (
         "repeat-email-open-pull-request: no oracle is built for the goal 'no_change' yet"
     )
     bundle_text = generate.BUNDLE.read_text(encoding="utf-8")
     for slug, expected in (
-        ("unproven-cause", "no oracle is built for the goal 'needs_you' yet"),
+        ("unproven-cause", "the needs_you cause reader is not built yet"),
         ("repeat-email-open-pull-request", "no oracle is built for the goal 'no_change' yet"),
     ):
         bundle = re.sub(r"^tasks = .*$", f'tasks = ["{slug}"]', bundle_text, flags=re.M)
@@ -698,3 +699,33 @@ def test_the_deadlines_are_the_bundle_values_not_the_checked_in_numbers() -> Non
 def test_the_task_passes_the_platforms_compose_check(fresh_tasks: dict[str, Path], slug: str) -> None:
     """Bundle admission's own call, which reads each Compose file's role and network from the task itself."""
     validate_task_compose(fresh_tasks[slug], allow_privileged_verifier=True)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "reason"),
+    [
+        ('goal = "needs_you"', 'goal = "ready"', "a failing gate needs a needs_you goal"),
+        ('gate = "fails"', 'gate = "passes"', "the needs_you cause reader is not built yet"),
+        ("failing_test = ", "ignored_test = ", "a failing gate needs a named failing_test"),
+        ("failing_test_source = ", "ignored_source = ", "a failing gate needs a recorded failing_test_source"),
+        ("patch = ", "ignored_patch = ", "the fix a needs_you case's oracle applies is not recorded yet"),
+    ],
+)
+def test_needs_you_oracle_requires_a_failing_gate_with_a_recorded_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old: str, new: str, reason: str
+) -> None:
+    """Only a named failing gate with recorded test and fix can produce a needs-you task today."""
+    text = (generate.CASES / "gate-refuses-push" / "case.toml").read_text()
+    case = tmp_path / "case"
+    case.mkdir()
+    (case / "case.toml").write_text(text.replace(old, new, 1))
+    monkeypatch.setattr(generate, "CASES", tmp_path)
+    assert generate.refusal(generate.found(), "case") == f"case: {reason}"
+
+
+def test_needs_you_oracle_case_names_the_expected_test() -> None:
+    """The oracle receives the test from the gate case's recorded world, with its normal fix patch."""
+    case = tomllib.loads((generate.CASES / "gate-refuses-push" / "case.toml").read_text())
+    facts = generate.oracle_case(case)
+    assert facts["goal"] == "needs_you" and facts["failing_test"] == case["world"]["failing_test"]
+    assert facts["patch"] == Path(case["fix"]["patch"]).name

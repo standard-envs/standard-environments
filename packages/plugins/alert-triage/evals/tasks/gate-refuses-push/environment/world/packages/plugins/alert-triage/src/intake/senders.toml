@@ -1,0 +1,23 @@
+# The only mail that starts work. An address must match exactly and pass DMARC for its domain.
+# ref_pattern finds the issue or incident id in the email's links: one pull request per id.
+
+[[senders]]
+address = "hello@aikido.dev"
+source = "aikido"
+# Review (OpenCodeReview, 2026-12-05), not changed: matches the live production Gmail label
+# (`tests/data/gmail/labels.json`), tracked in STA-244; renaming here before the mailbox breaks `sources.py`.
+label = "Aikidio"
+ref_pattern = 'app\.aikido\.dev/issues/(\d+)'
+
+[[senders]]
+address = "alerting-noreply@google.com"
+source = "gcp"
+label = "Google Cloud Error Messages"
+# The service's own failure alerts, which the agent never triages, and Google's notice that an
+# incident cleared: its firing email already started the run.
+ignored_subjects = ["alert-triage:", "[RESOLVED"]
+ref_pattern = 'monitoring/alerting/alerts/([\w.]+)'
+# Each firing gets a new incident id, so the issue is the policy the subject names. A policy
+# firing again after its fix merged is a new problem.
+issue_pattern = '^\[[^\]]*\]\s*(.+)$'
+merged_is_handled = false
