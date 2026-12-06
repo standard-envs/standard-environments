@@ -214,10 +214,28 @@ async def test_cancelled_upload_drains_parser_before_returning(monkeypatch):
 
     import pytest
 
+    from ge_api.services.bundle_stream import _END, ARCHIVE_READERS
+
     started = asyncio.Event()
     release = Event()
     closed = asyncio.Event()
+    finished = asyncio.Event()
     loop = asyncio.get_running_loop()
+    workers = []
+    readers = []
+    submit = ARCHIVE_READERS.submit
+
+    def track_worker(function, *args, **kwargs):
+        """Track the executor's real future, rather than its cancellable wrapper."""
+        worker = submit(function, *args, **kwargs)
+        workers.append(worker)
+
+        def completed(_worker):
+            """Signal from the reader thread when the executor work really ends."""
+            loop.call_soon_threadsafe(finished.set)
+
+        worker.add_done_callback(completed)
+        return worker
 
     class Request:
         """Hold the body open after its initial bytes."""
@@ -232,12 +250,14 @@ async def test_cancelled_upload_drains_parser_before_returning(monkeypatch):
 
     def parse(data):
         """Keep the worker running until the test releases it."""
+        readers.append(data)
         assert data.read(3) == b"abc"
         loop.call_soon_threadsafe(started.set)
         assert release.wait(2)
         return {"main.py": b"pass"}
 
     monkeypatch.setattr(harnesses, "unpack", parse)
+    monkeypatch.setattr(ARCHIVE_READERS, "submit", track_worker)
     ingest = AsyncMock()
     monkeypatch.setattr(harnesses, "ingest", ingest)
     services = SimpleNamespace(
@@ -258,10 +278,18 @@ async def test_cancelled_upload_drains_parser_before_returning(monkeypatch):
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, 0.2)
+        # Awaiting ending directly is equivalent for this source path: its worker
+        # also drains cancellation in await_without_cancelling before returning.
+        await asyncio.wait_for(finished.wait(), 0.2)
+        assert len(workers) == 1 and workers[0].done()
+        assert not workers[0].cancelled() and workers[0].exception() is None
         assert closed.is_set()
         ingest.assert_not_awaited()
     finally:
         release.set()
+        if readers and workers and not workers[0].done():
+            readers[0].raw._chunks.put_nowait(_END)
+            await asyncio.wait_for(finished.wait(), 0.2)
         await asyncio.gather(task, return_exceptions=True)
 
 
