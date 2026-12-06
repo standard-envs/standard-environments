@@ -829,12 +829,13 @@ function overflowWindow(
         beforeConversationCursor(row, after) && !beforeConversationCursor(row, activeTail.floor))
     : undefined;
   const base = data ?? [];
-  const windowRows = pages > 0
-    ? base.slice(0, PLUGIN_HISTORY_PAGE_SIZE)
-    : floorCreatedAt !== undefined && floorId !== undefined
-      ? base.slice(0, PLUGIN_HISTORY_PAGE_SIZE).filter(/** Keep overflow rows down to the displayed floor. */ (row) =>
-          !beforeConversationCursor({ createdAt: row.createdAt, id: row.sessionId }, { createdAt: floorCreatedAt, id: floorId }))
-      : [];
+  let windowRows: typeof base = [];
+  if (pages > 0) {
+    windowRows = base.slice(0, PLUGIN_HISTORY_PAGE_SIZE);
+  } else if (floorCreatedAt !== undefined && floorId !== undefined) {
+    windowRows = base.slice(0, PLUGIN_HISTORY_PAGE_SIZE).filter(/** Keep overflow rows down to the displayed floor. */ (row) =>
+      !beforeConversationCursor({ createdAt: row.createdAt, id: row.sessionId }, { createdAt: floorCreatedAt, id: floorId }));
+  }
   const local = retainedOverflowItems ?? windowRows.map(conversationRow);
   const fullWindow = !retainedOverflowItems && windowRows.length === PLUGIN_HISTORY_PAGE_SIZE;
   const boundaryRow = data && data.length > PLUGIN_HISTORY_PAGE_SIZE && fullWindow ? data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
