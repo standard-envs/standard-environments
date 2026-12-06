@@ -203,7 +203,7 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `6d79379682fafda4f44d8aa4258c9f0de924006f` (`2026-12-05`, `harbor-patches#126`): the fork's patches replayed onto upstream Harbor v0.28.0 as `patched/v0.28.0` (STA-377), with GE ported to 0.28's error-policy rows, Docker options check and trial-config fields in STA-378. The pin before it, `a3dc0410` (`harbor-patches#125`, on `patched/v0.25.0`), made `SingleStepTrial._run_agent` record an error whose policy row counts its reward and go on, so a host-process agent that runs out of context or output tokens is graded instead of ending its one-machine trial void. See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
+Current pin: `72b7b9baf8146e3c00908075d6bdd1c2176a32d9` (`2026-12-06`, `harbor-patches#127` / `fix/agent-install-drift` head, `F-agent-install-drift`): draft pin on `harbor-patches#127` for beast gateway smokes fixing install drift across `hermes` (`HERMES_HOME` exported before `install.sh`, `--skip-computer-use`, pinned `v0.23.3`), `openhands` (`'mcp<2.0'` across pip/git specs), `trae-agent` (`e839e559ac` + `--with 'pydantic<2.14.0'`), and `kimi-cli` (`1.51.0`). The pin before it, `6d79379682fafda4f44d8aa4258c9f0de924006f` (`2026-12-05`, `harbor-patches#126`), replayed the fork's patches onto upstream Harbor v0.28.0 as `patched/v0.28.0` (STA-377/STA-378). See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).
 

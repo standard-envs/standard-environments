@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-05T20:35:00Z"
+timestamp: "2026-12-06T03:38:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -1042,3 +1042,32 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
   exception on both pins through GE's job config. A copy whose `solve.sh` exits 3 scored 1.0 on
   both, and only 0.28 recorded `NonZeroAgentExitCodeError`.
 - Not verified: no platform trial has run on this pin. The 24 gateway smoke trials are pending.
+
+## 2026-12-06 pin move for agent install drift
+
+The pin moved from `6d793796` (`patched/v0.28.0`) to `72b7b9ba`, the `fix/agent-install-drift`
+branch head on `harbor-patches#127` (`F-agent-install-drift`), as a draft GE pin so beast can run
+the four gateway smokes before `harbor-patches#127` merges by rebase into `patched/v0.28.0`.
+`packages/ge-core/pyproject.toml`, `packages/ge-criteria/pyproject.toml`, and `uv.lock` move only
+the `harbor` and `harbor-rewardkit` git revisions (`6d793796` -> `72b7b9ba`); no transitive
+dependency versions change.
+
+- **#127 (`hermes`, `48691d77`).** Exports `HERMES_HOME="${HERMES_HOME:-/tmp/hermes}"` and creates
+  `sessions`/`skills`/`memories` before running `install.sh` (previously created under `/root/.hermes`
+  before `run()` set `HERMES_HOME`, failing `hermes --version` with `NoCommittedEnvironment`), passes
+  `--skip-computer-use` (avoids headless `cua-driver` X11 build failures) and `--hermes-home "$HERMES_HOME"`,
+  and pins `_DEFAULT_HERMES_VERSION = "v0.23.3"` (tag `2026-11-20T00:34:38Z`, newest release
+  `<= 2026-11-21` carrying Hermes's package-manager `pm/` environment flow), keeping `install.sh`
+  fetched from `_DEFAULT_HERMES_VERSION` even across `--branch` overrides.
+- **#127 (`openhands`, `7d88c106`).** Quotes the package specifier via `shlex.quote` and constrains
+  `'mcp<2.0'` across all three install branches (`git_version`, `_version`, default) so `fastmcp<3`
+  stays on `mcp 1.x` with `pydantic-settings` installed.
+- **#127 (`trae-agent`, `90aca1aa`).** Pins `_DEFAULT_TRAE_AGENT_REV = "e839e559ac61bdd0e057c375dd1dee391fee797d"`
+  (`2026-02-05`) and passes `--with 'pydantic<2.14.0'` (with `shlex.quote` on the package spec) so
+  upstream's pinned `mcp==1.12.2` keeps `pydantic._internal._typing_extra.eval_type_backport`.
+- **#127 (`kimi-cli`, `72b7b9ba`).** Pins `_DEFAULT_KIMI_CLI_VERSION = "1.51.0"`; upstream `1.52.0`
+  archived `kimi-cli` behind `_deprecation_gate` (`kimi-code` replacement is a separate product call).
+- Unit-tested in Harbor (`129 passed` across the 4 agent test files; `5048 passed, 256 skipped` in
+  `tests/unit/agents/installed/`) and in GE (`652 passed` across `test_harbor_pin*.py` +
+  `test_harness*.py`; `845 passed, 11 skipped` across all 17 `HARBOR_READERS` files).
+- Not verified: no gateway or model trial has run on this pin yet; beast gateway smokes are next.
