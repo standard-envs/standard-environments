@@ -611,6 +611,11 @@ in the app. Each `leaderboard` row carries its tokens per round split into input
 the page does not draw yet, and no reasoning tokens, since a leaderboard row's usage (`LeaderboardRoundUsage`) records none. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
+A row's Details panel (`Evidence` in `leaderboard-table.tsx`) prints its Provider, its Options and its Judges as
+the Leaderboard tab's cells do (2026-12-05, STA-335; `leaderboard-format.ts`): Options omits a `reasoning_effort`
+the Reasoning cell already reads the same and prints a dash when none is left, and each judge is one short model
+line with its task count as a muted figure beside it, unless that one judge graded every task of the row.
+
 On every lane, `render.ts` lays out the leaderboard part's values differently from the app's table
 (`web/src/components/leaderboard-table.tsx`, which keeps its layout). It shows the header and five rows and scrolls the rest inside the frame;
 every row stays reachable and print shows them all. One cell holds the model with its harness, version and reasoning

@@ -705,7 +705,11 @@ stays listed), and prints a dash when no option is left; the hover title keeps e
 (`custom-benchmark-rounds.tsx`) builds its Judge and Options cells the same way and has no Columns picker. The
 Columns checklist (`column-picker.tsx`) hides any Leaderboard-tab column for the viewer alone: every column
 shows by default, and the choice is kept in browser storage under `ge.leaderboard-columns:<user id>`
-(`leaderboard-columns.ts`).
+(`leaderboard-columns.ts`). The incomplete-round cards (`IncompleteRoundProgress`, `RowRoundProgress` and the
+missing-task list's Contributors line in `round-completion.tsx`) and a row's Details panel (`Evidence` in
+`leaderboard-table.tsx`) print Judge, Options and Contributors through the same `judgeLines`, `optionsCell` and
+`contributorLines` formats, as a labelled `CountedLines` list; only the launcher's "Keep the round's judge" choice
+still reads the full `judgesText` string.
 The "Closest incomplete round" section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor

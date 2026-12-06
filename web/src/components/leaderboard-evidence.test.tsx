@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import fixture from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { rowSchema } from "@/data/custom-benchmark-leaderboard";
+import { linesBeside } from "./counted-lines.test-support";
 import { Evidence } from "./leaderboard-table";
 
 const replica = vi.hoisted(() => ({ client: undefined as unknown }));
@@ -79,4 +80,14 @@ it("keeps restored inline grades when a row also names its part", () => {
   fireEvent(details, new Event("toggle"));
   expect(screen.getByText(sample.task_name)).toBeInTheDocument();
   expect(screen.queryByText("Task grades are unavailable.")).toBeNull();
+});
+
+it("prints a row's judges and options as the table's cells do", () => {
+  const parsed = rowSchema.parse(fixture.items[0]);
+  /** The fixture's judge, regraded to `model` over `trialCount` tasks. */
+  const judge = (model: string, trialCount: number) => ({...parsed.configuration.judges[0], model, trialCount});
+  const row = {...parsed, task_count: 10, configuration: {...parsed.configuration, agentOptions: {reasoning_effort: "xhigh", max_turns: 80}, judges: [judge("claude-haiku-5-5", 7), judge("claude-opus-5-5", 3)]}};
+  render(<Evidence row={row} benchmarkId="00000000-0000-4000-8000-000000000001" />);
+  expect(linesBeside(document.body, "Judges:")).toEqual([["claude-haiku-5-5", "7"], ["claude-opus-5-5", "3"]]);
+  expect(screen.getByText("Options: max_turns=80")).toBeInTheDocument();
 });

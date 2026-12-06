@@ -6,7 +6,8 @@ import { effortLabel } from "@/lib/effort-label";
 import { taskPageHref } from "@/lib/task-links";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardRoundUsageCells, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
-import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import { CountedLines } from "@/components/counted-lines";
+import { frozenSuffix, judgeLines, optionsCell } from "@/lib/leaderboard-format";
 import { evidenceSchema, type BenchmarkLeaderboardRow } from "@/data/custom-benchmark-leaderboard";
 import { GROUP_OWNERS } from "@/data/leaderboard-group-owners";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
@@ -150,9 +151,11 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
       else if (key && zero?.connection?.state.current) setOpened({key, zero, offline: zero.connection.state.current.name !== "connected"});
     }}>
       <summary className="inline-flex cursor-pointer rounded border border-border px-2 py-1 text-accent hover:bg-elev">Details</summary>
-      <p className="my-2 whitespace-normal">
-        Provider: {row.configuration.modelProvider} · {optionsText(row.configuration.agentOptions)} · Judges: {judgesText(row.configuration.judges)}
-      </p>
+      <div className="my-2 flex flex-wrap items-baseline gap-x-3 whitespace-normal">
+        <span>{`Provider: ${row.configuration.modelProvider}`}</span>
+        <span>{`Options: ${optionsCell(row.configuration.agentOptions, row.configuration)}`}</span>
+        <CountedLines label="Judges:" lines={judgeLines(row.configuration.judges, row.task_count)} />
+      </div>
       {row.original_configurations.length > 1 && <p className="my-2 whitespace-normal">Execution settings vary across contributing runs. Original configurations retain each variant.</p>}
       {row.original_configurations.length > 0 && <details><summary>Original configurations ({row.original_configurations.length})</summary><pre className="whitespace-pre-wrap">{JSON.stringify(row.original_configurations, null, 2)}</pre></details>}
       {row.usage?.per_round && <div className="my-2 whitespace-normal" title={leaderboardUsageTitle(row.usage)}>

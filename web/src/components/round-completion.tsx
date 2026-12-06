@@ -13,7 +13,6 @@ import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, isConvertedRound, type Conver
 import { useStartCampaign } from "@/data/campaigns-hooks";
 import {
   type CompletionJudge,
-  type DatasetLeaderboardContributor,
   type DatasetLeaderboardMissingTask,
   type DatasetLeaderboardProgress,
   type DatasetLeaderboardProgressConfiguration,
@@ -33,17 +32,13 @@ import { CONVERT_OWN_ROUTE, CONVERT_SELF_HOSTED } from "@/lib/campaign-copy";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { cardRowKey, listingStalledMessage } from "@/lib/harness-versions";
 import { useIdentity } from "@/lib/identity";
-import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import { CountedLines } from "@/components/counted-lines";
+import { contributorLines, frozenSuffix, judgeLines, judgesText, optionsCell } from "@/lib/leaderboard-format";
 import { configurationModelLabel, isSelfHostedAlias } from "@/lib/self-hosted";
 
 /** A round's model identity as a panel shows it; a progress read adds its routes. */
 type RoundConfiguration = LeaderboardConfiguration &
   Partial<Pick<DatasetLeaderboardProgressConfiguration, "credentialSource">>;
-
-/** Each contributor with their task count, largest share first, as the API orders them. */
-export function contributorsText(contributors: readonly DatasetLeaderboardContributor[]): string {
-  return contributors.map((share) => `${share.name} · ${share.taskCount}`).join(", ") || "—";
-}
 
 type CompletionPlan = {
   readonly missingTaskCount: number;
@@ -1096,12 +1091,15 @@ export function IncompleteRoundProgress({
         runsHref={(groupId) => `/benchmarks/${datasetId}?view=runs&group=${groupId}`}
         convertible
       />
-      <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
+      <div className="mt-1 text-faint">
+        <CountedLines label="Contributors:" lines={contributorLines(progress.contributors, progress.taskCount)} />
+      </div>
       <p className="mt-1 text-faint">{setupLine(configuration, progress.roundNumber)}</p>
       {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
-      <p className="mt-1 text-faint">
-        {`Judge: ${judgesText(configuration.judges)} · Options: ${optionsText(configuration.agentOptions)}`}
-      </p>
+      <div className="mt-1 text-faint">
+        <CountedLines label="Judge:" lines={judgeLines(configuration.judges, progress.taskCount)} />
+      </div>
+      <p className="mt-1 text-faint">{`Options: ${optionsCell(configuration.agentOptions, configuration)}`}</p>
       <details className="mt-2" open={missingCount <= 10}>
         <summary className="cursor-pointer text-accent">
           {missingCount} missing task{missingCount === 1 ? "" : "s"}
@@ -1246,9 +1244,10 @@ export function RowRoundProgress({
         />
       ) : null}
       <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>
-      <p className="mt-1 text-faint">
-        {`Judge: ${judgesText(round.configuration.judges)} · Options: ${optionsText(round.configuration.agentOptions)}`}
-      </p>
+      <div className="mt-1 text-faint">
+        <CountedLines label="Judge:" lines={judgeLines(round.configuration.judges, round.taskCount)} />
+      </div>
+      <p className="mt-1 text-faint">{`Options: ${optionsCell(round.configuration.agentOptions, round.configuration)}`}</p>
       <RoundGapDetails key={`gap:${round.key}`} target={round.target} missingCount={missingCount} />
       <RoundPager
         offset={offset}
@@ -1313,7 +1312,9 @@ function RoundGapDetails({
         <p role="alert" className="mt-2 text-err">{settled.message}</p>
       ) : (
         <>
-          <p className="mt-2 text-faint">{`Contributors: ${contributorsText(settled.progress.contributors)}`}</p>
+          <div className="mt-2 text-faint">
+            <CountedLines label="Contributors:" lines={contributorLines(settled.progress.contributors, settled.progress.taskCount)} />
+          </div>
           {routes ? <p className="mt-1 text-faint">{routes}</p> : null}
           <MissingTaskList
             tasks={settled.progress.missingTasks}

@@ -19,3 +19,38 @@
   status: pass
   method: "Read the docs-authoring paragraph on the Benchmarks guide's Open a benchmark section against docs_seed/benchmarks.json's new benchmarks-open-a-benchmark-columns block, and the dataset-taxonomy-publication Leaderboard-tab cell paragraph against leaderboard-format.ts, column-picker.tsx, leaderboard-columns.ts and custom-benchmark-rounds.tsx after the review fixes; the rest of both notes was not re-read."
   details: "STA-335: Columns guide paragraph; Options cell keeps a reasoning_effort the Reasoning cell does not read the same."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:29:26.569043Z"
+  kind: reread
+  status: pass
+  method: "Read the new incomplete-round-card and Details-panel sentences against leaderboard-table.tsx (Evidence), round-completion.tsx (IncompleteRoundProgress, RowRoundProgress, RoundGapDetails, the launcher's judgesText radio label), counted-lines.tsx and leaderboard-format.ts; the rest of each note was not re-read."
+  details: "STA-335 parity: the incomplete-round cards and a row's Details panel print Judge, Options and Contributors as the table's cells do."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:29:26.569043Z"
+  kind: reread
+  status: pass
+  method: "Read the new incomplete-round-card and Details-panel sentences against leaderboard-table.tsx (Evidence), round-completion.tsx (IncompleteRoundProgress, RowRoundProgress, RoundGapDetails, the launcher's judgesText radio label), counted-lines.tsx and leaderboard-format.ts; the rest of each note was not re-read."
+  details: "STA-335 parity: the incomplete-round cards and a row's Details panel print Judge, Options and Contributors as the table's cells do."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:29:53.114318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the Details panel, the Judges, Options and Contributors lines, optionsText, judgesText, leaderboard-table and round-completion; no match in any. The notes were not read in full."
+  details: "STA-335 parity: named only because custom-benchmarks.md changed (a row's Details panel format); none describes that panel or the card lines."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:29:53.114318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the Details panel, the Judges, Options and Contributors lines, optionsText, judgesText, leaderboard-table and round-completion; no match in any. The notes were not read in full."
+  details: "STA-335 parity: named only because custom-benchmarks.md changed (a row's Details panel format); none describes that panel or the card lines."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-335-oss-leaderboard-polish"
+  at: "2026-12-06T04:29:53.114318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the Details panel, the Judges, Options and Contributors lines, optionsText, judgesText, leaderboard-table and round-completion; no match in any. The notes were not read in full."
+  details: "STA-335 parity: named only because custom-benchmarks.md changed (a row's Details panel format); none describes that panel or the card lines."

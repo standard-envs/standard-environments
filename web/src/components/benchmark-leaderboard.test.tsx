@@ -23,6 +23,7 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { BenchmarkLeaderboard } from "./benchmark-leaderboard";
+import { linesBeside } from "./counted-lines.test-support";
 
 /** The classes the shared small button carries, so a clickable without them reads as text (UI rule 1). */
 const BUTTON_CLASSES = buttonVariants({ size: "sm" }).split(" ");
@@ -281,19 +282,18 @@ describe("BenchmarkLeaderboard", () => {
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Mean so far 0.6840",
     );
-    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
-      'Judge: claude-code/claude-haiku-4-5-20251001 · default effort (479) · Options: reasoning_effort="xhigh"',
-    );
+    const card = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(within(card).getByText("claude-haiku-4-5-20251001").nextElementSibling).toHaveTextContent("479");
+    // The requested effort is the Reasoning figure the card's setup line already shows.
+    expect(within(card).getByText("Options: —")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",
     );
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Closest incomplete round",
     );
-    expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
-      "Contributors: Ada · 300, Contributor · 179",
-    );
-    expect(screen.getByText("Ada")).toBeInTheDocument();
+    expect(linesBeside(card, "Contributors:")).toEqual([["Ada", "300"], ["Contributor", "179"]]);
+    expect(within(screen.getByRole("table")).getByText("Ada")).toBeInTheDocument();
     const analysis = screen.getByRole("link", { name: "View analysis" });
     expect(analysis).toHaveAttribute("href", "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10");
     expect(analysis).toHaveClass(...BUTTON_CLASSES);

@@ -7,7 +7,7 @@ import * as campaignsApi from "@/data/campaigns-client";
 import * as clientApi from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
-import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type RoundCompletion } from "@/data/dataset-client";
+import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type DatasetLeaderboardProgress, type RoundCompletion } from "@/data/dataset-client";
 import fixture from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import { storedPageSchema } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema } from "@/data/leaderboard-model-groups";
@@ -16,6 +16,7 @@ import type { AgentRosterEntry } from "@/contracts";
 
 import { CONVERT_OWN_ROUTE } from "@/lib/campaign-copy";
 
+import { linesBeside } from "./counted-lines.test-support";
 import { IncompleteRoundProgress, RowRoundProgress, incompleteRowRounds, type RoundRow, type RowRound } from "./round-completion";
 
 const { push } = vi.hoisted(/** The router push a started campaign navigates with. */ () => ({ push: vi.fn() }));
@@ -1323,4 +1324,74 @@ it("returns to the defaults when the other action opens after a failure", /** On
   expect(await screen.findByRole("alert")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
   await waitFor(() => expect(plan).toHaveBeenLastCalledWith(standard(1), null, null, null));
+});
+
+/** A round's judges, options and contributors as the leaderboard table's cells carry them. */
+const SETUP: Pick<DatasetLeaderboardProgress, "configuration" | "contributors"> = {
+  configuration: {
+    ...CONFIGURATION,
+    judges: [
+      { backend: "claude-code", model: "claude-haiku-5-5", effort: "provider_default", modelQuantization: null, credentialSource: "byo_api_key", credentialProvider: "anthropic", trialCount: 2 },
+      { backend: "claude-code", model: "claude-opus-5-5", effort: "provider_default", modelQuantization: null, credentialSource: "byo_api_key", credentialProvider: "anthropic", trialCount: 1 },
+    ],
+    agentOptions: { reasoning_effort: "high", max_turns: 80 },
+    credentialSource: null,
+  },
+  contributors: [{ name: "Dev Contributor", taskCount: 2 }, { name: "Dev Reviewer", taskCount: 1 }],
+};
+
+describe("a round card's setup lines", /** The Judge, Options and Contributors lines read as the leaderboard table's cells do. */ () => {
+  /** The progress a dataset's incomplete round carries, with `SETUP`'s configuration and contributors. */
+  const progress = (): DatasetLeaderboardProgress => ({
+    ...SETUP,
+    roundNumber: 1,
+    roundKey: { config_digest: CONFIGURATION.digest, round_pool: "community", round_number: 1 },
+    coveredTaskCount: 3,
+    olderVersionTaskCount: 0,
+    taskCount: 4,
+    latestCompletedAt: "2026-11-27T00:00:00Z",
+    missingTaskTotal: 1,
+    missingTaskLimit: 20,
+    missingTaskOffset: 0,
+    missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
+  });
+
+  it("prints a dataset round's judges and contributors as short lines with their counts, and its options without the repeated effort", /** The three lines the table's cells print. */ () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <IncompleteRoundProgress
+          datasetId="22222222-2222-4222-8222-222222222222"
+          progress={progress()}
+          incompleteRoundTotal={1}
+          incompleteRoundOffset={0}
+          onIncompleteOffsetChange={vi.fn()}
+          onMissingOffsetChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(linesBeside(round, "Judge:")).toEqual([["claude-haiku-5-5", "2"], ["claude-opus-5-5", "1"]]);
+    expect(linesBeside(round, "Contributors:")).toEqual([["Dev Contributor", "2"], ["Dev Reviewer", "1"]]);
+    expect(within(round).getByText("Options: max_turns=80")).toBeInTheDocument();
+  });
+
+  it("prints a row's incomplete round with the same judge lines and options", /** The private and model-group pages' card. */ () => {
+    mount(incompleteRowRounds([row({ configuration: SETUP.configuration })], (_row, roundNumber) => standard(roundNumber)));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    expect(linesBeside(round, "Judge:")).toEqual([["claude-haiku-5-5", "2"], ["claude-opus-5-5", "1"]]);
+    expect(within(round).getByText("Options: max_turns=80")).toBeInTheDocument();
+  });
+
+  it("prints the contributors a row round's opened list reads as lines with their counts", /** The list's own contributors line. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundGap").mockResolvedValue(progress());
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
+
+    await user.click(screen.getByText("1 missing task"));
+
+    const round = screen.getByRole("region", { name: "Incomplete benchmark round" });
+    await waitFor(() => expect(linesBeside(round, "Contributors:")).toEqual([["Dev Contributor", "2"], ["Dev Reviewer", "1"]]));
+  });
 });
