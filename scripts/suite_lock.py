@@ -15,7 +15,6 @@ import subprocess
 import sys
 from contextlib import suppress
 from pathlib import Path
-from urllib.parse import unquote_plus
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
 _CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
@@ -31,38 +30,11 @@ def lock_path(*, uid: int | None = None) -> str:
 
 #: How many lanes may run at once. A gate takes one, and more when they are free.
 SLOT_COUNT = 10
-#: The database every slot holder runs on, one per account like the lock (`_u<euid>`),
-#: so holding slot n owns its `_gw<n>`; `main` here and `bounded_suite.run` export it.
-SLOT_DATABASE = "ge_test_slot"
-#: The server a caller that names none gets: the default of `ge_api.testing`.
-#: This file imports only the standard library, so it holds a copy that a test pins.
-DEFAULT_TEST_URL = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test"
-#: The query keys that name a database: asyncpg reads `database`, psycopg `dbname`.
-DATABASE_KEYS = frozenset({"database", "dbname"})
-#: SQLAlchemy's URL grammar, as `ge_api.testing` parses it: server, /database, ?query.
-#: A password may hold `#` or `?`, so the server part is kept exactly as written.
-_URL = re.compile(r"([\w+]+://(?:[^:/]*(?::[^@]*)?@)?[^/?]*)(?:/[^?]*)?(\?.*)?", re.S)
 
 
-def slot_environment(
-    index: int, url: str | None = None, *, uid: int | None = None
-) -> dict[str, str]:
-    """What the holder of slot *index* exports: its worker id and the slot database of
-    account *uid* (the lock's owner) on the server of the caller's *url*."""
-    owner = os.geteuid() if uid is None else uid
-    match = _URL.fullmatch(DEFAULT_TEST_URL if url is None else url)
-    if match is None:
-        raise ValueError("GE_API_TEST_DATABASE_URL is not a database URL")
-    # The dialects apply the query after the path, so drop every key naming a database.
-    pairs = (match[2] or "?")[1:].split("&")
-    kept = [
-        pair
-        for pair in pairs
-        if unquote_plus(pair.partition("=")[0]) not in DATABASE_KEYS
-    ]
-    query = "&".join(kept)
-    slot = f"{match[1]}/{SLOT_DATABASE}_u{owner}{'?' + query if query else ''}"
-    return {"PYTEST_XDIST_WORKER": f"gw{index}", "GE_API_TEST_DATABASE_URL": slot}
+def slot_environment(index: int) -> dict[str, str]:
+    """What the holder of slot *index* exports: its worker id."""
+    return {"PYTEST_XDIST_WORKER": f"gw{index}"}
 
 
 def _directory() -> str:
@@ -861,8 +833,7 @@ def main() -> int:
     try:
         # The command holds the slot whatever it is, as with `gw<n>`;
         # the Zero gate is no pytest.
-        caller = os.environ.get("GE_API_TEST_DATABASE_URL")
-        env = os.environ | {"TMPDIR": temp} | slot_environment(slots.indexes[0], caller)
+        env = os.environ | {"TMPDIR": temp} | slot_environment(slots.indexes[0])
         if "PYTEST_ADDOPTS" in env:
             env["PYTEST_ADDOPTS"] = serial_options(env["PYTEST_ADDOPTS"])
         return subprocess.run(

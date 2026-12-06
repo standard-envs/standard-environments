@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/agent2-sta-503"
+  at: "2026-12-06T06:57:20.087273Z"
+  kind: reread
+  status: pass
+  method: "Read the slot-environment passages (worker id and database URL; the merge-check lane sentence) against scripts/suite_lock.py slot_environment and its two callers, bounded_suite.run and suite_lock.main. Rest of each note not re-read."
+  details: "STA-503: a slot holder exports only PYTEST_XDIST_WORKER; the ge_test_slot_u<euid> database URL export is gone."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/agent2-sta-503"
+  at: "2026-12-06T06:57:20.087273Z"
+  kind: reread
+  status: pass
+  method: "Read the slot-environment passages (worker id and database URL; the merge-check lane sentence) against scripts/suite_lock.py slot_environment and its two callers, bounded_suite.run and suite_lock.main. Rest of each note not re-read."
+  details: "STA-503: a slot holder exports only PYTEST_XDIST_WORKER; the ge_test_slot_u<euid> database URL export is gone."

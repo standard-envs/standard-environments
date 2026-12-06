@@ -658,9 +658,8 @@ def _run(
     return bounded_suite.run(planned, budget, [], cwd=tmp_path, workers=workers)
 
 
-def test_lanes_run_on_their_own_worker_databases(tmp_path: Path) -> None:
-    """Each lane takes an xdist worker identity, and with it the fresh database
-    `ge_api.testing.worker_database_url` derives for that worker."""
+def test_lanes_run_on_their_own_worker_ids(tmp_path: Path) -> None:
+    """Each lane takes its own xdist worker identity."""
     record = (
         "import os, pathlib\n\n\ndef test_lane():\n"
         f"    pathlib.Path({str(tmp_path)!r}, os.environ['PYTEST_XDIST_WORKER'])"
@@ -707,7 +706,7 @@ def test_a_process_over_its_share_ends_the_run(
 
 
 def test_a_slot_index_is_the_worker_identity(tmp_path: Path) -> None:
-    """The lane's database follows the slot it holds, not its place in the run."""
+    """The lane's worker id follows the slot it holds, not its place in the run."""
     record = (
         "import os, pathlib\n\n\ndef test_lane():\n"
         f"    pathlib.Path({str(tmp_path)!r}, os.environ['PYTEST_XDIST_WORKER'])"

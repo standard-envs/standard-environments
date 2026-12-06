@@ -118,30 +118,20 @@ Rules to remember:
 - `ge-okf validate okf/ --profile ge-graph --strict`: 103 files, 0 errors. `freshness` lists 18 existing warnings and never blocks.
 - Untracked files count as changed paths for `impact`, so you can check before you commit.
 
-## Step 4: how the per-ticket test database comes to exist (RAN)
+## Step 4: how a test gets its data (RAN)
 
 ```mermaid
 flowchart TD
-  env["GE_API_TEST_DATABASE_URL<br/>postgresql+asyncpg://ge:ge@HOST:PORT/ge_test_TICKET<br/>(unset: DEFAULT_TEST_DSN = localhost:5432/ge_test)"] --> rootc
-  rootc["root conftest.py pytest_configure :70<br/>only under xdist (-n auto): worker = gwN<br/>recreate_worker_database -> DROP + CREATE ge_test_TICKET_gwN"] --> du
-  du["fixture database_url (session) testing.py:406<br/>worker_database_url(): add _gwN suffix<br/>ensure_database(): CREATE DATABASE if absent, never drops"] --> cfg["configure_test_database_url():<br/>sets GE_API_DATABASE_URL, clears settings cache"]
-  cfg --> md["fixture migrated_database (session) :426<br/>migrate_test_database(): alembic upgrade head<br/>(rebuild once if another checkout's schema is found)"]
-  md --> eng["engine -> session fixture :465<br/>each test: outer transaction, savepoint on commit,<br/>rolled back at the end"]
-  md -. "tests that commit or alter schema" .-> iso["isolated_engine :438<br/>temporary_migrated_database():<br/>CREATE DATABASE ... TEMPLATE ge_test_TICKET_tpl_HASH,<br/>dropped afterwards"]
-  guard["Guard: names must match ge_test[a-z0-9_]*<br/>templates / rebuilds / worker recreate refuse anything else"] -.-> du
+  gate["pre-push gate: bounded_suite.py lane n<br/>(holds slot n of ten)"] -->|"exports PYTEST_XDIST_WORKER=gwN"| rootc
+  rootc["root conftest.py pytest_configure<br/>accepts only gw plus digits, sets GE_TEST_WORKER_SUFFIX=_gwN"] --> test
+  test["each test mocks the session<br/>no database: STA-107 removed the database fixtures"] --> fx["shared fixtures from ge_api.testing:<br/>as_user headers, bundle_storage in tmp_path"]
+  env["GE_API_TEST_DATABASE_URL<br/>left exactly as the caller set it"] -.-> test
 ```
 
-*From `GE_API_TEST_DATABASE_URL` to per-worker and per-test isolation (`services/api/src/ge_api/testing.py`).*
-
-![Terminal capture of worker_database_url, ensure_database, migrate_test_database (7.7 s, 166 tables), guards refusing non-ge_test names, and a template database created and dropped](/media/contribution-loop/test-db-terminal.png)
-
-*Real output against the local Postgres only: `worker_database_url(base, "gw3")` gives `ge_test_rampup_t123_gw3`; `ensure_database` created the DB in 0.50 s (a second call is a no-op); `migrate_test_database` took 7.7 s and stamped `alembic_version = b7e1a6c93f20` with 166 tables; guards refused every non-`ge_test…` name; a template database was built and cloned with `CREATE DATABASE … TEMPLATE … STRATEGY FILE_COPY` (12.6 s); the clone was dropped afterwards, the template stays.*
-
-- You export `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` (CLAUDE.md Tests rule 5).
-- Fixture `database_url` (`testing.py:406`) derives a per-xdist-worker name; `ensure_database` (`:109`) is `CREATE DATABASE` if absent and **never drops**; `migrated_database` (`:426`) runs `alembic upgrade head`.
-- The root `conftest.py:70` drops and recreates only a validated `ge_test_<ticket>_gwN` before each worker starts: the only place a DB is dropped.
-- The per-test `session` fixture (`:465`) wraps each test in an outer transaction that is rolled back, so a handler's `commit()` does not leak.
-- Names must match `ge_test[a-z0-9_]*`; uppercase or hyphens are refused.
+- Tests use no database: STA-107 removed the `database_url`, `migrated_database` and `session` fixtures, so a test mocks the session (CLAUDE.md Tests rules 5 and 9).
+- The gate gives each lane the worker id `gw<n>` of the slot it holds. The root `conftest.py` `pytest_configure` refuses any other form and puts `_gw<n>` in `GE_TEST_WORKER_SUFFIX`.
+- A lane leaves `GE_API_TEST_DATABASE_URL` as you set it and exports no database name of its own.
+- `services/api/tests/conftest.py` imports its fixtures by name from `ge_api.testing`, such as `as_user` (headers that authenticate as a dev user) and `bundle_storage` (a `LocalFileStorage` in `tmp_path`).
 - The shared Cloud SQL named in `.env` is never touched by tests (Database rules 1 and 2).
 
 ## What cannot run on Windows (measured)
@@ -160,7 +150,7 @@ flowchart TD
 
 - The workspace branch seen here was 3 commits ahead of a merge base behind `main`; `git diff origin/main` would include other people's work. CLAUDE.md Git rule 2: fast-forward root `main` before creating a worktree.
 - If `origin/HEAD` points somewhere other than `main`, the hook sees a different diff (`git remote set-head origin main` fixed a ~250-path surprise in a scratch clone).
-- `xdist` uses one database per worker; `--dist worksteal` lets an idle worker take single tests from a busy one, so no long file holds a suite (`Makefile`).
+- `xdist` gives each worker its own id `gw<n>`; `--dist worksteal` lets an idle worker take single tests from a busy one, so no long file holds a suite (`Makefile`).
 - CLAUDE.md: long commands run as a background process with a watcher; delegated Claude agents run Sonnet 5.5 and never spawn further agents.
 
 ## Where to start reading
@@ -172,7 +162,7 @@ flowchart TD
 5. `okf/coverage-policy.json` and the frontmatter of `okf/architectures/run-submission.md`.
 6. `packages/ge-okf/src/ge_okf/impact.py:414 check_impact` and `attestations.py`.
 7. One recent file in `okf/attestations/`, e.g. `2026-10-16-task-qa-review-coverage-700236.yaml`.
-8. `services/api/src/ge_api/testing.py:83-262` and `:391-470`, then `services/api/tests/conftest.py`.
+8. `services/api/tests/conftest.py`, then the fixtures it imports from `services/api/src/ge_api/testing.py` (`as_user`, `bundle_storage`).
 9. `scripts/review_receipt.py:27-70, :338`.
 
 ## Try it
@@ -192,4 +182,4 @@ uv run ge-okf attest okf/architectures/run-outcome-classification.md --by you/tr
 
 (On Windows only the first command, `impact`, works; `attest` crashes as the table above says.) Re-run `impact`: `PASSED`, with a new `okf/attestations/<today>-<branch>-<hash>.yaml` holding two records. To see the gate's choices without running them, put the changed paths in a manifest and run `python3 scripts/run_touched_tests.py --gate-targets <manifest.json>`; for these two files it prints `contracts-okf contracts-temp contracts-openapi contracts-schema lint-py type-py lint-web`.
 
-Test DB: `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_mything uv run pytest services/api/tests/test_jobs_api.py -q`. Expect `ge_test_mything` in `\l` (and `ge_test_mything_gw0…` with `-n auto`).
+Test run: `uv run pytest services/api/tests/test_jobs_api.py -q`. It creates no `ge_test_*` database.

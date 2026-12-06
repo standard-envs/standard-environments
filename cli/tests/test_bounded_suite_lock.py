@@ -14,7 +14,6 @@ from pathlib import Path
 from textwrap import dedent
 
 import pytest
-from sqlalchemy.engine import make_url
 
 from scripts import suite_lock
 from scripts.lanes import bounded_suite
@@ -1289,16 +1288,9 @@ def test_a_python_without_pidfd_open_watches_proc_instead(
     assert added == ["/proc/123"]
 
 
-OWNED = f"ge_test_slot_u{os.geteuid()}"
-SLOT_DATABASE = f"postgresql+asyncpg://ge:ge@localhost:5432/{OWNED}"
 CALLER_DATABASE = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_2339_x"
 OTHER_SERVER = "postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup_t123"
-OTHER_SERVER_SLOT = f"postgresql+asyncpg://ge:ge@127.0.0.1:62754/{OWNED}"
-CALLERS = [
-    (CALLER_DATABASE, SLOT_DATABASE),
-    (None, SLOT_DATABASE),
-    (OTHER_SERVER, OTHER_SERVER_SLOT),
-]
+CALLERS = [CALLER_DATABASE, None, OTHER_SERVER]
 PROBE = (
     "import os\n\n\ndef test_probe():\n"
     '    """Write the database URL and worker id this test saw."""\n'
@@ -1315,17 +1307,22 @@ LANE_PROBE = (
 )
 
 
+def test_a_slot_holder_exports_only_its_worker_id() -> None:
+    """`slot_environment` names the worker id and no database, so a lane keeps the
+    caller's."""
+    assert suite_lock.slot_environment(3) == {"PYTEST_XDIST_WORKER": "gw3"}
+
+
 @pytest.mark.parametrize("taken", [0, 1])
-@pytest.mark.parametrize(("caller", "slot"), CALLERS)
-def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
+@pytest.mark.parametrize("caller", CALLERS)
+def test_a_gate_lane_takes_the_id_of_its_slot_and_leaves_the_callers_database(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caller: str | None,
-    slot: str,
     taken: int,
 ) -> None:
-    """The gate's real lane process sees the slot database and the id of the slot it
-    holds, after another run already holds the first `taken` slots."""
+    """The gate's real lane process sees the caller's own database URL, or none, and
+    the id of the slot it holds, after another run holds the first `taken` slots."""
     probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
     probe.write_text(PROBE)
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
@@ -1348,14 +1345,14 @@ def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
     finally:
         for slots in others:
             slots.close()
-    assert log.read_text().split("\n") == [slot, f"gw{taken}"]
+    assert log.read_text().split("\n") == [caller or "unset", f"gw{taken}"]
 
 
-def test_two_held_lanes_each_run_on_the_slot_database_under_their_own_id(
+def test_two_held_lanes_each_run_under_their_own_id_on_the_callers_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Lanes on slots 0 and 2, with another run on slot 1, run at once and each sees
-    the slot database and its own worker id, the caller's server kept."""
+    its own worker id and the caller's database."""
     logs = tmp_path / "logs"
     logs.mkdir()
     files = [tmp_path / "test_a.py", tmp_path / "test_b.py"]
@@ -1385,18 +1382,17 @@ def test_two_held_lanes_each_run_on_the_slot_database_under_their_own_id(
         slots.close()
     assert code == 0
     seen = {path.name: path.read_text() for path in logs.iterdir()}
-    assert seen == {"gw0": OTHER_SERVER_SLOT, "gw2": OTHER_SERVER_SLOT}
+    assert seen == {"gw0": OTHER_SERVER, "gw2": OTHER_SERVER}
 
 
-@pytest.mark.parametrize(("caller", "slot"), CALLERS[::2])
-def test_the_wrapper_gives_its_command_the_slot_database(
+@pytest.mark.parametrize("caller", [CALLER_DATABASE, OTHER_SERVER])
+def test_the_wrapper_gives_its_command_the_worker_id_and_leaves_the_callers_database(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     caller: str,
-    slot: str,
 ) -> None:
-    """`suite_lock.py --` runs its command on the slot database and worker id."""
+    """`suite_lock.py --` gives its command the worker id and the caller's database."""
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
     monkeypatch.setattr(suite_lock, "make_gate_temp_dir", lambda: str(tmp_path))
     monkeypatch.setenv("GE_API_TEST_DATABASE_URL", caller)
@@ -1406,127 +1402,14 @@ def test_the_wrapper_gives_its_command_the_slot_database(
         sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", show]
     )
     assert suite_lock.main() == 0
-    assert capfd.readouterr().out.split() == [slot, "gw0"]
-
-
-@pytest.mark.parametrize(
-    ("caller", "slot"),
-    [
-        (
-            "postgresql+asyncpg:///ge_test_x?host=/var/run/postgresql",
-            "postgresql+asyncpg:///ge_test_slot_u501?host=/var/run/postgresql",
-        ),
-        (
-            "postgresql+asyncpg://ge:ge@db:5544/ge_test_x?ssl=disable",
-            "postgresql+asyncpg://ge:ge@db:5544/ge_test_slot_u501?ssl=disable",
-        ),
-        (
-            "postgresql+asyncpg://u:p%40w@h:5432/ge_test_x",
-            "postgresql+asyncpg://u:p%40w@h:5432/ge_test_slot_u501",
-        ),
-        (
-            "postgresql+asyncpg://ge:p#w@localhost:5432/ge_test_x",
-            "postgresql+asyncpg://ge:p#w@localhost:5432/ge_test_slot_u501",
-        ),
-        (
-            "postgresql+asyncpg://ge:p?w@localhost:5432/ge_test_x?ssl=disable",
-            "postgresql+asyncpg://ge:p?w@localhost:5432/ge_test_slot_u501?ssl=disable",
-        ),
-        (
-            "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_x?ssl=disable",
-            "postgresql+asyncpg://ge:p#ss?w@db.internal:5544/ge_test_slot_u501?ssl=disable",
-        ),
-        (
-            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x?Database=x&ssl=disable",
-            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot_u501?Database=x&ssl=disable",
-        ),
-    ],
-)
-def test_the_slot_database_keeps_everything_but_the_database_name(
-    caller: str, slot: str
-) -> None:
-    """A socket host, a query and an escaped or raw `#`/`?` password all carry over."""
-    environment = suite_lock.slot_environment(0, caller, uid=501)
-    assert environment["GE_API_TEST_DATABASE_URL"] == slot
-
-
-@pytest.mark.parametrize(
-    ("query", "ssl"),
-    [
-        ("database=ge_test_agent&ssl=disable", "disable"),
-        ("ssl=disable&database=ge_test_agent", "disable"),
-        ("database=ge_test_agent", None),
-        ("%64atabase=ge_test_agent&ssl=disable", "disable"),
-    ],
-)
-def test_a_database_query_key_cannot_move_a_slot_holder_to_another_database(
-    query: str, ssl: str | None
-) -> None:
-    """asyncpg applies the query after the path, so the slot URL carries no `database`
-    key and the dialect still connects to the slot database, with the other keys."""
-    caller = f"postgresql+asyncpg://ge:ge@localhost:5432/ge_test_agent?{query}"
-    slot = suite_lock.slot_environment(0, caller, uid=501)["GE_API_TEST_DATABASE_URL"]
-    url = make_url(slot)
-    options = url.get_dialect()().create_connect_args(url)[1]
-    assert options["database"] == "ge_test_slot_u501"
-    assert options.get("ssl") == ssl
-
-
-@pytest.mark.parametrize(
-    "query",
-    [
-        "dbname=ge_test_agent&sslmode=disable",
-        "sslmode=disable&dbname=ge_test_agent",
-        "%64bname=ge_test_agent&sslmode=disable",
-        "database=ge_test_agent&dbname=ge_test_agent&sslmode=disable",
-    ],
-)
-def test_a_dbname_query_key_cannot_move_a_psycopg_slot_holder_to_another_database(
-    query: str,
-) -> None:
-    """The psycopg dialect applies the query after the path, as sync setup uses it, so
-    the slot URL carries no `dbname` and still connects to the slot database."""
-    caller = f"postgresql+psycopg://ge:ge@localhost:5432/ge_test_agent?{query}"
-    slot = suite_lock.slot_environment(0, caller, uid=501)["GE_API_TEST_DATABASE_URL"]
-    url = make_url(slot)
-    options = url.get_dialect()().create_connect_args(url)[1]
-    assert options["dbname"] == "ge_test_slot_u501"
-    assert options.get("sslmode") == "disable"
-
-
-def test_two_accounts_on_one_server_get_two_slot_databases() -> None:
-    """The slot database follows the lock's owner, so accounts sharing a server never
-    share a slot's `_gw<n>` database."""
-    caller = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_x"
-    urls = [
-        suite_lock.slot_environment(0, caller, uid=uid)["GE_API_TEST_DATABASE_URL"]
-        for uid in (501, 502)
-    ]
-    assert urls == [
-        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot_u501",
-        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_slot_u502",
-    ]
-
-
-def test_the_default_server_is_the_one_the_test_helpers_default_to() -> None:
-    """A caller naming no test database gets the server `ge_api.testing` defaults to."""
-    from ge_api import testing
-
-    assert suite_lock.DEFAULT_TEST_URL == testing.DEFAULT_TEST_DSN
-
-
-def test_an_empty_database_url_is_refused_not_replaced_by_the_default() -> None:
-    """A set but empty `GE_API_TEST_DATABASE_URL` fails like `ge_api.testing` reads it,
-    never naming the default server."""
-    with pytest.raises(ValueError, match="not a database URL"):
-        suite_lock.slot_environment(0, "", uid=501)
+    assert capfd.readouterr().out.split() == [caller, "gw0"]
 
 
 def test_a_run_holding_no_slot_keeps_the_callers_database(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A worker id the run does not hold stays off the slot database, so no holder's
-    database is reachable without its slot."""
+    """A run that holds no slot gives its lane the worker id it was given and leaves the
+    caller's database as it was."""
     probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
     probe.write_text(PROBE)
     (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
