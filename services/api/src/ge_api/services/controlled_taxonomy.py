@@ -105,6 +105,16 @@ def _validated_labels(
     return _Labels(tuple(materialized), primary_labels)
 
 
+async def _reload(session: AsyncSession, task_ids: list[UUID]) -> None:
+    """Reload flushed task rows into their objects, so a label write compares against
+    the stored labels and not ones read before its writer's lock."""
+    await session.execute(
+        sa.select(Task)
+        .where(Task.task_id == sa.any_(sa.literal(task_ids, ARRAY(sa.Uuid))))
+        .execution_options(populate_existing=True)
+    )
+
+
 def _write_labels(
     session: AsyncSession,
     task: Task,
@@ -279,6 +289,7 @@ async def persist_controlled_taxonomy(
             TaskTaxonomyAssignment.taxonomy_version == taxonomy_version,
         )
     )
+    await _reload(session, [task.task_id for _, task in tasks])
     relabeled: list[UUID] = []
     for harbor_name, task in tasks:
         document = documents[harbor_name]
@@ -374,6 +385,7 @@ async def inherit_task_taxonomy(
     )
     session.add(classification)
     await session.flush()
+    await _reload(session, [task.task_id])
     _write_labels(session, task, classification, inheritable.labels)
     await session.flush()
     return True

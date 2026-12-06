@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Task
 from ge_api.services.controlled_taxonomy import (
     inherit_task_taxonomy,
@@ -52,20 +53,32 @@ async def backfill_fork_taxonomy(
         )
     ).all()
     skipped: list[UUID] = []
+    labelled: set[UUID] = set()
     if apply:
         from ge_api.services.canonical_task_counts import lock_task_writes
 
         # Every labelled task's row and member rows lock first (`lock_order.py`).
-        await lock_task_writes(
-            session, tasks=[task.task_id for task, source in rows if source is not None]
+        written = [task.task_id for task, source in rows if source is not None]
+        await lock_task_writes(session, tasks=written)
+        # A fork labelled between the read and the lock keeps its labels.
+        labelled = set(
+            await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id == sa.any_(uuid_array(written)), assigned_task()
+                )
+            )
         )
     # One pass and per-row reads stand: this is a one-off over a few hundred rows. A
     # task read before its source is skipped; repeat until `selected` equals `skipped`.
     for task, source_id in rows:
-        if source_id is None or not (
-            await inherit_task_taxonomy(session, source_id, task)
-            if apply
-            else await inheritable_labels(session, source_id)
+        if (
+            source_id is None
+            or task.task_id in labelled
+            or not (
+                await inherit_task_taxonomy(session, source_id, task)
+                if apply
+                else await inheritable_labels(session, source_id)
+            )
         ):
             skipped.append(task.task_id)
     return ForkTaxonomyBackfillReport(apply, len(rows), tuple(skipped))

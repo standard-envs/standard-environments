@@ -183,3 +183,132 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
     assert (late.domain, late.category) == (None, None)
     assert (report.changed, report.skipped) == (2, 1)
     assert report.to_dict()["skipped"] == 1
+
+
+def _reloading(task: SimpleNamespace, stored: tuple[str, str], events: list[str]):
+    """An `execute` that, on a reload of the tasks table, sets *task* to the *stored*
+    labels another writer committed, as `populate_existing` does."""
+
+    async def execute(statement):
+        if statement.get_execution_options().get("populate_existing"):
+            assert "FROM tasks" in str(statement)
+            task.domain, task.category = stored
+            events.append("reload")
+        return MagicMock()
+
+    return execute
+
+
+async def test_controlled_labels_compare_against_the_reloaded_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task read before the lock may show labels another writer has replaced; the
+    write reloads it, so a move back to the read labels updates and relists."""
+    from ge_api.services import controlled_taxonomy
+
+    task = SimpleNamespace(task_id=uuid4(), domain="math", category="proof")
+    labels = controlled_taxonomy._Labels(
+        (), {TaxonomyAxis.DOMAIN: "math", TaxonomyAxis.CAPABILITY: "proof"}
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy,
+        "taxonomy_report_from_document",
+        lambda report: SimpleNamespace(
+            document=report, taxonomy_version="v", classifier_version="c"
+        ),
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy, "_validated_labels", lambda *a, **k: labels
+    )
+    relist = AsyncMock()
+    monkeypatch.setattr(controlled_taxonomy, "refresh_listings", relist)
+    runs = MagicMock()
+    runs.all.return_value = [
+        SimpleNamespace(task_id=task.task_id, classification_id=uuid4())
+    ]
+    events: list[str] = []
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=runs),
+        execute=_reloading(task, ("code", "debugging"), events),
+        flush=AsyncMock(),
+    )
+    document = {
+        "harbor_name": "t",
+        "assignments": [],
+        **dict.fromkeys(
+            ("evidence_digest", "provider", "requested_model", "resolved_model"), "x"
+        ),
+    }
+    await controlled_taxonomy.persist_controlled_taxonomy(
+        session, tasks=[("t", task)], report={"tasks": [document]}, report_digest="d"
+    )
+    assert (task.domain, task.category) == ("math", "proof")
+    relist.assert_awaited_once()
+
+
+async def test_inherited_labels_reload_the_task_before_writing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inheritance writes through the same label write, so it reloads the task row
+    first and compares against what is stored."""
+    from ge_api.services import controlled_taxonomy
+
+    task = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
+    source = SimpleNamespace(
+        **dict.fromkeys(
+            (
+                "evidence_digest",
+                "taxonomy_version",
+                "classifier_version",
+                "provider",
+                "requested_model",
+                "resolved_model",
+                "fallback_reason",
+                "decision",
+                "report_digest",
+            ),
+            "x",
+        )
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy,
+        "inheritable_labels",
+        AsyncMock(return_value=SimpleNamespace(source=source, labels="labels")),
+    )
+    events: list[str] = []
+
+    def write(session, written, classification, labels) -> bool:
+        """Record the label write and the labels it found on the task."""
+        events.append(f"write {written.domain}")
+        return True
+
+    monkeypatch.setattr(controlled_taxonomy, "_write_labels", write)
+    session = SimpleNamespace(
+        add=MagicMock(),
+        flush=AsyncMock(),
+        execute=_reloading(task, ("code", "debugging"), events),
+    )
+    assert await controlled_taxonomy.inherit_task_taxonomy(session, uuid4(), task)
+    assert events == ["reload", "write code"]
+
+
+async def test_fork_backfill_skips_a_fork_labelled_after_its_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fork labelled between the backfill's read and its lock keeps those labels: it
+    is skipped, not labelled again."""
+    from ge_api.services import fork_taxonomy_backfill
+
+    fork, source = SimpleNamespace(task_id=uuid4()), uuid4()
+    rows = MagicMock()
+    rows.all.return_value = [(fork, source)]
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
+    inherit = AsyncMock(return_value=True)
+    monkeypatch.setattr(fork_taxonomy_backfill, "inherit_task_taxonomy", inherit)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=rows),
+        scalars=AsyncMock(return_value=[fork.task_id]),
+    )
+    report = await fork_taxonomy_backfill.backfill_fork_taxonomy(session, apply=True)
+    inherit.assert_not_awaited()
+    assert report.skipped == (fork.task_id,)
