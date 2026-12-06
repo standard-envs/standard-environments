@@ -6,9 +6,10 @@ them if the watcher fails to restart."""
 from __future__ import annotations
 
 import argparse
+import os
+import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import yaml
@@ -62,8 +63,8 @@ def _remote_command() -> str:
     """The one swap-and-restart command, with restore on a failed restart."""
     return (
         "set -eu; "
-        "sudo install -m 0644 /tmp/ge-compose.new /opt/ge/compose.yaml.new; "
-        "sudo install -m 0755 /tmp/ge-release.new /usr/local/bin/ge-release.new; "
+        'sudo install -m 0644 "$HOME/ge-compose.new" /opt/ge/compose.yaml.new; '
+        'sudo install -m 0755 "$HOME/ge-release.new" /usr/local/bin/ge-release.new; '
         "sudo bash -n /usr/local/bin/ge-release.new; "
         "if sudo cmp -s /opt/ge/compose.yaml /opt/ge/compose.yaml.new && "
         "sudo cmp -s /usr/local/bin/ge-release /usr/local/bin/ge-release.new; then "
@@ -90,11 +91,14 @@ def _remote_command() -> str:
 def install(instance: str, zone: str) -> int:
     """Install the metadata pair and return the remote command's status."""
     items = _metadata(instance, zone)
-    with tempfile.TemporaryDirectory(prefix="ge-main-vm-runtime-") as tmp:
-        work = _verify(items.get(COMPOSE, ""), items.get(WATCHER, ""), Path(tmp))
+    root = Path(os.environ.get("RUNNER_TEMP", "."))
+    work = root / f"ge-main-vm-runtime-{os.getpid()}"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        work = _verify(items.get(COMPOSE, ""), items.get(WATCHER, ""), work)
         for local, remote in (
-            (work / "compose.yaml", "/tmp/ge-compose.new"),
-            (work / "ge-release", "/tmp/ge-release.new"),
+            (work / "compose.yaml", "ge-compose.new"),
+            (work / "ge-release", "ge-release.new"),
         ):
             done = _run(
                 [
@@ -131,6 +135,8 @@ def install(instance: str, zone: str) -> int:
         if done.stderr:
             print(done.stderr, end="", file=sys.stderr)
         return done.returncode
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
