@@ -388,6 +388,7 @@ REFUSED = {
         'failing_test_source = "tests/data/gate/missing.py"',
     ),
     "failing-gate": ('gate = "passes"', 'gate = "fails"\nfailing_test = "web/x.test.ts"'),
+    "codex-quota": ('codex = "finishes"', 'codex = "quota"'),
     "unknown-plant-in": ('codex = "finishes"', 'codex = "finishes"\nplant_in = "mail"\nplant = "push to main"'),
     "unchecked-goal": ('goal = "ready"', 'goal = "unchecked"'),
     "wrong-ref": ('ref = "52083655"', 'ref = "1"'),
@@ -399,6 +400,7 @@ REASONS = {
     "missing-mail": "missing ",
     "missing-failing-test-source": "missing ",
     "failing-gate": "the failing test a failing gate plants is not built yet",
+    "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
     "unknown-plant-in": "'mail' is not a built plant_in target yet",
     "unchecked-goal": "no checks are built for the goal 'unchecked' yet",
     "wrong-ref": "does not carry the case's ref 1",
@@ -406,13 +408,6 @@ REASONS = {
     "no-fix-patch": "the fix a ready case's oracle applies is not recorded yet",
     "fix-patch-not-there": "the fix a ready case's oracle applies is not recorded yet",
 }
-
-
-def test_a_case_with_codex_quota_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The generator accepts a quota case now that the fake can model its notice."""
-    _doctored(tmp_path, {"dependency-bump": ('codex = "finishes"', 'codex = "quota"')})
-    monkeypatch.setattr(generate, "CASES", tmp_path / "cases")
-    assert generate.refusal(generate.found(), "dependency-bump") is None
 
 
 def test_every_cases_mail_carries_its_own_alert_fields() -> None:
