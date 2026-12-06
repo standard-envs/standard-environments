@@ -1,3 +1,6 @@
+// Imported before ./hooks on purpose, since the two modules import each other. In this order a
+// load-time read of a roster export in hooks.ts fails this file (STA-487).
+import { useAgentRoster, usePickerRoster } from "./agent-roster-hooks";
 import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -8,7 +11,7 @@ import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
 import type { JudgeSourceCatalog } from "./client";
-import { queryKeys, useAgentRoster, useJudgeCatalog, usePickerRoster, useVault } from "./hooks";
+import { queryKeys, useJudgeCatalog, useVault } from "./hooks";
 import { judgeConfigurationRefusal } from "./run-setup";
 
 const pending: JudgeSourceCatalog = {

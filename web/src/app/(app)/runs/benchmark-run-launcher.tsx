@@ -31,7 +31,8 @@ import {
 } from "@/lib/harness-versions";
 import { ApiRequestError, fetchEndpoint, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
-import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
+import { usePickerRoster } from "@/data/agent-roster-hooks";
+import { queryKeys, useCorpusTasks, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
   credentialListingRefusal,
   rosterWithListings,

@@ -1,3 +1,6 @@
+// Imported before ./hooks on purpose, since the two modules import each other. In this order a
+// load-time read of a roster export in hooks.ts fails this file (STA-487).
+import { useAgentRoster, usePickerRoster } from "./agent-roster-hooks";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -29,11 +32,9 @@ import {
   queryKeys,
   summarizeArguments,
   transcriptFromAtif,
-  useAgentRoster,
   useDatasetLeaderboard,
   useForkComparison,
   useLiveTranscript,
-  usePickerRoster,
   usePlatformRun,
   useTaskList,
   useTaskRuns,

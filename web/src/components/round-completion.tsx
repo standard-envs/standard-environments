@@ -25,7 +25,8 @@ import {
   fetchRoundCompletion,
   fetchRoundGap,
 } from "@/data/dataset-client";
-import { queryKeys, usePickerRoster } from "@/data/hooks";
+import { usePickerRoster } from "@/data/agent-roster-hooks";
+import { queryKeys } from "@/data/hooks";
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";

@@ -16,7 +16,8 @@ import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
 import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
-import { useAgentRoster, useVault } from "@/data/hooks";
+import { useAgentRoster } from "@/data/agent-roster-hooks";
+import { useVault } from "@/data/hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { harborChecksPickKey, holdHarborSave, holdPluginSave, pluginCardsKey, PLUGINS_KEY, useHarborChecksPick, usePluginCards, withSavedCard } from "@/data/plugin-cards-hooks";
 import {

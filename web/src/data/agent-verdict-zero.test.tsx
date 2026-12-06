@@ -1,13 +1,17 @@
+// Imported before ./hooks on purpose, since the two modules import each other. In this order a
+// load-time read of a roster export in hooks.ts fails this file (STA-487).
+import { useAgentRoster, usePickerRoster } from "./agent-roster-hooks";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import * as api from "./client";
-import { useAgentRoster, usePickerRoster, useVault } from "./hooks";
+import { useVault } from "./hooks";
 
-const zero = vi.hoisted(() => ({ verdicts: vi.fn(), credentials: vi.fn(), endpoints: vi.fn(), options: vi.fn() }));
-vi.mock("@/lib/zero-reads", async (original) => ({
+const zero = vi.hoisted(/** Make the Zero read spies before the mock below uses them. */ () => ({
+  verdicts: vi.fn(), credentials: vi.fn(), endpoints: vi.fn(), options: vi.fn() }));
+vi.mock("@/lib/zero-reads", /** Replace only the verdict and vault reads with the spies. */ async (original) => ({
   ...await original<typeof import("@/lib/zero-reads")>(),
   useZeroAgentVerdicts: zero.verdicts,
   useZeroVaultCredentials: zero.credentials,
@@ -33,7 +37,7 @@ function wire(name: string, state: "available" | "unavailable") {
 
 afterEach(/** Restore the API spies after each case. */ () => vi.restoreAllMocks());
 
-beforeEach(() => {
+beforeEach(/** Install a fake event stream and empty vault reads for each case. */ () => {
   installFakeEventSource();
   zero.credentials.mockReturnValue([]);
   zero.endpoints.mockReturnValue([]);

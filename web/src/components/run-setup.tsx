@@ -21,10 +21,10 @@ import {
   type SandboxProvider,
 } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
+import { usePickerRoster } from "@/data/agent-roster-hooks";
 import {
   type PlatformRunSubject,
   queryKeys,
-  usePickerRoster,
   useJudgeCatalog,
   usePlatformRun,
   useVault,

@@ -299,7 +299,7 @@ It reads the roster twice, both through `GET /agents` and one assembly
   fetch and queues no main-VM listing, so a read's work no longer grows with the number of
   saved keys. Own-key routes follow the same rule (see "Contract Overview" above).
 
-The web client (`usePickerRoster` in `web/src/data/hooks.ts`) renders the
+The web client (`usePickerRoster` in `web/src/data/agent-roster-hooks.ts`) renders the
 deferred list and fetches `agent=<name>` on every pick, with no client-side
 reuse. The selector adds the target only once that row arrives, so a default
 model always comes from a full row. The selector enables deferred options that
