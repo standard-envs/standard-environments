@@ -48902,7 +48902,7 @@
         ]
       },
       "post": {
-        "description": "Bound body ingress separately, then admit archive work without waiting.",
+        "description": "Read and ingest a source archive from the authenticated author.",
         "operationId": "upload",
         "requestBody": {
           "content": {
