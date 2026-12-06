@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -75,18 +76,15 @@ _MARKED = re.compile(
     r"|canonical_dataset_tasks|custom_benchmarks)\b)"
 )
 
+#: A writer whose callers lock for it, as `DELEGATED` lists them.
+CALLERS = "its callers lock (DELEGATED)"
 #: Each service function writing one, and the call that takes `lock_task_writes` in
 #: each of its transactions before the first write, or why its writes need none.
 COVERED = {
     "benchmark_deletion.delete_benchmark": "lock_benchmark_writes",
     "benchmark_publishing.set_published": "lock_benchmark_writes",
-    "controlled_taxonomy._write_labels": (
-        "callers lock: the publish ingest and both taxonomy backfills; the rest label "
-        "a version their own transaction inserted"
-    ),
-    "controlled_taxonomy.persist_controlled_taxonomy": (
-        "callers lock: the publish ingest and the controlled taxonomy backfill"
-    ),
+    "controlled_taxonomy._write_labels": CALLERS,
+    "controlled_taxonomy.persist_controlled_taxonomy": CALLERS,
     "custom_benchmarks._append_members": "lock_benchmark_writes",
     "custom_benchmarks._rewrite_members": "lock_benchmark_writes",
     "custom_benchmarks.archive_custom_benchmark": "lock_benchmark_writes",
@@ -97,16 +95,52 @@ COVERED = {
     "fork_updates.apply_prepared_update": "writes the version it inserted, unseen",
     "forks.fork_for_user": "writes the fork it inserted, which no one else sees",
     "harbor_dataset_publish._publish_locked": "index_prepared_bundles",
-    "ingest._ingest_one_task": "`ingest_dataset`'s `lock_batch` locks each batch",
+    "ingest._ingest_one_task": CALLERS,
     "review.open_submission": "lock_task_writes",
     "review.transition": "lock_task_writes",
     "sandbox._retain_runtime": "sets the runtime_* columns, which no trigger reads",
-    "task_deletion.remove_version": "both callers lock first (`lock_versions`)",
+    "task_deletion.remove_version": CALLERS,
     "task_runtime.retain": "sets the declared_* limit columns, which no trigger reads",
     "task_taxonomy_backfill._backfill_task_taxonomy": "lock_task_writes",
     "visibility.grant_share": "lock_task_writes",
     "visibility.revoke_share": "lock_task_writes",
     "visibility.set_visibility": "lock_task_writes",
+}
+
+#: Each function its callers lock for, by caller: the call that caller takes on every
+#: path before its call, None for a caller listed here too, or why it needs none.
+DELEGATED: dict[str, dict[str, str | None]] = {
+    "controlled_taxonomy._write_labels": {
+        "controlled_taxonomy.inherit_task_taxonomy": None,
+        "controlled_taxonomy.persist_controlled_taxonomy": None,
+    },
+    "controlled_taxonomy.inherit_task_taxonomy": {
+        "fork_taxonomy_backfill.backfill_fork_taxonomy": "lock_task_writes",
+        "fork_updates.apply_prepared_update": "labels the version it inserted, unseen",
+        "forks.fork_task": "labels the fork it inserted, which no one else sees",
+        "private_versions.follow_pushed_version": None,
+        "review.mint_task_from_revision": "labels the version it inserted, unseen",
+    },
+    "controlled_taxonomy.persist_controlled_taxonomy": {
+        "controlled_taxonomy_backfill.backfill_controlled_taxonomy": "lock_task_writes",
+        "harbor_dataset_publish._publish_locked": "index_prepared_bundles",
+    },
+    "draft_deletion._remove": {"draft_deletion.delete_draft": "lock_versions"},
+    "ingest._ingest_one_task": {
+        "ingest.ingest_dataset": (
+            "`lock_batch` locks each batch before its first entry, under conditions "
+            "this check cannot follow; a dry run writes nothing"
+        ),
+    },
+    "private_versions.follow_pushed_version": {
+        "repo_imports.index_folder": "index_prepared_bundle",
+        "routers.bundles.ingest": "index_prepared_bundle",
+        "upload_sessions._finalize": "index_prepared_bundle",
+    },
+    "task_deletion.remove_version": {
+        "draft_deletion._remove": None,
+        "task_deletion.delete_task": "lock_versions",
+    },
 }
 
 
@@ -247,6 +281,36 @@ def _services() -> tuple[dict[str, list[int]], dict[str, Any]]:
     return writes, functions
 
 
+def _callers(
+    names: Collection[str],
+) -> tuple[dict[str, dict[str, list[int]]], dict[str, Any]]:
+    """Each service or router function calling one of *names* (`module.function`), with
+    the lines of those calls; a private name is called only from its own module."""
+    calls: dict[str, dict[str, list[int]]] = {name: {} for name in names}
+    bare = {name.rsplit(".", 1)[1]: name for name in names}
+    found = re.compile(rf"\b(?:{'|'.join(map(re.escape, bare))})\(")
+    functions: dict[str, Any] = {}
+    for root, prefix in ((SERVICES, ""), (SERVICES.parent / "routers", "routers.")):
+        for path in sorted(root.rglob("*.py")):
+            if not found.search(text := path.read_text()):
+                continue
+            module = prefix + ".".join(path.relative_to(root).with_suffix("").parts)
+            stack: list[tuple[ast.AST, str]] = [(ast.parse(text), module)]
+            while stack:
+                node, scope = stack.pop()
+                if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
+                    scope = f"{scope}.{node.name}"
+                    functions[scope] = node
+                if (
+                    isinstance(node, ast.Call)
+                    and (name := bare.get(str(_called(node))))
+                    and (name.startswith(f"{module}.") or "._" not in name)
+                ):
+                    calls[name].setdefault(scope, []).append(node.lineno)
+                stack.extend((child, scope) for child in ast.iter_child_nodes(node))
+    return calls, functions
+
+
 #: Bodies that run whenever their statement does; every other body is a branch.
 _ALWAYS = {(ast.With, "body"), (ast.AsyncWith, "body"), (ast.Try, "body")}
 #: Expressions that may skip a call inside them.
@@ -297,6 +361,25 @@ def _flag(owner: ast.AST, field: str) -> str | None:
     return None
 
 
+def _guards(node: ast.AST, parents: dict[ast.AST, ast.AST], top: ast.AST) -> set[str]:
+    """The names each `x if name else y` around *node* holds true wherever it runs."""
+    names: set[str] = set()
+    while node is not top:
+        parent = parents[node]
+        if isinstance(parent, ast.IfExp) and parent.body is node:
+            names.update([parent.test.id] if isinstance(parent.test, ast.Name) else [])
+        node = parent
+    return names
+
+
+def _exits(place: Place) -> tuple[int, str] | None:
+    """The body holding *place*, when it ends in `return` or `raise`: what runs in it
+    never reaches a statement after it."""
+    owner, field, _ = place
+    last = getattr(owner, field)[-1]
+    return (id(owner), field) if isinstance(last, ast.Return | ast.Raise) else None
+
+
 def _reached(
     call: ast.AST, parents: dict[ast.AST, ast.AST], top: ast.AST, fixed: set[str]
 ) -> tuple[list[Place], set[str]]:
@@ -320,9 +403,14 @@ def _reached(
     return places, flags
 
 
-def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
-    """The *writes* lines no *cover* call reaches on every path since the last commit
-    before them: a call inside a branch covers only later writes in that branch."""
+def _unlocked(
+    function: ast.AST,
+    cover: str,
+    writes: list[int],
+    hit: Callable[[ast.AST], bool] | None = None,
+) -> list[int]:
+    """The *writes* lines (nodes *hit* finds, writes by default) no *cover* call reaches
+    on every path since the last commit before them; a branch covers only its own."""
     parents = {
         child: node
         for node in ast.walk(function)
@@ -341,7 +429,11 @@ def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
     }
     fetched = _fetched(function)
     calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
-    commits = [call.lineno for call in calls if _called(call) == "commit"]
+    commits = [
+        (call.lineno, _exits(_places(call, parents, function)[0]))
+        for call in calls
+        if _called(call) == "commit"
+    ]
     covers = [
         (call.lineno, *_reached(call, parents, function, fixed))
         for call in calls
@@ -352,13 +444,23 @@ def _unlocked(function: ast.AST, cover: str, writes: list[int]) -> list[int]:
         if not (
             isinstance(node, ast.stmt | ast.expr)
             and node.lineno in writes
-            and _write_line(node, fetched)
+            and (hit(node) if hit else _write_line(node, fetched))
         ):
             continue
         places = _places(node, parents, function)
         held = {(id(o), f): i for o, f, i in places}
-        flags = {_flag(o, f) for o, f, _ in places}
-        start = max([0, *(c for c in commits if c < node.lineno)])
+        flags = {_flag(o, f) for o, f, _ in places} | _guards(node, parents, function)
+        # A commit in a body that returns or raises never reaches a write after it.
+        start = max(
+            [
+                0,
+                *(
+                    c
+                    for c, ends in commits
+                    if c < node.lineno and ends in [None, *held]
+                ),
+            ]
+        )
         if not any(
             start < line
             and needed <= flags
@@ -380,6 +482,32 @@ def test_every_trigger_source_writer_names_its_lock() -> None:
         if cover.isidentifier()
         and (lines := _unlocked(functions[name], cover, writes[name]))
     }
+    assert late == {}
+
+
+def _calls(bare: str, node: ast.AST) -> bool:
+    """Whether *node* is a call to the function named *bare*."""
+    return isinstance(node, ast.Call) and _called(node) == bare
+
+
+def test_each_writer_its_callers_lock_for_is_locked_by_every_caller() -> None:
+    """Every call to a function `DELEGATED` lists comes from a caller it names, which
+    takes the named call on every path before it, or is listed there itself."""
+    assert {name for name, c in COVERED.items() if c == CALLERS} <= set(DELEGATED)
+    calls, functions = _callers(DELEGATED)
+    late: dict[str, list[int]] = {}
+    for name, callers in DELEGATED.items():
+        assert set(calls[name]) == set(callers), name
+        bare = name.rsplit(".", 1)[1]
+        for caller, cover in callers.items():
+            if cover is None:
+                assert caller in DELEGATED, caller
+            elif cover.isidentifier():
+                lines = _unlocked(
+                    functions[caller], cover, calls[name][caller], partial(_calls, bare)
+                )
+                if lines:
+                    late[caller] = lines
     assert late == {}
 
 
@@ -406,6 +534,26 @@ def test_every_trigger_source_writer_names_its_lock() -> None:
             [5],
         ),
         ("x = lock_task_writes(s) if apply else None\n    task.visibility = v", [3]),
+        (
+            "await lock_task_writes(s)\n    if other:\n        await s.commit()\n"
+            "        return\n    task.visibility = v",
+            [],
+        ),
+        (
+            "await lock_task_writes(s)\n    if other:\n        await s.commit()\n"
+            "    task.visibility = v",
+            [5],
+        ),
+        (
+            "if apply:\n        await lock_task_writes(s)\n"
+            "    x = s.add(TaskShare(task_id=v)) if apply else None",
+            [],
+        ),
+        (
+            "if apply:\n        await lock_task_writes(s)\n"
+            "    x = s.add(TaskShare(task_id=v)) if other else None",
+            [4],
+        ),
     ],
 )
 def test_a_lock_covers_only_the_writes_every_path_reaches(
@@ -686,7 +834,7 @@ def test_member_records_take_one_pass_over_the_held_locks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Recording n families reads the held records a few times per stage, not once per
-    family (a call per key took 0.75 s for 1,000 families, 2026-12-05)."""
+    family, as a call per key would."""
     reads = 0
     outermost = lock_order._outermost
 
@@ -720,7 +868,11 @@ async def test_benchmark_writes_lock_its_families_and_the_added_keys(
         canonical_task_counts._benchmark_families_select(benchmark_id)
     )
     writes.assert_awaited_once_with(
-        session, keys=[added], families=[("o", "t")], task_ids=[added]
+        session,
+        referenced=[added],
+        keys=[added],
+        families=[("o", "t")],
+        task_ids=[added],
     )
 
 
@@ -796,3 +948,74 @@ async def test_revalidating_a_fork_holds_its_parents_other_returned_forks(
     await fork_run_returns.revalidate_returns(session, [fork_a])
     # As the commit's `_drain` asks for the families the removal queued.
     await canonical_task_counts.lock_canonical_members(session, families=[a, p])
+
+
+@pytest.mark.asyncio
+async def test_rows_a_foreign_key_references_lock_with_the_written_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A foreign key's check takes its task row, so a referenced row locks in the same
+    id-ordered pass as a written one, before member rows, and adds no key of its own."""
+    _families(monkeypatch, ("o", "t"))
+    seen: list[str] = []
+    low, high = UUID(int=1), UUID(int=2)
+    await canonical_task_counts.lock_task_writes(
+        _session(seen), tasks=[high], referenced=[low]
+    )
+    tasks, forks, *_, keys, _custom = seen
+    assert tasks.endswith("ORDER BY tasks.task_id FOR NO KEY UPDATE")
+    assert tasks.index(str(low)) < tasks.index(str(high))
+    assert str(low) not in forks and str(low) not in keys and str(high) in keys
+
+
+@pytest.mark.asyncio
+async def test_a_fork_return_locks_the_fork_and_parent_rows_its_insert_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The return's foreign keys check the fork and parent rows, which a deletion or a
+    visibility change holds before member rows, so the return locks them first too."""
+    from ge_api.services import fork_run_returns
+    from ge_core.ports.identity import Principal, Role
+
+    fork = SimpleNamespace(task_id=uuid4(), org="u", name="f", digest="d")
+    parent = SimpleNamespace(task_id=uuid4(), org="o", name="p", version=1)
+    writes = AsyncMock(side_effect=LookupError("stop"))
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", writes)
+    monkeypatch.setattr(
+        fork_run_returns, "_library_parent", AsyncMock(return_value=parent)
+    )
+    session = SimpleNamespace(get=AsyncMock(return_value=fork))
+    with pytest.raises(LookupError):
+        await fork_run_returns.return_runs(
+            session, Principal(user_id="u1", role=Role.ADMIN), Mock(), fork.task_id
+        )
+    (call,) = writes.await_args_list
+    assert call.kwargs["referenced"] == [fork.task_id, parent.task_id]
+
+
+@pytest.mark.asyncio
+async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A removal's version locks end in the one entry point, after the benchmark, task
+    and run group rows its deletes meet, with those task rows and their families."""
+    from ge_api.services import task_deletion
+
+    seen: list[str] = []
+    task_id = uuid4()
+
+    async def writes(_session: object, **named: object) -> list[object]:
+        """Record the entry point's place among the statements and its selectors."""
+        seen.append(f"lock_task_writes {named}")
+        return []
+
+    monkeypatch.setattr(task_deletion, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", writes)
+    await task_deletion.lock_versions(_session(seen), [("o", "t", task_id)])
+    *rows, last = seen
+    assert [sql.split("FROM ")[1].split()[0] for sql in rows] == [
+        "custom_benchmarks",
+        "tasks",
+        "run_groups",
+    ]
+    assert last == f"lock_task_writes {dict(tasks=[task_id], families=[('o', 't')])}"

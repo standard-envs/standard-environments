@@ -1916,7 +1916,11 @@ or settled by the transaction (which the commit's drain locks), and the keys of 
 returned to a task it writes (which that task's trigger rewrites). Any family it holds
 may be refreshed later, and that refresh expands one more hop over fork returns, so the
 entry point holds that hop too: a fork's parent reaches the parent's other returned
-forks. A family outside its set raises `LockOrderError` rather than waiting; a commit by another session that
+forks. Its task stage also takes, in the same sorted pass, the task rows a write's
+foreign keys check (`referenced`: a fork return's fork and parent, the tasks a
+membership write adds), since that check waits on a deletion, visibility change or
+review move holding the row `FOR UPDATE` before member rows. A family outside its set
+raises `LockOrderError` rather than waiting; a commit by another session that
 adds member rows, a queued run or a return between the lock and that refresh can still
 raise there. `reach_all` records a stage's keys in one pass over the held records.
 Task identity and org advisory locks come before all of these: a dataset publication
@@ -1925,7 +1929,11 @@ takes its member rows after `org_refusals` locks its orgs, as an ingest batch do
 table without the entry point on every path before that write in that transaction: a
 call inside a branch covers only later writes in that branch, or in a later branch on
 the same parameter the function never rebinds (`if apply:`). It reads a row a service
-fetched with `session.get` from such a table, then deletes, as a write. `reach` records each stage a session's transaction begins and
+fetched with `session.get` from such a table, then deletes, as a write. A `return` or
+`raise` after a commit ends that path, and `x if apply else y` counts as a branch on
+`apply`. A writer whose callers lock for it is listed with them in `DELEGATED`, and the
+test fails when a call to it comes from an unlisted caller or one that does not take its
+named lock on every path first. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
 released savepoint's locks stay held to the outer commit, so `reach` keeps their records,

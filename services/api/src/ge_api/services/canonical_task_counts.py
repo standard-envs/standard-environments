@@ -698,20 +698,27 @@ async def lock_task_writes(
     session: AsyncSession,
     *,
     tasks: Iterable[UUID] = (),
+    referenced: Iterable[UUID] = (),
     keys: Iterable[UUID] = (),
     families: Iterable[Family] = (),
+    # Review (2026-12-05, #3585): these family seeds keep the names the module's four
+    # other selectors give them, so renaming them here alone would split one vocabulary;
+    # only `tasks` and `referenced` lock task rows.
     task_ids: Iterable[UUID] = (),
     dataset_ids: Iterable[UUID] = (),
     run_job_ids: Iterable[UUID] = (),
 ) -> list[Family]:
-    """Before the first trigger-firing write, lock the *tasks* it writes, then each
-    member row and task key (*keys* too) its writes and refreshes lock, in order."""
+    """Before the first trigger-firing write, lock the *tasks* it writes or *referenced*
+    by foreign key, then each member row and task key (*keys* too) its writes lock."""
     from ge_api.db.session import SETTLED_KEY
     from ge_api.services.lock_order import reach_all
 
     written = sorted(set(tasks))
-    begun = set(reach_all(session, "tasks", [f"task:{task}" for task in written]))
-    if new := [task for task in written if f"task:{task}" in begun]:
+    # A foreign key's check takes its task row `FOR KEY SHARE`; one sorted pass takes
+    # it here first, as a task row written, so no member row is held while it waits.
+    locking = sorted({*written, *referenced})
+    begun = set(reach_all(session, "tasks", [f"task:{task}" for task in locking]))
+    if new := [task for task in locking if f"task:{task}" in begun]:
         # Review (2026-12-05, #3585): `key_share=True` renders `FOR NO KEY UPDATE`, not
         # `FOR KEY SHARE`; it conflicts with the taxonomy trigger's same lock, so both
         # serialize here, and unlike `FOR UPDATE` it lets foreign-key checks through.
@@ -776,10 +783,11 @@ async def lock_benchmark_writes(
     session: AsyncSession, benchmark_id: UUID, adding: Sequence[UUID] = ()
 ) -> list[Family]:
     """`lock_task_writes` for a membership write: the families the benchmark's members
-    and runs touch, which its commit drains, and the keys of tasks it is *adding*."""
+    and runs touch, which its commit drains, and the rows and keys of tasks it adds."""
     rows = (await session.execute(_benchmark_families_select(benchmark_id))).all()
     return await lock_task_writes(
         session,
+        referenced=adding,
         keys=adding,
         families=[(org, name) for org, name in rows],
         task_ids=adding,

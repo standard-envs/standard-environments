@@ -101,9 +101,15 @@ async def return_runs(
     parent = await _library_parent(session, principal, storage, fork)
     from ge_api.services.canonical_task_counts import lock_task_writes
 
-    # The insert's trigger writes the fork's keys, so member rows and keys lock first.
+    # The insert's trigger writes the fork's keys, so member rows and keys lock first,
+    # after the rows its two foreign keys check.
     families = [(parent.org, parent.name), (fork.org, fork.name)]
-    await lock_task_writes(session, keys=[fork.task_id], families=families)
+    await lock_task_writes(
+        session,
+        referenced=[fork.task_id, parent.task_id],
+        keys=[fork.task_id],
+        families=families,
+    )
     inserted = await session.scalar(
         insert(TaskRunReturn)
         .values(

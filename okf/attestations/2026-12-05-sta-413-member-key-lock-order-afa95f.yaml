@@ -87,3 +87,10 @@
   status: pass
   method: "After CI review round 2: read the lock-order paragraph against canonical_task_counts.lock_task_writes (second _expand_families over the held families), fork_run_returns.undo_return and revalidate_returns, and test_member_lock_order._fetched/_write_line at this head. The rest of the note was not re-read."
   details: "The entry point holds one more fork-return hop, since any family it holds may be refreshed; the guard sees deletes of rows fetched from a trigger-source table (STA-413, #3585 review)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-05T23:58:05.708188Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph against lock_task_writes (the referenced selector and its sorted task-row pass), fork_run_returns.return_runs, lock_benchmark_writes and test_member_lock_order.py (_exits, _guards, DELEGATED, _callers) at this head. The rest of the note was not re-read."
+  details: "Added the task stage's foreign-key-referenced rows (referenced), the guard's commit-then-return and guarded-expression rules, and the DELEGATED caller check (STA-413 review round 3)."

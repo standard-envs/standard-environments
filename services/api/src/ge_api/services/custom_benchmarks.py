@@ -629,7 +629,7 @@ async def _rewrite_members(
     session: AsyncSession, benchmark_id: UUID, task_ids: Sequence[UUID]
 ) -> set[UUID]:
     """Keeps only these members, renumbered from 0 in this order, in place, and returns
-    the dropped ones. No row is re-inserted, so no task key is re-checked or locked."""
+    the dropped ones; nothing re-inserts, so no foreign key re-checks a task row."""
     from ge_api.services.canonical_task_counts import lock_benchmark_writes
 
     # Two statements write members: their trigger locks come in order first.

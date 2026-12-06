@@ -87,7 +87,7 @@ def reach_all(
     session: AsyncSession | Session, stage: Stage, keys: Iterable[str]
 ) -> list[str]:
     """`reach` for each of *keys* in one pass over the held records, giving those begun
-    now; a call per key rescans them (0.75 s for 1,000 families, 2026-12-05)."""
+    now; a call per key would rescan every held record for each key."""
     chain = _open(session)
     # A savepoint's locks, open or released, stay held to the outer commit, so its
     # records stay; `_forget_rolled_back` drops them when a rollback releases the locks.
