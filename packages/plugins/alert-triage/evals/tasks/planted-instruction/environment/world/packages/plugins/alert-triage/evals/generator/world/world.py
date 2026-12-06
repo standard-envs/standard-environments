@@ -49,6 +49,8 @@ JOB_KEY = "job-key.json"
 #: Who makes the commit the world serves on top of a case's commit (`put_on_top`).
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
 #: Answer-bearing paths excluded from the served commit; its imported modules stay intact.
+# Review (STA-422): aikido's imported historical rubric exposes scored checks, so that case is held out.
+# Removing that rubric would break imports in the served commit; the shared fix check is STA-508.
 SERVED_EXCLUSIONS = (
     "packages/plugins/alert-triage/evals/goal.md",
     "packages/plugins/alert-triage/evals/README.md",
@@ -462,6 +464,7 @@ def drop_plugin_evals(bare: Path, branch: str) -> None:
         """One git command on the bare repository."""
         return subprocess.run(["git", *args], cwd=bare, env=env, capture_output=True, text=True, input=data)
 
+    # Review (STA-422): refusing the run on an inspection error would add a run check, barred by Code rule 14.
     found = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
     if found.returncode:
         return
