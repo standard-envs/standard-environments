@@ -5125,6 +5125,10 @@ If execution starts but recording its handle fails or is cancelled, the launch a
 returns the handle and existing secret references through a typed Temporal failure.
 The workflow waits for launch cancellation to complete, recovers those references,
 and preserves cancellation while finish verifies shutdown before deleting files.
+Only a cancel the workflow asked for stays a cancel. Since 2026-12-05 (STA-457) a cancel
+from anything else (a worker shutdown, or one the SDK gives no details for) stops the
+execution and fails the run on either lane with its reason, such as `launch cancelled
+(worker shutdown)`; before, it was filed as a user cancel.
 
 Before deletion removes an observed result, its report roots and known final token
 counts commit in an earlier transaction. `analysis_usage_finalizations` keeps the first

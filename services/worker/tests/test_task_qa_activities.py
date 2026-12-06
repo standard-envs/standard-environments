@@ -11,7 +11,8 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_plugin_run_activities import LeakedJobs, RefusingJobs
+from temporalio.exceptions import ApplicationError
+from test_plugin_run_activities import LAUNCH_CANCELS, LeakedJobs, RefusingJobs
 from test_plugin_run_activities import store as store
 
 from ge_api.db.tables import (
@@ -20,8 +21,10 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.metering import task_qa_attempt_key
+from ge_worker.plugin_runs import STARTED_CANCELLED
 from ge_worker.task_qa import TaskQaActivities
 
 EXECUTION = (
@@ -389,3 +392,70 @@ async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
             await handle.result()
 
     assert fake.calls[-1] == "finish:exit 1"
+
+
+@LAUNCH_CANCELS
+async def test_a_drain_after_the_run_starts_fails_the_generation_saying_why(
+    details, failure_type, message
+) -> None:
+    """STA-457: a cancel while the handle is saved stops the execution; one the workflow
+    asked for stays a cancel, any other fails the generation naming its reason."""
+    from ge_worker import task_qa
+
+    session_id = str(uuid4())
+    row = TaskQaSession(
+        session_id=UUID(session_id), owner_id="u1", plugin="task-qa",
+        plugin_version="1.0.0", skill_text="", agent="codex", model="gpt-6",
+        effort=None, credential_id=uuid4(), deployment="dev", status="starting",
+        generation=2, token_totals={},
+    )  # fmt: skip
+    credential = SimpleNamespace(
+        provider=CredentialProvider.ANTHROPIC, kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        credential_id=row.credential_id, user_id="u1", secret_ref="sec-ref",
+    )  # fmt: skip
+    db = MagicMock()
+    db.get = AsyncMock(side_effect=[row, None])
+    db.get_one = AsyncMock(side_effect=[credential, asyncio.CancelledError()])
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session; the handle write after `:run` is cancelled."""
+        yield db
+
+    db.begin = MagicMock(side_effect=lambda: sessions())
+    jobs = MagicMock(run=AsyncMock(return_value=EXECUTION), cancel=AsyncMock())
+    deps = SimpleNamespace(
+        sessions=sessions,
+        jobs=jobs,
+        store=MagicMock(get=AsyncMock(return_value="stored")),
+        secrets=MagicMock(ensure_secret=AsyncMock(return_value="v1")),
+        job_account="qa@p.iam.gserviceaccount.com",
+        cas_bucket="cas",
+        cas_project="p",
+    )
+    activities = TaskQaActivities(deps, MagicMock(), "q", "dev", "https://api", None)  # type: ignore[arg-type]
+    with (
+        patch.object(
+            task_qa.DatabasePrincipalRepository,
+            "read_principal",
+            AsyncMock(return_value=object()),
+        ),
+        patch.object(task_qa, "runtime_allowed", AsyncMock()),
+        patch.object(task_qa, "pinned_cli", return_value=SimpleNamespace(run="codex")),
+        patch.object(task_qa, "SessionOrder", MagicMock()),
+        patch.object(
+            task_qa, "claim_credential_use", AsyncMock(return_value="sec-ref")
+        ),
+        patch.object(task_qa, "agent_secret", return_value="secret"),
+        patch.object(task_qa, "cloud_run_recorder"),
+        patch("temporalio.activity.cancellation_details", return_value=details),
+        pytest.raises((asyncio.CancelledError, ApplicationError)) as caught,
+    ):
+        await activities.launch(session_id, 2)
+
+    if failure_type == STARTED_CANCELLED:
+        assert type(caught.value) is asyncio.CancelledError
+    else:
+        assert isinstance(caught.value, ApplicationError)
+        assert (caught.value.message, caught.value.non_retryable) == (message, True)
+    jobs.cancel.assert_awaited_once_with(EXECUTION)

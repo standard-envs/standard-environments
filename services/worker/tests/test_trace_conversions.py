@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import workflow
-from test_plugin_run_activities import LeakedJobs
+from test_plugin_run_activities import LAUNCH_CANCELS, LeakedJobs
 
 from ge_api.db.tables import (
     ComputeUsageAttempt,
@@ -1019,13 +1019,13 @@ async def test_finish_retires_create_only_checkpoint_digests_without_result_json
     assert named.files == {}
 
 
-async def test_launch_cancel_during_persist_raises_started_cancelled() -> None:
-    """Cancellation while saving `row.execution` raises `STARTED_CANCELLED`."""
-    import asyncio
-
+@LAUNCH_CANCELS
+async def test_launch_cancel_during_persist_is_a_user_cancel_only_when_asked(
+    details, failure_type, message
+) -> None:
+    """STA-457: a cancel while saving `row.execution` stops the execution; only one the
+    workflow asked for raises `STARTED_CANCELLED`, and a drain fails saying why."""
     from temporalio.exceptions import ApplicationError
-
-    from ge_worker.plugin_runs import STARTED_CANCELLED
 
     group = _group(status=TraceGroupStatus.CONVERTING.value)
     folder = TraceFolder(
@@ -1046,23 +1046,25 @@ async def test_launch_cancel_during_persist_raises_started_cancelled() -> None:
     activities = TraceConversionActivities(
         deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
     )
-    with pytest.raises(ApplicationError) as exc_info:
+    with (
+        patch("temporalio.activity.cancellation_details", return_value=details),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
         await activities.launch(str(GROUP_ID))
-    assert exc_info.value.type == STARTED_CANCELLED
+    assert exc_info.value.type == failure_type
+    assert exc_info.value.message == (message or "CancelledError")
     assert exc_info.value.non_retryable is True
     assert exc_info.value.details == (EXECUTION,)
     jobs.cancel.assert_awaited_once_with(EXECUTION)
 
 
-async def test_launch_db_error_with_cancelled_cleanup_raises_started_cancelled() -> (
-    None
-):
-    """Plain DB failure whose `jobs.cancel` raises `CancelledError` becomes cancel."""
-    import asyncio
-
+@LAUNCH_CANCELS
+async def test_launch_db_error_with_cancelled_cleanup_is_a_user_cancel_only_when_asked(
+    details, failure_type, message
+) -> None:
+    """A DB failure whose `jobs.cancel` is cancelled files as a user cancel only when
+    the workflow asked; a drain stays `STARTED_FAILURE` and names why (STA-457)."""
     from temporalio.exceptions import ApplicationError
-
-    from ge_worker.plugin_runs import STARTED_CANCELLED
 
     group = _group(status=TraceGroupStatus.CONVERTING.value)
     folder = TraceFolder(
@@ -1084,9 +1086,15 @@ async def test_launch_db_error_with_cancelled_cleanup_raises_started_cancelled()
     activities = TraceConversionActivities(
         deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
     )
-    with pytest.raises(ApplicationError, match="cancellation failed") as exc_info:
+    with (
+        patch("temporalio.activity.cancellation_details", return_value=details),
+        pytest.raises(ApplicationError) as exc_info,
+    ):
         await activities.launch(str(GROUP_ID))
-    assert exc_info.value.type == STARTED_CANCELLED
+    assert exc_info.value.type == failure_type
+    assert exc_info.value.message == (
+        f"db down; cancellation failed: {message or 'stop'}"
+    )
     assert exc_info.value.non_retryable is True
     assert exc_info.value.details == (EXECUTION,)
     jobs.cancel.assert_awaited_once_with(EXECUTION)

@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.exceptions import ApplicationError
 
 from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
@@ -54,6 +55,7 @@ from ge_worker.plugin_runs import (
     PluginRunDeps,
     Seen,
     activate_gateway,
+    drained,
     escalate_stuck_release,
     release_route,
 )
@@ -265,8 +267,10 @@ class TaskQaActivities:
                     await deps.jobs.cancel(execution)
                     return ""
                 row.execution = execution
-        except BaseException:
+        except BaseException as exc:
             await deps.jobs.cancel(execution)
+            if (reason := drained(exc)) is not None:
+                raise ApplicationError(reason, non_retryable=True) from exc
             raise
         return execution
 

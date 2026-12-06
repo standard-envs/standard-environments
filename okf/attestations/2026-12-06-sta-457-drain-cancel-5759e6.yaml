@@ -1,0 +1,33 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:47.347754Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-recovery paragraph (handle recorded or cancelled after :run) against PluginRunActivities.launch's except branch, drained/started_failure in plugin_runs.py and the STARTED_* handling in workflows/plugin_run.py; did not reread the rest of the note."
+  details: "A cancel the workflow did not ask for (worker shutdown, or no SDK details) now fails the run with its reason instead of filing a user cancel (STA-457)."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:48.679601Z"
+  kind: reread
+  status: pass
+  method: "Read the launch paragraph (ONE_ATTEMPT, restart cuts short) against TraceConversionActivities.launch's except branch and started_failure; did not reread the rest of the note."
+  details: "A drain landing while the handle is saved now fails the launch with its reason rather than ending the workflow cancelled (STA-457)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:50.208259Z"
+  kind: reread
+  status: pass
+  method: "Read the Runtime and storage launch paragraph against TaskQaActivities.launch, drained(), TaskQaWorkflow.run's error handling and temporalio worker/_activity.py (cancelled_by_request covers is_worker_shutdown); did not reread the rest of the note."
+  details: "A worker shutdown that cancels a launch after its container started now fails the generation with launch cancelled (worker shutdown) instead of Cancelled (STA-457)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:51.369357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both for cancel, drain, worker shutdown, task_qa_launch and launch fail: the one hit (benchmark-builder.md line 125, a route cancelling its handler) is unrelated. Did not read either note in full."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:35:51.369357Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md changed. Searched both for cancel, drain, worker shutdown, task_qa_launch and launch fail: the one hit (benchmark-builder.md line 125, a route cancelling its handler) is unrelated. Did not read either note in full."
