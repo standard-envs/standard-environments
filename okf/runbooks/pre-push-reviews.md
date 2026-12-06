@@ -57,6 +57,7 @@ sources:
   - "scripts/polling_guard/inventory.py"
   - "cli/tests/test_polling_policy.py"
   - "scripts/merge_check.py"
+  - "cli/tests/test_merge_check_decisions.py"
   - "images/control-plane/Dockerfile"
 related:
   - "okf/runbooks/pants-pilot.md"
@@ -869,6 +870,11 @@ head and not the base; it does not loop. A pass prints the
 head it checked and `gh pr merge <pr> --squash --match-head-commit <head>`, so the
 merge lands on that head. The check holds no lock, so another merge can still land
 in the moment between a pass and the merge it guards.
+
+`cli/tests/test_merge_check_decisions.py` exercises the hand-run check and merged-gate
+decisions with mocked Git, process and import boundaries. It does not establish real
+Git merge behavior, subprocess isolation, dependency installation or suite execution.
+The tests add no pre-merge gate.
 
 ## Quiet Codex PR watcher
 
