@@ -51,6 +51,18 @@ test('sourcing the release scripts leaves the caller shell options and umask',
     }
   });
 
+test('a direct poll sets nounset, pipefail, and umask 077', {timeout: hookTimeoutMs},
+  /** Verify executing the poller applies the execute-only set and umask. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    const result = spawnSync('bash', ['-x', script, '--once'], {encoding: 'utf8', env: zero.spawnEnv()});
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /\+ set -uo pipefail/);
+    assert.match(result.stderr, /\+ umask 077/);
+    assert.notEqual(zero.calls(), '');
+  });
+
 test('fifo cleanup reaps the stub subshell before the directory is removed', {timeout: hookTimeoutMs},
   /** Verify a process-group kill ends the subshell that read is blocked in. */
   async () => {
@@ -161,7 +173,7 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
     let holder: ReturnType<typeof spawn> | undefined;
     let startProc: ReturnType<typeof spawn> | undefined;
     let lockReached: ReturnType<typeof spawn> | undefined;
-    t.after(() => {
+    t.after(/** Stop the children and unblock their fifos. */ () => {
       stopTree(holder);
       stopTree(startProc);
       stopTree(lockReached);
