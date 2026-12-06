@@ -538,37 +538,76 @@ async def test_a_fork_return_locks_the_fork_and_parent_rows_its_insert_checks(
     assert call.kwargs["referenced"] == [fork.task_id, parent.task_id]
 
 
+_MODE = re.compile(r"FOR (NO KEY UPDATE|UPDATE|KEY SHARE)$")
+
+
+def _mode(sql: str) -> str:
+    """The row-lock mode a statement ends with."""
+    found = _MODE.search(sql)
+    assert found is not None
+    return found[1]
+
+
 @pytest.mark.asyncio
 async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A removal's version locks end in the one entry point, after the benchmark, task
-    and run group rows its deletes meet, with those rows, predecessors and families."""
+    """A removal locks its rows, the predecessors it rewires and the successor it points
+    them at in one id-ordered pass, then run groups, then the member entry point."""
     from ge_api.services import task_deletion
 
     seen: list[str] = []
-    task_id = uuid4()
+    previous, removed, successor = UUID(int=2), UUID(int=5), UUID(int=9)
 
     async def writes(_session: object, **named: object) -> list[object]:
         """Record the entry point's place among the statements and its selectors."""
         seen.append(f"lock_task_writes {named}")
         return []
 
+    async def run(statement: Any) -> MagicMock:
+        """Answer the predecessor and successor reads; record every statement."""
+        sql = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        seen.append(sql)
+        if "WHERE tasks.superseded_by_task_id IN" in sql:
+            return _result([(previous,)])
+        if sql.startswith("SELECT tasks.superseded_by_task_id"):
+            return _result([(successor,)])
+        return _result([])
+
     monkeypatch.setattr(task_deletion, "lock_task_identities", AsyncMock())
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", writes)
-    previous = uuid4()
-    session = _session(seen, {"tasks": [(previous,)]})
-    await task_deletion.lock_versions(session, [("o", "t", task_id)])
-    *rows, predecessors, last = seen
-    assert [sql.split("FROM ")[1].split()[0] for sql in rows] == [
-        "custom_benchmarks",
-        "tasks",
-        "run_groups",
+    session = _session()
+    session.execute = run
+    await task_deletion.lock_versions(session, [("o", "t", removed)])
+    locks = [sql for sql in seen if _MODE.search(sql)]
+    tables = [sql.split("FROM ")[1].split()[0] for sql in locks]
+    assert tables == ["custom_benchmarks", "tasks", "tasks", "tasks", "run_groups"]
+    rows = [(UUID(re.findall(r"'([0-9a-f-]{36})'", sql)[0]), sql) for sql in locks[1:4]]
+    assert [(row, _mode(sql)) for row, sql in rows] == [
+        (previous, "NO KEY UPDATE"),
+        (removed, "UPDATE"),
+        (successor, "KEY SHARE"),
     ]
-    # The removal rewires the predecessor (`remove_version`), so it locks as written.
-    assert f"tasks.superseded_by_task_id IN ('{task_id}')" in predecessors
-    held = dict(tasks=[task_id, previous], families=[("o", "t")])
-    assert last == f"lock_task_writes {held}"
+    held = dict(tasks=[removed, previous], families=[("o", "t")])
+    assert seen[-1] == f"lock_task_writes {held}"
+
+
+@pytest.mark.asyncio
+async def test_a_row_held_for_removal_is_not_locked_again() -> None:
+    """A row held `FOR UPDATE` covers a later write or reference of it; a row held as
+    written is locked again `FOR UPDATE` when a removal asks for it."""
+    seen: list[str] = []
+    session, kept, gone = _session(seen), uuid4(), uuid4()
+    await canonical_task_counts.lock_task_rows(session, deleted=[gone], tasks=[kept])
+    await canonical_task_counts.lock_task_rows(session, tasks=[gone], referenced=[gone])
+    await canonical_task_counts.lock_task_rows(session, deleted=[kept])
+    modes = [(_mode(sql), str(kept) in sql) for sql in seen]
+    assert sorted(modes[:2]) == [("NO KEY UPDATE", True), ("UPDATE", False)]
+    assert modes[2:] == [("UPDATE", True)]
 
 
 def test_a_stage_recorded_before_the_transaction_begins_binds_to_it() -> None:
