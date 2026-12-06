@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Protocol
 
 import sqlalchemy as sa
@@ -18,9 +17,8 @@ logger = logging.getLogger(__name__)
 class _Launches(Protocol):
     """The part of `LaneJobs` that finds a launch whose response was lost."""
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
-        """The execution launched under *attempt_key*; *since* is the attempt's start,
-        which no lane filters by (STA-505)."""
+    async def launched(self, attempt_key: str) -> str | None:
+        """The execution launched under *attempt_key*, or None."""
         ...
 
 
@@ -56,7 +54,7 @@ async def launched_execution(
             # (`_execution`, `owns`), so a name found in a former region could not be
             # stopped either; a region move strands that lane's executions as before.
             try:
-                if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
+                if name := await jobs.launched(attempt.attempt_key):
                     return name
             except Exception:  # noqa: BLE001 -- one lane's refusal leaves the rest to ask
                 logger.warning(

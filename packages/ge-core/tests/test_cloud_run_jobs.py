@@ -327,7 +327,7 @@ async def test_an_unlisted_execution_is_absent_and_wanting_none_calls_nothing() 
 
 
 #: The attempt a lost launch was filed under, and when its record was written.
-KEY, SINCE = "task_qa:s1:2", datetime(2026, 10, 11, 23, 33, tzinfo=UTC)
+KEY = "task_qa:s1:2"
 JOB = EXECUTION.split("/executions/")[0]
 
 
@@ -375,15 +375,15 @@ async def test_launched_finds_the_execution_marked_with_its_attempt_key() -> Non
         _listing(_listed("ge-probe-plugin-run-our01", "2026-10-11T23:34:00Z", KEY)),
     ]
 
-    found = await _jobs(session).launched(KEY, SINCE)
+    found = await _jobs(session).launched(KEY)
 
     assert found == f"{JOB}/executions/ge-probe-plugin-run-our01"
     assert len(session.calls) == 2
 
 
 async def test_launched_reads_the_listing_to_its_end() -> None:
-    """STA-505: Cloud Run's `createTime` is not happens-before ordered, so a page older
-    than the attempt's start does not end the search; the marked execution is found."""
+    """STA-505: Cloud Run's `createTime` is not happens-before ordered, so an older page
+    does not end the search; the execution marked on the last page is found."""
     session = _Session()
     session.responses = [
         _listing(
@@ -397,7 +397,7 @@ async def test_launched_reads_the_listing_to_its_end() -> None:
         _listing(_listed("ge-probe-plugin-run-old02", "2026-10-11T23:20:00Z", KEY)),
     ]
 
-    found = await _jobs(session).launched(KEY, SINCE)
+    found = await _jobs(session).launched(KEY)
 
     assert found == f"{JOB}/executions/ge-probe-plugin-run-old02"
     assert [url for _, url, _ in session.calls] == [
@@ -417,5 +417,5 @@ async def test_launched_stops_at_the_last_page_when_no_execution_carries_the_key
         _listing(_listed("ge-probe-plugin-run-new01", "2026-10-11T23:40:00Z")),
     ]
 
-    assert await _jobs(session).launched(KEY, SINCE) is None
+    assert await _jobs(session).launched(KEY) is None
     assert len(session.calls) == 1

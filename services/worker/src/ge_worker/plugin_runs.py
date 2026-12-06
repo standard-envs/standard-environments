@@ -172,8 +172,8 @@ class _Jobs(ExecutionListing, Protocol):
         """Stop one execution."""
         ...
 
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
-        """The execution launched under *attempt_key* at or after *since*."""
+    async def launched(self, attempt_key: str) -> str | None:
+        """The execution launched under *attempt_key*, or None."""
         ...
 
 

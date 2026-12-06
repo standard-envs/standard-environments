@@ -150,7 +150,7 @@ usage write raises (STA-505), because a commit whose reply was lost may still ha
 succeeded. A marker with no row is never looked up. When neither the workflow nor the
 row holds a handle, the trace, plugin-run and
 Task QA finishes call `launched_execution` (`lost_launches.py`), which asks the lane about
-the subject's open attempts, newest first. Each lane looks only in this deployment's region,
+the subject's open attempts, newest first, by attempt key alone. Each lane looks only in this deployment's region,
 the only one its `get` and `cancel` accept, so after a region move a launch left in the
 former region is not recovered, as before STA-456. The Cloud Run lane reads the job's
 execution listing to its end (STA-505). Cloud Run does not set `createTime` in

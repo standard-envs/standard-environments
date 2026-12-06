@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Named because plugin_runs.py changed; its only change rewords the comment above deps.jobs.run to say finish finds a lost launch by its attempt key on both lanes (Cloud Run's env marker, Batch's job id). Searched each note for launched_execution, lost launch, attempt key, createTime, GE_USAGE_ATTEMPT, executions listing and usage record, and read the hits: task-qa.md line 948 (finish recovers the execution carrying the attempt key through launched_execution) still holds; task-qa.md line 441 and worker-loop.md lines 1009 and 1570 concern other things. The rest of each note was not reread."
   details: "No note text changes here: compute-usage-metering.md carries STA-505's two behavior changes (the Cloud Run lookup reads the listing to its end; the recorder answers its key when the usage write raises)."
+- note: "okf/architectures/trace-data.md"
+  by: "agent1/sta-505-lost-launch-followup"
+  at: "2026-12-06T08:26:29.014543Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_trace_conversions.py changed; its only change asserts the shared LeakedJobs fake was asked by attempt key alone, since the lost-launch lookup no longer passes the attempt's start (STA-505 review). Searched the note for launched_execution, attempt key, lost and handle, and read the hits at lines 140-146 and 160-165: finish finds the execution by the attempt key its :run env carries, which still holds. The rest of the note was not reread."
+  details: "No note text changes; compute-usage-metering.md says the lookup asks by attempt key alone."

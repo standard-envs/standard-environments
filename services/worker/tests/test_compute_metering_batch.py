@@ -230,10 +230,7 @@ async def test_launched_execution_asks_open_attempts_newest_first():
     )
 
     assert found == name
-    assert jobs.asked == [
-        ("plugin_run:a1", newer.started_at),
-        (older.attempt_key, older.started_at),
-    ]
+    assert jobs.asked == ["plugin_run:a1", older.attempt_key]
     sql = " ".join(
         str(
             session.scalars.await_args.args[0].compile(
@@ -319,8 +316,8 @@ async def test_launched_execution_falls_back_when_the_database_cannot_be_read(
 ):
     """STA-505: if the session or query raises, the lookup logs the subject and answers
     "", so the finishes still close usage and delete secrets, as on a refused lane.
-    Review (STA-505): coverage asked for by PR 3581's review; it fails with the outer
-    `except` in `lost_launches.py` removed, though no code changed for it."""
+    Review (STA-505): passing on base is no defect; PR 3581's review asked for this
+    coverage, and it fails with the outer `except` in `lost_launches.py` removed."""
     session = AsyncMock()
     session.scalars.side_effect = ConnectionError("database unreachable")
 

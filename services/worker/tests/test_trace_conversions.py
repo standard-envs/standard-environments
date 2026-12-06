@@ -688,7 +688,7 @@ async def test_finish_without_a_handle_stops_the_launch_its_attempt_marks() -> N
     assert jobs.cancelled == [EXECUTION]
     close.assert_awaited_once()
     assert close.await_args.args[2:] == (key, EXECUTION)
-    assert jobs.asked == [(key, NOW)]
+    assert jobs.asked == [key]
     assert group.status == TraceGroupStatus.FAILED.value
 
 
