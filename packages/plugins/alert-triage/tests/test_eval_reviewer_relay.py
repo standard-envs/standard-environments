@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler
 from types import SimpleNamespace
@@ -199,7 +200,7 @@ def test_a_gateway_whose_certificate_does_not_match_its_address_gets_no_request_
 
 def _call(port: int, *, path: str = "/v1/messages", headers: dict[str, str] | None = None, body: bytes = b"") -> Any:
     """POST `body` to the relay on `port` as a client would, and return the response with its body read."""
-    connection = http.client.HTTPConnection("127.0.0.1", port)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
     connection.request("POST", path, body, headers or {})
     response = connection.getresponse()
     response.body = response.read()  # type: ignore[attr-defined]
@@ -238,6 +239,35 @@ def test_a_header_that_is_not_an_auth_header_keeps_the_placeholder_and_never_get
     assert sent["x-api-key"] == KEY
     assert (sent["session-id"], sent["x-other"]) == (relay_module.PLACEHOLDER, f"a {relay_module.PLACEHOLDER}")
     assert [name for name, value in seen.headers if KEY in value] == ["x-api-key"]
+
+
+def test_headers_a_hop_names_in_connection_are_not_passed_on_by_the_relay(gateway, relay):
+    """A header named in a message's `Connection` header belongs to that hop: it reaches neither the gateway nor
+    `main`, while the headers beside it go through."""
+    gateway.script.update(
+        _plain(b"ok", headers={"Connection": "X-Gateway-Hop", "X-Gateway-Hop": "1", "X-Kept": "reply"})
+    )
+    response = _call(relay(), headers={"Connection": "X-Hop", "X-Hop": "1", "X-Kept": "request"})
+    (seen,) = gateway.seen
+    sent = _sent(seen)
+    assert ("x-hop" in sent, sent["x-kept"]) == (False, "request")
+    assert (response.getheader("x-gateway-hop"), response.getheader("x-kept")) == (None, "reply")
+
+
+@pytest.mark.parametrize("length", ["abc", "-1"])
+def test_a_content_length_that_is_not_a_whole_number_is_a_400_and_reaches_no_gateway(gateway, relay, length):
+    """`main` sets the header, so a value that is not a non-negative whole number is refused, never read to EOF."""
+    response = _call(relay(), headers={"Content-Length": length})
+    assert response.status == 400 and gateway.seen == []
+
+
+def test_a_head_request_the_relay_refuses_gets_its_status_and_headers_but_no_body(relay):
+    """A response to `HEAD` carries no body, the relay's own 400 included."""
+    with socket.create_connection(("127.0.0.1", relay()), timeout=5) as client:
+        client.sendall(b"HEAD http://other.example/v1/messages HTTP/1.1\r\nHost: relay\r\n\r\n")
+        raw = b"".join(iter(lambda: client.recv(4096), b""))
+    head, _, body = raw.partition(b"\r\n\r\n")
+    assert (head.split(b"\r\n")[0].split()[1], body) == (b"400", b"")
 
 
 def test_the_gateways_status_headers_and_body_come_back_as_they_are(gateway, relay):
