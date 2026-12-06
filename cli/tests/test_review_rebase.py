@@ -455,7 +455,8 @@ def test_rebased_review_hands_each_ref_to_the_git_reads_that_need_it(
     for name in ("_merge_base", "_review_diffs", "_commits"):
         monkeypatch.setattr(module, name, recorded(name, getattr(module, name)))
     assert module.refusal(review, "pushed", "new-base", main="trunk") is None
-    # A commit's diff against its parent (`commit^`) is left out: no ref is passed in.
+    # A commit's diff against its parent (`commit^`) takes that commit's own refs, not
+    # the four refusal() was given, so it is left out.
     assert [read for read in reads if not read[1].endswith("^")] == [
         ("_merge_base", "reviewed", "trunk"),
         ("_review_diffs", "old-base", "reviewed"),
@@ -463,6 +464,26 @@ def test_rebased_review_hands_each_ref_to_the_git_reads_that_need_it(
         ("_commits", "old-base", "reviewed"),
         ("_commits", "new-base", "pushed"),
     ]
+
+
+def test_rebased_review_selects_tests_at_the_pushed_head(rebased_review, monkeypatch):
+    """Regenerated output is judged by the pushed head's own test selection, so handing
+    the selector the reviewed head, or swapping manifest and classifier, fails."""
+    module, review, selected, _, _ = rebased_review
+    asked = []
+
+    def selector(*args):
+        """Note what the selector was asked for, then select the generator test."""
+        asked.append(args)
+        return selected
+
+    monkeypatch.setattr(module, "_selected_tests", selector)
+    manifest, classifier = Path("surface-manifest.json"), Path("surface_map.py")
+    pushed = module.refusal(
+        review, "pushed", "new-base", manifest=manifest, classifier=classifier
+    )
+    assert pushed is None
+    assert asked == [("pushed", manifest, classifier)]
 
 
 @pytest.mark.parametrize("fix_first", [False, True], ids=["fix-after", "fix-before"])
