@@ -20,6 +20,7 @@ from ge_api.routers.source_admission import (
     uploaded_archive,
 )
 from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
+from ge_api.services.agent_catalog import HarnessCatalogUnavailable
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
@@ -183,6 +184,8 @@ async def tree(
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             return await source_tree(session, client, name, view, refresh, revision)
+    except HarnessCatalogUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except SourceUnavailable as exc:
@@ -203,13 +206,14 @@ async def tree(
 )
 async def source_archive(
     principal: CurrentUser,
+    session: DbSession,
     name: str,
     revision: str,
     view: Literal["original", "adapter"] = "original",
 ) -> Response:
     """Download the displayed source revision, separately from its Harbor adapter."""
     try:
-        location = await source_thread(source_location, name, view)
+        location = await source_location(session, name, view)
         current_revision = location.revision
         if location.kind == "harbor":
             current_revision, contents = await source_thread(installed_harbor_source)
@@ -225,6 +229,8 @@ async def source_archive(
         if revision != current_revision:
             raise ValueError("Installed source changed; reload before downloading")
         archive = await source_thread(pack, contents)
+    except HarnessCatalogUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -241,12 +247,13 @@ async def source_archive(
 )
 async def source_archive_head(
     principal: CurrentUser,
+    session: DbSession,
     name: str,
     revision: str,
     view: Literal["original", "adapter"] = "original",
 ) -> Response:
     """Validate the same archive and return its GET headers without a response body."""
-    response = await source_archive(principal, name, revision, view)
+    response = await source_archive(principal, session, name, revision, view)
     response.body = b""
     return response
 
@@ -259,6 +266,7 @@ async def source_archive_head(
 )
 async def file(
     principal: CurrentUser,
+    session: DbSession,
     name: str,
     revision: str,
     path: str,
@@ -268,11 +276,13 @@ async def file(
     """Preview text or download bounded commit bytes as an opaque attachment."""
     try:
         async with httpx.AsyncClient(timeout=30) as client:
-            content = await source_file(client, name, view, revision, path)
+            content = await source_file(session, client, name, view, revision, path)
         if not raw:
             content.decode("utf-8")
             if b"\x00" in content:
                 raise ValueError("Binary file; use clone or download")
+    except HarnessCatalogUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except (ValueError, UnicodeError) as exc:

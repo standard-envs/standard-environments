@@ -13,9 +13,9 @@ import sqlalchemy as sa
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import PublicBenchmarkPart, SiteCounts
+from ge_api.db.tables import HarnessCatalogRow, PublicBenchmarkPart, SiteCounts
+from ge_api.db.tables.harness_catalog import DEPLOYMENT_CATALOG_ID
 from ge_api.public_benchmark_schemas import PublicCard
-from ge_api.services.agent_catalog import harness_library_count
 from ge_api.services.dataset_facets import rebuild_benchmark_facets
 from ge_api.services.public_benchmarks import CARD
 from ge_api.settings import ApiSettings
@@ -146,18 +146,25 @@ def landing_kv(settings: ApiSettings) -> LandingKv | None:
     )
 
 
-async def _record_harness_count(session: AsyncSession) -> None:
-    """Store the harness library's size when it changed, as a deploy does."""
-    try:
-        count = await asyncio.to_thread(harness_library_count)
-    except Exception:
-        # The row keeps the last count; the recount still runs.
-        logger.warning("could not count the harness library", exc_info=True)
-        return
-    await session.execute(
-        sa.update(SiteCounts)
-        .where(SiteCounts.harnesses.is_distinct_from(count))
-        .values(harnesses=count, updated_at=sa.func.now())
+async def _record_harness_count(session: AsyncSession) -> bool:
+    """Recount the stored deployment catalog and retain the last count if absent."""
+    catalog = (
+        sa.select(
+            sa.func.jsonb_array_length(HarnessCatalogRow.catalog["items"]).label(
+                "harnesses"
+            )
+        )
+        .where(HarnessCatalogRow.id == DEPLOYMENT_CATALOG_ID)
+        .subquery()
+    )
+    return (
+        await session.scalar(
+            sa.update(SiteCounts)
+            .where(SiteCounts.harnesses.is_distinct_from(catalog.c.harnesses))
+            .values(harnesses=catalog.c.harnesses, updated_at=sa.func.now())
+            .returning(SiteCounts.id)
+        )
+        is not None
     )
 
 
@@ -233,9 +240,11 @@ class SiteCountsPublisher:
         marked publications' facet pairs, or all of them on a first build."""
         try:
             async with self._sessionmaker() as session:
-                if start:
-                    await _record_harness_count(session)
-                changed = await session.scalar(sa.text("SELECT refresh_site_counts()"))
+                harnesses_changed = await _record_harness_count(session)
+                changed = (
+                    await session.scalar(sa.text("SELECT refresh_site_counts()"))
+                    or harnesses_changed
+                )
                 counts = await read_site_counts(session)
                 await session.commit()
             if self._kv is not None and (changed or start or self._owed):

@@ -36,10 +36,29 @@ SERVICES = "api worker identity-sync web"
 # `ps -q <service>` names its running container `<service>-old`; `ps -aq` adds the
 # `<service>-new` a scale-up started.
 FAKE_DOCKER = """#!/usr/bin/env bash
+if [[ "$*" == *agent_catalog*publish* ]]; then
+  echo publish >>"$FAKE_EVENT_LOG"
+fi
 case " $* " in
   *" config --services "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
   *" ps --services --status running "*)
     printf '%s\\n' ${FAKE_RUNNING-$FAKE_SERVICES}; exit 0 ;;
+  *" ps -q api "*)
+    echo "$*" >>"$FAKE_DOCKER_LOG"
+    if [[ -n "${FAKE_API_IDS:-}" ]]; then
+      printf '%s\\n' ${FAKE_API_IDS}
+    elif grep -qx 'rm api-old' "$FAKE_DOCKER_LOG" 2>/dev/null; then
+      echo api-2
+    elif grep -qx 'rm -f api-new' "$FAKE_DOCKER_LOG" 2>/dev/null; then
+      echo api-2
+    elif [[ " ${FAKE_TWO_RUNNING:-} " == *" api "* ]]; then
+      printf 'api-old\\napi-new\\n'
+    elif grep -qx 'stop api-old' "$FAKE_DOCKER_LOG" 2>/dev/null; then
+      printf 'api-old\\napi-new\\n'
+    else
+      echo api-old
+    fi
+    exit 0 ;;
   *" ps -q "?*)
     [[ " ${FAKE_RUNNING-$FAKE_SERVICES} " == *" ${*: -1} "* ]] && echo "${*: -1}-old"
     [[ " ${FAKE_TWO_RUNNING:-} " == *" ${*: -1} "* ]] && echo "${*: -1}-new"
@@ -51,6 +70,9 @@ case " $* " in
       && echo "$service-new"
     exit 0 ;;
   *" ps -q "*) printf '%s\\n' $FAKE_SERVICES; exit 0 ;;
+  *" inspect --format {{.Config.Image}} "*)
+    echo "$*" >>"$FAKE_DOCKER_LOG"
+    echo "${FAKE_API_IMAGE}"; exit 0 ;;
   " inspect "*)
     service="${*: -1}" count=0
     if [[ " ${FAKE_CRASHLOOP:-} " == *" ${service} "* ]]; then
@@ -94,6 +116,7 @@ class Vm:
     omit_generation: bool = False
     reports: list[str] = field(default_factory=list)
     generations: list[str] = field(default_factory=list)
+    event_log: Path | None = None
     attributes: dict[str, str] = field(
         default_factory=lambda: {
             "ge-registry-host": "us-east1-docker.pkg.dev",
@@ -170,6 +193,9 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
             written.append(
                 self.rfile.read(int(self.headers["Content-Length"])).decode()
             )
+            if key == "ge/release" and state.event_log is not None:
+                with state.event_log.open("a") as events:
+                    events.write("report\n")
             self._send(200)
 
     return Handler
@@ -180,6 +206,7 @@ class Watcher:
     state: Vm
     root: Path
     docker_log: Path
+    event_log: Path
     env: dict[str, str]
 
     def once(self) -> subprocess.CompletedProcess[str]:
@@ -197,6 +224,11 @@ class Watcher:
         if not self.docker_log.exists():
             return []
         return self.docker_log.read_text().splitlines()
+
+    def events(self) -> list[str]:
+        if not self.event_log.exists():
+            return []
+        return self.event_log.read_text().splitlines()
 
     def deploy_env(self, name: str = "deploy.env") -> dict[str, str]:
         lines = (self.root / name).read_text().splitlines()
@@ -232,10 +264,13 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_PLUGIN_RUN_REGION=us-east1\n"
     )
     docker_log = tmp_path / "docker.log"
+    event_log = tmp_path / "events.log"
+    state.event_log = event_log
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_DOCKER_LOG": str(docker_log),
+        "FAKE_EVENT_LOG": str(event_log),
         "GE_METADATA_URL": f"{base}/computeMetadata/v1",
         "GE_STORAGE_URL": base,
         "GE_RELEASE_POLL_SECONDS": "0.2",
@@ -246,8 +281,9 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_HEALTH_CHECKS": f"api={base}/health/api web={base}/health/web",
         "FAKE_SERVICES": SERVICES,
         "GE_SWAPS": "api=18001 web=13000",
+        "FAKE_API_IMAGE": f"{REGISTRY}/control-plane@{DIGEST}",
     }
-    yield Watcher(state, root, docker_log, env)
+    yield Watcher(state, root, docker_log, event_log, env)
     server.shutdown()
 
 
@@ -277,6 +313,15 @@ def _swapped(root: Path, *services: str) -> list[str]:
     return calls
 
 
+def _catalog_publish(root: Path, api_id: str = "api-2") -> list[str]:
+    """The checks and container command for publishing from the selected API image."""
+    return [
+        _compose(root, "ps", "-q", "api"),
+        f"inspect --format {{{{.Config.Image}}}} {api_id}",
+        f"exec {api_id} python -m ge_api.services.agent_catalog publish",
+    ]
+
+
 def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     watcher: Watcher,
 ) -> None:
@@ -301,11 +346,90 @@ def test_a_valid_release_writes_deploy_env_then_pulls_and_starts(
     assert (watcher.root / "compose.yaml").read_text() == "name: ge\n"
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
+        _compose(watcher.root, "ps", "-q", "api"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        *_catalog_publish(watcher.root),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_catalog_publish_runs_once_for_rollback_and_reapply(
+    watcher: Watcher,
+) -> None:
+    publish = _catalog_publish(watcher.root)[-1]
+    rollback = {
+        **RELEASE,
+        "commit": "1111111",
+        "control_plane": f"{REGISTRY}/control-plane@{OLD_DIGEST}",
+        "web": f"{REGISTRY}/web@{OLD_DIGEST}",
+    }
+    watcher.state.release = json.dumps(rollback)
+    watcher.env["FAKE_API_IMAGE"] = rollback["control_plane"]
+    previous = {
+        "GE_RELEASE_COMMIT": RELEASE["commit"],
+        "GE_CONTROL_PLANE_IMAGE": RELEASE["control_plane"],
+        "GE_WEB_IMAGE": RELEASE["web"],
+    }
+    (watcher.root / "deploy.env").write_text(
+        "".join(f"{key}={value}\n" for key, value in previous.items())
+    )
+
+    watcher.once()
+
+    calls = watcher.docker_calls()
+    publish_index = calls.index(publish)
+    assert calls.index("rm api-old") < publish_index
+    assert calls.count(publish) == 1
+    assert watcher.events() == ["publish", "report"]
+
+    watcher.once()
+
+    calls = watcher.docker_calls()
+    assert calls.count(publish) == 2
+    assert watcher.events() == ["publish", "report"] * 2
+    assert (
+        watcher.deploy_env("deploy.env.previous")["GE_RELEASE_COMMIT"]
+        == RELEASE["commit"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("api_ids", "api_image", "failed_stop"),
+    [
+        ("", f"{REGISTRY}/control-plane@{DIGEST}", True),
+        ("api-2", f"{REGISTRY}/control-plane@{OLD_DIGEST}", False),
+    ],
+)
+def test_catalog_publish_skips_ambiguous_or_stale_api_container(
+    watcher: Watcher, api_ids: str, api_image: str, failed_stop: bool
+) -> None:
+    watcher.state.release = json.dumps(RELEASE)
+    if api_ids:
+        watcher.env["FAKE_API_IDS"] = api_ids
+    watcher.env["FAKE_API_IMAGE"] = api_image
+    if failed_stop:
+        watcher.env["FAKE_DOCKER_FAIL"] = "stop api-old"
+
+    result = watcher.once()
+
+    assert "agent catalog publish failed" in result.stderr
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.events() == ["report"]
+
+
+def test_a_catalog_publish_failure_warns_without_failing_the_release(
+    watcher: Watcher,
+) -> None:
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.env["FAKE_DOCKER_FAIL"] = "python -m ge_api.services.agent_catalog publish"
+
+    result = watcher.once()
+
+    assert "agent catalog publish failed" in result.stderr
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.events() == ["publish", "report"]
 
 
 @pytest.mark.parametrize(
@@ -350,6 +474,7 @@ def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
         "web": f"{REGISTRY}/web@{OLD_DIGEST}",
     }
     watcher.state.release = json.dumps(old)
+    watcher.env["FAKE_API_IMAGE"] = old["control_plane"]
     watcher.once()
     watcher.state.release = json.dumps(RELEASE)
     watcher.state.health["web"] = 500
@@ -360,6 +485,7 @@ def test_a_failing_web_health_reports_it_and_keeps_the_previous_release(
         "1111111 healthy",
         f"{RELEASE['commit']} failed:web",
     ]
+    assert watcher.events() == ["publish", "report", "report"]
     previous = watcher.deploy_env("deploy.env.previous")
     assert previous["GE_CONTROL_PLANE_IMAGE"] == old["control_plane"]
     assert previous["GE_WEB_IMAGE"] == old["web"]
@@ -702,8 +828,10 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
 
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
+        _compose(watcher.root, "ps", "-q", "api"),
         *_swapped(watcher.root, "api", "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        *_catalog_publish(watcher.root),
         "image prune -af",
     ]
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
@@ -742,10 +870,12 @@ def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(
     scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", "api=2", "api")
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
+        _compose(watcher.root, "ps", "-q", "api"),
         _compose(watcher.root, *scale),
         "rm -f api-new",
         *_swapped(watcher.root, "web"),
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        *_catalog_publish(watcher.root),
         "image prune -af",
     ]
     assert "the new api did not listen on :18001" in done.stderr

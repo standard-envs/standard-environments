@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -48,7 +49,7 @@ def test_catalog_combines_native_discovery_and_maintained_sources():
 
 
 def test_catalog_preserves_a_direct_agent_import_failure(monkeypatch):
-    definitions = list(catalog_service.native_agent_definitions())
+    definitions = list(catalog_service.load_native_agent_definitions())
     failed_name = "archipelago-loop"
     definitions = [item for item in definitions if item.name != failed_name]
     definitions.append(
@@ -61,7 +62,7 @@ def test_catalog_preserves_a_direct_agent_import_failure(monkeypatch):
         )
     )
     monkeypatch.setattr(
-        catalog_service, "native_agent_definitions", lambda: tuple(definitions)
+        catalog_service, "load_native_agent_definitions", lambda: tuple(definitions)
     )
 
     item = next(item for item in list_agent_catalog().items if item.id == failed_name)
@@ -73,14 +74,14 @@ def test_catalog_preserves_a_direct_agent_import_failure(monkeypatch):
 
 
 def test_catalog_blocks_native_and_direct_fallback_discovery(monkeypatch):
-    definitions = list(catalog_service.native_agent_definitions())
+    definitions = list(catalog_service.load_native_agent_definitions())
     fallback_names = {"nop", "archipelago-loop"}
     definitions = [
         replace(item, discovery_fallback=True) if item.name in fallback_names else item
         for item in definitions
     ]
     monkeypatch.setattr(
-        catalog_service, "native_agent_definitions", lambda: tuple(definitions)
+        catalog_service, "load_native_agent_definitions", lambda: tuple(definitions)
     )
 
     by_id = {item.id: item for item in list_agent_catalog().items}
@@ -92,24 +93,50 @@ def test_catalog_blocks_native_and_direct_fallback_discovery(monkeypatch):
         )
 
 
-def test_catalog_route_has_documented_response_and_requires_identity():
+def test_catalog_route_has_documented_response_and_requires_identity(monkeypatch):
+    """The same signed-in contract reads the stored catalog rather than rebuilding."""
     app = FastAPI()
     app.include_router(agents.router)
 
     def unauthenticated():
         raise HTTPException(status_code=401)
 
+    item = next(
+        item for item in load_agent_catalog().items if item.id == "pathology-json-agent"
+    )
+    stored = {
+        "schema_version": 1,
+        "items": [
+            {
+                **item.model_dump(mode="json"),
+                "original_unavailable": "external",
+                "adapter_unavailable": "no adapter",
+            }
+        ],
+    }
+
+    def unexpected():
+        """The route must not call deployment discovery."""
+        pytest.fail("request-time catalog discovery")
+
+    monkeypatch.setattr(agents, "list_agent_catalog", unexpected, raising=False)
+    session = AsyncMock()
+    session.scalar.return_value = stored
+    app.dependency_overrides[deps.get_session] = lambda: session
     app.dependency_overrides[get_current_user] = unauthenticated
     client = TestClient(app)
     assert client.get("/agents/catalog").status_code == 401
     app.dependency_overrides[get_current_user] = lambda: object()
     response = client.get("/agents/catalog")
     assert response.status_code == 200
-    assert response.json()["schema_version"] == 1
+    assert response.json() == stored
+    assert session.scalar.await_count == 1
+    session.scalar.return_value = None
+    assert client.get("/agents/catalog").status_code == 503
     response_schema = app.openapi()["paths"]["/agents/catalog"]["get"]["responses"][
         "200"
     ]["content"]["application/json"]["schema"]
-    assert response_schema == {"$ref": "#/components/schemas/AgentCatalog"}
+    assert response_schema == {"$ref": "#/components/schemas/HarnessCatalog"}
 
 
 def _named_agent(name: str) -> SimpleNamespace:
@@ -219,12 +246,14 @@ def _catalog_model(slug: str, *, free: bool = False) -> CatalogModel:
     )
 
 
-def test_agent_catalog_handler_calls_list_agent_catalog(monkeypatch) -> None:
-    """agent_catalog delegates directly to list_agent_catalog."""
+async def test_agent_catalog_handler_reads_the_stored_row(monkeypatch) -> None:
+    """The route delegates to the stored read, passing its request session."""
     sentinel = object()
-    monkeypatch.setattr(agents, "list_agent_catalog", lambda: sentinel)
-
-    assert agents.agent_catalog(_agent_principal()) is sentinel
+    read = AsyncMock(return_value=sentinel)
+    monkeypatch.setattr(agents, "require_harness_catalog", read)
+    session = object()
+    assert await agents.agent_catalog(_agent_principal(), session) is sentinel
+    read.assert_awaited_once_with(session)
 
 
 async def test_list_agents_validation_errors(monkeypatch) -> None:

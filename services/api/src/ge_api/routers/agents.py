@@ -22,7 +22,11 @@ from ge_api.schemas import (
     AgentRosterPage,
     OpenRouterModelSearchRead,
 )
-from ge_api.services.agent_catalog import list_agent_catalog
+from ge_api.services.agent_catalog import (
+    HarnessCatalog,
+    HarnessCatalogUnavailable,
+    require_harness_catalog,
+)
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.harness_releases import (
@@ -37,7 +41,6 @@ from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.model_catalogs import rank_and_filter_models
-from ge_core.agent_catalog import AgentCatalog
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.ports.model_gateway import CatalogModel
 
@@ -46,11 +49,15 @@ router = APIRouter(prefix="/agents", tags=["agents"])
 
 @router.get(
     "/catalog",
-    response_model=AgentCatalog,
+    response_model=HarnessCatalog,
     summary="List agent provenance and integration status",
 )
-def agent_catalog(principal: CurrentUser) -> AgentCatalog:
-    return list_agent_catalog()
+async def agent_catalog(principal: CurrentUser, session: DbSession) -> HarnessCatalog:
+    """Return the release's stored provenance and source availability."""
+    try:
+        return await require_harness_catalog(session)
+    except HarnessCatalogUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.post(

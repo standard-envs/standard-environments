@@ -288,7 +288,7 @@ async def test_public_file_admission_bounds_callers_without_blocking_trees(
     release = asyncio.Event()
     calls = []
 
-    async def read(client, name, view, revision, path):
+    async def read(session, client, name, view, revision, path):
         """Hold admitted reads and record that refused requests never begin work."""
         calls.append(path)
         if path == "blocked.py":

@@ -39,6 +39,16 @@ report() {
 released() { grep -E '^GE_(RELEASE_COMMIT|CONTROL_PLANE_IMAGE|WEB_IMAGE)=' "$1" || true; }
 compose() { docker compose -f "${ROOT}/compose.yaml" --env-file "${ROOT}/deploy.env" "$@"; }
 
+# Only publish from the exact selected image; mismatch warns and preserves the last row.
+publish_catalog() {
+  local expected_image="$1" api_ids api_image
+  api_ids="$(compose ps -q api)" || return 1
+  [[ -n "${api_ids}" && ! "${api_ids}" =~ [[:space:]] ]] || return 1
+  api_image="$(docker inspect --format '{{.Config.Image}}' "${api_ids}")" || return 1
+  [[ "${api_image}" == "${expected_image}" ]] || return 1
+  docker exec "${api_ids}" python -m ge_api.services.agent_catalog publish
+}
+
 # `/<container> <restart count> <state>` per service, to compare across the settle window.
 restarts() {
   local id
@@ -178,6 +188,9 @@ apply() {
   local failed_service="" baseline settled crashed
   baseline="$(restarts)" || baseline=""
   if healthy_within; then
+    if ! publish_catalog "${refs[0]}"; then
+      echo "ge-release: agent catalog publish failed; keeping the previously published catalog" >&2
+    fi
     report "${commit} healthy"
     # Old digests are never run again here; a rollback pulls by digest.
     docker image prune -af >/dev/null || echo "ge-release: image prune failed" >&2

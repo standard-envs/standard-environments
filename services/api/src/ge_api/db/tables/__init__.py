@@ -216,6 +216,7 @@ from ge_api.db.tables.harbor import (
     TrialReward,
     TrialTranscriptProjection,
 )
+from ge_api.db.tables.harness_catalog import HarnessCatalogRow
 from ge_api.db.tables.harness_library import HarnessVersion
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.db.tables.harness_upstream_trees import HarnessUpstreamTree
@@ -420,6 +421,7 @@ __all__ = [
     "DisplayProjectionJob",
     "SkillActivation",
     "SkillRefinement",
+    "HarnessCatalogRow",
     "HarnessVersion",
     "BenchmarkMembershipSnapshot",
     "TaskQaSession",

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 
 from ge_api.db.clock import database_now  # noqa: E402
 from ge_api.db.tables import Task, User, UserCapability  # noqa: E402
+from ge_api.services.agent_catalog import publish_harness_catalog  # noqa: E402
 from ge_api.services.live_changes import notify_platform_model_pages  # noqa: E402
 from ge_api.services.platform_catalogs import (  # noqa: E402
     gateway_providers,
@@ -178,12 +179,20 @@ async def _seed(url: URL) -> str | None:
     under, or None when the stack names no gateway."""
     gateway_id = configured_gateway_id()
     engine = create_async_engine(url)
+    sessions = async_sessionmaker(engine)
     try:
-        async with async_sessionmaker(engine)() as session, session.begin():
+        async with sessions() as session, session.begin():
             await seed_identities(session)
             await seed_task(session)
             if gateway_id is not None:
                 await seed_gateway_models(session, gateway_id)
+        try:
+            await publish_harness_catalog(sessions)
+        except Exception as exc:
+            print(
+                f"dev db: harness catalog unavailable ({type(exc).__name__})",
+                flush=True,
+            )
     finally:
         await engine.dispose()
     return gateway_id

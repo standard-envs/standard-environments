@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import harness_upstream
-from ge_api.services.agent_catalog import list_agent_catalog
+from ge_api.services.agent_catalog import HarnessCatalogItem, require_harness_catalog
 from ge_api.services.harness_workers import source_thread
 from ge_core.harbor.custom_agent_loader import custom_agent_binding
 from ge_core.harbor.harness_sources import (
@@ -54,9 +54,10 @@ class SourceTree(BaseModel):
     sizes: dict[str, int] = Field(default_factory=dict)
 
 
-def catalog_item(name: str):
+async def catalog_item(session: AsyncSession, name: str):
     """Find a maintained harness, rather than accepting arbitrary upstream URLs."""
-    item = next((item for item in list_agent_catalog().items if item.id == name), None)
+    catalog = await require_harness_catalog(session)
+    item = next((item for item in catalog.items if item.id == name), None)
     if item is None:
         raise LookupError("Harness not found")
     return item
@@ -85,14 +86,17 @@ def installed_harbor_source() -> tuple[str, dict[str, bytes]]:
     return "sha256:" + digest.hexdigest(), result
 
 
-def source_location(name: str, view: Literal["original", "adapter"]) -> SourceLocation:
+async def source_location(
+    session: AsyncSession, name: str, view: Literal["original", "adapter"]
+) -> SourceLocation:
     """Resolve the catalog's upstream or the actual maintained Harbor adapter."""
-    return item_location(catalog_item(name), view)
+    item = await catalog_item(session, name)
+    await session.commit()
+    return await source_thread(item_location, item, view)
 
 
 def item_location(item, view: Literal["original", "adapter"]) -> SourceLocation:
-    """`source_location` for a catalog entry already in hand, so a walk over the catalog
-    builds it once rather than once per entry."""
+    """Resolve installed source and provenance for an entry already in hand."""
     name = item.id
     binding = custom_agent_binding(name)
     if view == "adapter" and binding:
@@ -147,11 +151,16 @@ def item_location(item, view: Literal["original", "adapter"]) -> SourceLocation:
     )
 
 
-def catalog_pins(repo: str) -> set[str]:
-    """Every commit a catalog GitHub location pins in one repository, across all the
-    catalog entries that share it."""
+async def catalog_pins(session: AsyncSession, repo: str) -> set[str]:
+    """Read the current catalog once and retain every pin in this repository."""
+    catalog = await require_harness_catalog(session)
+    return await source_thread(_item_pins, catalog.items, repo)
+
+
+def _item_pins(items: list[HarnessCatalogItem], repo: str) -> set[str]:
+    """Resolve all pins from an already-read catalog in one worker call."""
     pins = set()
-    for item in list_agent_catalog().items:
+    for item in items:
         try:
             location = item_location(item, "original")
         # A Harbor agent whose optional import fails stays in the catalog
@@ -184,7 +193,7 @@ async def source_tree(
     requested_revision: str | None = None,
 ) -> SourceTree:
     """Resolve one commit, then list its real files; refresh never mutates a run pin."""
-    location = await source_thread(source_location, name, view)
+    location = await source_location(session, name, view)
     revision = location.revision
     if location.kind == "harbor":
         installed_revision, contents = await source_thread(installed_harbor_source)
@@ -229,7 +238,7 @@ async def source_tree(
     keep = None
     if not revision:
         revision = await harness_upstream.head_commit(client, repo)
-        keep = partial(catalog_pins, repo)
+        keep = partial(catalog_pins, session, repo)
     sizes = await harness_upstream.tree_sizes(
         session, client, repo, revision, store=chosen, keep=keep
     )
@@ -253,6 +262,7 @@ async def source_tree(
 
 
 async def source_file(
+    session: AsyncSession,
     client: httpx.AsyncClient,
     name: str,
     view: Literal["original", "adapter"],
@@ -261,7 +271,7 @@ async def source_file(
 ) -> bytes:
     """Read one revision, keeping local reads inside declared package paths."""
     path = safe_path(path)
-    location = await source_thread(source_location, name, view)
+    location = await source_location(session, name, view)
     if location.kind == "harbor":
         current_revision, contents = await source_thread(installed_harbor_source)
         if revision != current_revision:

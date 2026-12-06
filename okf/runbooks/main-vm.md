@@ -181,6 +181,8 @@ service as before. That fallback also runs once, the first time the old containe
 sharing. Compose does not travel with the image, so the `api` command checks for
 `ge_api.serve` and starts plain `uvicorn ge_api.main:app` on an image built before it (a
 rollback); that api does not share its port, so its next release takes the fallback once.
+After the selected API is healthy and the old container has retired, `ge-release.sh` runs `python -m ge_api.services.agent_catalog publish` once via `docker exec` on the sole running API whose configured image matches the selected digest before reporting healthy (STA-470). The current image alone publishes its digest-guarded harness catalog, including on rollback and reapply; an unchanged digest writes nothing. Failure warns and preserves the last catalog, without a new health gate or retry timer.
+
 Two running containers of one service (an earlier swap cut short) also skip the swap. Before this change, compose stopped the old `api` and `web` and started nothing until
 the worker drain ended, and the API then spent ~53 s importing: in the 2026-11-03 01:47 UTC
 release, web was down 34 s and the API 84 s. The worker containers are not swapped.

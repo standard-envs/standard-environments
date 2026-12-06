@@ -1,0 +1,84 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/agents/README.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:13.226838Z"
+  kind: reread
+  status: pass
+  method: "Read catalog/source and release sections against agent_catalog, HarnessCatalogRow, the source tree/file/archive and pin reads, site_counts changed-only update and notification, dev_db seed and ge-release selected writer; no unrelated sections re-read."
+  details: "STA-470 PR1 persists deployment catalog and source availability, with no request rebuild or unchanged write; Zero publication intentionally deferred."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:14.288869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harness_catalog/agent_catalog, /agents/catalog, site_counts, db/tables/__init__.py and zero-display-sync; read matching links and catalog-hook mention. The new ORM registry import and unpublished catalog row do not change these routes or queries; other sections not re-read."
+  details: "Dependency only until PR2 catalog reads or guides change."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:14.288869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harness_catalog/agent_catalog, /agents/catalog, site_counts, db/tables/__init__.py and zero-display-sync; read matching links and catalog-hook mention. The new ORM registry import and unpublished catalog row do not change these routes or queries; other sections not re-read."
+  details: "Dependency only until PR2 catalog reads or guides change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:14.288869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harness_catalog/agent_catalog, /agents/catalog, site_counts, db/tables/__init__.py and zero-display-sync; read matching links and catalog-hook mention. The new ORM registry import and unpublished catalog row do not change these routes or queries; other sections not re-read."
+  details: "Dependency only until PR2 catalog reads or guides change."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:14.288869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harness_catalog/agent_catalog, /agents/catalog, site_counts, db/tables/__init__.py and zero-display-sync; read matching links and catalog-hook mention. The new ORM registry import and unpublished catalog row do not change these routes or queries; other sections not re-read."
+  details: "Dependency only until PR2 catalog reads or guides change."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-470-catalog-storage"
+  at: "2026-12-06T08:35:14.288869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for harness_catalog/agent_catalog, /agents/catalog, site_counts, db/tables/__init__.py and zero-display-sync; read matching links and catalog-hook mention. The new ORM registry import and unpublished catalog row do not change these routes or queries; other sections not re-read."
+  details: "Dependency only until PR2 catalog reads or guides change."

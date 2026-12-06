@@ -1023,7 +1023,7 @@ login, and a switch that stops the CLI replacing its binary.
 direct custom-agent bindings), while `GET /agents/catalog` lists the full library
 including unintegrated `okf/agents/catalog.json` research candidates. On both launch
 forms (`benchmark-run-launcher.tsx` and `useTargetPick` in `run-setup.tsx` when `!pluginPicks`),
-`useAgentCatalog` fetches `/agents/catalog` alongside the roster and `selectorVerdictsWithCatalog` in
+`useAgentCatalog` fetches the stored deployment catalog from `/agents/catalog` alongside the roster and `selectorVerdictsWithCatalog` in
 `web/src/lib/harness-routing.ts` (via `withCatalogHarnesses`) appends any catalog entry absent from `verdicts` and
 `unreadable` as a disabled `unavailable` `AgentVerdict` carrying its catalog `blockers` (or
 a status-derived fallback) so `AgentSelector` shows every library harness without admitting

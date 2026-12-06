@@ -231,23 +231,33 @@ async def test_a_failed_card_read_pushes_nothing() -> None:
 class _PassSession(_Session):
     """A session that also answers the count refresh and accepts the commit."""
 
-    def __init__(self, rows: list[tuple[UUID, Any]], changed: bool) -> None:
+    def __init__(
+        self,
+        rows: list[tuple[UUID, Any]],
+        changed: bool,
+        harnesses_changed: bool = False,
+    ) -> None:
         """Keep the cards' rows and whether the refresh found a count moved."""
         super().__init__(rows)
         self.changed = changed
+        self.harnesses_changed = harnesses_changed
 
-    async def scalar(self, _statement: Any) -> bool:
-        """The count refresh's answer."""
+    async def scalar(self, statement: Any) -> bool | None:
+        """A guarded count update returns the id only when it writes."""
+        if "UPDATE site_counts" in str(statement):
+            return True if self.harnesses_changed else None
         return self.changed
 
     async def commit(self) -> None:
         """Accept the commit; this session writes nothing."""
 
 
-async def test_a_whole_pass_pushes_the_cards_even_when_no_count_moved(
+@pytest.mark.parametrize("harnesses_changed", [False, True])
+async def test_a_whole_pass_pushes_cards_and_changed_harness_count(
     monkeypatch: pytest.MonkeyPatch,
+    harnesses_changed: bool,
 ) -> None:
-    """Dropping the card push from `_pass` stops every automatic catalog update."""
+    """A catalog-only change pushes counts, even when no task or benchmark moved."""
     counts = site_counts_service.SiteCountsOut(
         benchmarks=1, tasks=2, harnesses=3, updated_at=datetime(2026, 12, 1, tzinfo=UTC)
     )
@@ -265,11 +275,16 @@ async def test_a_whole_pass_pushes_the_cards_even_when_no_count_moved(
     monkeypatch.setattr(site_counts_service, "rebuild_benchmark_facets", rebuild)
     kv = _Kv()
     publisher = site_counts_service.SiteCountsPublisher(
-        _lending(_PassSession([(RANDOM, CARD)], changed=False)), kv
+        _lending(
+            _PassSession(
+                [(RANDOM, CARD)], changed=False, harnesses_changed=harnesses_changed
+            )
+        ),
+        kv,
     )
     await publisher._pass(False)
     assert [[card.listing_id for card in cards.cards] for cards in kv.pushed] == [
         [RANDOM]
     ]
-    assert kv.counts == []
+    assert kv.counts == ([counts] if harnesses_changed else [])
     assert rebuilt == [1]

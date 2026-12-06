@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection
+from collections.abc import Awaitable, Callable, Collection
 from urllib.parse import quote
 
 import httpx
@@ -96,7 +96,7 @@ async def tree_sizes(
     revision: str,
     *,
     store: bool = False,
-    keep: Callable[[], Collection[str]] | None = None,
+    keep: Callable[[], Awaitable[Collection[str]]] | None = None,
 ) -> dict[str, int]:
     """Read a commit's stored file sizes, downloading them when it has no row.
     Only a commit the server chose (`store`) gets a row, and only an exact commit."""
@@ -133,8 +133,8 @@ async def tree_sizes(
         # Listed, never stored: only server-chosen commits may add a permanent row.
         return sizes
     # HEAD moves, so a HEAD row replaces every other row of its repository but the
-    # pins `keep` returns; the pins are read before the insert opens a transaction.
-    kept = None if keep is None else [revision, *await source_thread(keep)]
+    # pins `keep` reads from the catalog in the same transaction as the write.
+    kept = None if keep is None else [revision, *await keep()]
     # A commit's files never change, so a racing listing's skipped insert loses nothing.
     await session.execute(
         insert(HarnessUpstreamTree)
