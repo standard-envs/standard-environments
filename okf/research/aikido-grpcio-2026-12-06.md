@@ -3,6 +3,7 @@ type: research
 title: "Aikido grpcio finding 67190000, 2026-12-06"
 description: "grpcio 1.83.1 bundled roots that trust the compromised eMudhra intermediates; the fix moves the one transitive copy to 1.83.2."
 tags: [security, dependencies, aikido]
+# draft like every okf/research/aikido-* note; the attestation records the reread, not this status.
 status: draft
 sources:
   - id: aikido-issue
@@ -22,7 +23,7 @@ related:
   - "okf/runbooks/aikido-findings.md"
 generated:
   by: "claude/fix-aikido-67190000"
-  at: "2026-12-06T23:45:00Z"
+  at: "2026-12-06T23:28:00Z"
 ---
 
 # Aikido grpcio finding 67190000, 2026-12-06
