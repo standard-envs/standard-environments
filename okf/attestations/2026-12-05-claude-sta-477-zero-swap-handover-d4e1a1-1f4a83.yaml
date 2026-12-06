@@ -1,0 +1,61 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T22:30:57.660377Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph and the blue/green slot paragraph against infra/zero/ge-zero-release.sh (swap_to_standby, abandon_standby, cleanup_stale_standby, --restore-restart) and start.sh; other sections not reread"
+  details: "The swap sets the serving container's restart policy to no before the standby starts, restores unless-stopped and starts it when a swap is abandoned, and start.sh restores it on boot (STA-477)"
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T22:31:02.873679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched both for restart, swap, blue, green and ge-zero-release and found no text about the Zero release swap; the notes were not otherwise read"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T22:31:02.873679Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched both for restart, swap, blue, green and ge-zero-release and found no text about the Zero release swap; the notes were not otherwise read"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-05T23:04:22.759700Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph after the pre-push review against ge-zero-release.sh (swap_to_standby resumed branch, abandon_standby, teardown_slot return codes, cleanup_stale_standby, reconcile_active_slot) and start.sh's legacy branch; other sections not reread"
+  details: "A swap stops if restart=no cannot be set; nothing serves 4848 from the takeover until the standby is healthy; moving traffic back or abandoning a standby restores the active unless the standby still runs; failed swaps no longer described as leaving the active undisturbed"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-06T00:41:34.308348Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph after review round 2 against ge-zero-release.sh (hold_running_slot, with_swap_lock, cleanup_stale_standby failure branch, apply_locked cleanup before a new swap, --hold-restart and --restore-restart) and start.sh's hold, restore and up-failure branch; other sections not reread"
+  details: "Boot holds the other running slot or legacy at restart=no before starting the active slot, restores the active slot's policy, and gives the held slot its policy back if the active slot fails to start; a failed restore keeps the stale marker for the next poll; a newer release gives the old slot back first; both flags take the swap lock"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-06T01:11:31.122280Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph after PR review round 1 against start.sh's up-failure branch and ge-zero-release.sh abandon_standby; other sections not reread"
+  details: "A boot whose active slot fails to start stops it before restoring the held slot"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-06T01:27:30.676988Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph after PR review round 2 against start.sh's hold exit (held_rc 2), the restore moved after compose up, and ge-zero-release.sh hold_running_slot's return codes; other sections not reread"
+  details: "Boot exits for a systemd retry when the running slot cannot be held, and restores the active slot's policy only after it starts, exiting for a retry if that fails"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-06T01:36:59.287421Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph's stale-marker sentence against reconcile_active_slot's two abandon_standby calls after PR review round 4; other sections not reread"
+  details: "A failed restore during reconcile now also keeps the stale marker, as the note already states for every failed teardown or restore"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-zero-swap-handover"
+  at: "2026-12-06T01:47:32.958285Z"
+  kind: reread
+  status: pass
+  method: "Reread the release-swap paragraph's stale-marker sentence against every abandon_standby caller (swap_to_standby resumed and fresh branches, cleanup_stale_standby, reconcile_active_slot) and mark_stale_standby after PR review round 5; other sections not reread"
+  details: "Every failed abandon now keeps the stale marker and re-arms the poller's check, matching the note's statement that a failed teardown or restore keeps the marker for the next poll"

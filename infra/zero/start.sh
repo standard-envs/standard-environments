@@ -52,8 +52,22 @@ other="$( [ "$slot" = green ] && echo blue || echo green )"
 GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" pull "zero-$slot" \
   || docker image inspect "$slot_image" >/dev/null 2>&1
-GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"
+held="$other"; [ -z "$legacy" ] || held=legacy
+# The slot starting next takes the change log; one still running at unless-stopped would take it back (STA-477).
+held_rc=0; "$release_bin" --hold-restart "$held" || held_rc=$?
+# 2 means the held slot is still running at unless-stopped; systemd retries the start.
+[ "$held_rc" -ne 2 ] || exit 1
+if ! GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"; then
+  # A failed health wait can leave the slot running; restarting the held slot beside it is STA-477 again.
+  if [ "$held_rc" -eq 0 ] && GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+    docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1; then
+    "$release_bin" --restore-restart "$held" || true
+  fi
+  exit 1
+fi
+# A reboot mid-swap can leave the active slot at restart=no; the /run stale marker does not survive it.
+"$release_bin" --restore-restart "$slot" || exit 1
 "$release_bin" --redirect "$slot"
 
 if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
@@ -61,7 +75,8 @@ if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
     if [ -n "$(docker ps -q --filter name='^/ge-zero-zero-1$' --filter status=running 2>/dev/null || true)" ]; then
       "$release_bin" --clear-redirect \
         && { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-          docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; }
+          docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; } \
+        && { "$release_bin" --restore-restart legacy || true; }
     fi
     exit 1
   fi
