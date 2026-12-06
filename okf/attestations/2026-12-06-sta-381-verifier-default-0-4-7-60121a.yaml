@@ -1,0 +1,35 @@
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-381-verifier-default-0-4-7"
+  at: "2026-12-06T11:11:51.221446Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against the images: /etc/ge-verifier.json and the interpreter of ge-verifier:0.4.6 (pydantic 2.13.4, core 2.46.4) and 0.4.7 (pydantic 2.14.4, core 2.50.5), the registry digest read back, and the Dockerfile pin; the 0.4.6 claim and the unbuilt-tag claim were wrong after this change and are rewritten."
+  details: "STA-381: 0.4.7 built and pushed, DEFAULT_VERIFIER_IMAGE moves to it; the deployment-boundary bullets, the table row and the not-run line now say what was built and read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-381-verifier-default-0-4-7"
+  at: "2026-12-06T11:11:52.487672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 0.4.x tags, ge-verifier: and DEFAULT_VERIFIER_IMAGE; the aikido note names 0.4.4 and 0.4.5 as dated history (2026-10-23) and the other two name no tag outside earlier stamps. The rest of each body was not read."
+  details: "STA-381: DEFAULT_VERIFIER_IMAGE, the verifier Dockerfile's IMAGE_VERSION and the verifier README move from 0.4.6 to 0.4.7; attestation only, no text change."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-381-verifier-default-0-4-7"
+  at: "2026-12-06T11:11:52.487672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 0.4.x tags, ge-verifier: and DEFAULT_VERIFIER_IMAGE; the aikido note names 0.4.4 and 0.4.5 as dated history (2026-10-23) and the other two name no tag outside earlier stamps. The rest of each body was not read."
+  details: "STA-381: DEFAULT_VERIFIER_IMAGE, the verifier Dockerfile's IMAGE_VERSION and the verifier README move from 0.4.6 to 0.4.7; attestation only, no text change."
+- note: "okf/schemas/ctrf-test-results.md"
+  by: "claude/sta-381-verifier-default-0-4-7"
+  at: "2026-12-06T11:11:52.487672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for 0.4.x tags, ge-verifier: and DEFAULT_VERIFIER_IMAGE; the aikido note names 0.4.4 and 0.4.5 as dated history (2026-10-23) and the other two name no tag outside earlier stamps. The rest of each body was not read."
+  details: "STA-381: DEFAULT_VERIFIER_IMAGE, the verifier Dockerfile's IMAGE_VERSION and the verifier README move from 0.4.6 to 0.4.7; attestation only, no text change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-381-verifier-default-0-4-7"
+  at: "2026-12-06T11:11:53.627244Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the validate-and-push paragraph (lines 276-286) and searched the whole body for ge-verifier and 0.4.x; it names no verifier tag. The rest of the 355 lines was not read."
+  details: "STA-381: the validate-and-push guide's sample 'se task init' output moves from FROM ge-verifier:0.4.6 to 0.4.7; attestation only, no text change."

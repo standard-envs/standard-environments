@@ -33,7 +33,7 @@ DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 # by hand from beast (build_verifier_image.py, push_task_image.py), never by CI.
 # The Harbor 0.25 pin keeps this tag: Harbor uploads the pinned RewardKit into every
 # verifier, first on PYTHONPATH, and 0.2.4 adds no dependency the image lacks.
-DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.6"
+DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.7"
 
 _IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
