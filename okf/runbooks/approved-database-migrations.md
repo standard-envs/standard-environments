@@ -313,7 +313,8 @@ The static walk keeps closure definitions local in mutually exclusive `if`, `mat
 and ordinary exception-handler/else branches, then retains all possible definitions at
 the join; a try body can reach its handlers, and except-star handlers can coexecute. The scanner
 checks shadowing for every trusted container/element builtin and treats a filter
-assignment exporting a mutable element as an escape.
+assignment exporting a mutable element as an escape. Unknown calls inspect both
+the callable and its arguments; structural pattern captures are local bindings.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while

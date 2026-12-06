@@ -455,7 +455,7 @@ def has_elem_escape(
                 has_elem_escape(
                     a, targets, shadowed, allow_calls=False, allow_bare=False
                 )
-                for a in (*node.args, *(kw.value for kw in node.keywords))
+                for a in (fn, *node.args, *(kw.value for kw in node.keywords))
             )
     if not allow_bare and isinstance(node, ast.Name) and node.id in targets:
         return True

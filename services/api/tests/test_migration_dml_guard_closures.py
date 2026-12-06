@@ -130,3 +130,45 @@ def test_shadowed_element_consumers_do_not_hide_mutable_sql_changes(
         "        op.execute(statement)\n"
     )
     assert len(migration_dml_violations(source, "m.py")) == 1
+
+
+def test_unknown_element_callable_is_not_a_harmless_read() -> None:
+    """An indirect callable on a mutable SQL element may change its statement."""
+    source = (
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    statements = [sa.text("SELECT 1")]\n'
+        '    [s.__setattr__.__call__("text", "CREATE INDEX i ON t(x)")'
+        " for s in statements]\n"
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert len(migration_dml_violations(source, "m.py")) == 1
+
+
+@pytest.mark.parametrize(
+    "pattern, value, change",
+    [
+        ('{"items": statements}', '{"items": []}', 'statements.append("SELECT 2")'),
+        ("[*statements]", "[]", 'statements.append("SELECT 2")'),
+        ("{**statements}", "{}", 'statements["read"] = "SELECT 2"'),
+    ],
+)
+def test_pattern_captures_are_local_to_prior_helpers(
+    pattern: str, value: str, change: str
+) -> None:
+    """Pattern-local names do not capture the later enclosing SQL list."""
+    source = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def inspect(value):\n"
+        f"        match value:\n"
+        f"            case {pattern}:\n"
+        f"                {change}\n"
+        '    statements = ["SELECT 1"]\n'
+        f"    inspect({value})\n"
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert migration_dml_violations(source, "m.py") == []

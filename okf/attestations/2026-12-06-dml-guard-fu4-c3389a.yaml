@@ -12,3 +12,10 @@
   status: pass
   method: "Read static guard rule and new tests against the shared builtin shadow watch set and named-expression element escape handling; prior branch-local behavior unchanged."
   details: "Rebound builtin consumers and comprehension filter exports invalidate mutable SQL snapshots; no new gate."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/dml-guard-fu4"
+  at: "2026-12-06T10:25:59.643928Z"
+  kind: reread
+  status: pass
+  method: "Read guard passage and new benign tests against callable/receiver escape traversal and local structural pattern capture collection; other sections not reread."
+  details: "Unknown element calls inspect callable plus args; match capture names shadow prior closure rechecks. Existing guard unchanged."
