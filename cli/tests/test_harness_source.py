@@ -449,7 +449,7 @@ def test_local_files_refuses_a_folder_swapped_after_its_checks(
     source = tmp_path / "source"
     replace = _linked_away(source, tmp_path / "outside")
     if by_path:
-        monkeypatch.delattr(os, "fwalk")
+        monkeypatch.delattr(os, "fwalk", raising=False)
     _swap_before_read(monkeypatch, source / "pkg", replace, folder=True)
     with pytest.raises(ValueError, match="^Source path changed while collected: pkg$"):
         _harness.local_files(source)
@@ -464,7 +464,7 @@ def test_local_files_refuses_a_folder_swapped_before_the_walk_lists_it(
 
     source = tmp_path / "source"
     replace = _linked_away(source, tmp_path / "outside")
-    monkeypatch.delattr(os, "fwalk")
+    monkeypatch.delattr(os, "fwalk", raising=False)
     islink = os.path.islink
     swapped: list[str] = []
 
@@ -486,6 +486,36 @@ def test_local_files_refuses_a_folder_swapped_before_the_walk_lists_it(
     assert refused == "Source path changed while collected: pkg"
 
 
+def test_local_files_refuses_a_parent_swapped_before_a_file_is_checked(
+    tmp_path, monkeypatch
+):
+    """Walking by path, a folder swapped for a link after its descent check but before
+    its file is checked is refused, never read from outside the tree."""
+    import os
+
+    source = tmp_path / "source"
+    replace = _linked_away(source, tmp_path / "outside")
+    monkeypatch.delattr(os, "fwalk", raising=False)
+    lstat = os.lstat
+    swapped: list[str] = []
+
+    def checked(path, *args, **kwargs):
+        """The file's own check: swap its folder once first, then answer."""
+        if os.fspath(path) == os.fspath(source / "pkg" / "main.py") and not swapped:
+            swapped.append(os.fspath(path))
+            replace()
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", checked)
+    try:
+        refused = None
+        _harness.local_files(source)
+    except ValueError as exc:
+        refused = str(exc)
+    assert swapped, "the collector no longer checks the file by path"
+    assert refused == "Source path changed while collected: pkg/main.py"
+
+
 def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
     tmp_path, monkeypatch
 ):
@@ -495,7 +525,7 @@ def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "main.py").write_bytes(b"inside\n")
     (tmp_path / "linked.py").symlink_to(tmp_path / "pkg" / "main.py")
-    monkeypatch.delattr(os, "fwalk")
+    monkeypatch.delattr(os, "fwalk", raising=False)
     assert dict(_harness.local_files(tmp_path)) == {"pkg/main.py": b"inside\n"}
 
 
@@ -510,7 +540,7 @@ def test_local_files_reads_the_walked_folder_after_a_parent_swap(
     source = tmp_path / "source"
     replace = _linked_away(source, tmp_path / "outside")
     if by_path:
-        monkeypatch.delattr(os, "fwalk")
+        monkeypatch.delattr(os, "fwalk", raising=False)
     _swap_before_read(monkeypatch, source / "pkg" / "main.py", replace)
     if not by_path:
         assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}

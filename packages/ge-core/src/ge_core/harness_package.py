@@ -423,9 +423,9 @@ def _read_checked(
         if not os.path.samestat(os.fstat(handle.fileno()), checked):
             raise ValueError(changed)
         content = handle.read(checked.st_size + 1)
-    # Review (2026-12-06, pre-push): exact on purpose (STA-502). A fresh fstat would let
-    # a file that shrank after its check pass, and a file whose st_size is not its
-    # length (procfs-like) is not source, so it is refused like a resized one.
+    # Review (2026-12-06), shown invalid: exact on purpose (STA-502). A fresh fstat
+    # would let a file that shrank after its check pass, and a file whose st_size is
+    # not its length (procfs-like) is not source, so it is refused like a resized one.
     if len(content) != checked.st_size:
         raise ValueError(changed)
     return content
@@ -458,12 +458,9 @@ def local_files(root: Path) -> SourceFiles:
         root, refuse_traversal_error
     ):
         current = Path(directory)
-        if directory in kept:
-            listed = (
-                os.lstat(directory) if directory_fd is None else os.fstat(directory_fd)
-            )
-            if not os.path.samestat(listed, kept.pop(directory)):
-                raise changed(directory)
+        listed = os.lstat(directory) if directory_fd is None else os.fstat(directory_fd)
+        if directory in kept and not os.path.samestat(listed, kept.pop(directory)):
+            raise changed(directory)
         names = []
         for name in directories:
             if name in ignored:
@@ -500,10 +497,17 @@ def local_files(root: Path) -> SourceFiles:
                     "Source tree exceeds expanded size or file count limit"
                 )
             files[relative] = _read_checked(entry, directory_fd, metadata, relative)
+            # By path the read went through the folder's name, so the folder must still
+            # be the one listed: one swapped for a link before the file's check refuses.
+            if directory_fd is None and not os.path.samestat(
+                os.lstat(directory), listed
+            ):
+                raise ValueError(f"Source path changed while collected: {relative}")
             if metadata.st_mode & 0o111:
                 files.executables.add(relative)
-    # Review (2026-12-06, pre-push): any folder left here is one the walk skipped, and a
-    # walk skips a kept folder only when it changed after the filter, so each is real.
+    # Review (2026-12-06), shown invalid: any folder left here is one the walk skipped,
+    # and a walk skips a kept folder only when it changed after the filter, so each is
+    # real.
     if kept:
         raise changed(min(kept))
     return files

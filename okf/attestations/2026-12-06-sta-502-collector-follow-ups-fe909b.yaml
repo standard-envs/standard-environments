@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the description and licence sentence against _MANIFESTS, the three readers and _manifest_fields in services/api/src/ge_api/services/mcp_catalog.py at this head."
   details: "STA-502: only files named package.json, pyproject.toml, METADATA or PKG-INFO are decoded for manifest fields."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-502-collector-follow-ups"
+  at: "2026-12-06T10:10:54.326872Z"
+  kind: reread
+  status: pass
+  method: "Re-read the collector sentences against local_files and _read_checked in packages/ge-core/src/ge_core/harness_package.py at this head, including the listed-folder stat taken at every yielded folder and the by-path folder re-check after each read."
+  details: "PR #3624 round 1: walking by path, a file read is followed by a check that its folder is still the listed one; the swap-and-swap-back limit of path walking is stated."
