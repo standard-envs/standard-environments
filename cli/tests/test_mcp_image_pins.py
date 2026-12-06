@@ -115,8 +115,8 @@ def _dockerfile_names(root: Path) -> list[str]:
     """Repo-relative `Dockerfile` paths under root, skipping hidden dirs."""
     names = []
     for folder, dirs, filenames in os.walk(root):
-        # Hidden dirs (git, worktrees, venvs, local data) and node_modules hold
-        # no tracked files, so git ls-files would never list them.
+        # Hidden dirs (git, worktrees, venvs, local data) and node_modules are skipped
+        # so their copies stay out; a tracked file under one is not checked.
         dirs[:] = [
             name for name in dirs if not name.startswith(".") and name != "node_modules"
         ]
@@ -354,7 +354,7 @@ def test_nested_dockerfile_is_listed_but_hidden_and_node_modules_are_not(
 def test_a_hidden_directory_is_not_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Hidden directories hold local data and virtualenvs that git does not track."""
+    """Local data and virtualenvs in hidden directories stay out of the scan."""
     (tmp_path / ".ge-data").mkdir()
     (tmp_path / ".ge-data" / "Dockerfile").write_text("RUN pip install mcp==1.13.1\n")
 
