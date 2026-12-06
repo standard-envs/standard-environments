@@ -4,7 +4,7 @@ import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFi
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, hookTimeoutMs, script, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
+import {NEW, hookTimeoutMs, runBash, script, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
 
 /** A FIFO directory under the cache root. System temp is not the test scratch location. */
 function fifoDir(): string {
@@ -56,7 +56,7 @@ test('a direct poll sets nounset, pipefail, and umask 077', {timeout: hookTimeou
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
-    const result = spawnSync('bash', ['-x', script, '--once'], {encoding: 'utf8', env: zero.spawnEnv()});
+    const result = runBash(['-x', script, '--once'], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /\+ set -uo pipefail/);
     assert.match(result.stderr, /\+ umask 077/);
@@ -95,10 +95,12 @@ test('fifo cleanup returns when no reader has the gate open', {timeout: hookTime
     try {
       const gate = join(dir, 'gate');
       assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+      const started = performance.now();
       const opened = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e',
         'import {unblockFifo} from "./tests/release-helpers.ts"; unblockFifo(process.argv[1]);', gate],
         {encoding: 'utf8', timeout: hookTimeoutMs});
       assert.equal(opened.status, 0, opened.stderr);
+      assert.ok(performance.now() - started < 500);
     } finally {
       rmSync(dir, {recursive: true, force: true});
     }
