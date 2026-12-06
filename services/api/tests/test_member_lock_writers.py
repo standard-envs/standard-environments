@@ -55,6 +55,8 @@ _MODELS = "|".join(sorted(ANY_WRITE))
 _NAMES = "|".join(RECEIVERS)
 #: Text every write shape below contains; a file without it is not parsed (Tests rule
 #: 9), short of SQL splitting its verb and table across two literals.
+# Review (2026-12-06, #3585): a padded or split `sa.delete( TaskShare )` cannot miss
+# this, since `ruff format` (Code rule 7) writes both as `sa.delete(TaskShare)`.
 _MARKED = re.compile(
     rf"\b(?:insert|pg_insert|update|delete)\((?:{_MODELS}|Task|CustomBenchmark)\)"
     rf"|\b(?:{_MODELS})\("
@@ -205,6 +207,8 @@ def _write_line(node: ast.AST, fetched: Collection[str] = ()) -> bool:
                 model = _receiver(getattr(item, "value", None))
                 if model and getattr(item, "attr", None) in WATCHED[model]:
                     return True
+    # Review (2026-12-06, #3585): a statement built before its lock and run after is
+    # flagged at the build line. That errs on the safe side and lets no write through.
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return _raw_write(node.value)
     return False

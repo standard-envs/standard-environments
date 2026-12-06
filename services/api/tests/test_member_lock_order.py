@@ -237,6 +237,8 @@ async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
     if source == "settled ask":
         session.info[SETTLED_KEY] = {job}
     await canonical_task_counts.lock_task_writes(session, families=[written])
+    # Review (2026-12-06, #3585): this repeats no operation under test. Without the
+    # entry point's queue expansion both cases fail, as the seal refuses this call.
     # As `_drain` asks at commit for the queued families and their rows' runs.
     held = await canonical_task_counts.lock_canonical_members(
         session, families=[written], run_job_ids=[job]
