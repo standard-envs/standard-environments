@@ -138,6 +138,8 @@ def test_every_agent_txt_harness_projects_through_a_projector() -> None:
         "kimi-code",
         "mimo",
         "opencode",
+        "opencode-v2",
+        "kiro-cli",
         "antigravity-cli",
     }
     for name in shaped_rows:
@@ -154,6 +156,8 @@ def test_every_agent_txt_harness_projects_through_a_projector() -> None:
     ("name", "log_file"),
     [
         ("pi", "pi.txt"),
+        ("opencode-v2", "opencode-v2.txt"),
+        ("kiro-cli", "kiro-cli.txt"),
         ("cline-cli", "cline.txt"),
         ("qwen-coder", "qwen-code.txt"),
         ("openhands-sdk", "openhands_sdk.txt"),
@@ -180,6 +184,7 @@ def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str
         ("grok-build", "sessions/"),
         ("goose", "goose/"),
         ("opencode", "opencode/"),
+        ("opencode-v2", "opencode-v2/"),
         ("openhands", "completions/"),
         ("swe-agent", "swe-agent-output/"),
         ("antigravity-cli", "antigravity-conversation.db"),

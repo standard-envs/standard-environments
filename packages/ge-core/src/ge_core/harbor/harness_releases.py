@@ -228,6 +228,8 @@ HARNESS_RELEASES: dict[str, HarnessRelease] = {
             package="@anthropic-ai/claude-code",
             version_shape=_NPM_STABLE,
             self_reports_version=True,
+            # Review (2026-12-06), shown invalid: STA-378 keeps 0.28's bootstrap path;
+            # pinning it would add an install check, which the principal has ruled out.
             install_script="https://downloads.claude.ai/claude-code-releases/bootstrap.sh",
         ),
         HarnessRelease(

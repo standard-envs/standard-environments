@@ -1856,3 +1856,41 @@ def test_a_final_record_loses_only_a_character_its_end_cuts_short():
         decode_final_record(b"stopped \xff")
     with pytest.raises(UnicodeDecodeError):
         decode_final_record(b"\xe2\x80 stopped")
+
+
+@pytest.mark.parametrize(
+    ("harness", "fixture", "split_at", "expected_tools", "tokens"),
+    [
+        ("opencode-v2", "opencode-v2-stream.jsonl", 3, ["shell"], 15),
+        ("kiro-cli", "kiro-cli-stream.jsonl", 4, ["fs_write", "run_command"], None),
+    ],
+)
+def test_new_harness_tail_replays_pending_calls_on_restart(
+    tmp_path: Path, harness, fixture, split_at, expected_tools, tokens
+) -> None:
+    """A partial call remains pending until its result and later boundary land."""
+    lines = (FIXTURES / fixture).read_text().splitlines()
+    trial, transcript = _raw_trial(tmp_path, agent=harness)
+    transcript.write_text("\n".join(lines[:split_at]) + "\n")
+    first = RawTextNativeTailer().tail(trial, last_step_id=0, agent_name=harness)
+    if first.projection.steps:
+        assert first.cursor is not None
+        append_step_batch(
+            trial,
+            LiveStepBatch(
+                cursor=first.cursor,
+                steps=first.projection.steps,
+                last_step_id=len(first.projection.steps),
+                total_tokens=first.projection.total_tokens,
+            ),
+        )
+    with transcript.open("a") as stream:
+        stream.write("\n".join(lines[split_at:]) + "\n")
+    resumed = RawTextNativeTailer().tail(
+        trial, last_step_id=len(first.projection.steps), agent_name=harness
+    )
+    steps = [*first.projection.steps, *resumed.projection.steps]
+    assert [
+        c["function_name"] for step in steps for c in step.get("tool_calls", [])
+    ] == expected_tools
+    assert resumed.projection.total_tokens == tokens

@@ -25,6 +25,7 @@ _SOURCE_PROVEN_OPENAI_HANDOFFS = (
     "mini-swe-agent",
     "swe-agent",
     "opencode",
+    "opencode-v2",
     "mimo",
     "mcode",
     "openhands",

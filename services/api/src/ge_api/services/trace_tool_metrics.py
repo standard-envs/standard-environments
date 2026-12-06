@@ -47,6 +47,7 @@ SHELL_TOOLS = {
     "run_terminal_command": "command",
     "run_command": "CommandLine",
 }
+SHELL_TOOL_FIELDS = {("kiro-cli", "run_command"): "command"}
 #: Per harness (Trial.agent_name), the tool names of each class. A name with no row
 #: counts as "other" and `score-projection-check` lists it as a data gap.
 TOOL_CLASS_NAMES = ("read", "search", "edit", "run", "other")
@@ -113,6 +114,8 @@ _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
         "run": ("bash",),
         "other": ("task", "todowrite", "todoread", "webfetch"),
     },
+    "opencode-v2": {"read": ("read",), "run": ("shell",), "other": ("webfetch",)},
+    "kiro-cli": {"edit": ("fs_write",), "run": ("run_command",)},
     "terminus-2": {"run": ("bash_command",)},
     "trae-agent": {
         "edit": ("str_replace_based_edit_tool",),
@@ -283,7 +286,9 @@ def inner_calls(script: str) -> list[tuple[str, int]]:
     return result
 
 
-def _entries(calls: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
+def _entries(
+    calls: list[dict[str, Any]], harness: str | None = None
+) -> list[tuple[str, str | None]]:
     """Each original or code-mode inner tool call with its shell line, if any."""
     entries: list[tuple[str, str | None]] = []
     for call in calls:
@@ -305,15 +310,20 @@ def _entries(calls: list[dict[str, Any]]) -> list[tuple[str, str | None]]:
                 (tool, command_line(literal(body, match.end())) if match else None)
             )
         if not inner:
-            entries.append((name, command_line(args.get(SHELL_TOOLS.get(name, "")))))
+            field = SHELL_TOOL_FIELDS.get(
+                (harness or "", name), SHELL_TOOLS.get(name, "")
+            )
+            entries.append((name, command_line(args.get(field))))
     return entries
 
 
-def tool_usage(calls: list[dict[str, Any]]) -> tuple[dict[str, int], dict[str, int]]:
+def tool_usage(
+    calls: list[dict[str, Any]], harness: str | None = None
+) -> tuple[dict[str, int], dict[str, int]]:
     """Count original tools or code-mode inner tools and their shell programs."""
     tools: Counter[str] = Counter()
     commands: Counter[str] = Counter()
-    for tool, line in _entries(calls):
+    for tool, line in _entries(calls, harness):
         count_key(tools, tool)
         program = shell_program(line) if line is not None else None
         if program:
@@ -471,7 +481,7 @@ def invocations(
     # `${...}`, which `inner_calls` skips, is missed) do not hold here. None of 5,674
     # exec scripts in 168 recent Codex trials had one in a comment, and none of 72,985
     # in 565 (every 4th finished trial) had one inside `${...}` (2026-11-01).
-    for tool, line in _entries(calls):
+    for tool, line in _entries(calls, harness):
         if (
             pattern is not None
             and (harness or "", tool) not in IDENTITY_ARGUMENTS
@@ -524,10 +534,12 @@ def tool_errors(
     return errored, recorded
 
 
-def shell_classes(calls: list[dict[str, Any]]) -> dict[str, int]:
+def shell_classes(
+    calls: list[dict[str, Any]], harness: str | None = None
+) -> dict[str, int]:
     """Shell calls that only read or search, by class, for tool-class shares."""
     counts: Counter[str] = Counter()
-    for _tool, line in _entries(calls):
+    for _tool, line in _entries(calls, harness):
         if line is not None and (cls := shell_class(line)) is not None:
             counts[cls] += 1
     return dict(counts)

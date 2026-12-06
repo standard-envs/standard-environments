@@ -170,6 +170,10 @@ def test_environment_setup_reads_the_trial_start_where_no_phase_is_recorded():
         ("grok-build", "search_replace", "edit"),
         ("grok-build", "run_terminal_command", "run"),
         ("opencode", "apply_patch", "edit"),
+        ("opencode-v2", "shell", "run"),
+        ("opencode-v2", "read", "read"),
+        ("kiro-cli", "fs_write", "edit"),
+        ("kiro-cli", "run_command", "run"),
         ("terminus-2", "bash_command", "run"),
         ("trae-agent", "str_replace_based_edit_tool", "edit"),
     ],
@@ -428,9 +432,10 @@ def test_every_scored_reward_dimension_is_a_metric():
         # Argument shapes read from production trajectories, 2026-10-20.
         ("grok-build", "run_terminal_command", {"command": "cat a.py"}),
         ("antigravity-cli", "run_command", {"CommandLine": "cat a.py", "Cwd": "/app"}),
+        ("kiro-cli", "run_command", {"command": "cat a.py"}),
     ],
 )
-def test_grok_and_antigravity_shell_calls_count_their_programs(agent, name, args):
+def test_shell_calls_count_programs_using_harness_fields(agent, name, args):
     """Their shell tools record the program, so `cat` is a command and a read."""
     values = _values(agent_name=agent, trace=_trace(agent, (name, args)))
     assert values["commands"] == (1.0, True)

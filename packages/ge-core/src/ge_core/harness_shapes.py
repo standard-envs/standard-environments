@@ -3,6 +3,8 @@ A row is data; add one here with its fixture, never a projector class."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ge_core.universal_projection import EventRule, EventShape
 
 _IGNORE = EventRule(role="ignore")
@@ -171,3 +173,85 @@ HARNESS_SHAPES: dict[str, EventShape] = {
     ),
 }
 HARNESS_SHAPES["mimo"] = HARNESS_SHAPES["opencode"]
+
+# V2's inherited part paths match V1, but step_start may close an unfinished turn.
+_V2_TOOL = replace(HARNESS_SHAPES["opencode"].rules["tool_use"], merge_calls_by_id=True)
+HARNESS_SHAPES["opencode-v2"] = EventShape(
+    kind=("type", "part.state.status"),
+    rules={
+        **HARNESS_SHAPES["opencode"].rules,
+        "step_start": EventRule(opens=True),
+        "tool_use": _V2_TOOL,
+        "tool_use.completed": _V2_TOOL,
+        "tool_use.error": replace(_V2_TOOL, result="part.state.error", error=True),
+        "tool_use.pending": replace(_V2_TOOL, result=None),
+        "tool_use.running": replace(_V2_TOOL, result=None),
+    },
+    prose="drop",
+)
+
+# Kiro stream-json wraps ACP updates, with later tool identities and results.
+_KIRO_CALL_ID = "data.update.toolCallId"
+_KIRO_INPUT = "data.update.rawInput"
+_KIRO_CALL = EventRule(
+    call_id=_KIRO_CALL_ID,
+    call_name="data.update.title|data.update.kind",
+    call_name_id_separator="_tooluse_",
+    merge_calls_by_id=True,
+    call_args=_KIRO_INPUT,
+)
+_KIRO_UPDATE = EventRule(call_update_id=_KIRO_CALL_ID, call_update_args=_KIRO_INPUT)
+_KIRO_RESULT = replace(
+    _KIRO_UPDATE,
+    result_id=_KIRO_CALL_ID,
+    result="data.update.rawOutput|data.update.content[].content.text",
+)
+_KIRO_FINISHED_CALL = replace(
+    _KIRO_CALL, result_id=_KIRO_CALL_ID, result=_KIRO_RESULT.result
+)
+_KIRO_PREFIX = "sessionUpdate."
+HARNESS_SHAPES["kiro-cli"] = EventShape(
+    kind=(
+        "type",
+        "data.update.sessionUpdate",
+        "data.update._meta.kiro.kind",
+        "data.update.status",
+    ),
+    rules={
+        _KIRO_PREFIX + "config_option_update": EventRule(
+            role="ignore",
+            model="data.update.configOptions[category=model].currentValue",
+            model_from_list=True,
+        ),
+        _KIRO_PREFIX + "agent_message_chunk": EventRule(
+            text="data.update.content.text", delta=True, opens_after_calls=True
+        ),
+        _KIRO_PREFIX + "agent_thought_chunk": EventRule(
+            thinking="data.update.content.text", delta=True, opens_after_calls=True
+        ),
+        **{
+            _KIRO_PREFIX + name: _KIRO_CALL
+            for name in ("tool_call", "tool_call.pending", "tool_call.in_progress")
+        },
+        **{
+            _KIRO_PREFIX + name: _KIRO_UPDATE
+            for name in (
+                "tool_call_update",
+                "tool_call_update.pending",
+                "tool_call_update.in_progress",
+            )
+        },
+        _KIRO_PREFIX + "tool_call.completed": _KIRO_FINISHED_CALL,
+        _KIRO_PREFIX + "tool_call.failed": replace(_KIRO_FINISHED_CALL, error=True),
+        _KIRO_PREFIX + "tool_call_update.completed": _KIRO_RESULT,
+        _KIRO_PREFIX + "tool_call_update.failed": replace(_KIRO_RESULT, error=True),
+        _KIRO_PREFIX + "session_info_update.pending_interaction": EventRule(
+            call_update_id="data.update._meta.kiro.pendingInteraction.toolCallId",
+            call_update_name="data.update._meta.kiro.pendingInteraction._meta.kiro.toolId",
+        ),
+        _KIRO_PREFIX + "session_info_update.turn_completion": EventRule(boundary=True),
+        _KIRO_PREFIX + "session_info_update.turn_end": EventRule(boundary=True),
+        "runFinished": EventRule(boundary=True),
+    },
+    prose="drop",
+)

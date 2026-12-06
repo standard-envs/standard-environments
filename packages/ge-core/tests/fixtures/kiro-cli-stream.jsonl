@@ -1,0 +1,16 @@
+{"type":"runStarted","data":{"engine":"kiro"}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"config_option_update","configOptions":[{"category":"model","currentValue":"auto"}]}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","title":"Write File","kind":"edit","status":"in_progress","rawInput":{"path":"hello.txt"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"pending","rawInput":{"path":"hello.txt","content":"hello"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"pending_interaction","pendingInteraction":{"toolCallId":"call-1","_meta":{"kiro":{"toolId":"fs_write"}}}}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"completed","rawOutput":{"message":"written"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call","toolCallId":"run_command_tooluse_2","title":"Display contents","kind":"execute","rawInput":{"command":"cat hello.txt"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"pending_interaction","pendingInteraction":{"toolCallId":"run_command_tooluse_2","_meta":{"kiro":{"toolId":"run_command"}}}}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"run_command_tooluse_2","status":"in_progress"}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"tool_call_update","toolCallId":"run_command_tooluse_2","status":"completed","rawOutput":{"output":"hello"}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_completion","promptTurnSummaries":[{"unit":"credit","usage":0.2}]}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"Done "}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"now."}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"session_usage","credits":[{"unit":"credit","usage":0.2}]}}}}}
+{"type":"sessionUpdate","data":{"sessionId":"fixture","update":{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"turn_end"}}}}}
+{"type":"runFinished","data":{"status":"completed"}}
