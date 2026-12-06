@@ -59,7 +59,11 @@ held_rc=0; "$release_bin" --hold-restart "$held" || held_rc=$?
 "$release_bin" --restore-restart "$slot" || true
 if ! GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"; then
-  [ "$held_rc" -ne 0 ] || "$release_bin" --restore-restart "$held" || true
+  # A failed health wait can leave the slot running; restarting the held slot beside it is STA-477 again.
+  if [ "$held_rc" -eq 0 ] && GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+    docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1; then
+    "$release_bin" --restore-restart "$held" || true
+  fi
   exit 1
 fi
 "$release_bin" --redirect "$slot"

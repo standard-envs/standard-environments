@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -171,8 +171,10 @@ ${docker}`);
         GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'),
         GE_ZERO_RELEASE_BIN: releaseScript.pathname, TEST_STATE: directory}});
     const nftRule = existsSync(join(directory, 'nft-rule')) ? readFileSync(join(directory, 'nft-rule'), 'utf8') : '';
+    // Read before the finally removes the fixture, or every file would look deleted.
+    const present = new Set(existsSync(dataDir) ? readdirSync(dataDir) : []);
     return {res, calls: readFileSync(join(directory, 'docker-calls'), 'utf8'), nftRule,
-      dataExists: /** True when a path exists in the data directory. */ (rel: string) => existsSync(join(dataDir, rel))};
+      dataExists: /** True when a top-level name existed in the data directory after the boot. */ (rel: string) => present.has(rel)};
   } finally {
     rmSync(directory, {recursive: true, force: true});
   }

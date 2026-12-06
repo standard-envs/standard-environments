@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import {NEW, OLD, REGISTRY, THIRD, composed, script, vm} from './release-helpers.ts';
@@ -149,6 +149,7 @@ test('a failed standby that stops but cannot be removed still gives the serving 
     assert.equal(zero.run().status, 0);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+    assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), false);
   });
 
 test('a poller killed after the standby starts gives the old slot back on the next poll',
@@ -232,6 +233,17 @@ test('a boot whose active slot fails to start gives the held slot its restart po
     writeFileSync(join(zero.directory, 'up-errors'), OLD);
     assert.notEqual(zero.start().status, 0);
     assert.equal(zero.runningContainers()['zero-green'], NEW);
+    assert.equal(zero.restartPolicy('zero-green'), 'unless-stopped');
+  });
+
+test('a boot whose active slot starts but fails its health wait stops it before giving the held slot back',
+  /** Verify start.sh never leaves the failed slot running beside the held slot it restarts. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'exits-once'), OLD);
+    assert.notEqual(zero.start().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
     assert.equal(zero.restartPolicy('zero-green'), 'unless-stopped');
   });
 

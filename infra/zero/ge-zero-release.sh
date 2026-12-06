@@ -318,8 +318,8 @@ abandon_standby() {
     echo "ge-zero-release: zero-$standby still running; leaving $(slot_container "$active") at restart=no" >&2
     return 1
   fi
-  set_slot_restart "$active" unless-stopped || return 1
-  return "$rc"
+  # A stopped standby that rm could not remove holds nothing; the next swap's teardown removes it.
+  set_slot_restart "$active" unless-stopped
 }
 
 # Restore one optional state file from saved contents during write_slot_state rollback.
