@@ -623,14 +623,14 @@ def patch_metadata(patch: Path, author: tuple[str, str], date: datetime) -> tupl
     subject = re.sub(r"^\[PATCH(?:\s+[^\]]+)?\]\s*", "", str(headers.get("Subject", ""))).strip()
     if not subject:
         subject = f"Apply {patch.stem.replace('-', ' ').replace('_', ' ')}"
-    if sender := headers.get("From"):
+    if (sender := headers.get("From")) and (recorded_date := headers.get("Date")):
         patch_name, patch_email = parseaddr(str(sender))
-        if not patch_name or not patch_email or not headers.get("Date"):
-            raise ValueError(f"{patch}: recorded author needs a name, email and date")
-        patch_date = parsedate_to_datetime(str(headers["Date"]))
-        if patch_date is None or patch_date.tzinfo is None:
-            raise ValueError(f"{patch}: recorded author date needs a timezone")
-        return patch_name, patch_email, patch_date, subject
+        try:
+            patch_date = parsedate_to_datetime(str(recorded_date))
+        except (ValueError, TypeError, OverflowError):
+            patch_date = None
+        if patch_name and patch_email and patch_date is not None and patch_date.tzinfo is not None:
+            return patch_name, patch_email, patch_date, subject
     return author[0], author[1], date, subject
 
 

@@ -1024,3 +1024,24 @@ def test_the_planted_test_gets_its_own_neutral_commit_after_the_patches(
     assert (["hash-object", "-w", "--stdin"], source) in calls
     assert (["update-index", "--add", "--cacheinfo", "100644", "blob", str(plant_path)], None) in calls
     assert (["update-ref", "refs/heads/main", "commit2", "base"], None) in calls
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "From: Patch Author <patch@example.invalid>\n",
+        "From: Patch Author <patch@example.invalid>\nDate: not a date\n",
+        "From: Patch Author <patch@example.invalid>\nDate: Fri, 02 Jan 2026 12:00:00\n",
+    ],
+)
+def test_incomplete_patch_author_uses_case_author(tmp_path: Path, header: str) -> None:
+    """An unproven patch identity falls back without stopping world generation."""
+    patch = tmp_path / "recorded.patch"
+    patch.write_text(f"{header}Subject: Fix gate timing\n\ndiff --git a/a b/a\n")
+    when = datetime(2026, 1, 1, tzinfo=UTC)
+    assert world_builder.patch_metadata(patch, ("Case Author", "case@example.invalid"), when) == (
+        "Case Author",
+        "case@example.invalid",
+        when,
+        "Fix gate timing",
+    )
