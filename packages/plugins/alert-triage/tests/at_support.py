@@ -33,7 +33,7 @@ def plugin_root() -> Path:
     return PLUGIN.parent
 
 
-#: The apps. own authority and leaf maker, which every TLS test uses.
+#: The apps' own authority and leaf maker, which every TLS test uses.
 certificate = app_module("authority").certificate
 
 

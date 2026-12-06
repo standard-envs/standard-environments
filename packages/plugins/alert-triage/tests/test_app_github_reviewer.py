@@ -255,7 +255,7 @@ def read_comments(rest: Any, number: int = 7) -> list[dict[str, Any]]:
 
 
 def left_on(rest: Any, number: int) -> Any:
-    """Whether the reviews finished on the head of pull request `number`, as the fake.s `state()` holds it."""
+    """Whether the reviews finished on the head of pull request `number`, as the fake's `state()` holds it."""
     [pull] = [row for row in rest.state()["pulls"] if row["number"] == number]
     return reviews_on_head(pull)
 
