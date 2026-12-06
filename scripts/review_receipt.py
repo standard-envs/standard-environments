@@ -782,6 +782,8 @@ def _squashed_review_matches(
         parent = _review_diffs(reviewed_base, reviewed[split - 1][0])
         if not any(not _is_markdown(path) for path in parent):
             continue
+        # Review: after rebase the hook's base contains the squash; without rebase,
+        # the reviewed head stays in the push and the earlier check accepts it.
         rows = subprocess.run(
             [
                 "git",
