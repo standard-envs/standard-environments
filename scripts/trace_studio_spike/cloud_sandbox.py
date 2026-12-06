@@ -269,6 +269,7 @@ class NamedCloudSandbox:
         self._runner = runner
         self._relay_peer = relay_peer
         self._owned = False
+        self._ownership_uncertain = False
         self._ready = False
         self._closed = False
         self.proof: dict[str, bool] = {}
@@ -290,10 +291,10 @@ class NamedCloudSandbox:
         try:
             result = await self._runner(argv)
         except BaseException:
-            self._owned = True
-            await self.close()
+            self._ownership_uncertain = True
             raise
         if result.returncode:
+            self._ownership_uncertain = True
             raise SandboxUnavailable("Named sandbox creation refused.")
         self._owned = True
         try:
@@ -432,6 +433,11 @@ class NamedCloudSandbox:
         """Delete only this owned random-suffixed name; never enumerate sessions."""
         self._ready = False
         self._closed = True
+        if self._ownership_uncertain:
+            # The CLI has no ownership inspection; a failed start proves no ownership.
+            raise SandboxUnavailable(
+                "Sandbox ownership unconfirmed; cleanup unverified."
+            )
         if self._owned:
             result = await self._runner(
                 (SANDBOX_BINARY, "delete", "--force", self.name)

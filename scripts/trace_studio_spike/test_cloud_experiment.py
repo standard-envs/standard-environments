@@ -492,7 +492,12 @@ def test_private_gate_refuses_broad_iam_and_wrong_image_before_public(
     assert experiment.run() == 1
     assert not state["public"] and state["browser"] == 0
     assert not any(args[1:5] == ("beta", "run", "jobs", "create") for args in actions)
-    assert not state["service"] and not state["pushed"]
+    if bad_gate == "wrong_profile":
+        assert state["service"] and experiment.cleanup_errors
+        assert not any(args[1:4] == ("run", "services", "delete") for args in actions)
+    else:
+        assert not state["service"]
+    assert not state["pushed"]
 
 
 @pytest.mark.parametrize("mismatch", ["commit", "runtime", "host_in_runtime"])
@@ -672,8 +677,22 @@ def test_effective_job_drift_refuses_execution_and_deletes_owned_resources(
         for args in actions
     )
     assert not any(args[1:4] == ("run", "jobs", "execute") for args in actions)
-    assert any(args[1:4] == ("run", "jobs", "delete") for args in actions)
-    assert not any(state[key] for key in ("job", "service", "pushed"))
+    ownership_lost = path in {
+        ("metadata", "name"),
+        (*TASK, "containers"),
+        (*CONTAINER, "image"),
+        (*CONTAINER, "command"),
+        (*CONTAINER, "args"),
+        (*CONTAINER, "env"),
+    }
+    assert (
+        any(args[1:4] == ("run", "jobs", "delete") for args in actions)
+        is not ownership_lost
+    )
+    assert state["job"] is ownership_lost
+    if ownership_lost:
+        assert experiment.cleanup_errors
+    assert not state["service"] and not state["pushed"]
 
 
 @pytest.mark.parametrize("timeout", [900, "900"])
@@ -703,3 +722,66 @@ def test_relative_existing_asset_root_refuses_before_provider_work(
     experiment.launch = replace(experiment.launch, asset_root=Path("assets"))
     assert experiment.run() == 1
     assert not any(args[0] in {"gcloud", "node"} for args in actions)
+
+
+@pytest.mark.parametrize("kind", ["service", "job"])
+@pytest.mark.parametrize("foreign", [False, True])
+def test_ambiguous_create_deletes_only_exact_owned_profile(
+    offline, monkeypatch, kind, foreign
+):
+    """A failed create may leave an owned resource or an unrelated collision."""
+    experiment, state, actions, _, _ = offline
+    original = experiment.cloud
+
+    def cloud(*args, stage, **kwargs):
+        """Simulate the response being lost after a resource becomes visible."""
+        result = original(*args, stage=stage, **kwargs)
+        if stage == ("relay_create" if kind == "service" else "job_create"):
+            if foreign:
+                if kind == "service":
+                    state["env"]["TRACE_SPIKE_LAUNCHER_TOKEN"] = "unrelated"
+                else:
+                    env = state["job_profile"]["spec"]["template"]["spec"]["template"][
+                        "spec"
+                    ]["containers"][0]["env"]
+                    for entry in env:
+                        if entry["name"] == "TRACE_SPIKE_LAUNCHER_TOKEN":
+                            entry["value"] = "unrelated"
+            raise RuntimeError("mocked lost create response")
+        return result
+
+    monkeypatch.setattr(experiment, "cloud", cloud)
+    assert experiment.run() == 1
+    assert state[kind] is foreign
+    assert (
+        any(args[1:4] == ("run", kind + "s", "delete") for args in actions)
+        is not foreign
+    )
+    if foreign:
+        assert experiment.cleanup_errors
+
+
+@pytest.mark.parametrize("partial_receipt", [False, True])
+def test_unattested_registry_collision_is_never_deleted(
+    offline, monkeypatch, partial_receipt
+):
+    """A visible tag without matching push receipt must not authorize deletion."""
+    experiment, state, actions, _, _ = offline
+    original = experiment.cmd
+
+    def cmd(args, *, stage, **kwargs):
+        """Lose the push response after a tag becomes visible."""
+        result = original(args, stage=stage, **kwargs)
+        if stage == "registry_push":
+            return subprocess.CompletedProcess(
+                args, 1, "digest: " + IMAGE if partial_receipt else "", "lost response"
+            )
+        return result
+
+    monkeypatch.setattr(experiment, "cmd", cmd)
+    assert experiment.run() == 1
+    assert state["pushed"]
+    assert not any(
+        args[1:5] == ("artifacts", "docker", "images", "delete") for args in actions
+    )
+    assert experiment.cleanup_errors

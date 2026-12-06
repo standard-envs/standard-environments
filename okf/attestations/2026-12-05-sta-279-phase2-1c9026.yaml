@@ -68,3 +68,10 @@
   status: pass
   method: "Reread TM-39 against absolute asset root preflight, authenticated exact transport rejection tests and actual hosted refusal before PTY; no new cloud run"
   details: "Pin preflight and transport checks; fixed inner resize is not claimed"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-phase2"
+  at: "2026-12-06T01:19:59.573923Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against observed hosted refusal, exact image/run authority cleanup guard and mocked ambiguous create, registry and signal/task shutdown tests; no new cloud run"
+  details: "Record fail-closed ownership and unverified ambiguous creation cleanup"

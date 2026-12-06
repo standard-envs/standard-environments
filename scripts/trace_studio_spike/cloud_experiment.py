@@ -512,12 +512,19 @@ class Experiment:
             check=False,
         )
         actual = result.stdout.strip()
-        if re.fullmatch(DIGEST_PATTERN, actual) and actual != self.base_digest:
+        if (
+            not push.returncode
+            and match
+            and not result.returncode
+            and actual == match[1]
+            and actual != self.base_digest
+        ):
             self.digest = actual
-        if push.returncode or not match or result.returncode or match[1] != self.digest:
+        if push.returncode or not self.digest:
             raise RuntimeError("registry did not attest exact pushed digest")
         image = f"{self.repo}@{self.digest}"
         self.event("registry_image", image=image)
+        # Explicit receipt-root scratch, not the OS default temp directory.
         with tempfile.TemporaryDirectory(
             prefix="authority-", dir=self.receipt_dir
         ) as temporary:
@@ -826,30 +833,81 @@ class Experiment:
             if re.fullmatch(re.escape(self.name) + r"-[a-z0-9-]+", name)
         )
 
-    def recover_digest(self) -> str:
-        """Use only an attested digest beneath this experiment's unique image path."""
-        if not self.digest:
-            result = self.cloud(
-                "artifacts",
-                "docker",
-                "images",
-                "describe",
-                self.tag,
-                "--format",
-                "value(image_summary.digest)",
-                stage="partial_registry_lookup",
-                check=False,
-            )
-            candidate = result.stdout.strip()
-            if (
-                result.returncode == 0
-                and re.fullmatch(DIGEST_PATTERN, candidate)
-                and candidate != self.base_digest
-            ):
-                self.digest = candidate
-        if not self.digest or self.digest == self.base_digest:
+    def recover_digest(self) -> str | None:
+        """Confirm only the digest attested by this run's push receipt."""
+        image = f"{self.repo}@{self.digest}" if self.digest else self.tag
+        result = self.cloud(
+            "artifacts",
+            "docker",
+            "images",
+            "describe",
+            image,
+            "--format",
+            "value(image_summary.digest)",
+            stage="partial_registry_lookup",
+            check=False,
+        )
+        if absent(result):
+            self.verify_absent("image_absent", image, result)
+            return None
+        if (
+            not self.digest
+            or self.digest == self.base_digest
+            or result.returncode
+            or result.stdout.strip() != self.digest
+        ):
             raise RuntimeError("no exact owned image digest")
-        return f"{self.repo}@{self.digest}"
+        return image
+
+    def verify_cleanup_ownership(self, kind: str) -> bool:
+        """Require the unique image and run authority before any provider deletion."""
+        result = self.cloud(
+            "run",
+            kind,
+            "describe",
+            self.name,
+            "--region",
+            REGION,
+            "--format=json",
+            stage=f"{kind}_cleanup_ownership",
+            check=False,
+        )
+        if absent(result):
+            self.verify_absent(
+                "job_absent" if kind == "jobs" else "relay_absent", self.name, result
+            )
+            return False
+        if result.returncode or not self.digest:
+            raise RuntimeError("resource ownership unconfirmed")
+        data = json.loads(result.stdout)
+        spec = data["spec"]["template"]["spec"]
+        job = kind == "jobs"
+        if job:
+            spec = spec["template"]["spec"]
+        containers = spec["containers"]
+        if len(containers) != 1:
+            raise RuntimeError("resource ownership unconfirmed")
+        container = containers[0]
+        entries = container["env"]
+        env = {entry["name"]: entry.get("value") for entry in entries}
+        expected = {
+            "TRACE_SPIKE_SESSION": self.name,
+            "TRACE_SPIKE_LAUNCHER_TOKEN": self.launcher,
+        }
+        if not job:
+            expected["TRACE_SPIKE_BOOTSTRAP_TOKEN"] = self.bootstrap
+        if (
+            data["metadata"]["name"] != self.name
+            or container.get("image") != f"{self.repo}@{self.digest}"
+            or container.get("command") != ["/usr/local/bin/python"]
+            or container.get("args")
+            != ["-m", "scripts.trace_studio_spike.phase2", "job" if job else "relay"]
+            or len(entries) != len(env)
+            or set(env) != set(expected) | {"TRACE_SPIKE_RELAY_ORIGIN"}
+            or any(env.get(key) != value for key, value in expected.items())
+        ):
+            raise RuntimeError("resource ownership unconfirmed")
+        return True
 
     def verify_absent(
         self, label: str, resource: str, result: subprocess.CompletedProcess
@@ -862,7 +920,9 @@ class Experiment:
 
     def cleanup(self) -> None:
         """Run independent receipt, revoke, cancel, delete and verification actions."""
-        if self.job_attempted:
+        if self.job_attempted and self.step(
+            "verify_owned_job", lambda: self.verify_cleanup_ownership("jobs")
+        ):
             self.step("execution_receipt", self.recover_execution)
             if self.execution:
                 self.step(
@@ -920,7 +980,9 @@ class Experiment:
                         ),
                     ),
                 )
-        if self.service_attempted:
+        if self.service_attempted and self.step(
+            "verify_owned_relay", lambda: self.verify_cleanup_ownership("services")
+        ):
             self.step(
                 "revoke",
                 lambda: self.status(
@@ -1061,6 +1123,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.receipt_root,
     )
     launch.receipt_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # The caller supplies an explicit root; default is the developer cache.
     receipt_dir = Path(tempfile.mkdtemp(prefix="experiment-", dir=launch.receipt_root))
     previous = {
         number: signal.signal(number, stop)

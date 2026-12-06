@@ -246,3 +246,67 @@ def test_hosted_relay_uses_event_driven_server(monkeypatch):
     )
     assert server.config.host == "0.0.0.0" and server.config.port == 8080
     assert server.config.proxy_headers is False and server.config.access_log is False
+
+
+async def test_event_server_signal_wakes_loop_and_joins_active_request(monkeypatch):
+    """Exercise the shared listener's actual event and task shutdown methods."""
+    import asyncio
+    import signal
+
+    servers = []
+
+    def capture(server):
+        """Capture the real listener without binding a port."""
+        servers.append(server)
+        server.started = True
+
+    monkeypatch.setattr(phase2.uvicorn.Server, "run", capture)
+    cloud_sandbox.run_event_server(phase2.uvicorn.Config(lambda: None))
+    server = servers[0]
+    entered, joined = asyncio.Event(), asyncio.Event()
+
+    async def request():
+        """Wait for cancellation and record completion of the active request."""
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            joined.set()
+
+    active = asyncio.create_task(request())
+    await entered.wait()
+    server.server_state.tasks.add(active)
+    listener = Mock(wait_closed=AsyncMock())
+    server.servers = [listener]
+    main_loop = asyncio.create_task(server.main_loop())
+    await asyncio.sleep(0)
+    assert not main_loop.done()
+    server.handle_exit(signal.SIGTERM, None)
+    async with asyncio.timeout(0.2):
+        await main_loop
+        await server._wait_tasks_to_complete()
+    assert active.cancelled() and joined.is_set()
+    listener.wait_closed.assert_awaited_once()
+
+
+async def test_ambiguous_sandbox_create_reports_unverified_cleanup(
+    monkeypatch, tmp_path, capsys
+):
+    """The job must not claim deletion when the create response proved no owner."""
+    runner = AsyncMock(return_value=cloud_sandbox.CommandResult(1, b""))
+    fixture = cloud_sandbox.NamedCloudSandbox(
+        "sta279-test",
+        relay_origin="https://sta279-test.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=fixture))
+    terminal = Mock()
+    monkeypatch.setattr(phase2, "PtySession", terminal)
+    with pytest.raises(cloud_sandbox.SandboxUnavailable):
+        await phase2.run_job(_settings(), tmp_path)
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"fixture": "sandbox_cleanup_failed"}
+    ]
+    terminal.assert_not_called()
+    assert runner.await_count == 1

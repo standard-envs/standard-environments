@@ -331,7 +331,8 @@ async def test_unowned_collision_is_never_deleted():
     )
     with pytest.raises(sandbox.SandboxUnavailable):
         await fixture.start()
-    await fixture.close()
+    with pytest.raises(sandbox.SandboxUnavailable, match="ownership unconfirmed"):
+        await fixture.close()
     assert runner.await_count == 1
 
 
@@ -875,3 +876,24 @@ def test_probe_recheck_of_home_credential_retains_home_stage(
         "errno": "EACCES",
     }
     denied.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_ambiguous_start_cannot_delete_or_report_cleanup_confirmed(failure):
+    """Neither a failed response nor a lost response proves session ownership."""
+    runner = (
+        AsyncMock(side_effect=OSError("lost response"))
+        if failure
+        else AsyncMock(return_value=sandbox.CommandResult(1, b""))
+    )
+    fixture = sandbox.NamedCloudSandbox(
+        "sta279-synthetic",
+        relay_origin="https://sta279-synthetic-abc.a.run.app",
+        runner=runner,
+        relay_peer=AsyncMock(return_value="192.0.2.1"),
+    )
+    with pytest.raises((OSError, sandbox.SandboxUnavailable)):
+        await fixture.start()
+    with pytest.raises(sandbox.SandboxUnavailable, match="ownership unconfirmed"):
+        await fixture.close()
+    assert runner.await_count == 1
