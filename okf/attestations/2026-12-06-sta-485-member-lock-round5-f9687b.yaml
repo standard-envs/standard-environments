@@ -1,0 +1,99 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:36.433682Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph (entry point, task stage, removal) and the writer-guard paragraph against canonical_task_counts.lock_task_writes and lock_task_rows, task_deletion.lock_versions and test_member_lock_writers at this head; the rest of the note was not re-read."
+  details: "The entry point repeats the queue scan, run expansion and fork hop until closed; lock_task_rows takes the task stage in one pass with a deleted FOR UPDATE mode, which a removal uses for its removed rows, predecessors and successors; the guard's try, begin(), rollback, loop-commit, column-case and alias rules."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:37.557317Z"
+  kind: reread
+  status: pass
+  method: "Read the controlled backfill's apply paragraph and the fork backfill paragraphs against controlled_taxonomy._reload, persist_controlled_taxonomy, inherit_task_taxonomy, task_taxonomy_backfill and cli's dataset-taxonomy-backfill at this head; the rest of the note was not re-read."
+  details: "Every label write reloads the task rows it writes first; new paragraph on dataset-taxonomy-backfill and its skipped count."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:38.730471Z"
+  kind: reread
+  status: pass
+  method: "Read the Forks section against fork_taxonomy_backfill.backfill_fork_taxonomy at this head; the rest of the note was not re-read."
+  details: "The fork backfill rechecks assigned_task() under its lock and skips a fork labelled since its read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:39.901950Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for cli.py, whose only change prints skipped= for dataset-taxonomy-backfill; searched each for dataset-taxonomy-backfill, TaxonomyBackfillReport and skipped= (no matches); the notes were not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:41.109974Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for canonical_task_counts.py (closure loop, lock_task_rows); searched for lock_task_writes, lock_canonical_members, _queued_jobs and lock_task_rows: it names the module only as a source and describes what canonical members publish, not the lock order; the note was not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:57:42.336971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for controlled_taxonomy.py (reload before a label write); searched for _write_labels, persist_controlled_taxonomy, inherit_task_taxonomy and populate_existing: its two inherit_task_taxonomy sentences say which labels a fork or update copies, which the reload does not change; the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-485-member-lock-round5"
+  at: "2026-12-06T06:58:22.066248Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed (its lock-order paragraph); searched for lock_task_writes, lock order, lock_order, lock_versions and lock_task_rows: its one lock_order.py sentence orders marks before campaigns, a stage order this PR keeps; the note was not read."

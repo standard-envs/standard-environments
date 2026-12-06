@@ -1914,17 +1914,24 @@ custom rows first would ask for out of order. The entry point also covers the fa
 a later refresh in the transaction locks, the families of runs queued on its families
 or settled by the transaction (which the commit's drain locks), and the keys of forks
 returned to a task it writes (which that task's trigger rewrites). Any family it holds
-may be refreshed later, and that refresh expands one more hop over fork returns, so the
-entry point holds that hop too: a fork's parent reaches the parent's other returned
-forks. Its task stage also takes the task rows a write's foreign keys check
-(`referenced`: a fork return's fork and parent, the tasks a membership write adds) in
-that check's own `FOR KEY SHARE` mode, in id order with the written rows, since the
-check waits on a deletion, visibility change or review move holding the row
-`FOR UPDATE` before member rows; a referenced row a later call writes is locked again.
-Rows a write updates count as written: a publication or ingest batch locks every
-version of the identities it indexes (`identity_versions`), since a new version
-supersedes the newest and a re-index refreshes its own, and a removal locks the
-predecessors it rewires. A family outside its set
+may be refreshed later, and that refresh expands one more hop over fork returns and
+queues that hop's custom-only families (`_defer_custom_only`) for the drain, which
+expands each by its queued and settled runs and a hop again. Since 2026-12-06 (STA-485)
+the entry point repeats the queue scan, the run expansion and the hop until a pass adds
+no job and no family, so a run queued on a family only a run or a hop added is held too;
+the loop ends because the queued jobs and families it reads are finite. Its task stage
+(`lock_task_rows`, one id-ordered pass) also takes the task rows a write's foreign keys
+check (`referenced`: a fork return's fork and parent, the tasks a membership write adds)
+in that check's own `FOR KEY SHARE` mode, since the check waits on a deletion,
+visibility change or review move holding the row `FOR UPDATE` before member rows; a
+referenced row a later call writes is locked again. Rows a write updates count as
+written: a publication or ingest batch locks every version of the identities it indexes
+(`identity_versions`), since a new version supersedes the newest and a re-index
+refreshes its own. A removal (`task_deletion.lock_versions`) takes, in that same pass,
+the rows it deletes (`deleted`, `FOR UPDATE`), the predecessors it rewires (written) and
+the surviving successors it points them at (referenced); before STA-485 it took the
+deleted rows in a statement of their own ahead of lower-id predecessors and never took
+the successor. A family outside its set
 raises `LockOrderError` rather than waiting; a commit by another session that
 adds member rows, a queued run or a return between the lock and that refresh can still
 raise there. `reach_all` records a stage's keys in one pass over the held records; a
@@ -1939,9 +1946,14 @@ call inside a branch covers only later writes in that branch, or in a later bran
 the same parameter the function never rebinds (`if apply:`). It reads a row a service
 fetched with `session.get` from such a table, then deletes, as a write. A `return` or
 `raise` after a commit ends that path, and `x if apply else y` counts as a branch on
-`apply`. A writer whose callers lock for it is listed with them in `DELEGATED`, and the
-test fails when a call to it comes from an unlisted caller or one that does not take its
-named lock on every path first. `reach` records each stage a session's transaction begins and
+`apply`. A lock in a `try` body covers writes after the `try` only when every handler
+raises, returns or takes the lock again, and one in a `session.begin()` block covers
+nothing after the block, which commits. An awaited `rollback()` ends cover like a
+commit, and a commit in a loop ends, for the writes in that loop, the cover taken before
+it. A raw SQL `SET` names its columns in any case. A writer whose callers lock for it is
+listed with them in `DELEGATED`, and the test fails when a call to it comes from an
+unlisted caller, including one importing it under an alias, or one that does not take
+its named lock on every path first. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
 released savepoint's locks stay held to the outer commit, so `reach` keeps their records,
