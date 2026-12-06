@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T02:18:26.013301Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Read the Zero release poller paragraph against infra/zero/ge-zero-release.sh hold_running_slot and mark_stale_standby and infra/zero/start.sh boot hold; updated the boot hold (running or restarting, probe failure retries) and marker-write logging text."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T02:18:47.098595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched for restart, swap, hold, stale and ge-zero-release and found no text about the Zero release swap; the note was not otherwise read"
+  details: "No Zero release-swap text to update"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T02:18:48.634990Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched for restart, swap, hold, stale and ge-zero-release and found no text about the Zero release swap; the note was not otherwise read"
+  details: "No Zero release-swap text to update"

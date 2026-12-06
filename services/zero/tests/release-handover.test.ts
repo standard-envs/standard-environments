@@ -890,7 +890,8 @@ test('start.sh keeps serving blue if --retire-legacy errors after ge-zero-zero-1
   t => {
     const zero = vm(undefined, undefined, 'legacy');
     t.after(zero.clean);
-    zero.failPs('ge-zero-zero-1');
+    // The hold probe must answer: a failed one now stops the boot before blue starts (STA-477).
+    zero.failPsAfterHold('ge-zero-zero-1');
     const res = zero.start();
     assert.notEqual(res.status, 0);
     assert.equal(zero.nftPort(), '14848');

@@ -126,12 +126,17 @@ case "$verb" in
     probe_lock
     if [ -f "$TEST_STATE/restore-fails-once" ] && [[ " $* " != *" --restart=no "* ]]; then rm -f "$TEST_STATE/restore-fails-once"; exit 1; fi
     case " $* " in *" --restart=no "*) echo no >"$TEST_STATE/policy-$service" ;; *) rm -f "$TEST_STATE/policy-$service" ;; esac
+    if [ -f "$TEST_STATE/ps-fails-after-hold-$service" ] && [[ " $* " == *" --restart=no "* ]]; then mv "$TEST_STATE/ps-fails-after-hold-$service" "$TEST_STATE/ps-fails-$service"; fi
     exit 0 ;;
   start)
+    echo "start:$service" >>"$TEST_STATE/order"
+    if [ -f "$TEST_STATE/start-fails-once-$service" ]; then rm -f "$TEST_STATE/start-fails-once-$service"; exit 1; fi
     [ -f "$containers/$service.stopped" ] && mv "$containers/$service.stopped" "$containers/$service"
     exit 0 ;;
   ps)
     if [ -f "$TEST_STATE/ps-fails-$service" ]; then exit 1; fi
+    # A restarting container is missing from a probe that filters on status=running alone.
+    if [ -f "$TEST_STATE/restarting-$service" ] && [[ " $* " == *" status=running "* ]] && [[ " $* " != *" status=restarting "* ]]; then exit 0; fi
     ps_file=""
     if [ -f "$containers/$service" ]; then
       ps_file="$containers/$service"
@@ -204,12 +209,12 @@ exit 0
 `;
 }
 
-/** Mv stub body. A recorded target fails once, and every other rename is the host mv. */
+/** Mv stub body. A recorded target (config-relative or absolute) fails once; every other rename is the host mv. */
 function mvStub(): string {
   return `#!/usr/bin/env bash
 target="\${!#}"
 fail_target=""; [ -f "$TEST_STATE/fail-mv-target" ] && fail_target="$(cat "$TEST_STATE/fail-mv-target")"
-if [ -n "$fail_target" ] && [ "$target" = "$GE_ZERO_CONFIG_DIR/$fail_target" ]; then
+if [ -n "$fail_target" ] && { [ "$target" = "$GE_ZERO_CONFIG_DIR/$fail_target" ] || [ "$target" = "$fail_target" ]; }; then
   rm -f "$TEST_STATE/fail-mv-target"
   echo "mv failed for $target" >&2
   exit 1
@@ -458,6 +463,12 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
     /** Keep a container running when another slot starts, as a Zero that has not handed over the change log yet. */
     keepsRunning: (service: string) => writeFileSync(join(directory, `keeps-running-${service}`), ''),
+    /** Fail docker ps for the service once it has been held at restart=no, as a daemon that stops answering mid-boot. */
+    failPsAfterHold: (service: string) => writeFileSync(join(directory, `ps-fails-after-hold-${service}`), ''),
+    /** Fail the next docker start of the named service. */
+    failStartOnce: (service: string) => writeFileSync(join(directory, `start-fails-once-${service}`), ''),
+    /** List the container as restarting, so a status=running-only probe misses it. */
+    restarting: (service: string) => writeFileSync(join(directory, `restarting-${service}`), ''),
     /** Leave the container listed running after stop and rm both return 0. */
     stayRunning: (service: string) => writeFileSync(join(directory, `stay-running-${service}`), ''),
     /** Configure the docker stub to fail only compose rm on a specific service container. */
@@ -466,7 +477,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     hasStoppedContainer: (service: string) => existsSync(join(containers, `${service}.stopped`)),
     /** Fail nft redirect updates targeting a specific port. */
     failNftPort: (port: string) => writeFileSync(join(directory, `nft-fail-on-port-${port}`), ''),
-    /** Fail the next mv into config/<name> to exercise partial-commit rollback. */
+    /** Fail the next mv into config/<name>, or into an absolute path, to exercise partial-commit rollback. */
     failMv: (name: string) => writeFileSync(join(directory, 'fail-mv-target'), name),
     directory,
     bin,

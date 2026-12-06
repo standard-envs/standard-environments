@@ -53,9 +53,12 @@ restore_slot() {
   docker start "$(slot_container "$1")" >/dev/null 2>&1 || { echo "ge-zero-release: could not start $(slot_container "$1")" >&2; return 1; }
 }
 
-# Set a running slot to restart=no before another slot starts; returns 1 when it is not running, 2 when it cannot be held.
+# Set a running or restarting slot to restart=no before another starts; 1 means it is down, 2 that it cannot be probed or held.
 hold_running_slot() {
-  [ -n "$(docker ps -q --filter "name=^/$(slot_container "$1")\$" --filter status=running 2>/dev/null)" ] || return 1
+  local up=""
+  up="$(docker ps -q --filter "name=^/$(slot_container "$1")\$" --filter status=running --filter status=restarting 2>/dev/null)" \
+    || { echo "ge-zero-release: could not tell whether $(slot_container "$1") is running" >&2; return 2; }
+  [ -n "$up" ] || return 1
   set_slot_restart "$1" no || return 2
 }
 
@@ -314,10 +317,15 @@ teardown_slot() {
   fi
 }
 
-# Record a standby whose abandon failed and re-arm the check, so this poller's next pass gives the active slot back (STA-477).
+# Record a standby the next pass must tear down and re-arm the check (STA-477); returns 1 and says so when the write fails.
 mark_stale_standby() {
-  printf '%s\n' "$1" >"$stale_marker" 2>/dev/null || true
   stale_marker_checked=0
+  [ ! -L "$stale_marker" ] && [ ! -L "$stale_marker.new" ] \
+    && printf '%s\n' "$1" >"$stale_marker.new" 2>/dev/null \
+    && mv "$stale_marker.new" "$stale_marker" && return 0
+  rm -f "$stale_marker.new" 2>/dev/null
+  echo "ge-zero-release: could not record stale standby zero-$1 in $stale_marker" >&2
+  return 1
 }
 
 # Tear down a standby the swap gave up on, then let the slot that keeps serving restart and start it again.
@@ -473,11 +481,7 @@ swap_to_standby() {
     rm -rf "$data_dir/$standby"
   fi
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
-  stale_marker_checked=0
-  [ ! -L "$stale_marker" ] && [ ! -L "$stale_marker.new" ] \
-    && printf '%s\n' "$standby" >"$stale_marker.new" \
-    && mv "$stale_marker.new" "$stale_marker" \
-    || { rm -f "$stale_marker.new"; return 1; }
+  mark_stale_standby "$standby" || return 1
   pre_lineages="$(list_lineages)"
   # Zero ends the old slot once the standby takes the change log; a Docker restart would take it back (STA-477).
   # Review (2026-12-05), shown invalid: with no ge-zero-zero-1 left, refusing keeps the blue that serves
@@ -547,8 +551,8 @@ cleanup_stale_standby() {
     # The active slot may still be down at restart=no, so the next poll tries again (STA-477).
     # Review note: no timer is added; this rides the poller's existing pass and stops on the first
     # success, a failure-only retry under CLAUDE.md Code rule 11. A bound would leave Zero down.
-    mark_stale_standby "$target_standby"
-    echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
+    mark_stale_standby "$target_standby" \
+      && echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
   fi
 }
 

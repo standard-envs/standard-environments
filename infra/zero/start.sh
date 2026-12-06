@@ -55,7 +55,7 @@ GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
 held="$other"; [ -z "$legacy" ] || held=legacy
 # The slot starting next takes the change log; one still running at unless-stopped would take it back (STA-477).
 held_rc=0; "$release_bin" --hold-restart "$held" || held_rc=$?
-# 2 means the held slot is still running at unless-stopped; systemd retries the start.
+# 2 means the held slot may still run at unless-stopped (probe or hold failed); systemd retries the start.
 [ "$held_rc" -ne 2 ] || exit 1
 if ! GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"; then
