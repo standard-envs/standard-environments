@@ -372,6 +372,91 @@ test("a class expression that is not only string literals counts as the button c
   assert.equal(buttonClassed('<a class:list={["x", "y"]} href="/d">D</a>'), false);
 });
 
+/** Checks an unquoted class value is read as the class it names, so `class=button` gives the button class. */
+test("an unquoted class value is read as the class it names", () => {
+  assert.equal(buttonClassed('<a class=button href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class=btn-outline href="/b">B</a>'), false);
+});
+
+/** Checks a backslash line continuation inside a class expression's string joins its two lines, so the string reads as `button`. */
+test("a line continuation in a class expression's string joins its lines", () => {
+  assert.equal(buttonClassed('<a class={"but\\\nton"} href="/a">A</a>'), true);
+});
+
+/** Checks a backslash before any JavaScript line terminator continues the line, while a raw U+2028 is kept as written. */
+test("a line continuation joins on every JavaScript line terminator", () => {
+  assert.equal(buttonClassed('<a class={"but\\\r\nton"} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class={"but\\\rton"} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class={"but\\' + String.fromCharCode(0x2028) + 'ton"} href="/c">C</a>'), true);
+  assert.equal(buttonClassed('<a class={"but\\' + String.fromCharCode(0x2029) + 'ton"} href="/d">D</a>'), true);
+  assert.equal(buttonClassed('<a class={"but' + String.fromCharCode(0x2028) + 'ton"} href="/e">E</a>'), false);
+});
+
+/** Checks a spread attribute counts as the button class, since the scanner cannot read what a spread carries. */
+test("a spread attribute counts as the button class", () => {
+  assert.equal(buttonClassed('<a {...linkProps} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a {...{class: "button"}} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a href="/c">C</a>'), false);
+});
+
+/** Checks a numeric character reference without a closing semicolon is decoded, as browsers decode it. */
+test("a numeric character reference without a closing semicolon is decoded", () => {
+  assert.equal(buttonClassed('<a class="b&#117tton" href="/x">X</a>'), true);
+});
+
+/** Checks a class value holding a named reference the scanner cannot decode counts as the button class. */
+test("a class value with a reference the scanner cannot decode counts as the button class", () => {
+  assert.equal(buttonClassed('<a class="x&amp;y" href="/x">X</a>'), true);
+});
+
+/** Checks the class attribute name matches in any case, as HTML attribute names do. */
+test("a class attribute name matches in any case", () => {
+  assert.equal(buttonClassed('<a CLASS="button" href="/a">A</a>'), true);
+});
+
+/** Checks the call to action is found by its destination in single quotes or braces, as it is in double quotes. */
+test("the call to action's destination is read in single quotes or braces", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a href='/#access'>Get early access</a><a class="button" href='/join/'>Join</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+  assert.deepEqual(headerNavLinks(`<nav><a href={"/#access"}>Get early access</a><a class="button" href="/join/">Join</a></nav>`).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+});
+
+/** Checks a `data-href` pointing at /#access is not the call to action, so the link it sits on is still checked. */
+test("a data-href to /#access is not the call to action", () => {
+  assert.throws(/** Reads a nav whose only /#access is a data attribute. */ () => headerNavMarkup('<nav><a href="/join/" data-href="/#access" class="button">Join</a></nav>'), /exactly one link to/);
+});
+
+/** Checks an `href` inside another attribute's value is not the call to action, so the link that carries it is still checked. */
+test("text inside another attribute's value is not the call to action", () => {
+  assert.throws(/** Reads a nav whose only /#access is inside a title. */ () => headerNavMarkup(`<nav><a title="href='/#access'" href="/join/" class="button">Join</a></nav>`), /exactly one link to/);
+  assert.deepEqual(headerNavLinks(`<nav><a title="href='/#access'" href="/join/" class="button">Join</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Join"]);
+});
+
+/** Checks a namespaced `xlink:href` is not the call to action, so its anchor keeps its own button check. */
+test("a namespaced href is not the call to action", () => {
+  assert.deepEqual(headerNavLinks(`<nav><a xlink:href="/#access" class="button">Ns</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Ns"]);
+});
+
+/** Checks a braced destination that concatenates more than `/#access` is not the call to action, since it names another link. */
+test("a braced destination that concatenates more than /#access is not the call to action", () => {
+  assert.throws(/** Reads a nav whose only /#access is a concatenation. */ () => headerNavMarkup(`<nav><a href={"/#access" + "-other"} class="button">Other</a></nav>`), /exactly one link to/);
+  assert.deepEqual(headerNavLinks(`<nav><a href={"/#access" + "-other"} class="button">Other</a><a href="/#access">Get early access</a></nav>`).filter(/** Keeps a link with the button class. */ ({ html }) => buttonClassed(html)).map(/** Reads a link's label. */ ({ label }) => label), ["Other"]);
+});
+
+/** Checks an HTML character reference in a quoted class value is read as the character it names, so `but&#116;on` is the button class. */
+test("an HTML character reference in a quoted class value is read as its character", () => {
+  assert.equal(buttonClassed('<a class="but&#116;on" href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class="but&#x74;on" href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class="not&#45;button" href="/c">C</a>'), false);
+});
+
+/** Checks a JavaScript escape in a class expression's string is read as the character it names, so a string with an escape for one letter of `button` is the button class. */
+test("a JavaScript escape in a class expression's string is read as its character", () => {
+  assert.equal(buttonClassed('<a class={"but\\u0074on"} href="/a">A</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["but\\x74on"]} href="/b">B</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["but\\u{74}on"]} href="/c">C</a>'), true);
+  assert.equal(buttonClassed('<a class:list={["not\\u002dbutton"]} href="/d">D</a>'), false);
+});
+
 /** Checks the call to action is found by its destination, so a link labelled Get early access but pointing elsewhere is still checked. */
 test("the call to action is exempt by its /#access destination, not its label", () => {
   const source = '<nav><a class="button" href="/#access">Get early access</a><a class="button" href="/join/">Get early access</a></nav>';
@@ -395,9 +480,13 @@ test("no style gives a header nav link other than the call to action the button'
   assert.equal(body.split("<slot />").length, 2, "Base.astro needs exactly one <slot /> in its body");
   // Each aria-current expression renders as the current page, the worst case, so a rule for the current link reaches every link.
   const nav = headerNavMarkup(source).replace(/aria-current=\{[^}]*\}/g, 'aria-current="page"');
+  // Kept as an over-flag: the synthetic footer lets a footer-only selector such as `footer .header nav a` reach the header, though on the live page the header is not in a footer.
+  // Such a rule could fail this check while harmless on the page; the footer is needed so `footer a` rules reach the header's links.
   const page = `<html><body>${body.replace("<slot />", /** Puts the footer and header where the slot is. */ () => `<footer><header class="header">${nav}</header></footer>`)}</body></html>`;
   // The stylesheets and the component's own `<style>` block are read as the built page would style them.
   const css = readdirSync(new URL("../src/styles/", import.meta.url)).filter(/** Keeps each stylesheet. */ (file) => file.endsWith(".css")).map(/** Reads one stylesheet. */ (file) => readFileSync(new URL(`../src/styles/${file}`, import.meta.url), "utf8"));
+  // Kept as an over-flag, not a miss: Astro adds the same `data-astro-cid-*` attribute to a scoped selector and to the template elements it styles.
+  // A scoped rule therefore reaches no more elements than its plain selector, which this check matches, so it may over-flag a scoped rule but cannot miss one.
   const styles = dividerless([...css, styleBlocks(source)].join("\n"));
   assert.deepEqual(footerReach(buttonAim, styles, [["Header.astro", page]]), [], "these styles give header nav links the button styling");
 });

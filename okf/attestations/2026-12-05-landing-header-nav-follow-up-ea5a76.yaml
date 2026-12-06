@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-follow-up"
+  at: "2026-12-05T02:54:48.961184Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (headerNavMarkup whole-href match, htmlText, jsText, codeText, buttonClassed) and landing/tests/footer-style.test.mjs (the three new tests and the header tests). The footer, Harbor and style-check paragraphs were not reread in this stamp."
+  details: "Header paragraph: data-href is not the call to action, since the destination must be a whole href attribute; HTML character references in a quoted class value and JavaScript escapes (\\u, \\x, \\u{}) in an expression string literal are read as the characters they name; named references and other escapes are not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-follow-up"
+  at: "2026-12-05T02:57:13.406754Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (headerNavMarkup whole-href match, htmlText, jsText with its line-continuation join, buttonClassed with its unquoted-value alternative) and landing/tests/footer-style.test.mjs (the new gap tests and the header tests). The footer, Harbor and style-check paragraphs were not reread in this stamp."
+  details: "Header paragraph now says: data-href is not the call to action (the destination must be a whole href attribute); unquoted class values count as the class they name; HTML character references in quoted or unquoted class values, JS escapes (\\u, \\x, \\u{}) and backslash line continuations in expression string literals are decoded; named references and numeric references without a closing semicolon are not decoded."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-follow-up"
+  at: "2026-12-05T03:01:40.358373Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph of the footer-style note against landing/tests/footer-style.mjs (headerNavMarkup quote-and-brace call-to-action match, htmlText numeric references with an optional semicolon, jsText escapes and line continuations, buttonClassed with the unquoted, spread, undecodable-ampersand and case-insensitive rules) and landing/tests/footer-style.test.mjs (the header tests and the new gap tests). The footer, Harbor and style-check paragraphs were not reread in this stamp."
+  details: "Header paragraph now says: a call to action in single quotes or braces is exempt by destination; numeric references decode with or without a semicolon; a class value still holding an ampersand counts as the button class; a spread attribute counts as the button class; attribute names match in any case; JS escapes \\x, \\u{} and four-digit \\u decode, and line continuations join; data-href is not the call to action."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-header-nav-follow-up"
+  at: "2026-12-05T12:37:24.004893Z"
+  kind: reread
+  status: pass
+  method: "Reread the header paragraph's call-to-action sentence, its JavaScript line-continuation sentence and its spread-attribute sentence against landing/tests/footer-style.mjs (ANCHOR, ATTRIBUTE, ACCESS, isCallToAction and headerNavMarkup; the jsText continuation regex; styleBlocks; buttonClassed's spread check) and the call-to-action and continuation tests in landing/tests/footer-style.test.mjs. Not reread: the other footer and header sentences, and landing-build.test.mjs."
+  details: "Header paragraph: the call to action is read quote-aware, so a title-hidden /#access and a braced concatenation do not count; a backslash before LF, CR, CRLF, U+2028 or U+2029 joins the line; a spread on any element inside a nav link counts."
