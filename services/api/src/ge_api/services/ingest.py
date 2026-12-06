@@ -164,6 +164,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     Dataset,
     EnvironmentImage,
@@ -179,6 +180,7 @@ from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
     TaskOrgRefused,
     harbor_content_digest,
+    identity_versions,
     ingest_bundle,
     lock_task_identities,
     parse_bundle,
@@ -616,12 +618,33 @@ async def ingest_dataset(
     # batch's first new task would put its image-row inserts ahead of the org lock, so
     # two imports of one org could deadlock on one image row.
     async def lock_batch(start: int) -> None:
-        """Lock the identities, then the orgs, of the batch that begins at *start*."""
-        names = [
-            e.qualified_name.partition("/") for e in selected[start : start + batch]
-        ]
+        """Lock the identities, then the orgs, then the member rows its new versions'
+        writes lock (`lock_task_writes`), of the batch that begins at *start*."""
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        chunk = selected[start : start + batch]
+        names = [e.qualified_name.partition("/") for e in chunk]
         await lock_task_identities(session, ((org, name) for org, _, name in names))
         await lock_orgs(session, (org for org, _, _ in names))
+        # A version indexed under a digest it is not rehashed for returns unwritten.
+        digests = text_array(e.digest for e in chunk if e.digest)
+        indexed = set(
+            await session.scalars(
+                sa.select(Task.digest).where(Task.digest == sa.any_(digests))
+            )
+        )
+        written = [
+            (org, name)
+            for at, (entry, (org, _, name)) in enumerate(
+                zip(chunk, names, strict=True), start
+            )
+            if entry.digest not in indexed or at in sample
+        ]
+        await lock_task_writes(
+            session,
+            tasks=await session.scalars(identity_versions(written)) if written else (),
+            families=written,
+        )
 
     # The build context uploads before any lock, because the upload writes no row and
     # a same-org publish would otherwise wait on it. Its row is written after the lock.

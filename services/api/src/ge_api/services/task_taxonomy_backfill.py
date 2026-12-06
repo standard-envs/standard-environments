@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import text_array
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -126,6 +127,30 @@ async def _backfill_task_taxonomy(
 ) -> TaxonomyBackfillReport:
     """Run one deterministic pass, with preview writes isolated by the caller."""
     snapshot = load_catalog_snapshot(catalog_root)
+    if apply:
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        # Every task it may label locks first, in one call (`lock_order.py`).
+        names = text_array(e.definition.catalog_dataset_id for e in snapshot.entries)
+        await lock_task_writes(
+            session,
+            tasks=await session.scalars(
+                sa.select(Task.task_id)
+                .join(
+                    CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
+                )
+                .join(
+                    CanonicalDatasetPublication,
+                    CanonicalDatasetPublication.dataset_id
+                    == CanonicalDatasetTask.dataset_id,
+                )
+                .where(
+                    CanonicalDatasetPublication.name == sa.any_(names),
+                    Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+                    sa.or_(Task.domain.is_(None), Task.category.is_(None)),
+                )
+            ),
+        )
     datasets: list[TaxonomyDatasetAudit] = []
     decisions: list[TaxonomyBackfillDecision] = []
     missing: list[TaxonomyMissingEvidence] = []

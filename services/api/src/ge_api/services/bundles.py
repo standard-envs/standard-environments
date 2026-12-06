@@ -51,7 +51,7 @@ import asyncio
 import hashlib
 import re
 import tomllib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -735,6 +735,12 @@ def _named(
     )
 
 
+def identity_versions(pairs: Sequence[tuple[str, str]]) -> sa.Select[tuple[UUID]]:
+    """Every version of *pairs*: indexing one supersedes its newest and may re-index any
+    other's digest, so a batch locks them all as written before member rows."""
+    return sa.select(Task.task_id).where(_named(Task.org, Task.name, pairs))
+
+
 # The one indexer, which `index_prepared_bundle` calls with one bundle; moving it out
 # would give #2850 a second purpose, and its PR body gives the size reason (Git rule 3).
 async def index_prepared_bundles(
@@ -746,9 +752,10 @@ async def index_prepared_bundles(
     provenance: TaskProvenance | None = None,
     persist_taxonomy: bool = False,
     extend_line: bool = False,
+    member_families: Collection[tuple[str, str]] = (),
 ) -> list[IngestResult]:
-    """`index_prepared_bundle` for bundles of distinct identities, one statement a step
-    for the list; the first refused bundle raises what indexing it alone would."""
+    """`index_prepared_bundle` for distinct identities, a statement a step, raising as
+    it would on the first refused one; locks *member_families* a caller locks later."""
     # Identities and digests arrive distinct: `_validate_manifest` refuses a repeated
     # harbor_name, and `_validate_task_snapshot` binds it to task.toml, which is hashed.
     pairs = [(item.metadata.org, item.metadata.name) for item in prepared]
@@ -786,7 +793,6 @@ async def index_prepared_bundles(
             )
         )
     }
-
     # Only a fork kept in its parent's org skips membership; a chosen org does not.
     parent_org = (
         await session.scalar(
@@ -831,6 +837,19 @@ async def index_prepared_bundles(
             )
         if (refusal := refusals.get(item.digest)) is not None:
             raise TaskOrgRefused(refusal)
+    if member_families:
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        # After the identity and org locks, as an ingest batch takes them, and before
+        # the first write (`lock_order.py`).
+        await lock_task_writes(
+            session,
+            tasks=[
+                *(task.task_id for task in existing.values()),
+                *await session.scalars(identity_versions(pairs)),
+            ],
+            families=[*pairs, *member_families],
+        )
 
     gates = {
         gate.task_id: gate

@@ -1904,8 +1904,44 @@ where it answered 404. A replica-served leaderboard shows updating while its boa
 rebuild lands.
 
 One lock order holds for every transaction that marks a board (`lock_order.py`): the
-request's own rows, score families, run-end turns, board owners, board marks,
-campaigns, then issues. `reach` records each stage a session's transaction begins and
+task rows it writes, canonical member rows, task keys, custom member rows, score
+families, run-end turns, board owners, board marks, campaigns, then issues. Since
+2026-12-05 (STA-413) a writer whose statement fires a member trigger takes the first
+four stages through one entry point, `lock_task_writes` (`lock_benchmark_writes` for a
+membership write, both in `canonical_task_counts.py`), in each transaction before that
+write: its commit drains canonical member rows, which a trigger that locked keys or
+custom rows first would ask for out of order. The entry point also covers the families
+a later refresh in the transaction locks, the families of runs queued on its families
+or settled by the transaction (which the commit's drain locks), and the keys of forks
+returned to a task it writes (which that task's trigger rewrites). Any family it holds
+may be refreshed later, and that refresh expands one more hop over fork returns, so the
+entry point holds that hop too: a fork's parent reaches the parent's other returned
+forks. Its task stage also takes the task rows a write's foreign keys check
+(`referenced`: a fork return's fork and parent, the tasks a membership write adds) in
+that check's own `FOR KEY SHARE` mode, in id order with the written rows, since the
+check waits on a deletion, visibility change or review move holding the row
+`FOR UPDATE` before member rows; a referenced row a later call writes is locked again.
+Rows a write updates count as written: a publication or ingest batch locks every
+version of the identities it indexes (`identity_versions`), since a new version
+supersedes the newest and a re-index refreshes its own, and a removal locks the
+predecessors it rewires. A family outside its set
+raises `LockOrderError` rather than waiting; a commit by another session that
+adds member rows, a queued run or a return between the lock and that refresh can still
+raise there. `reach_all` records a stage's keys in one pass over the held records; a
+record made before the session's transaction begins binds to the one its lock statement
+begins next.
+Task identity and org advisory locks come before all of these: a dataset publication
+takes its member rows after `org_refusals` locks its orgs, as an ingest batch does.
+`test_member_lock_writers.py` fails when a service function writes a trigger source
+table without an awaited entry-point call on every path before that write in that
+transaction: a
+call inside a branch covers only later writes in that branch, or in a later branch on
+the same parameter the function never rebinds (`if apply:`). It reads a row a service
+fetched with `session.get` from such a table, then deletes, as a write. A `return` or
+`raise` after a commit ends that path, and `x if apply else y` counts as a branch on
+`apply`. A writer whose callers lock for it is listed with them in `DELEGATED`, and the
+test fails when a call to it comes from an unlisted caller or one that does not take its
+named lock on every path first. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
 released savepoint's locks stay held to the outer commit, so `reach` keeps their records,

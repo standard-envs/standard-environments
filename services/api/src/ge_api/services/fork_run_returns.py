@@ -99,6 +99,17 @@ async def return_runs(
     if fork is None:
         raise ForkRunReturnMissing(f"no task {fork_task_id}")
     parent = await _library_parent(session, principal, storage, fork)
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # The insert's trigger writes the fork's keys, so member rows and keys lock first,
+    # after the rows its two foreign keys check.
+    families = [(parent.org, parent.name), (fork.org, fork.name)]
+    await lock_task_writes(
+        session,
+        referenced=[fork.task_id, parent.task_id],
+        keys=[fork.task_id],
+        families=families,
+    )
     inserted = await session.scalar(
         insert(TaskRunReturn)
         .values(
@@ -114,15 +125,8 @@ async def return_runs(
         .returning(TaskRunReturn.fork_task_id)
     )
     if inserted is not None:
-        from ge_api.services.canonical_task_counts import lock_canonical_members
-
-        # Lock canonical member rows before score-family locks so member trigger
-        # updates in other transactions cannot invert lock order.
-        await lock_canonical_members(
-            session, families=[(parent.org, parent.name), (fork.org, fork.name)]
-        )
         # The parent drain can carry this fork's vote before the return is visible.
-        await lock_families(session, [(parent.org, parent.name), (fork.org, fork.name)])
+        await lock_families(session, families)
         _refresh_family(session, parent.org, parent.name)
     # Commit, then revalidate: whichever of this and an image re-import commits second
     # removes the other's stale return, so a row gone by the read below is refused.
@@ -259,6 +263,15 @@ async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:
     found = await session.get(TaskRunReturn, fork_task_id)
     if found is None:
         return
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # The delete's trigger rewrites the fork's keys and member rows (`lock_order.py`).
+    await lock_task_writes(
+        session,
+        keys=[fork_task_id],
+        families=[(found.parent_org, found.parent_name)],
+        task_ids=[fork_task_id],
+    )
     fork_task = await session.get(Task, fork_task_id)
     await session.delete(found)
     families = {(found.parent_org, found.parent_name)}
@@ -284,12 +297,25 @@ async def revalidate_returns(
 ) -> set[UUID]:
     """Stop counting each return naming one of *task_ids* whose fork and parent bind
     different images now, and give the forks removed; a repeat removes nothing."""
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    task_ids = list(task_ids)
     ids = uuid_array(task_ids)
     fork, parent = TaskRunReturn.fork_task_id, TaskRunReturn.parent_task_id
+    named = list(
+        await session.scalars(
+            sa.select(fork).where(sa.or_(fork == sa.any_(ids), parent == sa.any_(ids)))
+        )
+    )
+    if not named:
+        return set()
+    # The delete's trigger rewrites these forks' keys and member rows (`lock_order.py`);
+    # a return committed after this read is rechecked by its own `return_runs`.
+    await lock_task_writes(session, keys=named, task_ids=task_ids)
     gone = await session.execute(
         sa.delete(TaskRunReturn)
         .where(
-            sa.or_(fork == sa.any_(ids), parent == sa.any_(ids)),
+            fork == sa.any_(uuid_array(named)),
             sa.or_(_bound_beyond(fork, parent), _bound_beyond(parent, fork)),
         )
         .returning(fork, TaskRunReturn.parent_org, TaskRunReturn.parent_name)

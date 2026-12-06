@@ -370,7 +370,8 @@ exit status 75. A transport failure with unknown provider cost records an
 accounting error and blocks new scheduling until the named batch is reconciled.
 Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
-database phase. Composite database constraints require every assignment to
+database phase, which first locks the accepted tasks' rows and the member rows and task
+keys their label triggers rewrite (`lock_task_writes`, 2026-12-05, STA-413). Composite database constraints require every assignment to
 reference a classification run for the same task and taxonomy version.
 Accepted task versions sharing a Harbor name are persisted in separate report
 groups within the batch transaction.

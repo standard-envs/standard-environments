@@ -476,7 +476,10 @@ async def test_refresh_all_publication_run_counts_reconciles_drifted_per_tx(
 async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Visibility and review writers enqueue ScoreRefreshQueue for lock order."""
+    """Visibility and review writers lock the task's member rows, then enqueue
+    ScoreRefreshQueue for lock order."""
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
     # 1. visibility.set_visibility queues (task.org, task.name) cleanly.
     task = SimpleNamespace(
         task_id=uuid4(),
@@ -502,8 +505,9 @@ async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
     queued = added[0]
     assert isinstance(queued, ScoreRefreshQueue)
     assert (queued.task_org, queued.task_name) == ("bench", "task-a")
+    lock_writes.assert_awaited_once_with(vis_session, tasks=[task.task_id])
 
-    # No-op visibility patch enqueues nothing.
+    # No-op visibility patch enqueues and locks nothing.
     added.clear()
     await visibility.set_visibility(
         vis_session,  # type: ignore[arg-type]
@@ -512,6 +516,7 @@ async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
         TaskVisibility.PRIVATE,
     )
     assert added == []
+    lock_writes.assert_awaited_once()
 
     # 2. review.transition queues submission.task_id when moving to/from ACCEPTED.
     task_id = uuid4()
@@ -532,6 +537,7 @@ async def test_visibility_and_review_writers_queue_score_refresh_for_lock_order(
         submission,  # type: ignore[arg-type]
         ReviewState.ACCEPTED,
     )
+    lock_writes.assert_awaited_with(rev_session, tasks=[task_id])
     assert rev_session.execute.await_count == 3
     lock_sql = _compile(rev_session.execute.await_args_list[0].args[0])
     assert "FROM tasks" in lock_sql and "FOR UPDATE" in lock_sql
@@ -786,8 +792,13 @@ def test_publication_triggers_and_backfill_sql_match_contract() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fork_return_removal_queues_both_parent_and_fork_families() -> None:
-    """undo_return and revalidate_returns queue both parent and removed fork family."""
+async def test_fork_return_removal_queues_both_parent_and_fork_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """undo_return and revalidate_returns queue both parent and removed fork family,
+    and revalidation locks the member rows its delete rewrites first."""
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
     fork_id = uuid4()
     found = SimpleNamespace(parent_org="bench", parent_name="parent-task")
     fork_task = SimpleNamespace(org="user-org", name="fork-task")
@@ -807,12 +818,20 @@ async def test_fork_return_removal_queues_both_parent_and_fork_families() -> Non
         for r in undo_added
         if isinstance(r, ScoreRefreshQueue)
     ] == [("bench", "parent-task"), ("user-org", "fork-task")]
+    lock_writes.assert_awaited_once_with(
+        undo_session,
+        keys=[fork_id],
+        families=[("bench", "parent-task")],
+        task_ids=[fork_id],
+    )
+    lock_writes.reset_mock()
 
     reval_added: list[object] = []
     deleted_row = SimpleNamespace(
         fork_task_id=fork_id, parent_org="bench", parent_name="parent-task"
     )
     reval_session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[fork_id]),
         execute=AsyncMock(
             side_effect=[_Rows([deleted_row]), _Rows([("user-org", "fork-task")])]
         ),
@@ -823,8 +842,54 @@ async def test_fork_return_removal_queues_both_parent_and_fork_families() -> Non
         [fork_id],
     )
     assert removed == {fork_id}
+    lock_writes.assert_awaited_once_with(
+        reval_session, keys=[fork_id], task_ids=[fork_id]
+    )
     assert [
         (r.task_org, r.task_name)
         for r in reval_added
         if isinstance(r, ScoreRefreshQueue)
     ] == [("bench", "parent-task"), ("user-org", "fork-task")]
+
+
+@pytest.mark.asyncio
+async def test_revalidation_locks_the_keys_of_the_forks_it_may_remove(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Revalidating a parent locks the keys of the forks returned to it, which its
+    delete's trigger rewrites, and deletes among those returns only."""
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
+    parent_id, fork_id = uuid4(), uuid4()
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[fork_id]),
+        execute=AsyncMock(return_value=_Rows([])),
+        add=Mock(),
+    )
+    removed = await fork_run_returns.revalidate_returns(
+        session,
+        [parent_id],
+    )
+    assert removed == set()
+    lock_writes.assert_awaited_once_with(session, keys=[fork_id], task_ids=[parent_id])
+    (delete,) = session.execute.await_args.args
+    compiled = delete.compile(dialect=postgresql.dialect())
+    assert "task_run_returns.parent_task_id = ANY" not in str(compiled)
+    assert [fork_id] in compiled.params.values()
+
+
+@pytest.mark.asyncio
+async def test_revalidation_with_no_return_named_locks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An image repair naming no returned fork locks no member rows and deletes none."""
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
+    session = SimpleNamespace(scalars=AsyncMock(return_value=[]), execute=AsyncMock())
+    removed = await fork_run_returns.revalidate_returns(
+        session,
+        [uuid4(), uuid4()],
+    )
+    assert removed == set()
+    lock_writes.assert_not_awaited()
+    session.execute.assert_not_awaited()

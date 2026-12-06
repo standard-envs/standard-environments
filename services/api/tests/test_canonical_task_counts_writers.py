@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, call
 from uuid import uuid4
 
 import pytest
@@ -378,11 +378,8 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
             events.append("execute")
 
     session = _FakePublishSession()
-    monkeypatch.setattr(
-        harbor_dataset_publish,
-        "index_prepared_bundles",
-        AsyncMock(return_value=[SimpleNamespace(task=task_obj)]),
-    )
+    ingest = AsyncMock(return_value=[SimpleNamespace(task=task_obj)])
+    monkeypatch.setattr(harbor_dataset_publish, "index_prepared_bundles", ingest)
     monkeypatch.setattr(
         harbor_dataset_publish, "_legacy_content_hash", lambda _v: "hash123"
     )
@@ -478,10 +475,13 @@ async def test_harbor_dataset_publish_refreshes_canonical_task_counts(
     out_id = await publisher._publish_locked(
         session,  # type: ignore[arg-type]
         validated,  # type: ignore[arg-type]
-        SimpleNamespace(tasks=[], components=[]),  # type: ignore[arg-type]
+        SimpleNamespace(tasks=[SimpleNamespace(metadata=task_obj)], components=[]),
         SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
     )
     assert out_id == dataset_id
+    # The ingest locks every member row the publish locks later, before its writes.
+    (indexed,) = ingest.await_args_list
+    assert indexed.kwargs["member_families"] == {("mercor", "task-1")}
     lock_members.assert_awaited_once_with(
         session, families={("mercor", "task-1")}, dataset_ids=[dataset_id]
     )
@@ -509,7 +509,7 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
 
     readiness = AsyncMock(return_value=1)
     member_lock = AsyncMock(side_effect=_lock_members)
-    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", member_lock)
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", member_lock)
     monkeypatch.setattr(
         canonical_task_counts, "refresh_canonical_member_readiness", readiness
     )
@@ -527,7 +527,7 @@ async def test_review_transition_queues_family_and_refreshes_readiness(
         sub,  # type: ignore[arg-type]
         target=ReviewState.ACCEPTED,
     )
-    member_lock.assert_awaited_once_with(session, task_ids=[task_id])
+    member_lock.assert_awaited_once_with(session, tasks=[task_id])
     readiness.assert_awaited_once_with(session, [task_id])
     assert "FOR UPDATE" in events[0]
     assert events.index("lock_members") > 0
@@ -545,7 +545,7 @@ async def test_visibility_change_queues_score_refresh(
     )
     monkeypatch.setattr(visibility, "_require_security_approval", AsyncMock())
     member_lock = AsyncMock(return_value=[("o", "n")])
-    monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", member_lock)
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", member_lock)
     session = AsyncMock()
     session.add = Mock()
     task = SimpleNamespace(
@@ -562,7 +562,7 @@ async def test_visibility_change_queues_score_refresh(
         Principal(user_id="u1", role=Role.CONTRIBUTOR),
         TaskVisibility.SHARED,
     )
-    member_lock.assert_awaited_once_with(session, families=[("o", "n")])
+    member_lock.assert_awaited_once_with(session, tasks=[task.task_id])
     queued = [
         c.args[0]
         for c in session.add.call_args_list
@@ -624,11 +624,14 @@ async def test_owner_trust_refreshes_canonical_member_readiness(
 async def test_task_share_grant_and_revoke_queue_score_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """TaskShare grant and revoke both queue `(task.org, task.name)`."""
+    """TaskShare grant and revoke both lock the task's member rows and keys, then queue
+    `(task.org, task.name)`."""
     monkeypatch.setattr(
         visibility, "_locked_task", AsyncMock(side_effect=lambda _s, t: t)
     )
     monkeypatch.setattr(visibility, "_require_security_approval", AsyncMock())
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_writes)
     session = AsyncMock()
     session.get.return_value = None
     session.add = Mock()
@@ -636,6 +639,9 @@ async def test_task_share_grant_and_revoke_queue_score_refresh(
     owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 
     await visibility.grant_share(session, task, owner, "guest")  # type: ignore[arg-type]
+    lock_writes.assert_awaited_once_with(
+        session, keys=[task.task_id], families=[("o", "t")]
+    )
     queued_grant = [
         c.args[0]
         for c in session.add.call_args_list
@@ -645,10 +651,14 @@ async def test_task_share_grant_and_revoke_queue_score_refresh(
 
     session.add.reset_mock()
     session.execute.reset_mock()
+    lock_writes.reset_mock()
     session.execute.return_value = SimpleNamespace(rowcount=1)
     lock_members = AsyncMock(return_value=[("o", "t")])
     monkeypatch.setattr(canonical_task_counts, "lock_canonical_members", lock_members)
     assert await visibility.revoke_share(session, task, owner, "guest") is True  # type: ignore[arg-type]
+    lock_writes.assert_awaited_once_with(
+        session, keys=[task.task_id], families=[("o", "t")]
+    )
     lock_members.assert_awaited_once_with(session, families=[("o", "t")])
     assert any(
         "canonical_task_viewer_counts" in str(c.args[0])
@@ -745,9 +755,12 @@ async def test_benchmark_share_grant_and_revoke_queue_families(
 async def test_benchmark_publish_archive_delete_queue_families(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Publish/unpublish, archive, and delete queue touched benchmark families."""
+    """Publish/unpublish, archive, and delete lock the benchmark's member rows, then
+    queue touched benchmark families."""
     queue = AsyncMock(return_value=1)
     monkeypatch.setattr(canonical_task_counts, "queue_benchmark_families", queue)
+    lock_writes = AsyncMock(return_value=[])
+    monkeypatch.setattr(canonical_task_counts, "lock_benchmark_writes", lock_writes)
     bid = uuid4()
     admin = Principal(user_id="adm", role=Role.ADMIN)
     bm = SimpleNamespace(
@@ -769,6 +782,7 @@ async def test_benchmark_publish_archive_delete_queue_families(
         "ge_api.services.campaign_comparison.mark_campaign_comparisons", AsyncMock()
     )
     await benchmark_publishing.set_published(session, admin, bid, published=True)
+    lock_writes.assert_awaited_once_with(session, bid)
     queue.assert_awaited_with(session, bid)
 
     queue.reset_mock()
@@ -778,7 +792,9 @@ async def test_benchmark_publish_archive_delete_queue_families(
     monkeypatch.setattr(custom_benchmarks, "close_listing", AsyncMock())
     monkeypatch.setattr(custom_benchmarks, "is_published", lambda _: False)
     bm.published_at = None
+    lock_writes.reset_mock()
     await custom_benchmarks.archive_custom_benchmark(session, admin, bid)
+    lock_writes.assert_awaited_once_with(session, bid)
     queue.assert_awaited_with(session, bid)
 
     queue.reset_mock()
@@ -819,6 +835,7 @@ async def test_benchmark_publish_archive_delete_queue_families(
     )
     session.scalars.return_value = []
     session.execute.return_value = MagicMock(__iter__=lambda self: iter([]))
+    lock_writes.reset_mock()
     await benchmark_deletion.delete_benchmark(
         session,
         admin,
@@ -827,6 +844,8 @@ async def test_benchmark_publish_archive_delete_queue_families(
         live_relay_store=Mock(),
         data_root=Path("/tmp"),
     )
+    # Once per transaction: the deletion fence, then the archive or delete.
+    assert lock_writes.await_args_list == [call(session, bid), call(session, bid)]
     queue.assert_awaited_with(session, bid)
 
 

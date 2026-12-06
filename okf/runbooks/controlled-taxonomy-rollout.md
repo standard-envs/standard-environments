@@ -457,7 +457,9 @@ uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin          # reports o
 uv run ge-ingest fork-taxonomy-backfill --as-user dev-admin --apply
 ```
 
-It runs in one transaction and prints `applied`, `selected` and `skipped`, plus one
+It runs in one transaction, which with `--apply` first locks the row of every selected
+task that has a source and the member rows and task keys its label triggers rewrite
+(`lock_task_writes`, 2026-12-05), and prints `applied`, `selected` and `skipped`, plus one
 `skipped_task_id` for each task whose source has no valid labels. Each `--apply` selects
 only tasks still unlabelled, and one read before its source waits for the next run, so
 repeat it until `selected` equals `skipped`, which means the last run labelled nothing.

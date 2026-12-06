@@ -10,9 +10,20 @@ from sqlalchemy.orm import Session
 
 from ge_api.db.base import text_array, uuid_array
 
-Stage = Literal["rows", "families", "turns", "owners", "marks", "campaigns", "issues"]
-#: The stages a transaction takes in order, each once: its own rows, score families,
-#: run-end turns, owners, board marks, campaigns, then issues (the last lock).
+Stage = Literal[
+    "tasks",
+    "rows",
+    "keys",
+    "members",
+    "families",
+    "turns",
+    "owners",
+    "marks",
+    "campaigns",
+    "issues",
+]
+#: Stages in order, each once: written task rows, canonical rows, task keys, custom rows
+#: (`lock_task_writes`), families, run-end turns, owners, marks, campaigns, then issues.
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
 #: The locks this session's open transactions took, as (stage, key, transaction).
@@ -66,9 +77,30 @@ def _forget_rolled_back(session: Session, transaction: Any) -> None:
 sa.event.listen(Session, "after_soft_rollback", _forget_rolled_back)
 
 
+def _bind_unbegun(session: Session, transaction: Any) -> None:
+    """A record made before any transaction began belongs to the one its lock statement
+    begins next, so a later call in that transaction still reads it."""
+    if transaction.parent is None:
+        session.info[_LOCKS] = [
+            (stage, key, transaction if held is None else held)
+            for stage, key, held in session.info.get(_LOCKS, ())
+        ]
+
+
+sa.event.listen(Session, "after_transaction_create", _bind_unbegun)
+
+
 def reach(session: AsyncSession | Session, stage: Stage, key: str = "") -> bool:
     """Begin *stage* for lock *key*; False when the whole transaction holds it already.
     A stage earlier than one begun raises, since no retry makes the held locks safe."""
+    return bool(reach_all(session, stage, [key]))
+
+
+def reach_all(
+    session: AsyncSession | Session, stage: Stage, keys: Iterable[str]
+) -> list[str]:
+    """`reach` for each of *keys* in one pass over the held records, giving those begun
+    now; a call per key would rescan every held record for each key."""
     chain = _open(session)
     # A savepoint's locks, open or released, stay held to the outer commit, so its
     # records stay; `_forget_rolled_back` drops them when a rollback releases the locks.
@@ -77,18 +109,20 @@ def reach(session: AsyncSession | Session, stage: Stage, key: str = "") -> bool:
         lock for lock in session.info.get(_LOCKS, ()) if _outermost(lock[2]) is outer
     ]
     session.info[_LOCKS] = locks
-    if key and any(lock[:2] == (stage, key) for lock in locks):
-        return False
+    held = {lock[:2] for lock in locks}
+    new = [key for key in dict.fromkeys(keys) if not key or (stage, key) not in held]
     began = max((STAGES.index(lock[0]) for lock in locks), default=0)
-    if STAGES.index(stage) < began:
+    if new and STAGES.index(stage) < began:
         raise LockOrderError(
-            f"lock stage {stage!r} asked for {key or 'a lock'} after {STAGES[began]!r} "
-            f"began; a transaction takes {', '.join(STAGES)} in that order"
+            f"lock stage {stage!r} asked for {new[0] or 'a lock'} after "
+            f"{STAGES[began]!r} began; a transaction takes {', '.join(STAGES)} in that "
+            "order"
         )
-    record = (stage, key, chain[0] if chain else None)
-    if record not in locks:
-        locks.append(record)
-    return True
+    root = chain[0] if chain else None
+    for key in new:
+        if key or (stage, key, root) not in locks:
+            locks.append((stage, key, root))
+    return new
 
 
 def forget_for_harness(session: AsyncSession | Session) -> None:
@@ -101,8 +135,9 @@ async def _lock_sorted(
     session: AsyncSession, stage: Stage, keys: Iterable[str]
 ) -> None:
     """Take the advisory locks of the *keys* not yet held, sorted, in one statement."""
-    new = sorted(key for key in set(keys) if reach(session, stage, key))
-    await lock_keys(session, new, extended=stage == "turns")
+    await lock_keys(
+        session, sorted(reach_all(session, stage, keys)), extended=stage == "turns"
+    )
 
 
 async def lock_keys(
@@ -166,6 +201,16 @@ def library_score_is_fenced(
         (stage, key) in keys and _outermost(transaction) is chain[-1]
         for stage, key, transaction in session.info.get(_LOCKS, ())
     )
+
+
+def held(
+    session: AsyncSession | Session, stage: Stage, keys: Iterable[str]
+) -> set[str]:
+    """Those of *keys* this transaction holds in *stage*, recording nothing."""
+    chain = _open(session)
+    records = session.info.get(_LOCKS, ()) if chain else ()
+    found = {k for s, k, t in records if s == stage and _outermost(t) is chain[-1]}
+    return found.intersection(keys)
 
 
 def held_owners(session: AsyncSession | Session, owners: Iterable[UUID]) -> set[UUID]:

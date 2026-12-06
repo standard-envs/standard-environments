@@ -429,6 +429,11 @@ async def test_republication_rebuilds_by_source_even_after_all_pins_change(monke
         "ge_api.services.canonical_task_counts.queue_benchmark_families",
         AsyncMock(return_value=0),
     )
+    # It reads on its own; the writers test checks that the publish takes it.
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.lock_benchmark_writes",
+        AsyncMock(return_value=[]),
+    )
     session = AsyncMock()
 
     await benchmark_publishing.set_published(

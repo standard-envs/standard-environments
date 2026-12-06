@@ -367,13 +367,13 @@ async def set_visibility(
         await _require_security_approval(session, task.task_id)
     changed = task.visibility != visibility
     if changed:
-        from ge_api.services.canonical_task_counts import lock_canonical_members
+        from ge_api.services.canonical_task_counts import lock_task_writes
 
-        # Lock canonical member rows before the tasks UPDATE trigger touches them.
-        await lock_canonical_members(session, families=[(task.org, task.name)])
+        # Lock the member rows and keys the tasks UPDATE trigger touches, in order.
+        await lock_task_writes(session, tasks=[task.task_id])
         # Queue family projection so score-family locks precede publication locks.
         session.add(ScoreRefreshQueue(task_org=task.org, task_name=task.name))
-    task.visibility = visibility
+        task.visibility = visibility
     await session.flush()
     return task
 
@@ -399,6 +399,12 @@ async def grant_share(
             "that would make the grant list misleading"
         )
 
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # Its trigger rewrites the task's keys, so member rows lock first (`lock_order`).
+    await lock_task_writes(
+        session, keys=[task.task_id], families=[(task.org, task.name)]
+    )
     share = await session.get(TaskShare, (task.task_id, user_id))
     created = share is None
     if share is None:
@@ -427,6 +433,12 @@ async def revoke_share(
         raise VisibilityForbidden(
             "only the contributor who authored a task version may revoke a share of it"
         )
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # Its trigger rewrites the task's keys, so member rows lock first (`lock_order`).
+    await lock_task_writes(
+        session, keys=[task.task_id], families=[(task.org, task.name)]
+    )
     result = await session.execute(
         sa.delete(TaskShare).where(
             TaskShare.task_id == task.task_id, TaskShare.user_id == user_id

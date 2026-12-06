@@ -52,6 +52,13 @@ async def backfill_fork_taxonomy(
         )
     ).all()
     skipped: list[UUID] = []
+    if apply:
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        # Every labelled task's row and member rows lock first (`lock_order.py`).
+        await lock_task_writes(
+            session, tasks=[task.task_id for task, source in rows if source is not None]
+        )
     # One pass and per-row reads stand: this is a one-off over a few hundred rows. A
     # task read before its source is skipped; repeat until `selected` equals `skipped`.
     for task, source_id in rows:

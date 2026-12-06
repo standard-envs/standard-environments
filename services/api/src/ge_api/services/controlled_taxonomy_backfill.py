@@ -1171,6 +1171,12 @@ async def backfill_controlled_taxonomy(
             accepted_costs[candidate.task.task_id] = persistence_cost
     if apply:
         if accepted_tasks:
+            from ge_api.services.canonical_task_counts import lock_task_writes
+
+            # Every group's labels in one lock pass, before the first (`lock_order`).
+            await lock_task_writes(
+                session, tasks=[task.task_id for _, task in accepted_tasks]
+            )
             name_occurrences: dict[str, int] = {}
             groups: list[tuple[list[tuple[str, Task]], list[dict[str, object]]]] = []
             for accepted_task, document in zip(

@@ -159,17 +159,17 @@ async def transition(
 
     # One lifecycle, two rows. Keeping them in step here rather than leaving it
     # to callers is why the catalog and the review queue cannot disagree.
-    if submission.task_id is not None and previous_state != target:
-        from ge_api.services.canonical_task_counts import lock_canonical_members
+    if submission.task_id is not None:
+        from ge_api.services.canonical_task_counts import lock_task_writes
 
-        # Lock Task before canonical member rows to match visibility.set_visibility.
+        # Lock Task before canonical member rows to match visibility.set_visibility;
+        # `can_transition` allows no move to the same state, so this always changes it.
         await session.execute(
             sa.select(Task.task_id)
             .where(Task.task_id == submission.task_id)
             .with_for_update()
         )
-        await lock_canonical_members(session, task_ids=[submission.task_id])
-    if submission.task_id is not None:
+        await lock_task_writes(session, tasks=[submission.task_id])
         await session.execute(
             sa.update(Task)
             .where(Task.task_id == submission.task_id)
@@ -315,6 +315,10 @@ async def open_submission(
     session.add(submission)
     await session.flush()
 
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # As `transition` does: the task row, then the member rows its trigger writes.
+    await lock_task_writes(session, tasks=[task_id])
     await session.execute(
         sa.update(Task)
         .where(Task.task_id == task_id)
