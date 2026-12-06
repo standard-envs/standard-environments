@@ -58,6 +58,7 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("empty_marker", 'op.execute("DELETE FROM t")  # bounded:'),
     ("call_stmt", 'op.execute("CALL backfill()")'),
     ("ctas_stmt", 'op.execute("CREATE TABLE copy_t AS SELECT * FROM src")'),
+    ("ctas_no_space", 'op.execute("CREATE TABLE copy_t AS(SELECT * FROM src)")'),
     ("ctas_paren", 'op.execute("CREATE TABLE snapshot AS (SELECT * FROM tasks)")'),
     (
         "ctas_global_temp",
@@ -130,6 +131,11 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
         "e_string_word_breaks_cont",
         "op.execute(\"SELECT E'a' x\\n'b\\\\'; DELETE FROM t; -- '\")",
     ),
+    (
+        "e_string_continued_escaped_bs",
+        "op.execute(\"SELECT E'a'\\n'b\\\\\\\\'; \"\n"
+        '"DELETE FROM t -- \' hidden\\n; SELECT 1")',
+    ),
     ("cr_line_comment", 'op.execute("-- note\\rDELETE FROM t")'),
     ("qualified_filter_fn", 'op.execute("SELECT public.filter()")'),
     ("qualified_over_fn", 'op.execute("SELECT public.over()")'),
@@ -154,469 +160,6 @@ def test_dml_guard_rejects_sql_dml_and_scanner_edges(
     else:
         source = f"from alembic import op\ndef upgrade():\n    {snippet}\n"
     assert len(migration_dml_violations(source, "m.py")) == 1
-
-
-_PYTHON_ANALYSIS_CASES: list[tuple[str, str]] = [
-    (
-        "sa_bindparams_dml",
-        "import sqlalchemy as sa\nfrom alembic import op\ndef upgrade():\n"
-        '    op.get_bind().execute(sa.text("DELETE FROM rows").bindparams(k=1))\n',
-    ),
-    (
-        "driver_dml",
-        "from alembic import op\ndef upgrade():\n"
-        '    op.get_bind().exec_driver_sql("UPDATE t SET x = 1")\n',
-    ),
-    (
-        "while_loop",
-        "from alembic import op\n"
-        'def upgrade():\n    while True:\n        op.execute("SELECT 1")\n',
-    ),
-    (
-        "dynamic_helper",
-        "from alembic import op\ndef _run(sql):\n    op.execute(sql)\n"
-        'def upgrade():\n    _run("UPDATE t SET x = 1")\n',
-    ),
-    (
-        "for_dml",
-        "from alembic import op\ndef upgrade():\n"
-        '    for s in ("INSERT INTO a VALUES (1)",):\n'
-        "        op.execute(s)\n",
-    ),
-    (
-        "tuple_concat_dml",
-        "from alembic import op\n"
-        'def upgrade():\n    stmts = ("SELECT 1",) + ("DELETE FROM tasks",)\n'
-        "    for sql in stmts:\n        op.execute(sql)\n",
-    ),
-    (
-        "unpacked_tuple_loop_dml",
-        "from alembic import op\n"
-        'def upgrade():\n    for verb, suffix in (("DEL", "ETE FROM t"),):\n'
-        "        op.execute(verb + suffix)\n",
-    ),
-    (
-        "loop_alt_fstring_dml",
-        "from alembic import op\n"
-        'def upgrade():\n    for verb in ("DEL", "SELECT 1 -- note"):\n'
-        '        op.execute(f"{verb}ETE FROM t")\n',
-    ),
-    (
-        "slice_bypass",
-        'from alembic import op\nSQL = "xDELETE FROM t"\n'
-        "def upgrade():\n    op.execute(SQL[1:])\n",
-    ),
-    (
-        "pct_format",
-        "from alembic import op\ndef upgrade():\n"
-        '    op.execute("%s" % "DELETE FROM t")\n',
-    ),
-    (
-        "dot_format",
-        "from alembic import op\n"
-        'def upgrade():\n    op.execute("{} t SET x=1".format("UPDATE"))\n',
-    ),
-    (
-        "fstring_spec_bypass",
-        "from alembic import op\n"
-        "def upgrade():\n    op.execute(f\"{'DELETE_suffix':.6} FROM t\")\n",
-    ),
-    (
-        "join_fragments",
-        "from alembic import op\n"
-        'def upgrade():\n    op.execute("".join(["DEL", "ETE FROM t"]))\n',
-    ),
-    (
-        "lstrip_dml",
-        "from alembic import op\n"
-        'def upgrade():\n    op.execute("-- DELETE FROM t".lstrip("- "))\n',
-    ),
-    (
-        "reassigned_dyn",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        "    sql = load_sql()\n    op.execute(sql)\n",
-    ),
-    (
-        "aug_assign_dml",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        '    sql += "; DELETE FROM t"\n    op.execute(sql)\n',
-    ),
-    (
-        "partial_helper",
-        "from alembic import op\ndef _sql():\n"
-        '    if flag:\n        return "SELECT 1"\n    return load_sql()\n'
-        "def upgrade():\n    op.execute(_sql())\n",
-    ),
-    (
-        "shadowed_param",
-        'from alembic import op\nsql = "SELECT 1"\ndef _run(sql):\n'
-        '    op.execute(sql)\ndef upgrade():\n    _run("DELETE FROM t")\n',
-    ),
-    (
-        "dynamic_loop_shadow",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        "    for sql in statements():\n        op.execute(sql)\n",
-    ),
-    (
-        "branch_reassigned",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        '    if enabled:\n        sql = "DELETE FROM t"\n    op.execute(sql)\n',
-    ),
-    (
-        "aliased_exec",
-        "from alembic import op\ndef upgrade():\n    run_sql = op.execute\n"
-        '    run_sql("UPDATE t SET x = 1")\n',
-    ),
-    (
-        "loop_carried_dml",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        '    for _ in ("a", "b"):\n        op.execute(sql)\n'
-        '        sql = "DELETE FROM tasks"\n',
-    ),
-    (
-        "try_finally_dml",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        '    try:\n        sql = "DELETE FROM tasks"\n'
-        "    finally:\n        op.execute(sql)\n",
-    ),
-    (
-        "post_def_global",
-        'from alembic import op\nSQL = "SELECT 1"\n'
-        'def upgrade():\n    op.execute(SQL)\nSQL = "DELETE FROM t"\n',
-    ),
-    (
-        "walrus_dynamic",
-        'from alembic import op\nSQL = "SELECT 1"\n'
-        "def upgrade():\n    if (SQL := load_sql()):\n        op.execute(SQL)\n",
-    ),
-    (
-        "branch_alias_dml",
-        "from alembic import op\ndef upgrade():\n    run = op.execute\n"
-        "    if enabled:\n        run = op.get_bind().execute\n"
-        '    run("DELETE FROM t")\n',
-    ),
-    (
-        "dict_key_iter",
-        "from alembic import op\ndef upgrade():\n"
-        '    stmts = {"DELETE FROM t": "cleanup"}\n'
-        "    for sql in stmts:\n        op.execute(sql)\n",
-    ),
-    (
-        "mutated_dict",
-        "from alembic import op\ndef upgrade():\n"
-        '    statements = {"SELECT 1": "read"}\n'
-        '    statements.update({"DELETE FROM t": "bad"})\n'
-        "    for sql in statements:\n        op.execute(sql)\n",
-    ),
-    (
-        "aliased_dict_mutation",
-        "from alembic import op\ndef upgrade():\n"
-        '    statements = {"SELECT 1": "read"}\n'
-        '    other = statements\n    other.update({"DELETE FROM t": "bad"})\n'
-        "    for sql in statements:\n        op.execute(sql)\n",
-    ),
-    (
-        "default_param_alias",
-        "from alembic import op\n"
-        'def upgrade(run=op.execute):\n    run("DELETE FROM t")\n',
-    ),
-    (
-        "chained_exec_alias",
-        "from alembic import op\ndef upgrade():\n    run = execute = op.execute\n"
-        '    run("DELETE FROM t")\n',
-    ),
-    (
-        "rhs_before_rebind",
-        "from alembic import op\ndef upgrade():\n    run = op.execute\n"
-        '    run = run("DELETE FROM t")\n',
-    ),
-    (
-        "late_closure_global",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        "    def run_sql():\n        op.execute(sql)\n"
-        '    sql = "DELETE FROM t"\n    run_sql()\n',
-    ),
-    (
-        "late_closure_alias",
-        "from alembic import op\ndef upgrade():\n    run = print\n"
-        '    def inner():\n        run("DELETE FROM t")\n'
-        "    run = op.execute\n    inner()\n",
-    ),
-    (
-        "class_helper_dml",
-        "from alembic import op\nclass Helper:\n    @staticmethod\n"
-        '    def run():\n        op.execute("DELETE FROM t")\n'
-        "def upgrade():\n    Helper.run()\n",
-    ),
-    (
-        "class_scope_leak",
-        'from alembic import op\nSQL = "DELETE FROM t"\n'
-        'class H:\n    SQL = "SELECT 1"\n'
-        "    def run(self):\n        op.execute(SQL)\n",
-    ),
-    (
-        "comp_shadow",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        '    [op.execute(sql) for sql in ("UPDATE t SET x=1",)]\n',
-    ),
-    (
-        "lambda_shadow",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        '    (lambda sql: op.execute(sql))("DELETE FROM t")\n',
-    ),
-    (
-        "set_join",
-        "from alembic import op\ndef upgrade():\n"
-        '    op.execute("".join({"DEL", "ETE FROM t"}))\n',
-    ),
-    (
-        "redefined_helper_var",
-        'from alembic import op\nhelper = "SELECT 1"\n'
-        "def helper():\n    return load_sql()\n"
-        "def upgrade():\n    op.execute(helper())\n",
-    ),
-    (
-        "rebound_helper_fn",
-        'from alembic import op\ndef query():\n    return "SELECT 1"\n'
-        'query = lambda: "DELETE FROM t"\n'
-        "def upgrade():\n    op.execute(query())\n",
-    ),
-    (
-        "getattr_alias",
-        'from alembic import op\ndef upgrade():\n    execute = getattr(op, "execute")\n'
-        '    execute("DELETE FROM t")\n',
-    ),
-    (
-        "ifexp_alias",
-        "from alembic import op\ndef upgrade():\n"
-        '    run = op.execute if enabled else op.execute\n    run("DELETE FROM t")\n',
-    ),
-    (
-        "direct_import_op",
-        "from alembic.op import execute\n"
-        'def upgrade():\n    execute("DELETE FROM t")\n',
-    ),
-    (
-        "star_import_op",
-        'from alembic.op import *\ndef upgrade():\n    execute("DELETE FROM t")\n',
-    ),
-    (
-        "non_alembic_star_import",
-        "from alembic import op\ndef upgrade():\n    execute = op.execute\n"
-        '    from builtins import *\n    execute("DELETE FROM t")\n',
-    ),
-    (
-        "match_pattern_shadow",
-        'from alembic import op\ndef upgrade(x):\n    sql = "SELECT 1"\n'
-        "    match x:\n        case sql:\n            op.execute(sql)\n",
-    ),
-    (
-        "def_time_default_unsafe_before_rebind",
-        'SQL = "DELETE FROM t"\n'
-        "def upgrade(result=op.execute(SQL)):\n"
-        "    pass\n"
-        'SQL = "SELECT 1"\n',
-    ),
-    (
-        "shadowed_introspect_helper",
-        "from alembic import op\n"
-        'def callable(fn):\n    fn("DELETE FROM t")\n'
-        "def upgrade():\n    callable(op.execute)\n",
-    ),
-    (
-        "lambda_shadowed_introspect",
-        "from alembic import op\n"
-        "def upgrade():\n    return (lambda callable: callable(op.execute))\n",
-    ),
-    (
-        "tuple_unpack_alias",
-        "from alembic import op\n"
-        "def upgrade():\n    run, other = (op.execute, None)\n"
-        '    run("DELETE FROM t")\n',
-    ),
-    (
-        "tuple_swap_dml",
-        'from alembic import op\ndef upgrade():\n    a = "DELETE FROM t"\n'
-        '    b = "SELECT 1"\n    a, b = b, a\n    op.execute(b)\n',
-    ),
-    (
-        "dict_unpack_alias_mutation",
-        "from alembic import op\ndef upgrade():\n"
-        '    statements = {"SELECT 1": "read"}\n'
-        "    first, second = statements, statements\n"
-        '    first.update({"DELETE FROM t": "cleanup"})\n'
-        "    for sql in second:\n        op.execute(sql)\n",
-    ),
-    (
-        "nested_fn_dict_unpack_alias",
-        "from alembic import op\ndef upgrade():\n"
-        '    statements = {"SELECT 1": "read"}\n'
-        "    def helper():\n"
-        "        first, second = statements, statements\n"
-        '        first.update({"DELETE FROM t": "cleanup"})\n'
-        "        for sql in second:\n"
-        "            op.execute(sql)\n"
-        "    helper()\n",
-    ),
-    (
-        "loop_dedup_misaligned_dml",
-        "from alembic import op\n"
-        "def upgrade():\n"
-        '    rows = (\n        ("SELECT ", "1"),\n'
-        '        ("SELECT ", "1; DELETE FROM t"),\n'
-        '        ("--", "1; DELETE FROM t"),\n    )\n'
-        "    for prefix, suffix in rows:\n"
-        '        left = f"{prefix}"\n'
-        '        right = f"{suffix}"\n'
-        "        op.execute(left + right)\n",
-    ),
-    (
-        "for_iterable_alias",
-        "from alembic import op\n"
-        'def upgrade():\n    for run in (op.execute,):\n        run("DELETE FROM t")\n',
-    ),
-    (
-        "dict_key_iterable_alias",
-        "from alembic import op\n"
-        'def upgrade():\n    run = op.execute\n    runners = {run: "cleanup"}\n'
-        '    for run in runners:\n        run("DELETE FROM t")\n',
-    ),
-    (
-        "dict_key_literal_iterable_alias",
-        "from alembic import op\n"
-        'def upgrade():\n    for run in {op.execute: "cleanup"}:\n'
-        '        run("DELETE FROM t")\n',
-    ),
-    (
-        "dict_items_value_alias",
-        "from alembic import op\n"
-        "def upgrade():\n"
-        "    run = op.execute\n"
-        '    runners = {"cleanup": run}\n'
-        "    for label, run in runners.items():\n"
-        '        run("DELETE FROM t")\n',
-    ),
-    (
-        "dict_items_key_alias",
-        "from alembic import op\n"
-        "def upgrade():\n"
-        '    runners = {op.execute: "cleanup"}\n'
-        "    for run, label in runners.items():\n"
-        '        run("DELETE FROM t")\n',
-    ),
-    (
-        "dynamic_getattr_alias",
-        "from alembic import op\n"
-        'def upgrade(method_name="execute"):\n'
-        "    run = getattr(op, method_name)\n"
-        '    run("DELETE FROM t")\n',
-    ),
-    (
-        "attr_target_alias",
-        "from alembic import op\n"
-        "def upgrade():\n"
-        "    class Runner:\n        pass\n"
-        "    runner = Runner()\n"
-        "    runner.run = op.execute\n"
-        '    runner.run("DELETE FROM t")\n',
-    ),
-    (
-        "named_container_for_iter",
-        "from alembic import op\ndef upgrade():\n"
-        "    runners = (op.execute,)\n"
-        '    for run in runners:\n        run("DELETE FROM t")\n',
-    ),
-    (
-        "starred_for_iter_alias",
-        "from alembic import op\ndef upgrade():\n"
-        '    for run in (*[op.execute],):\n        run("DELETE FROM t")\n',
-    ),
-    (
-        "self_shadowed_loop_alias",
-        "from alembic import op\ndef upgrade():\n"
-        '    run = op.execute\n    for run in (run,):\n        run("DELETE FROM t")\n',
-    ),
-    (
-        "container_subscript_alias",
-        "from alembic import op\ndef upgrade():\n"
-        '    runners = (op.execute,)\n    runners[0]("DELETE FROM t")\n',
-    ),
-    (
-        "named_container_unpack_alias",
-        "from alembic import op\ndef upgrade():\n"
-        "    run = op.execute\n"
-        "    runners = (run, None)\n"
-        "    run, unused = runners\n"
-        '    run("DELETE FROM t")\n',
-    ),
-    (
-        "walrus_direct_call",
-        "from alembic import op\ndef upgrade():\n"
-        '    (run := op.execute)("DELETE FROM t")\n',
-    ),
-    (
-        "lambda_default_alias",
-        "from alembic import op\n"
-        'def upgrade():\n    (lambda s, r=op.execute: r(s))("DELETE FROM t")\n',
-    ),
-    (
-        "subscript_literal_sink",
-        "from alembic import op\ndef upgrade():\n"
-        '    [op.execute][0]("DELETE FROM t")\n',
-    ),
-    (
-        "nonlocal_rebind",
-        'from alembic import op\ndef upgrade():\n    s = "SELECT 1"\n'
-        '    def g():\n        nonlocal s\n        s = "DELETE FROM t"\n'
-        "    g()\n    op.execute(s)\n",
-    ),
-    (
-        "match_subject_dml",
-        "from alembic import op\ndef upgrade():\n"
-        '    match op.execute("DELETE FROM t"):\n        case _:\n            pass\n',
-    ),
-    (
-        "match_guard_dml",
-        "from alembic import op\ndef upgrade(x):\n"
-        '    match x:\n        case _ if op.execute("DELETE FROM t"):\n'
-        "            pass\n",
-    ),
-    (
-        "for_else_shadow",
-        'from alembic import op\ndef upgrade():\n    sql = "SELECT 1"\n'
-        "    for sql in items():\n        pass\n    else:\n        op.execute(sql)\n",
-    ),
-    (
-        "for_else_alias",
-        "from alembic import op\ndef upgrade():\n    for _ in items():\n"
-        '        run = op.execute\n    else:\n        run("DELETE FROM t")\n',
-    ),
-    (
-        "default_arg_exec",
-        "from alembic import op\n"
-        'def upgrade(res=op.execute("DELETE FROM tasks")):\n    pass\n',
-    ),
-    (
-        "nested_default_exec",
-        "from alembic import op\ndef upgrade():\n"
-        '    def _h(res=op.execute("DELETE FROM t")):\n        pass\n',
-    ),
-    (
-        "decorator_exec",
-        "from alembic import op\n"
-        '@dec(op.execute("DELETE FROM t"))\ndef upgrade():\n    pass\n',
-    ),
-]
-
-
-@pytest.mark.parametrize(
-    ("case_id", "source"),
-    _PYTHON_ANALYSIS_CASES,
-    ids=[case[0] for case in _PYTHON_ANALYSIS_CASES],
-)
-def test_dml_guard_rejects_python_analysis_bypasses(case_id: str, source: str) -> None:
-    """Control-flow, aliasing, formatting, and scope bypasses are flagged."""
-    assert len(migration_dml_violations(source, "m.py")) == 1, case_id
 
 
 _BULK_AND_SINK_CASES: list[tuple[str, str]] = [
@@ -813,6 +356,147 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         "    runner.run = print\n"
         '    runner.run("DELETE FROM t")\n'
     )
+    attr_receiver_rebound = (
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    runner = SimpleNamespace()\n"
+        "    runner.run = op.execute\n"
+        "    runner = SimpleNamespace(run=print)\n"
+        '    runner.run("DELETE FROM t")\n'
+    )
+    distinct_nested_attr_receivers = (
+        "from types import SimpleNamespace\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    one = SimpleNamespace(child=SimpleNamespace())\n"
+        "    two = SimpleNamespace(child=SimpleNamespace(run=print))\n"
+        "    one.child.run = op.execute\n"
+        '    two.child.run("DELETE FROM t")\n'
+    )
+    later_tuple_unpack_non_sink = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def helper():\n"
+        '        other("DELETE FROM t")\n'
+        "    run, other = op.execute, print\n"
+        "    helper()\n"
+    )
+    imported_sa_text_select = (
+        "from alembic import op\nfrom sqlalchemy import text\n"
+        "def upgrade():\n"
+        '    op.execute(text("SELECT 1"))\n'
+    )
+    helper_sa_text_select = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def q():\n"
+        '    return sa.text("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(q())\n"
+    )
+    helper_local_sa_alias_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def helper():\n"
+        "    local = sa\n"
+        '    return local.text("SELECT 1")\n'
+        "def upgrade():\n"
+        "    op.execute(helper())\n"
+    )
+    select_from_subquery = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT * FROM (SELECT 1) s")\n'
+    )
+    try_import_raise_safe = (
+        "from alembic import op\n"
+        "try:\n"
+        "    import sqlalchemy as sa\n"
+        "except ImportError:\n"
+        "    raise\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
+    join_lateral_subquery_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT x FROM t JOIN LATERAL (SELECT 1) s ON true")\n'
+        '    op.execute("SELECT ROW(1, 2), ARRAY(SELECT 1)")\n'
+    )
+    loop_sa_insert_preserves_sa_text = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    for r in [1]:\n"
+        '        op.execute("SELECT 1")\n'
+        "        _ = sa.insert(t).values(a=r)\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
+    global_sa_readonly_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    global sa\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
+    sa_sql_expression_text_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(sa.sql.expression.text("SELECT 1"))\n'
+    )
+    sql_submodule_expression_text_safe = (
+        "from sqlalchemy import sql\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(sql.expression.text("CREATE INDEX i ON t(a)"))\n'
+    )
+    block_sa_import_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    if True:\n"
+        "        import sqlalchemy as sa\n"
+        '    op.execute(sa.text("SELECT 1"))\n'
+    )
+    closure_late_sa_import_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def inner():\n"
+        '        op.execute(text("SELECT 1"))\n'
+        "    from sqlalchemy import text\n"
+        "    inner()\n"
+    )
+    readonly_globals_vars_sa_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        'X = globals().get("Y")\n'
+        "NAMES = [k for k in vars().keys()]\n"
+        'def upgrade():\n    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
+    module_if_else_sa_safe = (
+        "import sys\nfrom alembic import op\n"
+        "if sys.version_info >= (3,):\n"
+        "    import sqlalchemy as sa\n"
+        "else:\n"
+        "    import sqlalchemy as sa\n"
+        'def upgrade():\n    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
+    local_sql_with_subscript_sa_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    cfg = {}\n"
+        '    cfg["a"] = 1\n'
+        '    sql = "CREATE INDEX i ON t (x)"\n'
+        "    op.execute(sql)\n"
+        '    op.execute(sa.text("CREATE INDEX j ON t (y)"))\n'
+    )
+    local_expr_with_setattr_sa_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    expression = "CREATE INDEX i ON t (x)"\n'
+        "    print(expression)\n"
+        '    setattr(object(), "x", 1)\n'
+        '    op.execute(sa.text("CREATE INDEX j ON t (y)"))\n'
+    )
+    union_intersect_between_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT 1 UNION (SELECT 2)")\n'
+        '    op.execute("SELECT 1 INTERSECT (SELECT 2)")\n'
+        '    op.execute("SELECT x FROM t WHERE x BETWEEN (1) AND (2)")\n'
+    )
     a_vals = ", ".join(f'"{i}"' for i in range(17))
     b_vals = ", ".join(f'"{i}"' for i in range(16))
     many_loop_selects = (
@@ -821,6 +505,61 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
         f"    for a in ({a_vals}):\n"
         f"        for b in ({b_vals}):\n"
         '            op.execute("SELECT " + a + b)\n'
+    )
+    regular_dict_with_escaped_text_sa_safe = (
+        "from sqlalchemy import text\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    d = {}\n    d["k"] = 1\n    f(text)\n'
+        '    op.execute(text("CREATE INDEX i ON t (x)"))\n'
+    )
+    regular_dict_with_sa_list_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    d = {}\n    d["k"] = 1\n    cols = [sa]\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
+    rebound_sa_alias_ddl_safe = (
+        "import sqlalchemy\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    sa = sqlalchemy\n"
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n'
+    )
+    rebound_sa_text_alias_ddl_safe = (
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        "    T = sa.text\n"
+        '    op.execute(T("CREATE INDEX i ON t (x)"))\n'
+    )
+    scoped_same_name_helpers_safe = (
+        "from alembic import op\n"
+        "def downgrade():\n"
+        '    q = "DELETE FROM t"\n'
+        "    def h():\n"
+        "        nonlocal q\n"
+        "        q = compute()\n"
+        "    h()\n"
+        "def upgrade():\n"
+        "    def h(): pass\n"
+        '    q = "CREATE INDEX i ON t (x)"\n'
+        "    h()\n"
+        "    op.execute(q)\n"
+    )
+    augassign_target_before_rhs_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    d = {"a": 0}\n'
+        '    sql = "SELECT 1"\n'
+        '    d["a" if op.execute(sql) is None else "b"] += (\n'
+        '        0 if (sql := "DELETE FROM t") else 1\n'
+        "    )\n"
+    )
+    pg_dollar_col_select_safe = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("SELECT archive_col$1 FROM t")\n'
+    )
+    lambda_walrus_valid_migration_safe = (
+        "def upgrade():\n    helper = lambda: (value := 1)\n    return helper()\n"
     )
     assert migration_dml_violations(trigger_fn, "m.py") == []
     assert migration_dml_violations(inline_marked, "m.py") == []
@@ -837,6 +576,66 @@ def test_dml_guard_allows_ddl_and_marked_bounded_dml() -> None:
     assert migration_dml_violations(dict_items_non_sink_key, "m.py") == []
     assert migration_dml_violations(group_by_parens_select, "m.py") == []
     assert migration_dml_violations(attr_target_rebound, "m.py") == []
+    assert migration_dml_violations(attr_receiver_rebound, "m.py") == []
+    assert migration_dml_violations(distinct_nested_attr_receivers, "m.py") == []
+    assert migration_dml_violations(later_tuple_unpack_non_sink, "m.py") == []
+    assert migration_dml_violations(imported_sa_text_select, "m.py") == []
+    assert migration_dml_violations(helper_sa_text_select, "m.py") == []
+    assert migration_dml_violations(helper_local_sa_alias_safe, "m.py") == []
+    assert migration_dml_violations(select_from_subquery, "m.py") == []
+    assert migration_dml_violations(try_import_raise_safe, "m.py") == []
+    assert migration_dml_violations(join_lateral_subquery_safe, "m.py") == []
+    assert migration_dml_violations(loop_sa_insert_preserves_sa_text, "m.py") == []
+    assert migration_dml_violations(global_sa_readonly_safe, "m.py") == []
+    assert migration_dml_violations(sa_sql_expression_text_safe, "m.py") == []
+    assert migration_dml_violations(sql_submodule_expression_text_safe, "m.py") == []
+    assert migration_dml_violations(block_sa_import_safe, "m.py") == []
+    assert migration_dml_violations(closure_late_sa_import_safe, "m.py") == []
+    assert migration_dml_violations(readonly_globals_vars_sa_safe, "m.py") == []
+    assert migration_dml_violations(module_if_else_sa_safe, "m.py") == []
+    assert migration_dml_violations(local_sql_with_subscript_sa_safe, "m.py") == []
+    assert migration_dml_violations(local_expr_with_setattr_sa_safe, "m.py") == []
+    assert migration_dml_violations(union_intersect_between_safe, "m.py") == []
     assert migration_dml_violations(many_loop_selects, "m.py") == []
+    assert (
+        migration_dml_violations(regular_dict_with_escaped_text_sa_safe, "m.py") == []
+    )
+    assert migration_dml_violations(regular_dict_with_sa_list_safe, "m.py") == []
+    assert migration_dml_violations(rebound_sa_alias_ddl_safe, "m.py") == []
+    assert migration_dml_violations(rebound_sa_text_alias_ddl_safe, "m.py") == []
+    assert migration_dml_violations(scoped_same_name_helpers_safe, "m.py") == []
+    assert migration_dml_violations(augassign_target_before_rhs_safe, "m.py") == []
+    assert migration_dml_violations(pg_dollar_col_select_safe, "m.py") == []
+    assert migration_dml_violations(lambda_walrus_valid_migration_safe, "m.py") == []
+    list_loop_select = (
+        "from alembic import op\ndef upgrade():\n"
+        '    for sql in ["SELECT 1", "SELECT 2"]:\n'
+        "        op.execute(sql)\n"
+    )
+    assert migration_dml_violations(list_loop_select, "m.py") == []
     assert strip_sql_non_top_level("SELECT 'it''s'") == "SELECT  "
     assert strip_sql_non_top_level('SELECT "a""b"') == "SELECT  _ident_ "
+
+
+def test_dml_guard_walrus_nested_ifs_linear(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Helpers combining `:=` with nested `if` blocks must not expand exponentially."""
+    import migration_dml_guard_ast as _ast
+
+    orig_plan = _ast.scoped_call_plan
+    calls = 0
+
+    def counted_plan(*args, **kwargs):
+        """Count `scoped_call_plan` invocations across nested blocks."""
+        nonlocal calls
+        calls += 1
+        return orig_plan(*args, **kwargs)
+
+    monkeypatch.setattr(_ast, "scoped_call_plan", counted_plan)
+    lines = ["from alembic import op", "def helper(flag):"]
+    for depth in range(15):
+        lines.append(f"{'    ' * (depth + 1)}if (cond := flag):")
+    lines.append(f"{'    ' * 16}op.execute('UPDATE t SET x = 1')")
+    source = "\n".join(lines) + "\n"
+    violations = migration_dml_violations(source, "m.py")
+    assert len(violations) == 1
+    assert calls <= 100, f"non-linear expansion with := and nested ifs: {calls} calls"

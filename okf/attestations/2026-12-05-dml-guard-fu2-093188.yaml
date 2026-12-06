@@ -1,0 +1,161 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T10:17:18.891180Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against migration_dml_guard_support.py, migration_dml_guard_aliases.py, migration_dml_guard_sql.py, migration_dml_guard_allowlist.py, and test_migration_dml_guard.py (153 passed in 9.71s, test_migration_dml_allowlist_is_dated <1s)."
+  details: "Added migration_dml_guard_aliases.py to covers and running section; documented AS(...) no-space CTAS, reflective .__call__/__getattribute__, proven SQLAlchemy text() resolution, dotted attribute alias isolation, subscript merge preservation, later tuple-unpack per-target propagation, nested global invalidation, and FROM/JOIN/UNION/INTERSECT/EXCEPT/BETWEEN subquery exclusions."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T13:36:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting SA provenance into migration_dml_guard_sa.py and fixing all round-11 findings (imported-only SA root escape check, non-None base_aliases in _collect_helper_returns, chained/local-var/late-sibling helper sink returns, full class-body sink binding via later_aliases, subscript-container and AugAssign side-effect propagation, lambda/attrgetter/methodcaller/container-values sink resolution, passthrough wrappers); verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (265 passed in 3.98s, allowlist 708ms <1s), all guard modules <=999 lines, and ge-okf validate (150 files, 0 errors)."
+  details: "Added migration_dml_guard_sa.py to approved-database-migrations.md covers and module list."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T13:53:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing all 10 round-12 /review high findings red-first (non-SA mutation exclusion in merge_later_sa_aliases and module top_defs, class/instance ret:<cls>.<attr> sink lookup, module helper param default sink binding, BoolOp/comprehension/DictComp/next/Yield/YieldFrom sink propagation, local alias root tracking in _merge_fn_side_effects, global-rebound helper SQL skip, globals/sys.modules/exec SQL invalidation, scoped unknown_dict_roots patch-surface detection to stop d['k']=1 false positives) plus WeakKeyDictionary decl_names and cached mutated_container_globals optimizations; verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (290 passed in 4.06s, allowlist call <1s), all guard modules <=996 lines, and ge-okf validate."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T14:14:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing all 7 round-13 /review high findings red-first (fresh constructor shadowing detection via collect_fresh_shadows, rebound SA alias/text assignment provenance in assign_leaf_target, param subscript sink sub_param: replay, closure/helper side-effect replay via apply_call_side_effects and written_keys tracking, Pass 1 module-level helper return/effect parity, reflective getattr/__getattribute__/attrgetter/__dict__/vars reads, BinOp +/|/* and .copy() sink propagation) plus AST_LEAF_NODES/top_callable_defs cleanups; verified ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (305 passed in 4.06s, allowlist call <1s twice), all guard modules <=987 lines, and ge-okf validate."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T14:28:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing round-14 /review high findings red-first (direct_only parameter subtraction in summarize_fn_effects and _collect_global_sinks for sub_param: replay, ClassDef nonlocal/global SQL invalidation, With/AsyncWith context manager sink target binding, global SQL mutation drop: replay for module helpers, methodcaller receiver lookup in checked_call_method, @property and __getattr__ class attribute sink binding, decorated helper exclusion in collect_helper_returns, and ruff format compliance); verified ruff format/check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (313 passed in 3.62s, allowlist call <1s twice), all guard modules <=1000 lines, and ge-okf validate."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T14:57:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after fixing round-15 /review high findings red-first (exec/builtins['exec'] SA invalidation via SA_DISABLED_KEY and clear_sa_aliases, direct submodule import alias restriction, scope-local scope_effects in walk_stmts, SA_TEXT_PREFIX/SA_MOD_PREFIX constant consistency) plus AST traversal and _attr_lookup_method optimizations; verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (316 passed in 3.87s and 3.38s; test_migration_dml_allowlist_is_dated 2.47s total / <1s call on both full runs and standalone), all 5 guard modules <=997 lines, and ge-okf validate (150 files, 0 errors)."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T15:24:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md after fixing all 4 PR #3524 online review findings red-first (forwarding allow_fresh through recursive unpacking in _assign_targets, honoring SA_DISABLED_KEY in helper_sa_refs, snapshotting comprehension iterable aliases before target clearing in _comp_aliases and check_expr_calls, and eliminating double compound-child queueing in _merge_fn_side_effects when scan_exprs=True) plus _ret_lookup_method/helper_direct_nodes/later_aliases optimizations; verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (321 passed in 5.62s and 5.02s, all calls <1s), all 5 guard modules <=999 lines, and ge-okf validate (150 files, 0 errors)."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T15:45:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting shared AST helpers into migration_dml_guard_ast.py and fixing all 3 Open Code Review findings red-first (mutating container method freshness invalidation in _escaped_load_roots via MUTATING_METHODS, transitive globals()/vars()/sys.modules alias tracking via dynamic_namespace_roots and has_dynamic_namespace_write, and evaluation-order closure side-effect replay in check_expr_calls); verified ruff format --check, ruff check, mypy (7 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (324 passed in 5.72s and 4.73s, all calls <1s), all 6 guard modules <=1000 lines, and ge-okf validate (150 files, 0 errors)."
+  details: "Added services/api/tests/migration_dml_guard_ast.py to approved-database-migrations.md covers and module list."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T16:12:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 4 PR #3524 online review findings red-first (pre-clear walrus RHS alias lookup in apply_named_exprs, captured/non-discarded method-call and assign-target call freshness invalidation in escaped_load_roots/invalidate_fresh_loads, unpacked Tuple/List/Starred and For/With write-target inspection via iter_write_leaf_targets in migration_dml_guard_sa.py, and variadic **kwarg/*vararg slot encoding via param_effect_slot and call_effect_targets in migration_dml_guard_ast.py); verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (328 passed in 4.21s and 4.03s, all calls <1s), all guard modules <=995 lines, and ge-okf validate (150 files, 0 errors), impact, and freshness."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T16:55:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 5 new PR #3524 online review findings red-first (per-Return SQLAlchemy provenance via helper_return_sa_refs, types/SimpleNamespace attribute/setattr/__dict__/vars/sys.modules shadow detection in collect_fresh_shadows, BitOr AugAssign |= tracking in has_dynamic_namespace_write and is_sa_monkeypatched, and transitive callee side-effect replay inside _merge_fn_side_effects/summarize_fn_effects); verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (333 passed in 4.01s and 4.58s, all calls <1s), all guard modules <=999 lines, and ge-okf validate (150 files, 0 errors), impact, and freshness."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T17:42:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 6 PR #3524 Codex findings and 3 additional OCR/Codex findings red-first (conditional/short-circuited walrus preservation via stmt_named_exprs, preserving subscript attr aliases unless replaced by Constant/isolated fresh call, classifying sa.text aliases into sa_text_roots in is_sa_monkeypatched, treating wildcard imports as potential shadows of INTROSPECT_CALLS in scope_introspect_shadows, tracking module-level locals() in _DYN_NS_RE/_is_module_namespace_dict/_sa_dict_expr, propagating local SA aliases across helper_return_sa_refs, rejecting shared Name arguments in is_isolated_fresh_call outside SAFE_FRESH_NAMES, adding ast.Set to exec_alias_method, and propagating helper parameter SA dict/alias binds via call_param_binds in is_sa_monkeypatched); verified ruff format --check, ruff check, mypy (6 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (341 passed twice, <1s/call under normal load), all guard modules <=995 lines, and ge-okf validate (150 files, 0 errors), impact, and freshness."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T18:20:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 6 guard modules after fixing all 6 PR #3524 Codex findings red-first (restoring LoopAlts.__new__ and LoopRows.__new__ docstrings in migration_dml_guard_sql.py plus verifying 0 missing docstrings across all guard files, clearing helper return SA refs on nested defs/classes and compound entry/Try bindings via compound_entry_bound_names, detecting builtins/__builtins__ attribute/subscript/dict/setattr shadows via builtin_namespace_shadows, propagating default-parameter SA bindings in is_sa_monkeypatched, and evaluating NamedExpr/func/Call events in runtime order via expr_eval_ranks/scoped_call_plan and apply_one_named_expr); verified ruff format --check, ruff check, mypy (7 files, 0 issues), pytest services/api/tests/test_migration_dml_guard.py (346 passed in 3.39s and 3.91s, all calls <1s), all 6 guard modules <=1000 lines, and ge-okf validate (150 files, 0 errors)."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T18:55:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after splitting migration_dml_guard_patch.py and fixing all 7 PR #3524 Codex and OCR findings red-first (checking unbound dict/__setattr__ mutator operands in is_sa_monkeypatched and drop_sa_attr_and_star, detecting text.__globals__ and getattr(text, '__globals__') in sa_dict_expr, invalidating loop-carried SA bindings in _collect_return_sa_refs, propagating and replaying FN_FX_PREFIX helper aliases in apply_call_side_effects and _copy_fn_fx_aliases, handling ast.Compare short-circuiting and left-to-right LIFO child order in stmt_named_exprs, and expanding literal *tuple/list and **dict splats in call_param_binds); verified ruff format --check, ruff check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (353 passed in 4.67s and 3.87s, all calls <1s), all 7 guard modules <=991 lines, and ge-okf validate/impact."
+  details: "Added services/api/tests/migration_dml_guard_patch.py to approved-database-migrations.md covers and module list."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T19:17:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing 4 PR #3524 Codex and OCR findings red-first (tracking aliased setattr/object.__setattr__/dict.__setitem__/bound SA dict mutators in is_sa_monkeypatched via _classify_mutator_expr, ordering ast.AugAssign targets before RHS values in _iter_eval_children, adding PostgreSQL $ identifier continuation to _FN_CALL_PAT in migration_dml_guard_sql.py, and removing dead node_eval_order_key/call_eval_order_key helpers); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (361 passed in 5.82s and 3.06s, all calls <1s), and all 7 guard modules <=991 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T19:30:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing all 5 PR #3524 Codex findings red-first (passing loop_cur into For/AsyncFor/While orelse in _collect_return_sa_refs, preserving receiver/env/attr bindings on direct walrus self-rebinds via assign_leaf_target in apply_one_named_expr, resolving getattr SA aliases via _resolve_getattr_expr in is_sa_monkeypatched, filtering non-call lambda NamedExpr nodes from scoped_call_plan fast-path return, and invalidating SA provenance on __class__ module swaps via _SA_WRITE_ATTRS); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (365 passed in 2.86s and 2.66s, all calls <1s), and all 7 guard modules <=991 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T19:52:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing PR #3524 Codex finding PRRT_kwDOT8sw5c7AKpnQ red-first (parameterizing builtin_namespace_shadows with watched names and wiring it into collect_fresh_shadows in migration_dml_guard_patch.py so builtins/dict shadows invalidate fresh safe-name arguments like builtins.print = SimpleNamespace()); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (366 passed in 3.71s and 5.71s, all calls <1s), and all 7 guard modules <=991 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T20:11:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing all 3 PR #3524 Codex findings red-first (requiring unconditional clear=True before promoting SA provenance in assign_leaf_target, snapshotting call SQL args and sub-call results at runtime evaluation rank via flush_arg_snaps and _CALL_OVERRIDES before later argument walrus/effect mutations, and treating eval plus builtins/alias variants as namespace-invalidating dynamic code in _DYN_NS_RE and _has_dynamic_code_call) plus helper rebalancing across existing modules; verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (370 passed in 2.88s and 3.36s, all calls <1s), and all 7 guard modules <=993 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T20:48:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all 7 guard modules after fixing 2 PR #3524 Codex/OCR findings red-first (peeling Attribute/Subscript chains in invalidate_fresh_loads in migration_dml_guard_patch.py so nested subscript writes drop freshness, and passing the live Call node with arguments to apply_call_side_effects in migration_dml_guard_support.py so sub_param: mutations replay mid-expression); verified ruff format/check, mypy (8 files, 0 issues), 0 missing docstrings, pytest services/api/tests/test_migration_dml_guard.py (372 passed in 3.90s and 4.09s, all calls <1s), and all 7 guard modules <=993 lines."
+  details: "No changes required to approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T21:30:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md covers and backfill-guard section after resolving all 7 PR #3524 afe34c96cc review findings red-first (deleting dead _is_builtin_dict_expr from migration_dml_guard_ast.py, adding in-place dunder mutators __ior__/__iadd__/__imul__/__isub__/__iand__/__ixor__/__setitem__/__delitem__ to MUTATING_METHODS plus Attribute-rooted subscript alias recording in assign_leaf_target, ordering nested NamedExpr RHS before enclosing bindings in stmt_named_exprs, snapshotting is_sa_text_call at func events in check_expr_calls via func_snaps and eval_sql_expr(..., sa_text_ok=...), preserving sink provenance on dict_vars alias rebinds, replacing wall-clock deadline in test_dml_guard_walrus_nested_ifs_linear with deterministic scoped_call_plan count, and splitting test_migration_dml_guard.py into focused SA/sinks/scopes suites); verified ruff format/check, mypy (11 files, 0 issues), pytest (377 passed twice in 7.51s and 2.64s, all calls <1s), 0 missing docstrings, and all 11 files <=983 lines."
+  details: "Added test_migration_dml_guard_sa.py, test_migration_dml_guard_scopes.py, and test_migration_dml_guard_sinks.py to approved-database-migrations.md covers and running section."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-05T22:36:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read approved-database-migrations.md against all guard modules and split test suites after fixing all 10 PR #3524 (a3f3a54339 + 51a1556eea) findings red-first (preserving attr sinks in bind_aug_assign, unwrapping __next__ in exec_alias_method, unwrapping wrapper expressions in _unwrap_escaped_names/escaped_names_in, supporting __import__ in is_import_module_sa_call, recognizing getattr/__getattribute__(sys, modules) in is_sys_modules_access and sa_dict_expr, ordering FunctionDef/ClassDef decorators before defaults/bases in _iter_eval_children, adding __setattr__/__delattr__ to MUTATING_METHODS, reading src_aliases in reroot_attr_aliases for tuple swaps, and restoring static list iteration in eval_sql_expr while tracking lists in dict_vars); verified ruff format/check, mypy (11 files, 0 issues), 0 missing docstrings, pytest x2 (387 passed twice, <1s/call), all 11 files <=983 lines, and ge-okf validate/impact."
+  details: "No additional changes required to approved-database-migrations.md."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-06T00:07:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/runbooks/approved-database-migrations.md covers and backfill-guard section after fixing PR #3524 Open Code Review and Codex findings PRRT_kwDOT8sw5c7AMvWC, PRRT_kwDOT8sw5c7AMvWE, PRRT_kwDOT8sw5c7ANRe1, PRRT_kwDOT8sw5c7ANSC9, and PRRT_kwDOT8sw5c7ANSDC red-first (tracking aliased/unbound setattr and builtins.__setattr__/dict shadows in builtin_namespace_shadows, propagating sys module aliases and sys.modules/from sys import modules bindings via sys_module_aliases and is_sys_modules_access, requiring stmt.level == 0 in import_aliases, invalidating SA provenance on builtins.__import__ shadows and sys.meta_path/path/path_hooks mutations via is_sys_hook_expr, carrying evaluation-time call SQL snapshots from check_stmt_calls/check_expr_calls into _bind_assignment/_assign_targets, and moving fresh-constructor invalidation helpers to migration_dml_guard_ast.py with explicit re-exports); verified ruff format --check, ruff check, mypy (11 files, 0 issues), 0 missing docstrings, pytest test_migration_dml_guard*.py x2 (394 passed in 6.03s and 2.73s, all test calls <1s), and all 11 guard files <=994 lines."
+  details: "No changes required to okf/runbooks/approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-06T00:46:10Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/runbooks/approved-database-migrations.md covers and backfill-guard section after fixing PR #3524 review findings PRRT_kwDOT8sw5c7ANZns, PRRT_kwDOT8sw5c7ANZnx, PRRT_kwDOT8sw5c7ANZnz, and PRRT_kwDOT8sw5c7ANfg3 red-first (propagating dict_key_alias_method alongside exec_alias_method across list/tuple/set/sorted/reversed/iter/next in migration_dml_guard_aliases.py, introducing WalkCtx/BlockState dataclasses in migration_dml_guard_ast.py and extracting _walk_fn_stmt/_walk_cls_stmt/_walk_for_stmt/_walk_match_stmt/_walk_try_stmt/_walk_other_compound in migration_dml_guard_support.py, removing redundant __setitem__/__delitem__ union in migration_dml_guard_patch.py, stripping the PR label from migration_dml_guard_sql.py comment, and adding has_sys/has_builtins fast-paths so test_migration_dml_allowlist_is_dated stays <1s); verified ruff format --check, ruff check, mypy (11 files, 0 issues), 0 missing docstrings, pytest test_migration_dml_guard*.py x2 (396 passed in 3.90s and 4.07s, all test calls <1s), and all 11 guard files <=995 lines."
+  details: "No changes required to okf/runbooks/approved-database-migrations.md covers or scope."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-06T01:15:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/runbooks/approved-database-migrations.md covers and backfill-guard section after splitting migration_dml_guard_walk.py and fixing all 11 PR #3524 Codex and Code review findings red-first (evaluating immediately invoked lambda args before lambda bodies in _iter_eval_children/expr_eval_ranks, isolating lambda-body NamedExpr walruses in stmt_named_exprs/scoped_call_plan/check_expr_calls, rerooting receiver attr aliases in bind_for_aliases comprehension bindings, clearing SA provenance on unknown wildcard imports in guaranteed_try_imports, grouping mutator/assign state into _MutatorState/AssignCtx/WalkCtx/BlockState, recognizing type(...).__setattr__ in _classify_mutator_expr, failing closed on SA dict arguments to unknown mutators like operator.setitem, replaying scope_effects in _walk_match_stmt guards, preserving evaluation-time assignment RHS sink aliases via _flush_bind_snaps, and adding sa_text_keyword_arg_dml negative test); verified ruff format --check, ruff check, mypy (12 files, 0 issues), 0 missing docstrings, test_suite_sibling_imports.py (2 passed), pytest test_migration_dml_guard*.py x2 (405 passed in 4.04s on pass 2, <1s/call), and all 12 files <=995 lines."
+  details: "Added services/api/tests/migration_dml_guard_walk.py to okf/runbooks/approved-database-migrations.md covers and module list."

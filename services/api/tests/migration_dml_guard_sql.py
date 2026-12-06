@@ -6,12 +6,25 @@ import ast
 import io
 import re
 import tokenize
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from functools import cache
 from itertools import product
+from weakref import WeakKeyDictionary
 
 SqlVal = str | tuple[str, ...]
 SqlEnv = dict[str, SqlVal]
+
+SA_MOD_PREFIX = "sa_mod:"
+SA_TEXT_PREFIX = "sa_text:"
+SA_DISABLED_KEY = "meta:sa_disabled"
+KEY_ALIAS_PREFIX = "keys:"
+FRESH_PREFIX = "fresh:"
+FRESH_SHADOW_PREFIX = "meta:fresh_shadow:"
+ANY_ATTR_PREFIX = "anyattr:"
+SINK_RET_PREFIX = "ret:"
+SUB_PARAM_PREFIX = "sub_param:"
+FN_FX_PREFIX = "fn_fx:"
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 ALWAYS_BOUNDED_METHODS = frozenset(
@@ -40,7 +53,7 @@ class LoopAlts(tuple[str, ...]):
     loop_id: int | None
 
     def __new__(cls, items: Iterable[str], loop_id: int | None = None) -> LoopAlts:
-        """Create a `LoopAlts` tuple carrying an optional originating loop id."""
+        """Construct a loop-tagged tuple of distinct SQL string alternatives."""
         obj = super().__new__(cls, items)
         obj.loop_id = loop_id
         return obj
@@ -54,7 +67,7 @@ class LoopRows(tuple[str, ...]):
     def __new__(
         cls, items: Iterable[str], rows: tuple[tuple[str, ...], ...]
     ) -> LoopRows:
-        """Create a `LoopRows` tuple preserving aligned row tuples."""
+        """Construct a row-preserving SQL tuple for unpacked loop targets."""
         obj = super().__new__(cls, items)
         obj.rows = rows
         return obj
@@ -64,9 +77,10 @@ _FN_CALL_PAT = (
     r"(?:"
     r"\."
     r"|\b(?!(?:IN|EXISTS|ANY|ALL|SOME|VALUES|CASE|WHEN|THEN|ELSE|END|AND|OR|NOT"
-    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|AS|DISTINCT)\b)"
+    r"|ON|USING|WHERE|HAVING|GROUP|ORDER|AS|DISTINCT|FROM|JOIN|LATERAL|UNION"
+    r"|INTERSECT|EXCEPT|BETWEEN|ROW|ARRAY)\b)"
     r")"
-    r"[^\W\d]\w*\s*\("
+    r"[^\W\d][\w$]*\s*\("
 )
 _SQL_BY_CLAUSE = re.compile(r"\b(?:GROUP|ORDER|PARTITION)\s+BY(?=\s*\()", re.IGNORECASE)
 _TOP_LEVEL_DML = re.compile(
@@ -75,7 +89,7 @@ _TOP_LEVEL_DML = re.compile(
     r"|VACUUM\s*\([^)]*\bFULL\b[^)]*\)"
     r"|CREATE\s+(?:MATERIALIZED\s+VIEW"
     r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
-    r".*\bAS\s+\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
+    r".*\bAS\b\s*\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     rf"|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})"
     rf"|VALUES\b.*{_FN_CALL_PAT}"
@@ -161,6 +175,8 @@ def strip_sql_non_top_level(sql: str) -> str | None:
             continue
         if tok in {"'", '"'}:
             quote = tok
+            # PG keeps E'...' escape mode across newline-only continuations
+            # (4.1.2.1; scan.l <xqs>), while escaped '\\' closes '.
             if quote == "'" and cont_escape is not None and saw_nl:
                 escape_backslash = cont_escape
             else:
@@ -212,9 +228,11 @@ def has_top_level_dml(sql: str) -> bool:
 
 def has_val_top_level_dml(val: SqlVal) -> bool:
     """Return True if a resolved SQL string or any tuple element runs top-level DML."""
-    if isinstance(val, tuple):
-        return any(has_top_level_dml(item) for item in val)
-    return has_top_level_dml(val)
+    return (
+        any(has_top_level_dml(item) for item in val)
+        if isinstance(val, tuple)
+        else has_top_level_dml(val)
+    )
 
 
 def flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
@@ -223,25 +241,22 @@ def flatten_sql_vals(vals: list[SqlVal | None]) -> tuple[str, ...] | None:
     for val in vals:
         if val is None:
             return None
-        if isinstance(val, tuple):
-            out.extend(val)
-        else:
-            out.append(val)
+        out.extend(val) if isinstance(val, tuple) else out.append(val)
     return tuple(out)
 
 
-def _eval_sql_str(node: ast.AST, env: SqlEnv) -> str | None:
+def _eval_sql_str(
+    node: ast.AST, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+) -> str | None:
     """Resolve an expression to a SQL string, joining balanced tuple items with `;`."""
-    val = eval_sql_expr(node, env)
+    val = eval_sql_expr(node, env, sa_refs)
     if isinstance(val, str):
         return val
-    if isinstance(val, LoopAlts):
+    if isinstance(val, LoopAlts) or not isinstance(val, tuple):
         return None
-    if isinstance(val, tuple):
-        if any(strip_sql_non_top_level(item) is None for item in val):
-            return None
-        return "\n;\n".join(val)
-    return None
+    if any(strip_sql_non_top_level(item) is None for item in val):
+        return None
+    return "\n;\n".join(val)
 
 
 def _map_sql_alts(
@@ -255,7 +270,6 @@ def _map_sql_alts(
         plain = tuple(
             "\n;\n".join(part) if isinstance(part, tuple) else str(part)
             for part in parts
-            if part is not None
         )
         for part in parts:
             if isinstance(part, tuple) and any(
@@ -305,17 +319,13 @@ def _map_sql_alts(
             part_slots.append((ax_idx, 0))
 
     aligned_lid = (
-        next(iter(seen_loop_ids))
+        only_lid
         if len(seen_loop_ids) == 1
-        and None not in seen_loop_ids
+        and (only_lid := next(iter(seen_loop_ids))) is not None
         and len(loop_axes) == 1
         and all(
             not isinstance(p, LoopAlts)
-            or (
-                p.loop_id is not None
-                and p.loop_id == next(iter(seen_loop_ids))
-                and len(p) == len(axes[loop_axes[p.loop_id][0]])
-            )
+            or (p.loop_id == only_lid and len(p) == len(axes[loop_axes[only_lid][0]]))
             for p in parts
         )
         else None
@@ -337,26 +347,29 @@ def _map_sql_alts(
 
 
 def _eval_percent_format(
-    left_node: ast.AST, right_node: ast.AST, env: SqlEnv
+    left_node: ast.AST,
+    right_node: ast.AST,
+    env: SqlEnv,
+    sa_refs: frozenset[str] = frozenset(),
 ) -> SqlVal | None:
     """Resolve `%` SQL formatting only when template and arguments are static."""
-    template = eval_sql_expr(left_node, env)
+    template = eval_sql_expr(left_node, env, sa_refs)
     if isinstance(right_node, ast.Tuple):
-        args = [eval_sql_expr(elt, env) for elt in right_node.elts]
+        args = [eval_sql_expr(elt, env, sa_refs) for elt in right_node.elts]
         return _map_sql_alts([template, *args], lambda xs: xs[0] % xs[1:])
     if isinstance(right_node, ast.Dict):
         keys: list[str] = []
         vals: list[SqlVal | None] = []
         for k_node, v_node in zip(right_node.keys, right_node.values, strict=True):
-            if k_node is None or (key := _eval_sql_str(k_node, env)) is None:
+            if k_node is None or (key := _eval_sql_str(k_node, env, sa_refs)) is None:
                 return None
             keys.append(key)
-            vals.append(eval_sql_expr(v_node, env))
+            vals.append(eval_sql_expr(v_node, env, sa_refs))
         return _map_sql_alts(
             [template, *vals],
             lambda xs: xs[0] % dict(zip(keys, xs[1:], strict=True)),
         )
-    rhs = eval_sql_expr(right_node, env)
+    rhs = eval_sql_expr(right_node, env, sa_refs)
     return _map_sql_alts([template, rhs], lambda xs: xs[0] % xs[1])
 
 
@@ -371,34 +384,49 @@ def add_sql_vals(left: SqlVal | None, right: SqlVal | None) -> SqlVal | None:
     return None
 
 
-def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
+_CALL_OVERRIDES: ContextVar[Mapping[int, SqlVal | None] | None] = ContextVar(
+    "_CALL_OVERRIDES", default=None
+)
+
+
+def eval_sql_expr(
+    node: ast.AST,
+    env: SqlEnv,
+    sa_refs: frozenset[str] = frozenset(),
+    call_overrides: Mapping[int, SqlVal | None] | None = None,
+    sa_text_ok: bool | None = None,
+) -> SqlVal | None:
     """Statically resolve SQL expressions to strings/tuples, else None."""
+    if call_overrides is not None:
+        tok = _CALL_OVERRIDES.set(call_overrides)
+        try:
+            return eval_sql_expr(node, env, sa_refs, sa_text_ok=sa_text_ok)
+        finally:
+            _CALL_OVERRIDES.reset(tok)
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Name):
         return env.get(node.id)
-    if isinstance(node, ast.Subscript):
-        return None
     if isinstance(node, ast.JoinedStr):
         return _map_sql_alts(
-            [eval_sql_expr(part, env) for part in node.values], lambda xs: "".join(xs)
+            [eval_sql_expr(part, env, sa_refs) for part in node.values],
+            lambda xs: "".join(xs),
         )
     if isinstance(node, ast.FormattedValue):
         if node.conversion != -1 or node.format_spec is not None:
             return None
-        return eval_sql_expr(node.value, env)
+        return eval_sql_expr(node.value, env, sa_refs)
     if isinstance(node, ast.BinOp):
         if isinstance(node.op, ast.Add):
             return add_sql_vals(
-                eval_sql_expr(node.left, env), eval_sql_expr(node.right, env)
+                eval_sql_expr(node.left, env, sa_refs),
+                eval_sql_expr(node.right, env, sa_refs),
             )
         if isinstance(node.op, ast.Mod):
-            return _eval_percent_format(node.left, node.right, env)
+            return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
-    if isinstance(node, (ast.List, ast.Set)):
-        return None
-    if isinstance(node, ast.Tuple):
-        elt_vals = [eval_sql_expr(elt, env) for elt in node.elts]
+    if isinstance(node, (ast.Tuple, ast.List)):
+        elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
         if (
             flat is not None
@@ -408,32 +436,35 @@ def eval_sql_expr(node: ast.AST, env: SqlEnv) -> SqlVal | None:
             )
         ):
             rows = tuple(v for v in elt_vals if isinstance(v, tuple))
-            if len({len(r) for r in rows}) == 1:
-                return LoopRows(flat, rows)
+            return LoopRows(flat, rows) if len({len(r) for r in rows}) == 1 else flat
         return flat
     if isinstance(node, ast.Dict):
         return flatten_sql_vals(
-            [None if key is None else eval_sql_expr(key, env) for key in node.keys]
+            [
+                None if key is None else eval_sql_expr(key, env, sa_refs)
+                for key in node.keys
+            ]
         )
     if isinstance(node, ast.Call):
-        return _eval_sql_call(node, env)
+        overrides = _CALL_OVERRIDES.get()
+        if overrides is not None and id(node) in overrides:
+            return overrides[id(node)]
+        return eval_sql_call(node, env, sa_refs, sa_text_ok)
     return None
 
 
-def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> SqlVal | None:
+def _eval_strip_call(
+    node: ast.Call, method: str, env: SqlEnv, sa_refs: frozenset[str]
+) -> SqlVal | None:
     """Evaluate `.strip`/`.lstrip`/`.rstrip`, keeping `LoopAlts` correlated."""
     if len(node.args) > 1 or node.keywords or not isinstance(node.func, ast.Attribute):
         return None
-    base = eval_sql_expr(node.func.value, env)
-    if not isinstance(base, (str, LoopAlts)):
-        base = _eval_sql_str(node.func.value, env)
+    base = _eval_text_arg(node.func.value, env, sa_refs)
     if not node.args:
         if isinstance(base, LoopAlts):
             return _map_sql_alts([base], lambda vals: str(getattr(vals[0], method)()))
         return None if base is None else str(getattr(base, method)())
-    chars = eval_sql_expr(node.args[0], env)
-    if not isinstance(chars, (str, LoopAlts)):
-        chars = _eval_sql_str(node.args[0], env)
+    chars = _eval_text_arg(node.args[0], env, sa_refs)
     if base is None or chars is None:
         return None
     if isinstance(base, LoopAlts) or isinstance(chars, LoopAlts):
@@ -443,29 +474,62 @@ def _eval_strip_call(node: ast.Call, method: str, env: SqlEnv) -> SqlVal | None:
     return str(getattr(base, method)(chars))
 
 
-def _eval_text_arg(node: ast.AST, env: SqlEnv) -> SqlVal | None:
+def _eval_text_arg(
+    node: ast.AST, env: SqlEnv, sa_refs: frozenset[str] = frozenset()
+) -> SqlVal | None:
     """Resolve `sa.text(arg)`, keeping `LoopAlts` options intact across loop bodies."""
-    val = eval_sql_expr(node, env)
+    val = eval_sql_expr(node, env, sa_refs)
     if isinstance(val, (str, LoopAlts)):
         return val
-    return _eval_sql_str(node, env)
+    return _eval_sql_str(node, env, sa_refs)
 
 
-def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
+def is_sa_text_call(func: ast.AST, sa_refs: frozenset[str]) -> bool:
+    """True when `func` resolves to `text()` or `sa[.sql[.expression]].text()`."""
+    if isinstance(func, ast.Name):
+        return f"{SA_TEXT_PREFIX}{func.id}" in sa_refs
+    if isinstance(func, ast.Attribute) and func.attr == "text":
+        attrs: list[str] = []
+        cur = func.value
+        while isinstance(cur, ast.Attribute):
+            attrs.append(cur.attr)
+            cur = cur.value
+        attrs.reverse()
+        return (
+            isinstance(cur, ast.Name)
+            and f"{SA_MOD_PREFIX}{cur.id}" in sa_refs
+            and tuple(attrs) in {(), ("sql",), ("expression",), ("sql", "expression")}
+        )
+    return False
+
+
+def eval_sql_call(
+    node: ast.Call,
+    env: SqlEnv,
+    sa_refs: frozenset[str] = frozenset(),
+    sa_text_ok: bool | None = None,
+) -> SqlVal | None:
     """Resolve string operations, SQLAlchemy text helpers, and local SQL functions."""
     func = node.func
+    if is_sa_text_call(func, sa_refs) if sa_text_ok is None else sa_text_ok:
+        arg = (
+            node.args[0]
+            if node.args
+            else next((kw.value for kw in node.keywords if kw.arg == "text"), None)
+        )
+        return None if arg is None else _eval_text_arg(arg, env, sa_refs)
     if isinstance(func, ast.Attribute):
         if func.attr in {"strip", "lstrip", "rstrip"}:
-            return _eval_strip_call(node, func.attr, env)
+            return _eval_strip_call(node, func.attr, env, sa_refs)
         if func.attr in {"bindparams", "execution_options", "columns", "params"}:
-            return eval_sql_expr(func.value, env)
+            return eval_sql_expr(func.value, env, sa_refs)
         if func.attr == "join" and len(node.args) == 1 and not node.keywords:
-            sep = eval_sql_expr(func.value, env)
+            sep = eval_sql_expr(func.value, env, sa_refs)
             seq = node.args[0]
             if not isinstance(seq, (ast.List, ast.Tuple)):
                 return None
             return _map_sql_alts(
-                [sep, *(eval_sql_expr(elt, env) for elt in seq.elts)],
+                [sep, *(eval_sql_expr(elt, env, sa_refs) for elt in seq.elts)],
                 lambda xs: xs[0].join(xs[1:]),
             )
         if func.attr == "format":
@@ -473,10 +537,12 @@ def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
                 k.arg is None for k in node.keywords
             ):
                 return None
-            base = eval_sql_expr(func.value, env)
-            pos = [eval_sql_expr(a, env) for a in node.args]
+            base = eval_sql_expr(func.value, env, sa_refs)
+            pos = [eval_sql_expr(a, env, sa_refs) for a in node.args]
             kw_keys = [k.arg for k in node.keywords if k.arg]
-            kw_vals = [eval_sql_expr(k.value, env) for k in node.keywords if k.arg]
+            kw_vals = [
+                eval_sql_expr(k.value, env, sa_refs) for k in node.keywords if k.arg
+            ]
             return _map_sql_alts(
                 [base, *pos, *kw_vals],
                 lambda xs: xs[0].format(
@@ -484,13 +550,13 @@ def _eval_sql_call(node: ast.Call, env: SqlEnv) -> SqlVal | None:
                     **dict(zip(kw_keys, xs[1 + len(pos) :], strict=True)),
                 ),
             )
-        if func.attr == "text":
-            return _eval_text_arg(node.args[0], env) if node.args else None
-    if isinstance(func, ast.Name):
-        if func.id == "text":
-            return _eval_text_arg(node.args[0], env) if node.args else None
-        if not node.args and not node.keywords:
-            return env.get(func.id)
+    if (
+        isinstance(func, ast.Name)
+        and not node.args
+        and not node.keywords
+        and f"{SA_TEXT_PREFIX}{func.id}" not in sa_refs
+    ):
+        return env.get(func.id)
     return None
 
 
@@ -541,3 +607,377 @@ def call_has_bounded_marker(
         and line_counts[call.lineno] == 1
         and _above_bounded_line(stmt_line, comment_lines, source_lines)
     )
+
+
+_EXIT_SKIP_LEAVES = (
+    ast.Name,
+    ast.Constant,
+    ast.expr_context,
+    ast.operator,
+    ast.unaryop,
+    ast.cmpop,
+    ast.boolop,
+)
+
+
+def helper_direct_nodes(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef, *, include_yields: bool = False
+) -> list[ast.Return | ast.Yield | ast.YieldFrom]:
+    """Return direct `Return` (and `Yield`/`YieldFrom`) nodes owned by `fn`."""
+    found: list[ast.Return | ast.Yield | ast.YieldFrom] = []
+    stack: list[ast.AST] = list(fn.body)
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(cur, ast.Return) or (
+            include_yields and isinstance(cur, (ast.Yield, ast.YieldFrom))
+        ):
+            found.append(cur)
+        if not include_yields:
+            for block in child_stmt_blocks(cur):
+                stack.extend(block)
+            continue
+        for field in cur._fields:
+            val = getattr(cur, field)
+            for item in val if isinstance(val, list) else (val,):
+                if isinstance(item, ast.AST) and not isinstance(
+                    item, _EXIT_SKIP_LEAVES
+                ):
+                    stack.append(item)
+    return found
+
+
+def execute_sql_arg(call: ast.Call) -> ast.AST | None:
+    """Return statement argument of execute/exec_driver_sql/scalar calls."""
+    if isinstance(call.func, ast.Call):
+        fn = call.func.func
+        if (
+            (isinstance(fn, ast.Name) and fn.id == "methodcaller")
+            or (isinstance(fn, ast.Attribute) and fn.attr == "methodcaller")
+        ) and len(call.func.args) >= 2:
+            return call.func.args[1]
+    if call.args:
+        return call.args[0]
+    return next((kw.value for kw in call.keywords if kw.arg == "statement"), None)
+
+
+def drop_names(env: SqlEnv, names: Iterable[str]) -> None:
+    """Drop stale SQL bindings for every name in `names`."""
+    for name in names:
+        env.pop(name, None)
+
+
+def bind_target_names(
+    target: ast.AST, sql: SqlVal, env: SqlEnv, loop_id: int | None = None
+) -> None:
+    """Bind a variable or unpacked tuple of loop variables to resolved SQL value."""
+    if (
+        isinstance(target, (ast.Tuple, ast.List))
+        and isinstance(sql, LoopRows)
+        and sql.rows
+        and len(sql.rows[0]) == len(target.elts)
+        and not any(isinstance(elt, ast.Starred) for elt in target.elts)
+    ):
+        for col_idx, elt in enumerate(target.elts):
+            col_vals = LoopAlts((row[col_idx] for row in sql.rows), loop_id)
+            bind_target_names(elt, col_vals, env, loop_id)
+        return
+    loop_sql: SqlVal = (
+        sql
+        if isinstance(sql, LoopAlts)
+        else LoopAlts(sql, loop_id if isinstance(target, ast.Name) else None)
+        if isinstance(sql, tuple)
+        else sql
+    )
+    if isinstance(target, ast.Name):
+        env[target.id] = loop_sql
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            bind_target_names(elt, loop_sql, env, None)
+
+
+def subscript_root_name(node: ast.AST) -> str | None:
+    """Return base variable name for nested `obj[k]` subscript targets."""
+    cur = node
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def target_names(target: ast.AST) -> set[str]:
+    """Return variable names written directly or via subscript by `target`."""
+    names: set[str] = set()
+    stack = [target]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Name):
+            names.add(cur.id)
+        elif isinstance(cur, ast.Subscript) and (root := subscript_root_name(cur)):
+            names.add(root)
+        elif isinstance(cur, ast.Starred):
+            stack.append(cur.value)
+        elif isinstance(cur, (ast.Tuple, ast.List)):
+            stack.extend(cur.elts)
+    return names
+
+
+def attr_root_name(node: ast.Attribute) -> str | None:
+    """Return root `Name.id` of an attribute/subscript path, else None."""
+    cur: ast.AST = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
+    """Return local names bound by an `import` or `from ... import ...` statement."""
+    if isinstance(stmt, ast.Import):
+        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
+    if any(alias.name == "*" for alias in stmt.names):
+        return [*CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
+    return [alias.asname or alias.name for alias in stmt.names]
+
+
+def arg_names(args: ast.arguments) -> set[str]:
+    """Return every parameter name declared on a function signature."""
+    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
+    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+
+
+def param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
+    """Yield `(param_name, default_expr)` pairs declared on `args`."""
+    pos = [*args.posonlyargs, *args.args]
+    if args.defaults:
+        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
+            yield arg.arg, default
+    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        if kw_default is not None:
+            yield arg.arg, kw_default
+
+
+def pattern_bound_names(pattern: ast.pattern) -> set[str]:
+    """Return variable names bound by a structural `match` pattern."""
+    names: set[str] = set()
+    for node in ast.walk(pattern):
+        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            names.add(node.rest)
+    return names
+
+
+def child_stmt_blocks(stmt: ast.AST) -> Iterator[list[ast.stmt]]:
+    """Yield every nested statement list owned by any compound statement."""
+    for field in stmt._fields:
+        field_val = getattr(stmt, field)
+        if isinstance(field_val, list):
+            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
+                yield field_val
+            for item in field_val:
+                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
+                    for nfield in item._fields:
+                        nested = getattr(item, nfield)
+                        if (
+                            isinstance(nested, list)
+                            and nested
+                            and all(isinstance(x, ast.stmt) for x in nested)
+                        ):
+                            yield nested
+
+
+def iter_def_scopes(
+    stmts: Sequence[ast.stmt], *, include_classes: bool = False
+) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]:
+    """Yield function (and optionally class) definitions by walking statement blocks."""
+    stack: list[ast.stmt] = list(reversed(stmts))
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield cur
+            stack.extend(reversed(cur.body))
+        elif isinstance(cur, ast.ClassDef):
+            if include_classes:
+                yield cur
+            stack.extend(reversed(cur.body))
+        else:
+            for block in reversed(list(child_stmt_blocks(cur))):
+                stack.extend(reversed(block))
+
+
+_DECL_CACHE: WeakKeyDictionary[ast.AST, tuple[frozenset[str], frozenset[str]]] = (
+    WeakKeyDictionary()
+)
+
+
+def decl_names(
+    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
+) -> set[str]:
+    """Return variable names declared via `global` / `nonlocal` inside `tree`."""
+    if not enabled:
+        return set()
+    cached = _DECL_CACHE.get(tree)
+    if cached is None:
+        g_names: set[str] = set()
+        n_names: set[str] = set()
+        stack: list[ast.AST] = (
+            list(tree.body)
+            if isinstance(
+                tree, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            )
+            else [tree]
+        )
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.Global):
+                g_names.update(node.names)
+            elif isinstance(node, ast.Nonlocal):
+                n_names.update(node.names)
+            elif isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
+                stack.extend(node.body)
+            elif isinstance(node, ast.stmt):
+                for block in child_stmt_blocks(node):
+                    stack.extend(block)
+        cached = (frozenset(g_names), frozenset(n_names))
+        _DECL_CACHE[tree] = cached
+    return (set(cached[0]) if ast.Global in kinds else set()) | (
+        cached[1] if ast.Nonlocal in kinds else set()
+    )
+
+
+def is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
+    """True when `lhs` and `rhs` are equal-length non-starred tuple/list nodes."""
+    return (
+        isinstance(lhs, (ast.Tuple, ast.List))
+        and isinstance(rhs, (ast.Tuple, ast.List))
+        and len(lhs.elts) == len(rhs.elts)
+        and not any(isinstance(e, ast.Starred) for e in (*lhs.elts, *rhs.elts))
+    )
+
+
+def combine_sink_methods(first: str | None, second: str | None) -> str | None:
+    """Preserve strongest DB sink marker requirement across alternatives."""
+    if first is None:
+        return second
+    if second is None:
+        return first
+    if first in ALWAYS_BOUNDED_METHODS or second in ALWAYS_BOUNDED_METHODS:
+        return "bulk_insert"
+    return first if first == second else "execute"
+
+
+def norm_attr_expr(node: ast.AST) -> str:
+    """Normalize subscript slices to `[*]` along an attribute receiver chain."""
+    if isinstance(node, ast.Attribute):
+        return f"{norm_attr_expr(node.value)}.{node.attr}"
+    if isinstance(node, ast.Subscript):
+        return f"{norm_attr_expr(node.value)}[*]"
+    return ast.unparse(node)
+
+
+def _has_dynamic_subscript(node: ast.AST) -> bool:
+    """True when an attribute receiver chain indexes with a non-constant slice."""
+    cur: ast.AST = node
+    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+        if isinstance(cur, ast.Subscript) and not isinstance(cur.slice, ast.Constant):
+            return True
+        cur = cur.value
+    return False
+
+
+def attr_alias_key(node: ast.Attribute) -> str:
+    """Return receiver alias key (path, `attr*:...`, or `attr:.<attr>` fallback)."""
+    if attr_root_name(node) is None:
+        return f"attr:.{node.attr}"
+    if _has_dynamic_subscript(node):
+        return f"attr*:{norm_attr_expr(node)}"
+    return f"attr:{ast.unparse(node)}"
+
+
+def attr_key_root(key: str) -> str | None:
+    """Return base receiver variable name from an `attr:` or `attr*:` key."""
+    body = key.split(":", 1)[1]
+    if body.startswith("."):
+        return None
+    return body.split("[", 1)[0].split(".", 1)[0]
+
+
+def obj_dict_target(node: ast.AST) -> ast.expr | None:
+    """Return `<obj>` when `node` is `<obj>.__dict__` or `vars(<obj>)`."""
+    if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+        return node.value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vars"
+        and node.args
+    ):
+        return node.args[0]
+    return None
+
+
+def clear_sa_aliases(
+    aliases: dict[str, str], names: Iterable[str] | None = None
+) -> None:
+    """Drop SQLAlchemy `sa_mod:`/`sa_text:` provenance for `names` or all keys."""
+    if names is None:
+        for k in [k for k in aliases if k.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX))]:
+            aliases.pop(k, None)
+        return
+    for name in names:
+        aliases.pop(f"{SA_MOD_PREFIX}{name}", None)
+        aliases.pop(f"{SA_TEXT_PREFIX}{name}", None)
+
+
+def attr_prefixes(target_prefix: str) -> tuple[str, ...]:
+    """Return all exact/wildcard attribute key prefixes rooted at `target_prefix`."""
+    p = target_prefix
+    return (f"attr:{p}.", f"attr:{p}[", f"attr*:{p}.", f"attr*:{p}[")
+
+
+def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
+    """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
+    prefixes = attr_prefixes(target_prefix)
+    for key in [k for k in aliases if k.startswith(prefixes)]:
+        aliases.pop(key, None)
+
+
+def clear_attr_and_sa(aliases: dict[str, str], name: str) -> None:
+    """Drop attribute and SQLAlchemy text bindings anchored on receiver `name`."""
+    clear_sa_aliases(aliases, (name,))
+    clear_attr_prefix(aliases, name)
+
+
+def clear_alias_name(aliases: dict[str, str], name: str) -> None:
+    """Drop value, dict-key, fresh, return, attribute, and SA bindings for `name`."""
+    aliases.pop(name, None)
+    aliases.pop(f"{KEY_ALIAS_PREFIX}{name}", None)
+    aliases.pop(f"{FRESH_PREFIX}{name}", None)
+    aliases.pop(f"{SINK_RET_PREFIX}{name}", None)
+    fn_pfx = f"{FN_FX_PREFIX}{name}:"
+    for key in [k for k in aliases if k.startswith(fn_pfx)]:
+        aliases.pop(key, None)
+    clear_attr_and_sa(aliases, name)
+
+
+def merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
+    """Keep all possible DB sink aliases across control-flow merges."""
+    for name, method in src.items():
+        if name.startswith((SA_MOD_PREFIX, SA_TEXT_PREFIX, FRESH_PREFIX, "meta:")):
+            continue
+        if name not in dst:
+            dst[name] = method
+        elif (merged := combine_sink_methods(dst[name], method)) is not None:
+            dst[name] = merged
+
+
+def set_name_alias(
+    aliases: dict[str, str], key: str, method: str | None, clear: bool
+) -> None:
+    """Assign `aliases[key]` or clear it when `clear` is True."""
+    if method is not None:
+        aliases[key] = method
+    elif clear:
+        aliases.pop(key, None)

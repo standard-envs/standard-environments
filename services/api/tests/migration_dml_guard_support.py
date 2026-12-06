@@ -3,682 +3,204 @@
 from __future__ import annotations
 
 import ast
+import re
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Sequence
+from dataclasses import replace
 
-from migration_dml_guard_sql import (
-    ALWAYS_BOUNDED_METHODS,
-    CHECKED_METHODS,
-    LoopAlts,
-    LoopRows,
-    SqlEnv,
-    SqlVal,
-    add_sql_vals,
-    bounded_comment_lines,
-    call_has_bounded_marker,
-    eval_sql_expr,
-    flatten_sql_vals,
-    has_val_top_level_dml,
-)
-
-_LamScope = tuple[frozenset[str], tuple[tuple[str, ast.AST], ...]]
+import migration_dml_guard_aliases as _al
+import migration_dml_guard_ast as _ast
+import migration_dml_guard_patch as _patch
+import migration_dml_guard_sa as _sa
+import migration_dml_guard_sql as _sql
+from migration_dml_guard_walk import AssignCtx, BlockState, WalkCtx, bind_assignment
 
 
-def _stmt_nodes_scoped(
-    node: ast.AST,
-) -> Iterator[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]]:
-    """Yield `(node, shadowed_names, lambda_scopes)` within `node`."""
-    stack: list[tuple[ast.AST, frozenset[str], tuple[_LamScope, ...]]] = [
-        (node, frozenset(), ())
-    ]
-    while stack:
-        current, shadows, lam_scopes = stack.pop()
-        yield current, shadows, lam_scopes
-        if isinstance(current, ast.Lambda):
-            for d in [*current.args.defaults, *current.args.kw_defaults]:
-                if d is not None:
-                    stack.append((d, shadows, lam_scopes))
-            params = frozenset(_arg_names(current.args))
-            new_scope: _LamScope = (params, tuple(_param_default_pairs(current.args)))
-            stack.append((current.body, shadows | params, (*lam_scopes, new_scope)))
-            continue
-        if isinstance(
-            current, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
-        ):
-            comp_shadows = set(shadows)
-            for gen_idx, gen in enumerate(current.generators):
-                gen_shadows = shadows if gen_idx == 0 else frozenset(comp_shadows)
-                stack.append((gen.iter, gen_shadows, lam_scopes))
-                comp_shadows.update(_target_names(gen.target))
-                for cond in gen.ifs:
-                    stack.append((cond, frozenset(comp_shadows), lam_scopes))
-            body_shadows = frozenset(comp_shadows)
-            for child in ast.iter_child_nodes(current):
-                if not isinstance(child, ast.comprehension):
-                    stack.append((child, body_shadows, lam_scopes))
-            continue
-        for child in ast.iter_child_nodes(current):
-            if isinstance(child, (ast.stmt, ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            stack.append((child, shadows, lam_scopes))
+def _flush_bind_snaps(
+    pending_binds: list[tuple[int, ast.expr]],
+    eff_aliases: dict[str, str],
+    out_binds: dict[int, tuple[str | None, str | None]],
+    limit: int,
+) -> None:
+    """Snapshot assignment RHS sink aliases before later mutations run."""
+    keep_b: list[tuple[int, ast.expr]] = []
+    for brank, bnode in pending_binds:
+        if brank < limit:
+            out_binds[id(bnode)] = (
+                _al.exec_alias_method(bnode, eff_aliases),
+                _al.dict_key_alias_method(bnode, eff_aliases),
+            )
+        else:
+            keep_b.append((brank, bnode))
+    pending_binds[:] = keep_b
 
 
-def _stmt_nodes(node: ast.AST) -> Iterator[ast.AST]:
-    """Yield AST nodes owned directly by `node`, stopping at nested definitions."""
-    return (child for child, _, _ in _stmt_nodes_scoped(node))
+def _scope_state(
+    expr_scopes: tuple[_ast.ExprScope, ...],
+    eff_env: _sql.SqlEnv,
+    eff_aliases: dict[str, str],
+    lam_envs: dict[int, _sql.SqlEnv],
+    lam_aliases: dict[int, dict[str, str]],
+) -> tuple[_sql.SqlEnv, dict[str, str]]:
+    """Return active `(env, aliases)` overlaid with lambda-local walruses."""
+    lids = [s[1] for s in expr_scopes if s[0] == "lam"]
+    if not any(lid in lam_aliases for lid in lids):
+        return eff_env, eff_aliases
+    s_env, s_a = dict(eff_env), dict(eff_aliases)
+    for lid in lids:
+        if isinstance(lid, int) and lid in lam_aliases:
+            s_env.update(lam_envs[lid])
+            for drop_k in set(s_env) - set(lam_envs[lid]):
+                s_env.pop(drop_k, None)
+            s_a.update(lam_aliases[lid])
+    return s_env, s_a
 
 
-def _arg_names(args: ast.arguments) -> set[str]:
-    """Return every parameter name declared on a function signature."""
-    extra = {s.arg for s in (args.vararg, args.kwarg) if s is not None}
-    return extra | {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
-
-
-_MUTATING_METHODS = frozenset(
-    {"append", "extend", "insert", "pop", "clear", "update"}
-    | {"setdefault", "remove", "sort", "reverse", "add", "discard"}
-)
-
-
-def _mutating_call_target(node: ast.AST) -> str | None:
-    """Return receiver variable name for an in-place mutating method call."""
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Attribute)
-        and node.func.attr in _MUTATING_METHODS
-        and isinstance(node.func.value, ast.Name)
-    ):
-        return node.func.value.id
-    return None
-
-
-def _is_plain_seq_pair(lhs: ast.AST | None, rhs: ast.AST | None) -> bool:
-    """True when `lhs` and `rhs` are equal-length non-starred tuple/list nodes."""
-    return (
-        isinstance(lhs, (ast.Tuple, ast.List))
-        and isinstance(rhs, (ast.Tuple, ast.List))
-        and len(lhs.elts) == len(rhs.elts)
-        and not any(isinstance(e, ast.Starred) for e in (*lhs.elts, *rhs.elts))
-    )
-
-
-def _subscript_root_name(node: ast.AST) -> str | None:
-    """Return base variable name for nested `obj[k]` subscript targets."""
-    cur = node
-    while isinstance(cur, ast.Subscript):
-        cur = cur.value
-    return cur.id if isinstance(cur, ast.Name) else None
-
-
-def _target_names(target: ast.AST) -> set[str]:
-    """Return variable names written directly or via subscript by `target`."""
-    names: set[str] = set()
-    stack = [target]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, ast.Name):
-            names.add(cur.id)
-        elif isinstance(cur, ast.Subscript) and (root := _subscript_root_name(cur)):
-            names.add(root)
-        elif isinstance(cur, ast.Starred):
-            stack.append(cur.value)
-        elif isinstance(cur, (ast.Tuple, ast.List)):
-            stack.extend(cur.elts)
-    return names
-
-
-def _drop_names(env: SqlEnv, names: Iterable[str]) -> None:
-    """Drop stale SQL bindings for every name in `names`."""
-    for name in names:
-        env.pop(name, None)
-
-
-def _invalidate_sql_target(target: ast.AST, env: SqlEnv) -> None:
-    """Drop stale SQL bindings for variables written by `target`."""
-    _drop_names(env, _target_names(target))
-
-
-def _pattern_bound_names(pattern: ast.pattern) -> set[str]:
-    """Return variable names bound by a structural `match` pattern."""
-    names: set[str] = set()
-    for node in ast.walk(pattern):
-        if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
-            names.add(node.name)
-        elif isinstance(node, ast.MatchMapping) and node.rest:
-            names.add(node.rest)
-    return names
-
-
-def _imported_local_names(stmt: ast.Import | ast.ImportFrom) -> list[str]:
-    """Return local names bound by an `import` or `from ... import ...` statement."""
-    if isinstance(stmt, ast.Import):
-        return [alias.asname or alias.name.split(".")[0] for alias in stmt.names]
-    if any(alias.name == "*" for alias in stmt.names):
-        return [*CHECKED_METHODS] if (stmt.module or "") == "alembic.op" else []
-    return [alias.asname or alias.name for alias in stmt.names]
-
-
-def _import_from_aliases(stmt: ast.ImportFrom) -> dict[str, str]:
-    """Return `{local_name: method}` for checked DB calls imported from `alembic.op`."""
-    if (stmt.module or "") != "alembic.op":
-        return {}
-    if any(alias.name == "*" for alias in stmt.names):
-        return {name: name for name in CHECKED_METHODS}
-    return {
-        alias.asname or alias.name: alias.name
-        for alias in stmt.names
-        if alias.name in CHECKED_METHODS
+def _merge_fn_side_effects(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    base_aliases: dict[str, str],
+    out: dict[str, str],
+    global_names: set[str],
+    local_bound: set[str],
+    param_roots: Collection[str] = frozenset(),
+    direct_bound: Collection[str] | None = None,
+    *,
+    scan_exprs: bool = True,
+    scope_effects: dict[str, dict[str, str]] | None = None,
+    dropped_out: set[str] | None = None,
+) -> set[str]:
+    """Propagate `global`, param attr, and non-local container sinks cleanly."""
+    fn_aliases = dict(base_aliases)
+    fn_env: _sql.SqlEnv = {}
+    touched_fresh: set[str] = set()
+    non_sub_locals = local_bound if direct_bound is None else direct_bound
+    local_roots: dict[str, set[str]] = {}
+    sub_mutated_roots: set[str] = set()
+    written_keys: set[str] = set()
+    pos_by_name = {
+        a.arg: idx for idx, a in enumerate([*fn.args.posonlyargs, *fn.args.args])
     }
-
-
-def _mutated_names(nodes: list[ast.stmt]) -> set[str]:
-    """Collect variable names rebound anywhere inside `nodes` in current scope."""
-    mutated: set[str] = set()
-    stack: list[ast.AST] = list(nodes)
+    stack: list[ast.AST] = list(reversed(fn.body))
     while stack:
         cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            mutated.add(cur.name)
-            continue
-        if isinstance(cur, (ast.Assign, ast.Delete)):
-            for target in cur.targets:
-                mutated.update(_target_names(target))
-        elif isinstance(cur, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
-            mutated.update(_target_names(cur.target))
+        replayed = bool(
+            scope_effects
+            and isinstance(cur, ast.stmt)
+            and _al.apply_call_side_effects(
+                cur,
+                fn_aliases,
+                scope_effects,
+                fn_env,
+                replay=(written_keys, sub_mutated_roots, dropped_out),
+            )
+        )
+        if isinstance(cur, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            _ast.record_effect_assign(cur, local_roots, sub_mutated_roots, written_keys)
+            bind_assignment(cur, fn_env, fn_aliases)
+        elif isinstance(cur, ast.NamedExpr):
+            if alias := _al.exec_alias_method(cur.value, fn_aliases):
+                fn_aliases[cur.target.id] = alias
+                written_keys.add(cur.target.id)
+        elif isinstance(cur, (ast.For, ast.AsyncFor)):
+            _al.bind_for_aliases(cur.target, cur.iter, fn_aliases)
+            stack.extend(reversed([*cur.body, *cur.orelse]))
         elif isinstance(cur, (ast.With, ast.AsyncWith)):
             for item in cur.items:
                 if item.optional_vars is not None:
-                    mutated.update(_target_names(item.optional_vars))
-        elif isinstance(cur, (ast.Import, ast.ImportFrom)):
-            mutated.update(_imported_local_names(cur))
-        elif isinstance(cur, ast.ExceptHandler) and cur.name:
-            mutated.add(cur.name)
-        elif isinstance(cur, ast.NamedExpr):
-            mutated.add(cur.target.id)
-        elif isinstance(cur, (ast.MatchAs, ast.MatchStar)) and cur.name:
-            mutated.add(cur.name)
-        elif isinstance(cur, ast.MatchMapping) and cur.rest:
-            mutated.add(cur.rest)
-        elif (mut_target := _mutating_call_target(cur)) is not None:
-            mutated.add(mut_target)
-        stack.extend(ast.iter_child_nodes(cur))
-    return mutated
-
-
-def _combine_sink_methods(first: str | None, second: str | None) -> str | None:
-    """Preserve strongest DB sink marker requirement across alternatives."""
-    if first is None:
-        return second
-    if second is None:
-        return first
-    if first in ALWAYS_BOUNDED_METHODS or second in ALWAYS_BOUNDED_METHODS:
-        return "bulk_insert"
-    return first if first == second else "execute"
-
-
-def _attr_alias_key(node: ast.Attribute) -> str:
-    """Return scoped alias key for an object attribute target or lookup."""
-    prefix = f"{node.value.id}." if isinstance(node.value, ast.Name) else "."
-    return f"attr:{prefix}{node.attr}"
-
-
-def _exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
-    """Return checked DB method name when `node` names, aliases, or getattr's one."""
-    if isinstance(node, ast.Attribute):
-        if node.attr in CHECKED_METHODS:
-            return node.attr
-        return aliases.get(_attr_alias_key(node))
-    if isinstance(node, ast.Name) and node.id in aliases:
-        return aliases[node.id]
-    if isinstance(node, (ast.NamedExpr, ast.Starred, ast.Subscript)):
-        return _exec_alias_method(node.value, aliases)
-    if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
-        items = node.values if isinstance(node, ast.Dict) else node.elts
-        combined: str | None = None
-        for item in items:
-            if item is not None:
-                combined = _combine_sink_methods(
-                    combined, _exec_alias_method(item, aliases)
-                )
-        return combined
-    if isinstance(node, ast.IfExp):
-        return _combine_sink_methods(
-            _exec_alias_method(node.body, aliases),
-            _exec_alias_method(node.orelse, aliases),
-        )
-    if (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "getattr"
-        and len(node.args) >= 2
-    ):
-        attr = node.args[1]
-        if isinstance(attr, ast.Constant) and isinstance(attr.value, str):
-            return attr.value if attr.value in CHECKED_METHODS else None
-        return "execute"
-    return None
-
-
-_KEY_ALIAS_PREFIX = "keys:"
-
-
-def _clear_alias_name(aliases: dict[str, str], name: str) -> None:
-    """Drop value, dict-key, and attribute sink bindings for `name`."""
-    aliases.pop(name, None)
-    aliases.pop(f"{_KEY_ALIAS_PREFIX}{name}", None)
-    prefix = f"attr:{name}."
-    for key in [k for k in aliases if k.startswith(prefix)]:
-        aliases.pop(key, None)
-
-
-def _dict_key_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
-    """Return checked DB sink method yielded when iterating dictionary keys."""
-    if isinstance(node, ast.Dict):
-        combined: str | None = None
-        for key, val in zip(node.keys, node.values, strict=True):
-            key_method = (
-                _dict_key_alias_method(val, aliases)
-                if key is None
-                else _exec_alias_method(key, aliases)
-            )
-            combined = _combine_sink_methods(combined, key_method)
-        return combined
-    if isinstance(node, ast.Name):
-        return aliases.get(f"{_KEY_ALIAS_PREFIX}{node.id}")
-    return None
-
-
-_INTROSPECT_CALLS = frozenset(
-    {"hasattr", "isinstance", "issubclass", "callable", "repr", "str", "id", "type"}
-)
-
-
-def _scope_introspect_shadows(
-    stmts: list[ast.stmt], args: ast.arguments | None = None
-) -> frozenset[str]:
-    """Return builtin introspection names bound directly within a lexical scope."""
-    bound = _mutated_names(stmts)
-    if args is not None:
-        bound |= _arg_names(args)
-    return frozenset(bound & _INTROSPECT_CALLS)
-
-
-def _checked_call_method(
-    call: ast.Call,
-    aliases: dict[str, str],
-    shadowed_introspect: frozenset[str] = frozenset(),
-) -> str | None:
-    """Return checked DB method called directly, aliased, or escaped as an arg."""
-    method = _exec_alias_method(call.func, aliases)
-    if method in {"scalar", "scalars"} and not call.args and not call.keywords:
-        return None
-    if method is not None:
-        return method
-    if (
-        isinstance(call.func, ast.Name)
-        and call.func.id in _INTROSPECT_CALLS
-        and call.func.id not in shadowed_introspect
-    ):
-        return None
-    for arg in (*call.args, *(kw.value for kw in call.keywords)):
-        if escaped := _exec_alias_method(arg, aliases):
-            return escaped
-    return None
-
-
-def _merge_aliases(dst: dict[str, str], src: dict[str, str]) -> None:
-    """Keep all possible DB sink aliases across control-flow merges."""
-    for name, method in src.items():
-        if name not in dst:
-            dst[name] = method
-        elif (merged := _combine_sink_methods(dst[name], method)) is not None:
-            dst[name] = merged
-
-
-def _assign_targets(
-    targets: list[ast.expr],
-    value: ast.AST | None,
-    env: SqlEnv,
-    aliases: dict[str, str],
-    dict_vars: set[str] | None = None,
-    eval_env: SqlEnv | None = None,
-    eval_aliases: dict[str, str] | None = None,
-) -> None:
-    """Bind or invalidate target names from an assignment RHS expression."""
-    src_env = dict(env) if eval_env is None else eval_env
-    src_aliases = dict(aliases) if eval_aliases is None else eval_aliases
-    for target in targets:
-        if (
-            _is_plain_seq_pair(target, value)
-            and isinstance(target, (ast.Tuple, ast.List))
-            and isinstance(value, (ast.Tuple, ast.List))
-        ):
-            for sub_t, sub_v in zip(target.elts, value.elts, strict=True):
-                _assign_targets(
-                    [sub_t], sub_v, env, aliases, dict_vars, src_env, src_aliases
-                )
-            continue
-        if (
-            dict_vars is not None
-            and isinstance(value, ast.Name)
-            and value.id in dict_vars
-        ):
-            env.pop(value.id, None)
-            src_env.pop(value.id, None)
-            dict_vars.discard(value.id)
-            sql: SqlVal | None = None
+                    _al.merge_target_method(
+                        fn_aliases,
+                        item.optional_vars,
+                        _al.exec_alias_method(item.context_expr, fn_aliases),
+                    )
+            stack.extend(reversed(cur.body))
         else:
-            sql = None if value is None else eval_sql_expr(value, src_env)
-        alias = None if value is None else _exec_alias_method(value, src_aliases)
-        key_alias = (
-            None if value is None else _dict_key_alias_method(value, src_aliases)
-        )
-        _invalidate_sql_target(target, env)
-        if isinstance(target, ast.Name):
-            if dict_vars is not None:
-                dict_vars.discard(target.id)
-                if isinstance(value, ast.Dict) and sql is not None:
-                    dict_vars.add(target.id)
-            if sql is not None:
-                env[target.id] = sql
-            _set_name_alias(aliases, target.id, alias, value is not None)
-            _set_name_alias(
-                aliases, f"{_KEY_ALIAS_PREFIX}{target.id}", key_alias, value is not None
-            )
-        elif value is not None:
-            if isinstance(target, ast.Attribute):
-                _set_name_alias(aliases, _attr_alias_key(target), alias, clear=True)
-            elif (
-                isinstance(target, ast.Subscript)
-                and (root_name := _subscript_root_name(target)) is not None
-                and (key_m := _exec_alias_method(target.slice, src_aliases)) is not None
-            ):
-                _merge_aliases(aliases, {f"{_KEY_ALIAS_PREFIX}{root_name}": key_m})
-            for name in _target_names(target):
-                _set_name_alias(aliases, name, alias, clear=True)
-                if key_alias is None:
-                    aliases.pop(f"{_KEY_ALIAS_PREFIX}{name}", None)
-
-
-def _set_name_alias(
-    aliases: dict[str, str], key: str, method: str | None, clear: bool
-) -> None:
-    """Assign `aliases[key]` or clear it when `clear` is True."""
-    if method is not None:
-        aliases[key] = method
-    elif clear:
-        aliases.pop(key, None)
-
-
-def _bind_assignment(
-    stmt: ast.stmt,
-    env: SqlEnv,
-    aliases: dict[str, str],
-    dict_vars: set[str] | None = None,
-) -> None:
-    """Update or invalidate SQL bindings, preserving sink alias tracking."""
-    if isinstance(stmt, ast.Assign):
-        _assign_targets(stmt.targets, stmt.value, env, aliases, dict_vars)
-    elif isinstance(stmt, ast.AnnAssign):
-        _assign_targets([stmt.target], stmt.value, env, aliases, dict_vars)
-    elif isinstance(stmt, ast.AugAssign):
-        prev = env.get(stmt.target.id) if isinstance(stmt.target, ast.Name) else None
-        rhs = eval_sql_expr(stmt.value, env) if isinstance(stmt.op, ast.Add) else None
-        _invalidate_sql_target(stmt.target, env)
-        if isinstance(stmt.target, ast.Name):
-            if (combined := add_sql_vals(prev, rhs)) is not None:
-                env[stmt.target.id] = combined
-            _clear_alias_name(aliases, stmt.target.id)
-    elif isinstance(stmt, ast.Delete):
-        for target in stmt.targets:
-            _invalidate_sql_target(target, env)
-            for name in _target_names(target):
-                _clear_alias_name(aliases, name)
-    elif isinstance(stmt, (ast.Import, ast.ImportFrom)):
-        for name in _imported_local_names(stmt):
-            env.pop(name, None)
-            _clear_alias_name(aliases, name)
-        if isinstance(stmt, ast.ImportFrom):
-            if any(alias.name == "*" for alias in stmt.names):
-                env.clear()
-            aliases.update(_import_from_aliases(stmt))
-
-
-def _apply_named_exprs(stmt: ast.stmt, env: SqlEnv, aliases: dict[str, str]) -> None:
-    """Invalidate `:=` and collection-mutating calls before checking statement calls."""
-    for node in _stmt_nodes(stmt):
-        if isinstance(node, ast.NamedExpr):
-            env.pop(node.target.id, None)
-            if alias := _exec_alias_method(node.value, aliases):
-                aliases[node.target.id] = alias
-        elif (mut_target := _mutating_call_target(node)) is not None:
-            env.pop(mut_target, None)
-
-
-def _merge_target_method(
-    aliases: dict[str, str], target: ast.AST, method: str | None
-) -> None:
-    """Bind `method` across all names in `target` when non-None."""
-    if method is not None:
-        _merge_aliases(aliases, dict.fromkeys(_target_names(target), method))
-
-
-def _bind_for_aliases(
-    target: ast.AST,
-    iter_node: ast.AST,
-    aliases: dict[str, str],
-    eval_aliases: dict[str, str] | None = None,
-) -> None:
-    """Propagate DB sink aliases from static iterables or containers to `target`."""
-    src = aliases if eval_aliases is None else eval_aliases
-    if not isinstance(iter_node, (ast.Tuple, ast.List)):
-        fn = iter_node.func if isinstance(iter_node, ast.Call) else None
-        if (
-            isinstance(fn, ast.Attribute)
-            and isinstance(iter_node, ast.Call)
-            and not (iter_node.args or iter_node.keywords)
-            and fn.attr in {"keys", "values", "items"}
-        ):
-            key_m = (
-                _dict_key_alias_method(fn.value, src) if fn.attr != "values" else None
-            )
-            val_m = _exec_alias_method(fn.value, src) if fn.attr != "keys" else None
-            if (
-                fn.attr == "items"
-                and isinstance(target, (ast.Tuple, ast.List))
-                and len(target.elts) == 2
-                and not any(isinstance(e, ast.Starred) for e in target.elts)
-            ):
-                _merge_target_method(aliases, target.elts[0], key_m)
-                _merge_target_method(aliases, target.elts[1], val_m)
-                return
-            _merge_target_method(aliases, target, _combine_sink_methods(key_m, val_m))
-            return
-        if isinstance(iter_node, ast.Dict):
-            method = _dict_key_alias_method(iter_node, src)
-        else:
-            method = _dict_key_alias_method(iter_node, src) or _exec_alias_method(
-                iter_node, src
-            )
-        _merge_target_method(aliases, target, method)
-        return
-    if (
-        isinstance(target, (ast.Tuple, ast.List))
-        and iter_node.elts
-        and not any(isinstance(elt, ast.Starred) for elt in target.elts)
-        and all(
-            isinstance(row, (ast.Tuple, ast.List))
-            and not any(isinstance(e, ast.Starred) for e in row.elts)
-            and len(row.elts) == len(target.elts)
-            for row in iter_node.elts
-        )
-    ):
-        for col_idx, sub_target in enumerate(target.elts):
-            col_nodes = [
-                row.elts[col_idx]
-                for row in iter_node.elts
-                if isinstance(row, (ast.Tuple, ast.List))
-            ]
-            _bind_for_aliases(sub_target, ast.Tuple(elts=col_nodes), aliases, src)
-        return
-    combined: str | None = None
-    for elt in iter_node.elts:
-        combined = _combine_sink_methods(combined, _exec_alias_method(elt, src))
-    _merge_target_method(aliases, target, combined)
-
-
-def _bind_target_names(
-    target: ast.AST, sql: SqlVal, env: SqlEnv, loop_id: int | None = None
-) -> None:
-    """Bind a variable or unpacked tuple of loop variables to resolved SQL value."""
-    if (
-        isinstance(target, (ast.Tuple, ast.List))
-        and isinstance(sql, LoopRows)
-        and sql.rows
-        and len(sql.rows[0]) == len(target.elts)
-        and not any(isinstance(elt, ast.Starred) for elt in target.elts)
-    ):
-        for col_idx, elt in enumerate(target.elts):
-            col_vals = LoopAlts((row[col_idx] for row in sql.rows), loop_id)
-            _bind_target_names(elt, col_vals, env, loop_id)
-        return
-    loop_sql: SqlVal = (
-        sql
-        if isinstance(sql, LoopAlts)
-        else LoopAlts(sql, loop_id if isinstance(target, ast.Name) else None)
-        if isinstance(sql, tuple)
-        else sql
-    )
-    if isinstance(target, ast.Name):
-        env[target.id] = loop_sql
-    elif isinstance(target, (ast.Tuple, ast.List)):
-        for elt in target.elts:
-            _bind_target_names(elt, loop_sql, env, None)
-
-
-def _helper_direct_returns(
-    fn: ast.FunctionDef | ast.AsyncFunctionDef,
-) -> list[ast.Return]:
-    """Return `Return` nodes owned directly by `fn`, skipping nested definitions."""
-    returns: list[ast.Return] = []
-    stack: list[ast.AST] = list(fn.body)
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        if isinstance(cur, ast.Return):
-            returns.append(cur)
-        stack.extend(ast.iter_child_nodes(cur))
-    return returns
-
-
-def _collect_helper_returns(tree: ast.Module, base_env: SqlEnv) -> SqlEnv:
-    """Collect helper functions whose every `return` expression resolves statically."""
-    out: SqlEnv = {}
-    for idx, stmt in enumerate(tree.body):
-        if isinstance(
-            stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ) and stmt.name not in {
-            "upgrade",
-            "downgrade",
-        }:
-            if stmt.name in _mutated_names(tree.body[idx + 1 :]):
+            if scan_exprs:
+                stack.extend(reversed(list(ast.iter_child_nodes(cur))))
+            elif isinstance(cur, _ast.COMP_CONTAINER_NODES):
+                for block in _sql.child_stmt_blocks(cur):
+                    stack.extend(reversed(block))
+            if not replayed:
                 continue
-            fn_env = dict(base_env)
-            for name in _arg_names(stmt.args) | _mutated_names(stmt.body):
-                fn_env.pop(name, None)
-            returns = _helper_direct_returns(stmt)
-            if not returns:
-                continue
-            evals = [
-                None if ret.value is None else eval_sql_expr(ret.value, fn_env)
-                for ret in returns
-            ]
-            if len(evals) == 1 and evals[0] is not None:
-                out[stmt.name] = evals[0]
-            elif (flat := flatten_sql_vals(evals)) is not None:
-                out[stmt.name] = flat
-    return out
+        if global_names:
+            scratch: dict[str, str] = {}
+            _ast.copy_global_aliases(scratch, fn_aliases, global_names)
+            _sql.merge_aliases(out, scratch)
+        for key, val in fn_aliases.items():
+            if key in written_keys or base_aliases.get(key) != val:
+                if ":" not in key:
+                    if key not in non_sub_locals and key not in param_roots:
+                        _sql.merge_aliases(out, {key: val})
+                    elif key in sub_mutated_roots:
+                        for orig in local_roots.get(key, (key,)):
+                            if orig in param_roots:
+                                idx = _ast.param_effect_slot(fn.args, orig, pos_by_name)
+                                _sql.merge_aliases(
+                                    out, {f"{_sql.SUB_PARAM_PREFIX}{idx}:{orig}": val}
+                                )
+                            elif orig not in non_sub_locals and orig not in param_roots:
+                                _sql.merge_aliases(out, {orig: val})
+                elif key.startswith(("attr:", "attr*:", _sql.ANY_ATTR_PREFIX)):
+                    root, orig_roots, wild = _ast.effect_attr_targets(
+                        key, local_roots, local_bound
+                    )
+                    for orig in orig_roots:
+                        if orig is not None and orig in param_roots:
+                            _sql.merge_aliases(out, {wild: val})
+                        elif orig is None or orig not in local_bound:
+                            out_key = (
+                                key
+                                if root is None or orig is None or orig == root
+                                else _sa.reroot_attr_key(key, root, orig)
+                            )
+                            _sql.merge_aliases(out, {out_key: val})
+                            if orig is not None:
+                                touched_fresh.add(orig)
+    return touched_fresh
 
 
-def _execute_sql_arg(call: ast.Call) -> ast.AST | None:
-    """Return statement argument of execute/exec_driver_sql/scalar calls."""
-    if call.args:
-        return call.args[0]
-    return next((kw.value for kw in call.keywords if kw.arg == "statement"), None)
-
-
-def _child_stmt_blocks(stmt: ast.stmt) -> Iterator[list[ast.stmt]]:
-    """Yield every nested statement list owned by any compound statement."""
-    for _, field_val in ast.iter_fields(stmt):
-        if isinstance(field_val, list):
-            if field_val and all(isinstance(item, ast.stmt) for item in field_val):
-                yield field_val
-            for item in field_val:
-                if isinstance(item, ast.AST) and not isinstance(item, ast.stmt):
-                    for _, nested in ast.iter_fields(item):
-                        if (
-                            isinstance(nested, list)
-                            and nested
-                            and all(isinstance(x, ast.stmt) for x in nested)
-                        ):
-                            yield nested
-
-
-def _param_default_pairs(args: ast.arguments) -> Iterator[tuple[str, ast.AST]]:
-    """Yield `(param_name, default_expr)` pairs declared on `args`."""
-    pos = [*args.posonlyargs, *args.args]
-    if args.defaults:
-        for arg, default in zip(pos[-len(args.defaults) :], args.defaults, strict=True):
-            yield arg.arg, default
-    for arg, kw_default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
-        if kw_default is not None:
-            yield arg.arg, kw_default
-
-
-def _later_aliases(nodes: list[ast.stmt], base: dict[str, str]) -> dict[str, str]:
-    """Collect DB sink aliases assigned after a closure in the same block."""
+def _collect_global_sinks(
+    tree: ast.Module,
+    base_aliases: dict[str, str],
+    has_global: bool,
+    *,
+    scan_exprs: bool = True,
+) -> dict[str, str]:
+    """Propagate DB sink aliases from module helper `global` and attr writes."""
     out: dict[str, str] = {}
-    aliases = dict(base)
-    stack: list[ast.AST] = list(reversed(nodes))
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+    top_fns = _ast.top_callable_defs(tree.body)
+    for fn in _sql.iter_def_scopes(tree.body):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        if (
-            isinstance(cur, (ast.Assign, ast.AnnAssign))
-            and cur.value is not None
-            and (method := _exec_alias_method(cur.value, aliases))
-        ):
-            for target in cur.targets if isinstance(cur, ast.Assign) else [cur.target]:
-                for name in _target_names(target):
-                    _merge_aliases(out, {name: method})
-                    _merge_aliases(aliases, {name: method})
-        elif isinstance(cur, ast.NamedExpr):
-            if method := _exec_alias_method(cur.value, aliases):
-                _merge_aliases(out, {cur.target.id: method})
-                _merge_aliases(aliases, {cur.target.id: method})
-        elif isinstance(cur, ast.ImportFrom):
-            imported = _import_from_aliases(cur)
-            _merge_aliases(out, imported)
-            _merge_aliases(aliases, imported)
-        for child in reversed(list(ast.iter_child_nodes(cur))):
-            stack.append(child)
+        fn_globals = _sql.decl_names(fn, ast.Global, enabled=has_global)
+        is_top = fn in top_fns
+        if not is_top and not fn_globals:
+            continue
+        fn_nonlocals = (
+            _sql.decl_names(fn, ast.Nonlocal, enabled=True) if is_top else set()
+        )
+        local_only, param_roots, direct_only = (
+            _sa.fn_scope_sets(fn, fn_globals, fn_nonlocals)
+            if is_top
+            else (set(), frozenset(), None)
+        )
+        touched = _merge_fn_side_effects(
+            fn,
+            base_aliases if is_top else dict(base_aliases),
+            out,
+            fn_globals,
+            local_only,
+            param_roots,
+            direct_only,
+            scan_exprs=scan_exprs,
+        )
+        if is_top:
+            for root in touched:
+                base_aliases.pop(f"{_sql.FRESH_PREFIX}{root}", None)
     return out
 
 
-def _decl_names(
-    tree: ast.AST, *kinds: type[ast.Global | ast.Nonlocal], enabled: bool = True
-) -> set[str]:
-    """Return variable names declared via `global` / `nonlocal` inside `tree`."""
-    if not enabled:
-        return set()
-    return {
-        name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Global, ast.Nonlocal)) and isinstance(node, kinds)
-        for name in node.names
-    }
+_DYN_NS_RE = re.compile(r"\b(?:globals|vars|locals|exec|eval|modules)\b")
+_FRESH_CTOR_RE = re.compile(r"\b(?:SimpleNamespace|dict|list|set|tuple)\b")
 
 
 def migration_dml_violations(source: str, filename: str) -> list[str]:
@@ -687,313 +209,779 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         warnings.simplefilter("ignore", SyntaxWarning)
         tree = ast.parse(source)
     source_lines = source.splitlines()
-    bounded_lines = bounded_comment_lines(source)
+    bounded_lines = _sql.bounded_comment_lines(source)
     has_global, has_nonlocal = "global" in source, "nonlocal" in source
-    mod_decls = _decl_names(tree, ast.Global, enabled=has_global) & _INTROSPECT_CALLS
-    mod_shadows = _scope_introspect_shadows(tree.body) | frozenset(mod_decls)
+    has_walrus = ":=" in source
+    has_walrus_or_setattr = has_walrus or "setattr" in source
+    has_dyn_ns = bool(_DYN_NS_RE.search(source)) and _patch.has_dynamic_namespace_write(
+        tree
+    )
+    ns_roots = _patch.dynamic_namespace_roots(tree) if has_dyn_ns else ()
+    mod_decls = (
+        _sql.decl_names(tree, ast.Global, enabled=has_global) & _ast.INTROSPECT_CALLS
+    )
+    has_builtins = "builtins" in source or "setattr" in source
+    has_sys = "sys" in source or "modules" in source
+    mod_shadows = (
+        _sa.scope_introspect_shadows(tree.body)
+        | frozenset(mod_decls)
+        | (_patch.builtin_namespace_shadows(tree) if has_builtins else frozenset())
+    )
     line_counts: dict[int, int] = {}
     pending_checks: list[tuple[ast.Call, int, int, str]] = []
     violations: list[str] = []
+    mod_effects: dict[str, dict[str, str]] = {}
+
+    def summarize_fn_effects(
+        fn: ast.FunctionDef | ast.AsyncFunctionDef,
+        fn_aliases: dict[str, str],
+        out_aliases: dict[str, str],
+        global_names: set[str],
+        nonlocal_names: set[str],
+        scope_effects: dict[str, dict[str, str]],
+    ) -> None:
+        """Collect helper side effects into `out_aliases` and `scope_effects`."""
+        local_only, param_roots, direct_only = _sa.fn_scope_sets(
+            fn, global_names, nonlocal_names
+        )
+        fx: dict[str, str] = {}
+        dropped: set[str] = set()
+        for root in _merge_fn_side_effects(
+            fn,
+            fn_aliases,
+            fx,
+            global_names | nonlocal_names,
+            local_only,
+            param_roots,
+            direct_only,
+            scan_exprs=has_walrus,
+            scope_effects=scope_effects,
+            dropped_out=dropped,
+        ):
+            out_aliases.pop(f"{_sql.FRESH_PREFIX}{root}", None)
+        mut_or_dropped = _sa.mutated_names(fn.body) | dropped
+        for g_mut in (global_names | nonlocal_names) & mut_or_dropped:
+            fx[f"drop:{g_mut}"] = "1"
+        if not fx:
+            scope_effects.pop(fn.name, None)
+            return
+        scope_effects[fn.name] = fx
+        out_aliases[f"{_sql.FN_FX_PREFIX}{fn.name}:{fn.name}"] = "1"
+        sink_fx = {
+            k: v
+            for k, v in fx.items()
+            if not k.startswith((_sql.SUB_PARAM_PREFIX, "drop:"))
+        }
+        _sql.merge_aliases(out_aliases, sink_fx)
 
     def check_expr_calls(
-        roots: list[ast.AST],
+        roots: Sequence[ast.AST],
         stmt_line: int,
-        env: SqlEnv,
+        env: _sql.SqlEnv,
         aliases: dict[str, str],
         scope_shadows: frozenset[str] = mod_shadows,
-    ) -> None:
+        effects: dict[str, dict[str, str]] | None = None,
+    ) -> tuple[
+        dict[int, _sql.SqlVal | None] | None,
+        dict[int, tuple[str | None, str | None]] | None,
+    ]:
         """Record checked calls and queue unmarked/dynamic calls for marker checks."""
-        checked: list[tuple[ast.Call, str, frozenset[str], dict[str, str]]] = []
+        checked: list[
+            tuple[ast.Call, str, frozenset[str], dict[str, str], _sql.SqlEnv, bool]
+        ] = []
+        arg_sqls: dict[int, _sql.SqlVal | None] = {}
+        out_calls: dict[int, _sql.SqlVal | None] = {}
+        out_binds: dict[int, tuple[str | None, str | None]] = {}
+        effect_names = _ast.effect_target_names(aliases, effects, _sql.FN_FX_PREFIX)
         for root in roots:
-            for node, shadows, lam_scopes in _stmt_nodes_scoped(root):
-                if not isinstance(node, ast.Call):
-                    continue
-                call_aliases = aliases
-                if lam_scopes:
-                    call_aliases = dict(aliases)
-                    for param_names, defs in lam_scopes:
-                        bound = {
-                            name: m
-                            for name, d in defs
-                            if (m := _exec_alias_method(d, call_aliases)) is not None
-                        }
-                        for param in param_names:
-                            call_aliases.pop(param, None)
-                        call_aliases.update(bound)
-                if (
-                    method := _checked_call_method(
-                        node, call_aliases, scope_shadows | shadows
+            fast_calls, events, walrus_uncond, ranks = _ast.scoped_call_plan(
+                root, has_walrus, effect_names
+            )
+            if fast_calls is not None:
+                for node, shadows, expr_scopes in fast_calls:
+                    assert isinstance(node, ast.Call)
+                    call_a = _al.scope_call_aliases(aliases, expr_scopes)
+                    if (
+                        method := _al.checked_call_method(
+                            node, call_a, scope_shadows | shadows
+                        )
+                    ) is not None:
+                        has_exec = _al.exec_alias_method(node.func, call_a) is not None
+                        checked.append((node, method, shadows, call_a, env, has_exec))
+                        _ast.bump_line_counts(line_counts, node)
+                continue
+            assert events is not None
+            eff_env, eff_aliases = dict(env), dict(aliases)
+            lam_envs: dict[int, _sql.SqlEnv] = {}
+            lam_aliases: dict[int, dict[str, str]] = {}
+            func_snaps: dict[int, tuple[str | None, bool, bool]] = {}
+            call_sqls = out_calls
+            pending_args: list[
+                tuple[int, int, ast.AST, frozenset[str], tuple[_ast.ExprScope, ...]]
+            ] = []
+            pending_binds: list[tuple[int, ast.expr]] = []
+            if isinstance(root, (ast.Assign, ast.AnnAssign)) and root.value is not None:
+                p_stack: list[tuple[ast.expr, ast.expr]] = [
+                    (t, root.value)
+                    for t in (
+                        root.targets if isinstance(root, ast.Assign) else [root.target]
                     )
-                ) is not None:
-                    checked.append((node, method, shadows, call_aliases))
-                    end_line = node.end_lineno or node.lineno
-                    for line in range(node.lineno, end_line + 1):
-                        line_counts[line] = line_counts.get(line, 0) + 1
-        for call, method, shadows, call_aliases in checked:
-            if (
-                method in ALWAYS_BOUNDED_METHODS
-                or _exec_alias_method(call.func, call_aliases) is None
-            ):
+                ]
+                while p_stack:
+                    pt, pv = p_stack.pop()
+                    if (
+                        _sql.is_plain_seq_pair(pt, pv)
+                        and isinstance(pt, (ast.Tuple, ast.List))
+                        and isinstance(pv, (ast.Tuple, ast.List))
+                    ):
+                        p_stack.extend(zip(pt.elts, pv.elts, strict=True))
+                    elif not isinstance(pv, ast.Constant):
+                        pending_binds.append((ranks.get(id(pv), 0), pv))
+
+            for ev_rank, kind, node, shadows, expr_scopes in events:
+                lids = [s[1] for s in expr_scopes if s[0] == "lam"]
+                cur_lid = lids[-1] if lids and isinstance(lids[-1], int) else None
+                if kind == "ne":
+                    if cur_lid is None:
+                        _al.flush_arg_snaps(
+                            pending_args,
+                            eff_env,
+                            eff_aliases,
+                            arg_sqls,
+                            call_sqls,
+                            scope_shadows,
+                            ev_rank,
+                        )
+                        _flush_bind_snaps(
+                            pending_binds, eff_aliases, out_binds, ev_rank
+                        )
+                        t_env, t_a = eff_env, eff_aliases
+                    else:
+                        if cur_lid not in lam_aliases:
+                            b_env, b_a = _scope_state(
+                                expr_scopes[:-1],
+                                eff_env,
+                                eff_aliases,
+                                lam_envs,
+                                lam_aliases,
+                            )
+                            lam_envs[cur_lid] = dict(b_env)
+                            lam_aliases[cur_lid] = dict(b_a)
+                        t_env, t_a = lam_envs[cur_lid], lam_aliases[cur_lid]
+                        _al.flush_arg_snaps(
+                            pending_args,
+                            t_env,
+                            t_a,
+                            arg_sqls,
+                            call_sqls,
+                            scope_shadows,
+                            ev_rank,
+                        )
+                    assert isinstance(node, ast.NamedExpr)
+                    _al.apply_one_named_expr(
+                        node,
+                        t_env,
+                        t_a,
+                        uncond=walrus_uncond[id(node)],
+                        eval_aliases=_al.scope_call_aliases(t_a, expr_scopes),
+                    )
+                    continue
+                assert isinstance(node, ast.Call)
+                s_env, s_a = _scope_state(
+                    expr_scopes, eff_env, eff_aliases, lam_envs, lam_aliases
+                )
+                call_a = _al.scope_call_aliases(s_a, expr_scopes)
+                if kind == "func":
+                    method = _al.checked_call_method(
+                        node, call_a, scope_shadows | shadows
+                    )
+                    has_exec = (
+                        method is not None
+                        and _al.exec_alias_method(node.func, call_a) is not None
+                    )
+                    func_sa = _sql.is_sa_text_call(
+                        node.func, _sa.sa_refs(call_a, shadows | scope_shadows)
+                    )
+                    func_snaps[id(node)] = (method, has_exec, func_sa)
+                    if has_exec and (arg := _sql.execute_sql_arg(node)) is not None:
+                        pending_args.append(
+                            (ranks.get(id(arg), 0), id(node), arg, shadows, expr_scopes)
+                        )
+                    continue
+                method, has_exec, func_sa = func_snaps[id(node)]
+                if method is not None:
+                    _al.flush_arg_snaps(
+                        pending_args,
+                        s_env,
+                        s_a,
+                        arg_sqls,
+                        call_sqls,
+                        scope_shadows,
+                        only_id=id(node),
+                    )
+                    snap_a = dict(call_a) if not expr_scopes else call_a
+                    checked.append(
+                        (node, method, shadows, snap_a, dict(s_env), has_exec)
+                    )
+                    _ast.bump_line_counts(line_counts, node)
+                else:
+                    call_sqls[id(node)] = _sa.eval_scoped_sql(
+                        node,
+                        s_env,
+                        call_a,
+                        shadows,
+                        scope_shadows,
+                        call_sqls,
+                        func_sa,
+                    )
+                if (
+                    effects
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id in effect_names
+                ):
+                    _al.flush_arg_snaps(
+                        pending_args,
+                        eff_env,
+                        eff_aliases,
+                        arg_sqls,
+                        call_sqls,
+                        scope_shadows,
+                        ev_rank,
+                    )
+                    _flush_bind_snaps(pending_binds, eff_aliases, out_binds, ev_rank)
+                    _al.apply_call_side_effects(
+                        node,
+                        eff_aliases,
+                        effects,
+                        eff_env,
+                    )
+        for call, method, shadows, call_aliases, node_env, has_exec in checked:
+            if method in _sql.ALWAYS_BOUNDED_METHODS or not has_exec:
                 needs_marker = True
             else:
-                call_env = (
-                    {k: v for k, v in env.items() if k not in shadows}
-                    if shadows
-                    else env
+                arg = None if id(call) in arg_sqls else _sql.execute_sql_arg(call)
+                sql = (
+                    arg_sqls[id(call)]
+                    if id(call) in arg_sqls
+                    else None
+                    if arg is None
+                    else _sa.eval_scoped_sql(arg, node_env, call_aliases, shadows)
                 )
-                arg = _execute_sql_arg(call)
-                sql = None if arg is None else eval_sql_expr(arg, call_env)
-                needs_marker = sql is None or has_val_top_level_dml(sql)
+                needs_marker = sql is None or _sql.has_val_top_level_dml(sql)
             if needs_marker:
                 pending_checks.append((call, stmt_line, len(checked), method))
+        return (out_calls or None), (out_binds or None)
 
     def check_stmt_calls(
         stmt: ast.stmt,
-        env: SqlEnv,
+        env: _sql.SqlEnv,
         aliases: dict[str, str],
         scope_shadows: frozenset[str] = mod_shadows,
-    ) -> None:
-        """Flag forbidden while loops and unmarked or dynamic DB execution calls."""
+        effects: dict[str, dict[str, str]] | None = None,
+        seen_aliases: dict[str, str] | None = None,
+    ) -> tuple[
+        dict[int, _sql.SqlVal | None] | None,
+        dict[int, tuple[str | None, str | None]] | None,
+    ]:
+        """Apply call/walrus side effects and check calls owned by `stmt`."""
+        _al.apply_named_exprs(
+            stmt, env, aliases, scan=has_walrus_or_setattr, apply_walrus=False
+        )
+        if seen_aliases is not None:
+            _sql.merge_aliases(seen_aliases, aliases)
         if isinstance(stmt, ast.While):
             violations.append(
                 f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
             )
-        check_expr_calls([stmt], stmt.lineno, env, aliases, scope_shadows)
+        root: ast.AST = stmt.subject if isinstance(stmt, ast.Match) else stmt
+        res = check_expr_calls(
+            [root], stmt.lineno, env, aliases, scope_shadows, effects
+        )
+        _al.apply_named_exprs(
+            stmt, env, aliases, scan=has_walrus_or_setattr, apply_calls=False
+        )
+        if seen_aliases is not None:
+            _sql.merge_aliases(seen_aliases, aliases)
+        return res
+
+    def _walk_block(
+        st: BlockState,
+        block: list[ast.stmt],
+        b_env: _sql.SqlEnv,
+        b_aliases: dict[str, str],
+        rebound: set[str] | None = None,
+        trailing: Sequence[ast.stmt] = (),
+    ) -> dict[str, str]:
+        """Walk a nested block inheriting dict bindings and merge aliases."""
+        b_dicts = st.dicts - rebound if rebound else st.dicts
+        ctx = replace(
+            st.ctx,
+            dict_vars=b_dicts,
+            enclosing_trailing=trailing,
+            enclosing_vars=st.vars,
+            scope_effects=st.effects,
+            check_def_calls=True,
+        )
+        seen = walk_stmts(block, b_env, b_aliases, ctx)
+        _sql.merge_aliases(st.aliases, seen)
+        if rebound:
+            st.dicts.intersection_update(b_dicts | rebound)
+        return seen
+
+    def _check_def_header(st: BlockState, stmt: ast.stmt) -> None:
+        """Check definition-time decorators and defaults when enabled."""
+        if st.ctx.check_def_calls:
+            check_stmt_calls(
+                stmt, st.env, st.aliases, st.ctx.scope_shadows, seen_aliases=st.seen
+            )
+
+    def _walk_fn_stmt(
+        st: BlockState,
+        stmt: ast.FunctionDef | ast.AsyncFunctionDef,
+        later_stmts: list[ast.stmt],
+    ) -> None:
+        """Walk a nested function definition with closure and sink isolation."""
+        _check_def_header(st, stmt)
+        _patch.invalidate_fresh_loads(stmt, st.aliases, st.vars)
+        ctx = st.ctx
+        fn_env = dict(ctx.enclosing_env if ctx.enclosing_env is not None else st.env)
+        fn_aliases = dict(st.aliases)
+        if ctx.enclosing_aliases is not None:
+            _sql.clear_sa_aliases(fn_aliases)
+            for k, v in ctx.enclosing_aliases.items():
+                if k.startswith((_sql.SA_MOD_PREFIX, _sql.SA_TEXT_PREFIX)):
+                    fn_aliases[k] = v
+        later_found = _al.later_aliases(
+            later_stmts, st.aliases, include_sa_imports=True
+        )
+        _sql.merge_aliases(fn_aliases, later_found)
+        nonlocals = _sql.decl_names(stmt, ast.Nonlocal, enabled=has_nonlocal)
+        global_names = _sql.decl_names(stmt, ast.Global, enabled=has_global)
+        later_nonlocals = (
+            set().union(
+                *(_sql.decl_names(s, ast.Nonlocal, enabled=True) for s in later_stmts)
+            )
+            if has_nonlocal
+            else set()
+        )
+        fn_globals_mutated = global_names & _sa.mutated_names(
+            stmt.body, include_calls=False
+        )
+        fn_args = _sql.arg_names(stmt.args)
+        fn_shared = fn_args | nonlocals | later_nonlocals
+        fn_rebound = fn_shared | global_names | _sa.mutated_names(later_stmts)
+        fn_sa_rebound = (
+            fn_shared
+            | fn_globals_mutated
+            | _sa.mutated_names(later_stmts, include_calls=False)
+        )
+        _sql.drop_names(fn_env, fn_rebound)
+        _sql.clear_sa_aliases(fn_aliases, fn_sa_rebound)
+        _sa.drop_sa_attr_and_star(later_stmts, fn_aliases)
+        _sa.merge_later_sa_aliases(
+            fn_aliases, later_found, later_stmts, fn_shared | fn_globals_mutated
+        )
+        _ast.copy_global_aliases(fn_aliases, mod_aliases, global_names)
+        _ast.clear_alias_names(fn_aliases, fn_args)
+        for name, default in _sql.param_default_pairs(stmt.args):
+            if method := _al.exec_alias_method(default, st.aliases):
+                fn_aliases[name] = method
+            if km := _al.dict_key_alias_method(default, st.aliases):
+                fn_aliases[f"{_sql.KEY_ALIAS_PREFIX}{name}"] = km
+        fn_shadows = ctx.closure_shadows | _sa.scope_introspect_shadows(
+            stmt.body, stmt.args
+        )
+        fn_dicts = (
+            ctx.enclosing_dicts if ctx.enclosing_dicts is not None else st.dicts
+        ) - fn_rebound
+        fn_seen = walk_stmts(
+            stmt.body,
+            fn_env,
+            fn_aliases,
+            WalkCtx(
+                dict_vars=fn_dicts,
+                scope_shadows=fn_shadows,
+                closure_shadows=fn_shadows,
+                enclosing_vars=st.vars | fn_args,
+                scope_effects=dict(st.effects),
+            ),
+        )
+        summarize_fn_effects(
+            stmt, fn_aliases, st.aliases, global_names, nonlocals, st.effects
+        )
+        if ctx.check_def_calls:
+            _sql.drop_names(st.env, nonlocals | global_names | {stmt.name})
+            _sql.clear_sa_aliases(st.aliases, nonlocals | fn_globals_mutated)
+            _sql.clear_alias_name(st.aliases, stmt.name)
+            if ret_sink := _al.fn_sink_return(stmt, fn_seen):
+                st.aliases[f"{_sql.SINK_RET_PREFIX}{stmt.name}"] = ret_sink
+
+    def _walk_cls_stmt(
+        st: BlockState, stmt: ast.ClassDef, later_stmts: list[ast.stmt]
+    ) -> None:
+        """Walk a class definition body while keeping enclosing bindings separate."""
+        _check_def_header(st, stmt)
+        _patch.invalidate_fresh_loads(stmt, st.aliases, st.vars)
+        ctx = st.ctx
+        cls_env = dict(st.env)
+        cls_mutated = _sa.mutated_names(later_stmts)
+        cls_sa_mutated = _sa.mutated_names(later_stmts, include_calls=False)
+        _sql.drop_names(cls_env, cls_mutated)
+        cls_aliases = _sa.copy_aliases_dropping_sa(
+            st.aliases, cls_sa_mutated, later_stmts
+        )
+        cls_dicts = st.dicts - cls_mutated
+        _al.bind_class_attrs(stmt, cls_aliases, cls_aliases)
+        cls_ctx = replace(
+            ctx,
+            enclosing_env=cls_env if ctx.enclosing_env is None else ctx.enclosing_env,
+            dict_vars=cls_dicts,
+            enclosing_dicts=(
+                cls_dicts if ctx.enclosing_dicts is None else ctx.enclosing_dicts
+            ),
+            enclosing_aliases=(
+                cls_aliases if ctx.enclosing_aliases is None else ctx.enclosing_aliases
+            ),
+            enclosing_trailing=later_stmts,
+            check_def_calls=True,
+            scope_shadows=ctx.closure_shadows | _sa.scope_introspect_shadows(stmt.body),
+            enclosing_vars=st.vars,
+            scope_effects=dict(st.effects),
+        )
+        _sql.merge_aliases(
+            st.aliases, walk_stmts(stmt.body, cls_env, cls_aliases, cls_ctx)
+        )
+        _al.bind_class_attrs(stmt, cls_aliases, st.aliases)
+        _sql.drop_names(
+            st.env,
+            _sql.decl_names(
+                stmt, ast.Nonlocal, ast.Global, enabled=has_global or has_nonlocal
+            ),
+        )
+        _sql.merge_aliases(st.seen, st.aliases)
+
+    def _walk_for_stmt(
+        st: BlockState, stmt: ast.For | ast.AsyncFor, later_stmts: list[ast.stmt]
+    ) -> None:
+        """Walk `for`/`async for` body and `orelse` branches cleanly."""
+        iter_sql = _sql.eval_sql_expr(stmt.iter, st.env, _sa.sa_refs(st.aliases))
+        loop_targets = _sql.target_names(stmt.target)
+        body_mutated = _sa.mutated_names(stmt.body)
+        body_sa_mutated = _sa.mutated_names(stmt.body, include_calls=False)
+        for_env = dict(st.env)
+        _sql.drop_names(for_env, body_mutated - loop_targets)
+        _ast.invalidate_sql_target(stmt.target, for_env)
+        if iter_sql is not None:
+            _sql.bind_target_names(stmt.target, iter_sql, for_env, id(stmt))
+        for_aliases = _sa.copy_aliases_dropping_sa(
+            st.aliases, body_sa_mutated, stmt.body
+        )
+        _ast.clear_alias_names(for_aliases, loop_targets)
+        _al.bind_for_aliases(stmt.target, stmt.iter, for_aliases, st.aliases)
+        _sql.merge_aliases(for_aliases, _al.later_aliases(stmt.body, for_aliases))
+        _walk_block(st, stmt.body, for_env, for_aliases, loop_targets, later_stmts)
+        orelse_env = dict(st.env)
+        _ast.invalidate_sql_target(stmt.target, orelse_env)
+        _sql.drop_names(orelse_env, body_mutated)
+        orelse_aliases = _sa.copy_aliases_dropping_sa(
+            st.aliases, body_sa_mutated | loop_targets, stmt.body
+        )
+        _walk_block(st, stmt.orelse, orelse_env, orelse_aliases, trailing=later_stmts)
+
+    def _walk_match_stmt(
+        st: BlockState, stmt: ast.Match, later_stmts: list[ast.stmt]
+    ) -> None:
+        """Walk every `match` case guard and body cleanly."""
+        for case in stmt.cases:
+            case_names = _sql.pattern_bound_names(case.pattern)
+            case_env = dict(st.env)
+            _sql.drop_names(case_env, case_names)
+            case_aliases = dict(st.aliases)
+            _ast.clear_alias_names(case_aliases, case_names)
+            if case.guard is not None:
+                check_expr_calls(
+                    [case.guard],
+                    getattr(case.guard, "lineno", stmt.lineno),
+                    case_env,
+                    case_aliases,
+                    st.ctx.scope_shadows,
+                    st.effects,
+                )
+                _al.apply_call_side_effects(
+                    case.guard, case_aliases, st.effects, case_env
+                )
+                _al.apply_named_exprs(
+                    case.guard,
+                    case_env,
+                    case_aliases,
+                    scan=has_walrus_or_setattr,
+                    apply_calls=False,
+                )
+            _walk_block(st, case.body, case_env, case_aliases, case_names, later_stmts)
+
+    def _walk_try_stmt(
+        st: BlockState, stmt: ast.Try | ast.TryStar, later_stmts: list[ast.stmt]
+    ) -> None:
+        """Walk `try` body, except handlers, `orelse`, and `finalbody`."""
+
+        def walk_try_branch(
+            block: list[ast.stmt],
+            drop_env: set[str],
+            drop_sa: set[str],
+            src_nodes: list[ast.stmt],
+            rebound: set[str] | None = None,
+        ) -> None:
+            """Walk one try branch with dropped SQL and SA bindings."""
+            if not block:
+                return
+            b_env = dict(st.env)
+            _sql.drop_names(b_env, drop_env)
+            b_aliases = _sa.copy_aliases_dropping_sa(
+                st.aliases, drop_sa, src_nodes, drop_fresh=rebound or ()
+            )
+            _walk_block(st, block, b_env, b_aliases, rebound, later_stmts)
+
+        _walk_block(st, stmt.body, st.env, st.aliases, trailing=later_stmts)
+        try_mut = _sa.mutated_names(stmt.body)
+        try_sa = _sa.mutated_names(stmt.body, include_calls=False)
+        handlers: list[ast.stmt] = []
+        for handler in stmt.handlers:
+            h_names = {handler.name} if handler.name else set()
+            walk_try_branch(
+                handler.body, try_mut | h_names, try_sa | h_names, stmt.body, h_names
+            )
+            handlers.extend(handler.body)
+        walk_try_branch(stmt.orelse, try_mut, try_sa, stmt.body)
+        pre_fin = [*stmt.body, *handlers, *stmt.orelse]
+        walk_try_branch(
+            stmt.finalbody,
+            _sa.mutated_names(pre_fin),
+            _sa.mutated_names(pre_fin, include_calls=False),
+            pre_fin,
+        )
+
+    def _walk_other_compound(
+        st: BlockState,
+        stmt: ast.stmt,
+        child_blocks: list[list[ast.stmt]],
+        later_stmts: list[ast.stmt],
+    ) -> list[dict[str, str]]:
+        """Walk `if`, `with`/`async with`, and `while` compound blocks."""
+        block_seens: list[dict[str, str]] = []
+        for block in child_blocks:
+            child_env, child_aliases = dict(st.env), dict(st.aliases)
+            if isinstance(stmt, (ast.With, ast.AsyncWith)):
+                for item in stmt.items:
+                    if item.optional_vars is not None:
+                        _ast.invalidate_sql_target(item.optional_vars, child_env)
+                        wnames = _sql.target_names(item.optional_vars)
+                        child_aliases = _sa.copy_aliases_dropping_sa(
+                            child_aliases, wnames, drop_fresh=wnames
+                        )
+                        _al.merge_target_method(
+                            child_aliases,
+                            item.optional_vars,
+                            _al.exec_alias_method(item.context_expr, st.aliases),
+                        )
+            if isinstance(stmt, ast.While):
+                _sql.drop_names(child_env, _sa.mutated_names(stmt.body))
+                _sql.clear_sa_aliases(
+                    child_aliases, _sa.mutated_names(stmt.body, include_calls=False)
+                )
+                _sa.drop_sa_attr_and_star(stmt.body, child_aliases)
+            block_seens.append(
+                _walk_block(st, block, child_env, child_aliases, trailing=later_stmts)
+            )
+        return block_seens
 
     def walk_stmts(
         stmts: list[ast.stmt],
-        env: SqlEnv,
+        env: _sql.SqlEnv,
         aliases: dict[str, str],
-        enclosing_env: SqlEnv | None = None,
-        dict_vars: set[str] | None = None,
-        enclosing_dicts: set[str] | None = None,
-        *,
-        check_def_calls: bool = True,
-        scope_shadows: frozenset[str] = mod_shadows,
-        closure_shadows: frozenset[str] = mod_shadows,
+        ctx: WalkCtx,
     ) -> dict[str, str]:
         """Walk statements sequentially; return union of DB aliases seen in blocks."""
         local_env = dict(env)
-        local_aliases = dict(aliases)
-        seen_aliases = dict(aliases)
-        local_dicts = set(dict_vars or ())
-
-        def walk_block(
-            block: list[ast.stmt],
-            block_env: SqlEnv,
-            block_aliases: dict[str, str],
-            rebound: set[str] | None = None,
-        ) -> None:
-            """Walk a nested block inheriting dict bindings and merge aliases."""
-            block_dicts = local_dicts - rebound if rebound else local_dicts
-            _merge_aliases(
-                local_aliases,
-                walk_stmts(
-                    block,
-                    block_env,
-                    block_aliases,
-                    enclosing_env=enclosing_env,
-                    dict_vars=block_dicts,
-                    enclosing_dicts=enclosing_dicts,
-                    scope_shadows=scope_shadows,
-                    closure_shadows=closure_shadows,
-                ),
-            )
-            if rebound:
-                local_dicts.intersection_update(block_dicts | rebound)
-
-        def check_header(stmt: ast.stmt) -> None:
-            """Check definition-time decorators and defaults when enabled."""
-            if check_def_calls:
-                _apply_named_exprs(stmt, local_env, local_aliases)
-                _merge_aliases(seen_aliases, local_aliases)
-                check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
-
+        st = BlockState(
+            env=local_env,
+            aliases=dict(aliases),
+            seen=dict(aliases),
+            dicts=set(ctx.dict_vars or ()),
+            effects=mod_effects if ctx.scope_effects is None else ctx.scope_effects,
+            vars=(
+                set(ctx.enclosing_vars)
+                | set(local_env)
+                | _sa.mutated_names(stmts, include_calls=False)
+            ),
+            ctx=ctx,
+        )
         for idx, stmt in enumerate(stmts):
+            later_stmts = [*stmts[idx + 1 :], *ctx.enclosing_trailing]
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                check_header(stmt)
-                fn_env = dict(enclosing_env if enclosing_env is not None else local_env)
-                fn_aliases = dict(local_aliases)
-                _merge_aliases(
-                    fn_aliases, _later_aliases(stmts[idx + 1 :], local_aliases)
+                _walk_fn_stmt(st, stmt, later_stmts)
+            elif isinstance(stmt, ast.ClassDef):
+                _walk_cls_stmt(st, stmt, later_stmts)
+            else:
+                calls, bind_snaps = check_stmt_calls(
+                    stmt, st.env, st.aliases, ctx.scope_shadows, st.effects, st.seen
                 )
-                nonlocals = _decl_names(stmt, ast.Nonlocal, enabled=has_nonlocal)
-                fn_rebound = (
-                    _arg_names(stmt.args) | nonlocals | _mutated_names(stmts[idx + 1 :])
-                )
-                _drop_names(fn_env, fn_rebound)
-                for name in _arg_names(stmt.args):
-                    _clear_alias_name(fn_aliases, name)
-                for name, default in _param_default_pairs(stmt.args):
-                    if method := _exec_alias_method(default, local_aliases):
-                        fn_aliases[name] = method
-                    if km := _dict_key_alias_method(default, local_aliases):
-                        fn_aliases[f"{_KEY_ALIAS_PREFIX}{name}"] = km
-                fn_shadows = closure_shadows | _scope_introspect_shadows(
-                    stmt.body, stmt.args
-                )
-                fn_dicts = (
-                    enclosing_dicts if enclosing_dicts is not None else local_dicts
-                ) - fn_rebound
-                walk_stmts(
-                    stmt.body,
-                    fn_env,
-                    fn_aliases,
-                    dict_vars=fn_dicts,
-                    scope_shadows=fn_shadows,
-                    closure_shadows=fn_shadows,
-                )
-                if check_def_calls:
-                    decls = _decl_names(
-                        stmt,
-                        ast.Nonlocal,
-                        ast.Global,
-                        enabled=has_global or has_nonlocal,
-                    )
-                    _drop_names(local_env, decls | {stmt.name})
-                    _clear_alias_name(local_aliases, stmt.name)
-                continue
-            if isinstance(stmt, ast.ClassDef):
-                check_header(stmt)
-                cls_env, cls_aliases = dict(local_env), dict(local_aliases)
-                cls_mutated = _mutated_names(stmts[idx + 1 :])
-                _drop_names(cls_env, cls_mutated)
-                cls_dicts = local_dicts - cls_mutated
-                body_enclosing = enclosing_env if enclosing_env is not None else cls_env
-                body_dicts = (
-                    enclosing_dicts if enclosing_dicts is not None else cls_dicts
-                )
-                cls_shadows = closure_shadows | _scope_introspect_shadows(stmt.body)
-                _merge_aliases(
-                    local_aliases,
-                    walk_stmts(
-                        stmt.body,
-                        cls_env,
-                        cls_aliases,
-                        enclosing_env=body_enclosing,
-                        dict_vars=cls_dicts,
-                        enclosing_dicts=body_dicts,
-                        scope_shadows=cls_shadows,
-                        closure_shadows=closure_shadows,
+                eff_node = stmt.subject if isinstance(stmt, ast.Match) else stmt
+                _al.apply_call_side_effects(eff_node, st.aliases, st.effects, st.env)
+                if has_dyn_ns and _patch.has_dynamic_namespace_write(stmt, ns_roots):
+                    st.env.clear()
+                    _sql.clear_sa_aliases(st.aliases)
+                bind_assignment(
+                    stmt,
+                    st.env,
+                    st.aliases,
+                    st.dicts,
+                    AssignCtx(
+                        scope_vars=st.vars,
+                        call_overrides=calls,
+                        alias_overrides=bind_snaps,
                     ),
                 )
-                _merge_aliases(seen_aliases, local_aliases)
-                continue
-            _apply_named_exprs(stmt, local_env, local_aliases)
-            _merge_aliases(seen_aliases, local_aliases)
-            if isinstance(stmt, ast.Match):
-                check_expr_calls(
-                    [stmt.subject],
-                    stmt.lineno,
-                    local_env,
-                    local_aliases,
-                    scope_shadows,
-                )
-            else:
-                check_stmt_calls(stmt, local_env, local_aliases, scope_shadows)
-            _bind_assignment(stmt, local_env, local_aliases, local_dicts)
-            _merge_aliases(seen_aliases, local_aliases)
-            if isinstance(stmt, (ast.For, ast.AsyncFor)):
-                iter_sql = eval_sql_expr(stmt.iter, local_env)
-                target_names = _target_names(stmt.target)
-                for_env, for_aliases = dict(local_env), dict(local_aliases)
-                _drop_names(for_env, _mutated_names(stmt.body) - target_names)
-                _invalidate_sql_target(stmt.target, for_env)
-                if iter_sql is not None:
-                    _bind_target_names(stmt.target, iter_sql, for_env, id(stmt))
-                for name in target_names:
-                    _clear_alias_name(for_aliases, name)
-                _bind_for_aliases(stmt.target, stmt.iter, for_aliases, local_aliases)
-                walk_block(stmt.body, for_env, for_aliases, target_names)
-                orelse_env = dict(local_env)
-                _invalidate_sql_target(stmt.target, orelse_env)
-                _drop_names(orelse_env, _mutated_names(stmt.body))
-                walk_block(stmt.orelse, orelse_env, dict(local_aliases))
-                _drop_names(local_env, _mutated_names([stmt]))
-                _merge_aliases(seen_aliases, local_aliases)
-            elif isinstance(stmt, ast.Match):
-                for case in stmt.cases:
-                    case_names = _pattern_bound_names(case.pattern)
-                    case_env = dict(local_env)
-                    _drop_names(case_env, case_names)
-                    if case.guard is not None:
-                        check_expr_calls(
-                            [case.guard],
-                            getattr(case.guard, "lineno", stmt.lineno),
-                            case_env,
-                            local_aliases,
-                            scope_shadows,
-                        )
-                    walk_block(case.body, case_env, dict(local_aliases), case_names)
-                _drop_names(local_env, _mutated_names([stmt]))
-                _merge_aliases(seen_aliases, local_aliases)
-            elif isinstance(stmt, (ast.Try, ast.TryStar)):
-                walk_block(stmt.body, local_env, local_aliases)
-                try_mutated = _mutated_names(stmt.body)
-                handler_stmts: list[ast.stmt] = []
-                for handler in stmt.handlers:
-                    h_names = {handler.name} if handler.name else set()
-                    h_env = dict(local_env)
-                    _drop_names(h_env, try_mutated | h_names)
-                    walk_block(handler.body, h_env, dict(local_aliases), h_names)
-                    handler_stmts.extend(handler.body)
-                else_env = dict(local_env)
-                _drop_names(else_env, try_mutated)
-                walk_block(stmt.orelse, else_env, dict(local_aliases))
-                fin_env = dict(local_env)
-                _drop_names(
-                    fin_env, _mutated_names([*stmt.body, *handler_stmts, *stmt.orelse])
-                )
-                walk_block(stmt.finalbody, fin_env, dict(local_aliases))
-                _drop_names(local_env, _mutated_names([stmt]))
-                _merge_aliases(seen_aliases, local_aliases)
-            elif child_blocks := list(_child_stmt_blocks(stmt)):
-                for block in child_blocks:
-                    child_env, child_aliases = dict(local_env), dict(local_aliases)
-                    if isinstance(stmt, (ast.With, ast.AsyncWith)):
-                        for item in stmt.items:
-                            if item.optional_vars is not None:
-                                _invalidate_sql_target(item.optional_vars, child_env)
-                    if isinstance(stmt, ast.While):
-                        _drop_names(child_env, _mutated_names(stmt.body))
-                    walk_block(block, child_env, child_aliases)
-                _drop_names(local_env, _mutated_names([stmt]))
-                _merge_aliases(seen_aliases, local_aliases)
-        return seen_aliases
+                _patch.invalidate_fresh_loads(stmt, st.aliases, st.vars)
+                _sql.merge_aliases(st.seen, st.aliases)
+                block_seens: list[dict[str, str]] | None = None
+                if isinstance(stmt, (ast.For, ast.AsyncFor)):
+                    _walk_for_stmt(st, stmt, later_stmts)
+                elif isinstance(stmt, ast.Match):
+                    _walk_match_stmt(st, stmt, later_stmts)
+                elif isinstance(stmt, (ast.Try, ast.TryStar)):
+                    _walk_try_stmt(st, stmt, later_stmts)
+                elif child_blocks := list(_sql.child_stmt_blocks(stmt)):
+                    block_seens = _walk_other_compound(
+                        st, stmt, child_blocks, later_stmts
+                    )
+                else:
+                    continue
+                _al.invalidate_after_compound(stmt, st.env, st.aliases)
+                if block_seens is not None:
+                    _sa.merge_branch_sa_aliases(stmt, block_seens, st.aliases)
+                _sql.merge_aliases(st.seen, st.aliases)
+        _sql.clear_sa_aliases(st.seen)
+        st.seen.update(_ast.sa_only(st.aliases))
+        return st.seen
 
     # Pass 1: evaluate top-level statements and definition headers in order.
-    mod_env: SqlEnv = {}
-    mod_aliases: dict[str, str] = {}
-    mod_dicts: set[str] = set()
-    top_defs: list[ast.stmt] = []
-    for top in tree.body:
-        if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            _apply_named_exprs(top, mod_env, mod_aliases)
-            check_stmt_calls(top, mod_env, mod_aliases)
-            top_defs.append(top)
-        elif list(_child_stmt_blocks(top)):
-            mod_aliases.update(
-                walk_stmts([top], mod_env, mod_aliases, dict_vars=mod_dicts)
+    mod_env: _sql.SqlEnv = {}
+    mod_aliases: dict[str, str] = (
+        {_sql.SA_DISABLED_KEY: "1"}
+        if has_dyn_ns
+        or (
+            "sqlalchemy" in source
+            and _patch.is_sa_monkeypatched(
+                tree, has_sys=has_sys, has_builtins=has_builtins
             )
-            _drop_names(mod_env, _mutated_names([top]))
+        )
+        else {}
+    )
+    if _FRESH_CTOR_RE.search(source):
+        for cname in _patch.collect_fresh_shadows(
+            tree,
+            _patch.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"},
+            has_builtins=has_builtins,
+        ):
+            mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
+    mod_dicts: set[str] = set()
+    mod_vars = _sa.mutated_names(tree.body, include_calls=False)
+    top_defs: list[tuple[int, ast.stmt, dict[str, str]]] = []
+    for top_idx, top in enumerate(tree.body):
+        if isinstance(top, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
+            _patch.invalidate_fresh_loads(top, mod_aliases, mod_vars)
+            mod_env.pop(top.name, None)
+            _sql.clear_alias_name(mod_aliases, top.name)
+            snap_sa = _ast.sa_only(mod_aliases)
+            if isinstance(top, ast.ClassDef):
+                _al.bind_class_attrs(top, mod_aliases, mod_aliases)
+            elif top.name not in {"upgrade", "downgrade"}:
+                fn_g = _sql.decl_names(top, ast.Global, enabled=has_global)
+                fn_nl = _sql.decl_names(top, ast.Nonlocal, enabled=has_nonlocal)
+                summarize_fn_effects(
+                    top, mod_aliases, mod_aliases, fn_g, fn_nl, mod_effects
+                )
+                top_body_a = dict(mod_aliases)
+                _sql.merge_aliases(top_body_a, _al.later_aliases(top.body, top_body_a))
+                if ret_m := _al.fn_sink_return(top, top_body_a):
+                    mod_aliases[f"{_sql.SINK_RET_PREFIX}{top.name}"] = ret_m
+            top_defs.append((top_idx, top, snap_sa))
+        elif isinstance(top, _ast.COMPOUND_STMT_TYPES):
+            mod_ctx = WalkCtx(
+                dict_vars=mod_dicts,
+                enclosing_trailing=tree.body[top_idx + 1 :],
+                scope_shadows=mod_shadows,
+                closure_shadows=mod_shadows,
+                enclosing_vars=mod_vars,
+            )
+            top_seen = walk_stmts([top], mod_env, mod_aliases, mod_ctx)
+            _sql.merge_aliases(mod_aliases, top_seen)
+            _al.invalidate_after_compound(top, mod_env, mod_aliases)
+            if isinstance(top, ast.Try) and _sql.SA_DISABLED_KEY not in mod_aliases:
+                mod_aliases.update(_sa.guaranteed_try_imports(top))
+            elif isinstance(top, ast.If) and _sql.SA_DISABLED_KEY not in mod_aliases:
+                mod_aliases.update(_ast.sa_only(top_seen))
         else:
-            _apply_named_exprs(top, mod_env, mod_aliases)
-            check_stmt_calls(top, mod_env, mod_aliases)
-            _bind_assignment(top, mod_env, mod_aliases, mod_dicts)
-    _drop_names(mod_env, _decl_names(tree, ast.Global, enabled=has_global))
-    for def_node in top_defs:
-        if hasattr(def_node, "name"):
-            mod_env.pop(def_node.name, None)
-            _clear_alias_name(mod_aliases, def_node.name)
-    mod_env.update(_collect_helper_returns(tree, mod_env))
+            calls, bind_snaps = check_stmt_calls(
+                top, mod_env, mod_aliases, effects=mod_effects
+            )
+            eff_node = top.subject if isinstance(top, ast.Match) else top
+            _al.apply_call_side_effects(eff_node, mod_aliases, mod_effects, mod_env)
+            bind_assignment(
+                top,
+                mod_env,
+                mod_aliases,
+                mod_dicts,
+                AssignCtx(
+                    scope_vars=mod_vars,
+                    call_overrides=calls,
+                    alias_overrides=bind_snaps,
+                ),
+            )
+            _patch.invalidate_fresh_loads(top, mod_aliases, mod_vars)
+    global_rebound = _sa.assigned_global_names(tree, has_global, include_calls=True)
+    _sql.drop_names(
+        mod_env,
+        global_rebound | _sa.mutated_container_globals(tree, has_global=has_global),
+    )
+    _sql.clear_sa_aliases(
+        mod_aliases, _sa.assigned_global_names(tree, has_global, include_calls=False)
+    )
+    _sql.merge_aliases(
+        mod_aliases,
+        _collect_global_sinks(tree, mod_aliases, has_global, scan_exprs=has_walrus),
+    )
+    if has_dyn_ns:
+        mod_env.clear()
+    else:
+        mod_env.update(
+            _al.collect_helper_returns(
+                tree, mod_env, mod_aliases, skip_names=global_rebound
+            )
+        )
 
     # Pass 2: walk every function and class entrypoint with finalized bindings.
-    walk_stmts(
-        top_defs, mod_env, mod_aliases, dict_vars=mod_dicts, check_def_calls=False
-    )
-    marker_ctx = (line_counts, bounded_lines, source_lines)
+    for top_idx, top, snap_sa in top_defs:
+        top_aliases = dict(mod_aliases)
+        alive_sa = {k: v for k, v in snap_sa.items() if k in top_aliases}
+        _sql.clear_sa_aliases(top_aliases)
+        top_aliases.update(alive_sa)
+        p2_ctx = WalkCtx(
+            dict_vars=mod_dicts,
+            check_def_calls=False,
+            enclosing_trailing=tree.body[top_idx + 1 :],
+            scope_shadows=mod_shadows,
+            closure_shadows=mod_shadows,
+            enclosing_vars=mod_vars,
+        )
+        walk_stmts([top], mod_env, top_aliases, p2_ctx)
     for call, stmt_line, stmt_calls_count, method in pending_checks:
-        if not call_has_bounded_marker(call, stmt_line, stmt_calls_count, *marker_ctx):
-            msg = f"DML or dynamic SQL in {method}() needs `# bounded: <why>`"
-            violations.append(f"{filename}:{call.lineno}: {msg}")
+        if not _sql.call_has_bounded_marker(
+            call, stmt_line, stmt_calls_count, line_counts, bounded_lines, source_lines
+        ):
+            violations.append(
+                f"{filename}:{call.lineno}: "
+                f"DML or dynamic SQL in {method}() needs `# bounded: <why>`"
+            )
     return violations

@@ -23,10 +23,18 @@ covers:
   - "infra/main-vm/require-migration-head.sh"
   - "packages/ge-core/tests/test_migration_head_guard.py"
   - "packages/ge-core/tests/test_migration_ci_query.py"
+  - "services/api/tests/migration_dml_guard_aliases.py"
   - "services/api/tests/migration_dml_guard_allowlist.py"
+  - "services/api/tests/migration_dml_guard_ast.py"
+  - "services/api/tests/migration_dml_guard_patch.py"
+  - "services/api/tests/migration_dml_guard_sa.py"
   - "services/api/tests/migration_dml_guard_sql.py"
   - "services/api/tests/migration_dml_guard_support.py"
+  - "services/api/tests/migration_dml_guard_walk.py"
   - "services/api/tests/test_migration_dml_guard.py"
+  - "services/api/tests/test_migration_dml_guard_sa.py"
+  - "services/api/tests/test_migration_dml_guard_scopes.py"
+  - "services/api/tests/test_migration_dml_guard_sinks.py"
 verified:
   by: "migrate-in-process-fixes"
   at: "2026-09-30T23:13:43Z"
@@ -271,9 +279,17 @@ Keep migrations bounded to schema and small data changes. Run large backfills
 as resumable application jobs before or after the schema migration rather than
 holding the migration runner indefinitely (on `2026-12-04`, revision `e3b7a9d41c20`
 ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
-`services/api/tests/test_migration_dml_guard.py` (backed by
+`services/api/tests/test_migration_dml_guard.py` (alongside the focused bypass suites
+`services/api/tests/test_migration_dml_guard_sa.py`,
+`services/api/tests/test_migration_dml_guard_scopes.py`, and
+`services/api/tests/test_migration_dml_guard_sinks.py`, all backed by
 `services/api/tests/migration_dml_guard_support.py`,
-`services/api/tests/migration_dml_guard_sql.py`, and
+`services/api/tests/migration_dml_guard_aliases.py`,
+`services/api/tests/migration_dml_guard_ast.py`,
+`services/api/tests/migration_dml_guard_patch.py`,
+`services/api/tests/migration_dml_guard_sa.py`,
+`services/api/tests/migration_dml_guard_sql.py`,
+`services/api/tests/migration_dml_guard_walk.py`, and
 `services/api/tests/migration_dml_guard_allowlist.py`, with
 `test_migrations_require_bounded_dml` and `test_migration_dml_allowlist_is_dated`)
 enforces this statically on every file
@@ -281,12 +297,12 @@ under `services/api/migrations/versions/`: outside the dated allowlist
 (`_DATED_MIGRATION_DML_ALLOWLIST`), `while` loops are banned and any top-level DML or
 executing statement (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE`, `COPY`, `DO`,
 `CALL`, `CLUSTER`, `VACUUM FULL` / `VACUUM (FULL ...)`, `REFRESH MATERIALIZED`,
-`CREATE [MATERIALIZED VIEW | [GLOBAL|LOCAL] [TEMP] TABLE] ... AS SELECT/WITH/VALUES/TABLE`,
+`CREATE [MATERIALIZED VIEW | [GLOBAL|LOCAL] [TEMP] TABLE] ... AS\s*\(* SELECT/WITH/VALUES/TABLE`,
 `SELECT ... INTO`, `SELECT <fn>(...)` including behind `WITH` CTEs, `VALUES <fn>(...)`, `ALTER TABLE ... USING`,
 `EXPLAIN ... ANALYZE`, `PREPARE`, `EXECUTE`, `op.bulk_insert`, `executemany`, `copy_expert`,
 `copy_from`, `copy_to`, `executescript`, `bulk_insert_mappings`, or `bulk_update_mappings`)
 or unresolvable dynamic SQL in `.execute(...)`, `.exec_driver_sql(...)`, `.scalar(stmt)`,
-`.scalars(stmt)`, aliases thereof, or sink references passed as call arguments outside trigger/function/view DDL requires an unambiguous inline or immediately
+`.scalars(stmt)`, aliases thereof (including dotted attributes, subscript container values, and `.__call__`/`__getattribute__`), or sink references passed as call arguments outside trigger/function/view DDL (only SQLAlchemy `sa.text` / imported `text` helpers resolve statically) requires an unambiguous inline or immediately
 preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
 or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` without `USING`,
 `ADD COLUMN ... DEFAULT`, or `GENERATED ... STORED` inside `.execute(...)` are not flagged statically.
