@@ -19,3 +19,10 @@
   status: pass
   method: "Read landing/tests/footer-style.mjs withoutComments, closingTag, anchorElements and headerNavMarkup, and the new tests in footer-style.test.mjs; the header-guard sentence matches them: comments are stripped one tag at a time, a < not followed by a letter or / is text, a nested link closes at its own </a> by depth, only the call to action's own tags are removed, and an unreadable tag fails. Not read: the build-level style checks in landing-build.test.mjs, which this round does not change."
   details: "Header guard sentence rewritten: one-tag-at-a-time comment stripping, bare < as text, nested links matched by depth, call to action tags alone removed; the sentence is split into short sentences per the repo's ce-noslop pass."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3"
+  at: "2026-12-06T01:51:32.566179Z"
+  kind: reread
+  status: pass
+  method: "Reread the header guard sentence (line 283) against landing/tests/footer-style.mjs: withoutComments, closingTag, expressionEnd and hasSpread. Ran node --test tests/footer-style.test.mjs (59 of 59) and probed each thread's input. Not read: the rest of the note."
+  details: "The header guard sentence now says braced text is read whole, so a comment opener or closing tag inside braces is text, and a backslash-escaped quote inside a braced string does not end it early."

@@ -501,7 +501,14 @@ function tagEnd(html, at) {
 function closingTag(markup, from) {
   let depth = 1;
   for (let i = from + 1; i < markup.length; i++) {
+    // Braced text such as `{'</a>'}` is an expression, so it is skipped whole.
+    if (markup[i] === "{") {
+      i = expressionEnd(markup, i);
+      if (i >= markup.length) return null;
+      continue;
+    }
     if (markup[i] !== "<" || !/[A-Za-z/]/.test(markup[i + 1] ?? "")) continue;
+    // A `</a>` inside a quoted attribute of a descendant is text: tagEnd reads each tag whole, so the link does not end there.
     const end = tagEnd(markup, i + 1);
     if (end < 0) return null;
     const tag = markup.slice(i, end + 1);
@@ -576,6 +583,11 @@ function withoutComments(markup) {
       const end = markup.indexOf(html ? "-->" : "*/}", i + (html ? 4 : 3));
       if (end < 0) return text + markup.slice(i);
       i = end + 3;
+    } else if (markup[i] === "{") {
+      const end = expressionEnd(markup, i);
+      if (end >= markup.length) return text + markup.slice(i);
+      text += markup.slice(i, end + 1);
+      i = end + 1;
     } else if (markup[i] === "<" && /[A-Za-z/]/.test(markup[i + 1] ?? "")) {
       const end = tagEnd(markup, i + 1);
       if (end < 0) return text + markup.slice(i);
@@ -593,7 +605,7 @@ export function headerNavMarkup(source) {
   assert.ok(start >= 0 && end > start && !source.includes("<nav", start + 1), "Header.astro needs exactly one nav element");
   // Comments are not rendered, so they are taken out before any link is read.
   const markup = withoutComments(source.slice(start, end + "</nav>".length));
-  const calls = anchorElements(markup).filter(({ attributes }) => isCallToAction(attributes));
+  const calls = anchorElements(markup).filter(/** Tells whether an anchor is the call to action, by its href. */ ({ attributes }) => isCallToAction(attributes));
   assert.equal(calls.length, 1, "Header.astro needs exactly one link to /#access");
   // Only the call to action's own tags go; its label and any link nested in it stay, so each of those is still read.
   const [call] = calls;
@@ -644,7 +656,7 @@ function jsText(literal) {
 function expressionEnd(html, at) {
   let depth = 0;
   for (let i = at; i < html.length; i++) {
-    if (html[i] === '"' || html[i] === "'" || html[i] === "`") i = Math.max(html.indexOf(html[i], i + 1), i);
+    if (html[i] === '"' || html[i] === "'" || html[i] === "`") i = Math.max(stringEnd(html, i), i);
     else if (html[i] === "{") depth++;
     else if (html[i] === "}" && --depth === 0) return i;
   }
@@ -660,7 +672,7 @@ function hasSpread(markup) {
       if (/^\{\s*\.\.\./.test(markup.slice(i))) return true;
       depth++;
     } else if (char === "}" && depth > 0) depth--;
-    else if (depth > 0 && /["'`]/.test(char)) i = Math.max(markup.indexOf(char, i + 1), i);
+    else if (depth > 0 && /["'`]/.test(char)) i = Math.max(stringEnd(markup, i), i);
     else if (depth === 0 && char === "=") {
       const value = /^\s*(["'])/.exec(markup.slice(i + 1));
       if (value) i = Math.max(markup.indexOf(value[1], i + 1 + value[0].length), i);
