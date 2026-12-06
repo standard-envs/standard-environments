@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
-from temporalio.exceptions import ApplicationError, CancelledError
+from temporalio.exceptions import ActivityError, ApplicationError, CancelledError
 from temporalio.service import RPCError
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
@@ -163,6 +163,20 @@ def started_failure(exc: BaseException, message: str) -> tuple[str, str]:
     if isinstance(exc, _CANCELS):
         return STARTED_CANCELLED, message
     return STARTED_FAILURE, message
+
+
+def started_execution(exc: ActivityError) -> str:
+    """The execution handle a launch that failed after `:run` put in its error, or "";
+    the trace conversion and Task QA workflows read it here (STA-457 review)."""
+    cause = exc.cause
+    if (
+        isinstance(cause, ApplicationError)
+        and cause.type in (STARTED_FAILURE, STARTED_CANCELLED)
+        and cause.details
+        and isinstance(cause.details[0], str)
+    ):
+        return cause.details[0]
+    return ""
 
 
 _KINDS = {

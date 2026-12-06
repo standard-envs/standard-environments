@@ -420,7 +420,7 @@ async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
 
 async def _cancelled_after_run(
     details: ActivityCancellationDetails | None,
-    stop: Exception | None = None,
+    stop: BaseException | None = None,
     write: BaseException | None = None,
 ) -> BaseException:
     """What Task QA's launch raises when its handle write after `:run` raises *write* (a
@@ -551,3 +551,30 @@ async def test_a_launch_whose_handle_write_and_stop_fail_hands_finish_its_handle
         (EXECUTION,),
         True,
     )
+
+
+@pytest.mark.parametrize(
+    ("details", "message"),
+    [
+        (ActivityCancellationDetails(cancel_requested=True), None),
+        (
+            ActivityCancellationDetails(worker_shutdown=True),
+            "database down; cancellation failed: launch cancelled (worker shutdown)",
+        ),
+    ],
+    ids=["requested", "drain"],
+)
+async def test_a_cancel_raised_by_the_stop_stays_a_cancel_only_when_asked(
+    details, message
+) -> None:
+    """STA-457 review: a cancel the stop raises after a failed handle write stays a
+    cancel if the workflow asked for it; a drain fails the generation saying why."""
+    raised = await _cancelled_after_run(
+        details, asyncio.CancelledError(), ConnectionError("database down")
+    )
+
+    if message is None:
+        assert type(raised) is asyncio.CancelledError
+    else:
+        assert isinstance(raised, ApplicationError)
+        assert (raised.message, raised.details) == (message, (EXECUTION,))

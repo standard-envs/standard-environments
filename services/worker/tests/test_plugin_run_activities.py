@@ -707,12 +707,13 @@ LAUNCH_CANCELS = pytest.mark.parametrize(
 )
 
 
-@LAUNCH_CANCELS
-async def test_a_cancel_after_the_run_starts_is_a_user_cancel_only_when_asked(
-    details, failure_type, message
-) -> None:
-    """STA-457: a cancel while the handle is saved stops the execution; only one the
-    workflow asked for files as a user cancel, and a drain fails the run saying why."""
+async def _launch_stopped_after_run(
+    details: ActivityCancellationDetails | None,
+    write: BaseException | None = None,
+    stop: BaseException | None = None,
+) -> ApplicationError:
+    """What a plugin run's launch raises when the handle write after `:run` raises
+    *write* (a cancel with *details* by default) and the stop raises *stop*."""
     analysis = SimpleNamespace(
         analysis_id=uuid4(),
         submitted_by=LAUNCHER,
@@ -735,15 +736,17 @@ async def test_a_cancel_after_the_run_starts_is_a_user_cancel_only_when_asked(
         "gpt-6", None, None,
     )  # fmt: skip
     session = MagicMock()
-    session.get = AsyncMock(side_effect=[analysis, asyncio.CancelledError()])
+    session.get = AsyncMock(side_effect=[analysis, write or asyncio.CancelledError()])
 
     @asynccontextmanager
     async def sessions():  # noqa: ANN202
-        """The mocked session; the handle write after `:run` is cancelled."""
+        """The mocked session; the handle write after `:run` raises."""
         yield session
 
     session.begin = MagicMock(side_effect=lambda: sessions())
-    jobs = MagicMock(run=AsyncMock(return_value=EXECUTION), cancel=AsyncMock())
+    jobs = MagicMock(
+        run=AsyncMock(return_value=EXECUTION), cancel=AsyncMock(side_effect=stop)
+    )
     deps = SimpleNamespace(
         sessions=sessions,
         jobs=jobs,
@@ -780,7 +783,46 @@ async def test_a_cancel_after_the_run_starts_is_a_user_cancel_only_when_asked(
             str(analysis.analysis_id), "sha256:" + "a" * 64
         )
 
-    assert (caught.value.type, caught.value.message) == (failure_type, message)
-    assert caught.value.non_retryable
-    assert Launched.model_validate(caught.value.details[0]).execution == EXECUTION
     jobs.cancel.assert_awaited_once_with(EXECUTION)
+    return caught.value
+
+
+@LAUNCH_CANCELS
+async def test_a_cancel_after_the_run_starts_is_a_user_cancel_only_when_asked(
+    details, failure_type, message
+) -> None:
+    """STA-457: a cancel while the handle is saved stops the execution; only one the
+    workflow asked for files as a user cancel, and a drain fails the run saying why."""
+    raised = await _launch_stopped_after_run(details)
+
+    assert (raised.type, raised.message) == (failure_type, message)
+    assert raised.non_retryable
+    assert Launched.model_validate(raised.details[0]).execution == EXECUTION
+
+
+@pytest.mark.parametrize(
+    ("details", "failure_type", "reason"),
+    [
+        (ActivityCancellationDetails(cancel_requested=True), STARTED_CANCELLED, ""),
+        (
+            ActivityCancellationDetails(worker_shutdown=True),
+            STARTED_FAILURE,
+            "launch cancelled (worker shutdown)",
+        ),
+    ],
+    ids=["requested", "drain"],
+)
+async def test_a_cancel_raised_by_the_stop_is_a_user_cancel_only_if_asked(
+    details, failure_type, reason
+) -> None:
+    """STA-457 review: a cancel the stop raises after a failed handle write files as a
+    user cancel only if the workflow asked for it; a drain fails the run saying why."""
+    raised = await _launch_stopped_after_run(
+        details, ConnectionError("database down"), asyncio.CancelledError()
+    )
+
+    assert (raised.type, raised.message) == (
+        failure_type,
+        f"database down; cancellation failed: {reason}",
+    )
+    assert Launched.model_validate(raised.details[0]).execution == EXECUTION
