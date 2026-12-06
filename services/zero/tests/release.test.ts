@@ -270,6 +270,31 @@ test('a boot that cannot give the active slot its restart policy back fails so s
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
   });
 
+/** Leave the serving slot stopped at restart=no while green, at NEW, still holds the 4848 redirect. */
+function rolledBackWhileGreenServes(serving: 'zero-blue' | 'ge-zero-zero-1') {
+  const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'rollback'}), undefined,
+    serving === 'ge-zero-zero-1' ? 'legacy' : undefined);
+  renameSync(join(zero.directory, 'containers', serving), join(zero.directory, 'containers', `${serving}.stopped`));
+  writeFileSync(join(zero.directory, `policy-${serving}`), 'no\n');
+  writeFileSync(join(zero.directory, 'containers', 'zero-green'), `${NEW}\n`);
+  writeFileSync(join(zero.directory, 'nft-port'), '24848\n');
+  writeFileSync(join(zero.directory, 'nft-rule'), 'table inet ge_zero_redirect {\n  chain prerouting { tcp dport 4848 redirect to :24848 }\n}\n');
+  zero.failRestoreOnce();
+  return zero;
+}
+
+for (const serving of ['zero-blue', 'ge-zero-zero-1'] as const) {
+  test(`a rollback that cannot restore ${serving} after removing green retries until it serves again`,
+    /** Verify reconcile keeps the stale marker when abandoning the standby fails, so the restore is retried. */
+    t => {
+      const zero = rolledBackWhileGreenServes(serving);
+      t.after(zero.clean);
+      assert.equal(zero.locked().status, 0);
+      assert.deepEqual(zero.runningContainers(), {[serving]: OLD});
+      assert.equal(zero.restartPolicy(serving), 'unless-stopped');
+    });
+}
+
 test('a legacy cutover at boot keeps the legacy container from taking the change log back',
   /** Verify start.sh holds ge-zero-zero-1 at restart=no before zero-blue starts. */
   t => {

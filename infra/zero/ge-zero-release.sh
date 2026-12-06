@@ -555,7 +555,8 @@ reconcile_active_slot() {
   if [ "$active_slot" = legacy ]; then
     if [ "$live_port" = "$(slot_port green)" ]; then
       rollback_redirect legacy || return 0
-      abandon_standby green "$current" "$current" legacy || true
+      # A failed restore keeps the stale marker, so cleanup_stale_standby retries it (STA-477).
+      abandon_standby green "$current" "$current" legacy || printf '%s\n' green >"$stale_marker" 2>/dev/null || true
     elif [ "$live_port" = "$(slot_port blue)" ] \
       && [ -z "$(read_env_var GE_ZERO_IMAGE)" ] \
       && [ -n "$(read_env_var GE_ZERO_BLUE_IMAGE)" ]; then
@@ -569,7 +570,8 @@ reconcile_active_slot() {
     if [ "$live_port" != "$active_port" ]; then
       apply_redirect "$active_port" || return 0
       if [ -n "$live_port" ]; then
-        abandon_standby "$standby" "$current" "$current" "$active_slot" || true
+        abandon_standby "$standby" "$current" "$current" "$active_slot" \
+          || printf '%s\n' "$standby" >"$stale_marker" 2>/dev/null || true
       fi
     fi
   fi
