@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the whole note after adding the facade row against variables.tf (the recorded image digest and facade source sha), the build log's pushed digest and sha, the gcloud describe result and the passing pin test; the earlier claims were checked at the first stamp and are unchanged. The Cloud Run revision on the new image was not checked."
   details: "Added the gateway runtime facade row, the rebuild and rollout bullet, and the registry check to the note."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T06:21:26.934331Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Fix and Verified sections after the CI review's floor finding and checked them against the changed row in cli/tests/test_aikido_dependency_floors.py, the MCP image floor in cli/tests/test_mcp_image_pins.py (pydantic 2.14.4 for the same jiter reason) and the red and green runs I made; the rest of the note was checked at the earlier stamps and is unchanged."
+  details: "Fix section and Verified section now say the pydantic floor row holds 2.14.4 (the pin), with the red run on a lock edited to 2.14.3."
