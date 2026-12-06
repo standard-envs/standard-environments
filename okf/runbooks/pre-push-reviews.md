@@ -45,6 +45,7 @@ sources:
   - "cli/tests/test_gate_temp_cleanup.py"
   - "cli/tests/test_prepush_queue.py"
   - "cli/tests/test_pre_push_fast.py"
+  - "cli/tests/test_clone_handoff_mocked.py"
   - "cli/tests/test_repo_tooling.py"
   - "CLAUDE.md"
   - "AGENTS.md"
@@ -604,7 +605,11 @@ Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Ma
 The fast hook tests run its shell with mocked Git, interpreter and temporary-file
 commands to check ref forwarding and the lock wrapper. Separate tests exercise the real
 selector, runner and `clone_gate` with mocked I/O; the real contention tests remain in
-`test_prepush_queue.py`.
+`test_prepush_queue.py`. `test_clone_handoff_mocked.py` checks release and retake order,
+descriptor forwarding, and pushed-tree selection and cleanup through mocked boundaries.
+It does not prove real queued-process admission, OS descriptor inheritance, Git worktree
+materialization or cross-process scheduling. A clean matching checkout is reused, so an
+edit during the gate can change the content it reads.
 
 Each lock helper carries its own pipe. The waiter watches that pipe close in
 `kqueue` on macOS or in the Linux descriptor wait, then reaps the helper.
