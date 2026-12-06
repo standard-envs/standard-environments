@@ -5,24 +5,13 @@ import {homedir} from 'node:os';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
-import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, spawnScript, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
+import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, isRunning, script, spawnScript, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
 
 /** A FIFO directory under the cache root. System temp is not the test scratch location. */
 function fifoDir(): string {
   const root = join(homedir(), '.cache', 'ge-zero-release-tests');
   mkdirSync(root, {recursive: true});
   return mkdtempSync(join(root, 'fifo-'));
-}
-
-/** True when pid is still scheduled. A zombie has exited and is not running. */
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return false;
-  }
-  const state = spawnSync('ps', ['-o', 'state=', '-p', String(pid)], {encoding: 'utf8'}).stdout.trim();
-  return state !== '' && !state.startsWith('Z');
 }
 
 /** Kill a detached script and the stub subshell in its process group. */
