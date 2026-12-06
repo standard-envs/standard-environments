@@ -402,3 +402,17 @@ async def test_launched_reads_no_page_older_than_the_attempt() -> None:
         f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100",
         f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100&pageToken=p2",
     ]
+
+
+async def test_launched_stops_at_the_last_page_when_no_execution_carries_the_key() -> (
+    None
+):
+    """A last page with no next token ends the search, even when every execution on it
+    is newer than the attempt and none carries its key."""
+    session = _Session()
+    session.responses = [
+        _listing(_listed("ge-probe-plugin-run-new01", "2026-10-11T23:40:00Z")),
+    ]
+
+    assert await _jobs(session).launched(KEY, SINCE) is None
+    assert len(session.calls) == 1
