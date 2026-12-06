@@ -791,7 +791,10 @@ def _rebased_review_matches(
                 reviewed[matched][1], diffs, selected
             ):
                 matched += 1
-            # An unmatched commit must be a later fix or a stacked parent's commit.
+            # A later fix or a stacked parent's commit. Review (PR 3597), shown invalid:
+            # the parent's commits answer to its own receipt or skipped-check record, a
+            # writer who can skip that can skip this hook too (TM-24), and requiring
+            # receipts here is a refusal Code rule 14 leaves to the principal.
             elif matched < len(reviewed) and not (
                 stacked and _contains(stacked, commit)
             ):
