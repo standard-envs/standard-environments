@@ -405,8 +405,11 @@ module opens files when it imports Node's `fs`, `fs/promises`, `child_process` o
 or TypeScript, or uses `toMatchFileSnapshot` or `import.meta.glob`. vitest adds the tests whose
 imports lead to any of those modules, so data a helper reads from disk still selects the helper's
 tests. Vite configs, vitest's config and the modules it imports directly stay out, because vitest
-reruns every test for one. The full suite
-runs when a changed `web/` file other than a test or Markdown is outside `web/src` (package and lock
+reruns every test for one. A changed JSON file in `web/` outside `web/src` is a changed module
+too, since a test reaches data by import or through a module that reads it, except `package.json`
+and `tsconfig.json` (`WEB_SETTINGS_JSON`, STA-483); before 2026-12-06 a change to
+`web/rest-inventory.json` ran the full suite. The full suite
+runs when any other changed `web/` file but a test or Markdown is outside `web/src` (package and lock
 files, the vitest config and setup, tsconfig, the Zero aliases, the Next config and `web/scripts`
 tools are all there), when a changed module, in `web/` or outside it, was deleted or renamed, since
 no import leads from a missing file, and when a web test was deleted or renamed and no changed module

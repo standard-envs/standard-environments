@@ -151,13 +151,20 @@ def test_a_data_json_outside_web_src_runs_related_tests(
                 'export const read = () => readFileSync("rest-inventory.json");\n'
             ),
             "web/scripts/rest-inventory.test.mjs": (
+                'import { mkdtempSync } from "node:fs";\n'
                 'import { read } from "./rest-inventory.mjs";\n'
             ),
         },
     )
     _git(tree, "add", "-A")
     assert _vitest_runs(monkeypatch, ["web/rest-inventory.json"]) == [
-        [*RELATED, "rest-inventory.json", "scripts/rest-inventory.mjs", *OPENS_FILES]
+        [
+            *RELATED,
+            "rest-inventory.json",
+            "scripts/rest-inventory.mjs",
+            *OPENS_FILES,
+            "scripts/rest-inventory.test.mjs",
+        ]
     ]
 
 
