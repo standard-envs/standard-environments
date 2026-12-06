@@ -14,7 +14,7 @@ async def main():
                 'filename': 'summary.csv',
                 'rows': [['Region', 'Revenue'], ['North', '1200.50'], ['South', '980.00'], ['East', '1500.00']],
             })
-            if result.isError:
+            if result.is_error:
                 raise RuntimeError(result)
 
 asyncio.run(main())

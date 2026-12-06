@@ -3,9 +3,9 @@
 import csv
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP("task-files")
+mcp = MCPServer("task-files")
 
 
 @mcp.tool()
