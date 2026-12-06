@@ -14,6 +14,9 @@ MCP_INSTALL = re.compile(
     r"\b(?:pip3?|uv pip)\s+install\b[^&;|\n]*(?<![\w./-])(?:fast)?mcp(?=[\s=<>~!\[]|$)"
 )
 PYDANTIC_PIN = re.compile(r"\bpydantic==(\d[\w.]*)")
+# CVE-2026-133424 and CVE-2026-133429 (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25) hit
+# pydantic 2.14.0 and 2.14.1; 2.14.2 fixes both.
+PYDANTIC_ADVISORY_FLOOR = Version("2.14.2")
 WORLD = re.compile(
     r"packages/plugins/benchmark-builder/evals/tasks/[^/]+/environment/world/Dockerfile"
 )
@@ -85,9 +88,10 @@ def test_every_image_that_installs_mcp_pins_pydantic() -> None:
         for name in _mcp_dockerfiles()
     ],
 )
-def test_the_pydantic_pin_is_no_older_than_mains(dockerfile: str) -> None:
-    """Dependencies rule 4: an image's pydantic is never older than `uv.lock`'s."""
-    floor = _locked_version((ROOT / "uv.lock").read_text(), "pydantic")
+def test_the_pydantic_pin_is_no_older_than_the_floor(dockerfile: str) -> None:
+    """An image's pydantic is no older than `uv.lock`'s (rule 4) or the advisory fix."""
+    main = _locked_version((ROOT / "uv.lock").read_text(), "pydantic")
+    floor = max(main, PYDANTIC_ADVISORY_FLOOR)
     assert _pins_below((ROOT / dockerfile).read_text(), floor) == []
 
 
