@@ -46,6 +46,10 @@ static files in `dist/`, and neither is in `run_worker_first`, the list of paths
 runs first for, so the Worker does not run for them. `astro dev` serves `/robots.txt` but none
 of the sitemap files, since only `astro build` writes them.
 
+`public/_headers` gives every file under `/_astro/` `Cache-Control: public, max-age=31536000, immutable`.
+Astro puts a content hash in each of those file names, so a changed file is a new URL, and `/_astro` is not
+in `run_worker_first`, so the assets layer applies the rule. Pages keep the headers they had.
+
 ## Preview
 
 From `landing/`: `corepack pnpm install --frozen-lockfile`, then `corepack pnpm dev`

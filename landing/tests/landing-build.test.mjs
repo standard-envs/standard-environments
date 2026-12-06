@@ -572,6 +572,14 @@ test("the sitemap robots.txt names is built, and is the index of the page sitema
   assert.match(readBuilt(site.out, "sitemap-0.xml"), /<loc>[^<]*\/terms\/<\/loc>/, "the page sitemap omits a public page");
 });
 
+/** Checks `_headers` makes the `_astro/` files immutable for a year and names no other path, and that every file there carries a content hash. */
+test("the built _headers makes only the content-hashed _astro files immutable", () => {
+  const lines = (readBuilt(site.out, "_headers") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+  assert.deepEqual(lines, ["/_astro/*", "Cache-Control: public, max-age=31536000, immutable"], "_headers is missing or sets a rule beyond /_astro/*");
+  const unhashed = readdirSync(join(site.out, "_astro")).filter((file) => !/\.[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(file));
+  assert.deepEqual(unhashed, [], "an _astro file has no content hash in its name, so a year-long cache would pin a stale copy");
+});
+
 test("the share image, favicon and landscape ship with the site", () => {
   for (const path of ["assets/og-image.png", "favicon.svg", "assets/evaluation-landscape.webp"]) {
     assert.ok(readBuilt(site.out, path) !== null, `${path} missing`);
