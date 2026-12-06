@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the new 0.28 paragraph against provider_support, native projection rows, pinned fork converters, and load_native_agent_definitions: both new harnesses load with no fixed credential provider; route matrix preserves gateway proof admission. Focused tests and roster passed; no live smoke. Other sections not reread."
   details: "STA-478: V2 source-ready; the evaluation launcher has no currently admitted route until the retained gateway smoke. Kiro stays unproven. Neither changes existing launch behavior."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/lane4"
+  at: "2026-12-06T02:53:29.242714Z"
+  kind: reread
+  status: pass
+  method: "Read release-catalog version-pick and claude-code row against HARNESS_RELEASES in harness_releases.py. Compared origin/main diff: only the principal-required two-line review note was added directly above the existing bootstrap install_script; release source, version, installer and behavior unchanged. Other sections not reread."
+  details: "STA-478 carries the STA-378 accepted review note; no new install-time check or release behavior."
