@@ -30,7 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
         # GHSA-f56c-v883-vx8r: quadratic parameter parsing, fixed in 0.163.2.
         ("infra/litellm/uv.lock", "fastapi", "0.163.2"),
         ("infra/litellm/uv.lock", "oauthlib", "4.0.0"),
-        # GHSA-3r8g-cqwr-jr29 and GHSA-qpmf-fgh3-ff25: fixed in 2.14.2.
+        # GHSA-3r8g-cqwr-jr29 and GHSA-qpmf-fgh3-ff25: fixed in 2.14.2; pydantic
+        # requires pydantic-core at one exact version, so this row holds both.
         ("uv.lock", "pydantic", "2.14.2"),
         ("uv.lock", "certifi", "2026.10.19"),
         ("infra/litellm/uv.lock", "certifi", "2026.10.19"),
