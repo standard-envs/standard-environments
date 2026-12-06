@@ -388,7 +388,9 @@ test('kill after nft redirect leaves standby serving while active-slot still nam
     zero.locked();
     assert.equal(zero.activeSlot(), 'blue');
     assert.equal(zero.nftPort(), '24848');
-    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
+    // Green took the change log, so blue exited and stays down at restart=no (STA-477).
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.equal(zero.restartPolicy('zero-blue'), 'no');
   });
 
 test('crash recovery after nft redirect preserves the serving standby and commits its slot',
@@ -530,7 +532,9 @@ test('interrupted swap after write_slot_state records pending-retire for next po
     zero.call('apply_locked', NEW, `${NEW} ${'c'.repeat(40)}`, `running ${NEW}`, 'tok', REGISTRY);
     assert.equal(existsSync(join(zero.directory, 'kill-on')), false);
     assert.equal(zero.activeSlot(), 'green');
-    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
+    // Blue already exited at the handover; the next poll's retire removes its stopped container.
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.equal(existsSync(join(zero.directory, 'containers', 'zero-blue.stopped')), true);
     assert.equal(existsSync(join(zero.config, 'pending-retire')), true);
   });
 
@@ -667,7 +671,9 @@ test('redirect rollback failure keeps the serving standby alive instead of causi
     const res = zero.locked();
     assert.equal(res.status, 0);
     assert.equal(zero.nftPort(), '24848');
-    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD, 'zero-green': NEW});
+    // Green holds the change log; restarting blue here would take it back (STA-477).
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.equal(zero.restartPolicy('zero-blue'), 'no');
     assert.match(res.stderr, /redirect rollback failed; keeping serving zero-green/);
   });
 
