@@ -67,3 +67,36 @@ async def test_the_client_starts_the_workflow() -> None:
         handle = await client.start_mcp_catalog_sync()
         assert handle.id == "mcp-catalog-sync"
         assert await handle.result() == RESULT
+
+
+async def test_the_activity_reads_the_configured_root(monkeypatch, tmp_path) -> None:
+    """The activity uses the beast setting and returns the service tally."""
+    from types import SimpleNamespace
+
+    from ge_api.services.mcp_catalog import SyncTally
+    from ge_orchestrator import dataset_activities as module
+
+    monkeypatch.setattr(
+        module,
+        "get_api_settings",
+        lambda: SimpleNamespace(mcp_catalog_index_root=tmp_path),
+    )
+    monkeypatch.setattr(
+        module,
+        "get_settings",
+        lambda: SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-")),
+    )
+    monkeypatch.setattr(module, "build_object_storage", lambda core: object())
+    seen = []
+
+    async def sync(root, **kwargs):
+        """Record the configured root and return a stored server."""
+        seen.append(root)
+        return SyncTally(stored=1)
+
+    monkeypatch.setattr(module, "sync_catalog", sync)
+    activity = module.DatasetActivities(settings=SimpleNamespace())
+    result = await activity.mcp_catalog_sync()
+
+    assert seen == [tmp_path]
+    assert result == {"stored": 1, "unchanged": 0, "refused": [], "failed": []}
