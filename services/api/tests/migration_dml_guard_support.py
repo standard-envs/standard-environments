@@ -384,8 +384,10 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         rebound: set[str] | None = None,
         trailing: Sequence[ast.stmt] = (),
         escaped_out: set[str] | None = None,
+        closure_base: Sequence[ast.AST] | None = None,
     ) -> dict[str, str]:
-        """Walk a nested block inheriting dict bindings and merge aliases."""
+        """Walk a nested block and join definitions only after its branch."""
+        closures = st.closures if closure_base is None else list(closure_base)
         b_dicts = st.dicts - rebound if rebound else st.dicts
         block_esc: set[str] = set()
         ctx = replace(
@@ -396,9 +398,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             scope_effects=st.effects,
             check_def_calls=True,
             escaped_out=block_esc,
-            closure_defs=st.closures,
+            closure_defs=closures,
         )
         seen = walk_stmts(block, b_env, b_aliases, ctx)
+        if closure_base is not None:
+            st.closures.extend(closures[len(closure_base) :])
         _sql.merge_aliases(st.aliases, seen)
         if block_esc:
             if st.branch_escaped is not None:
@@ -595,6 +599,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         st: BlockState, stmt: ast.Match, later_stmts: list[ast.stmt]
     ) -> None:
         """Walk every `match` case guard and body cleanly."""
+        closure_base = tuple(st.closures)
         for case in stmt.cases:
             case_names = _sql.pattern_bound_names(case.pattern)
             case_env = dict(st.env)
@@ -618,7 +623,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                     scan=has_walrus_or_setattr,
                     apply_calls=False,
                 )
-            _walk_block(st, case.body, case_env, case_aliases, case_names, later_stmts)
+            _walk_block(
+                st,
+                case.body,
+                case_env,
+                case_aliases,
+                case_names,
+                later_stmts,
+                closure_base=closure_base,
+            )
 
     def _walk_try_stmt(
         st: BlockState, stmt: ast.Try | ast.TryStar, later_stmts: list[ast.stmt]
@@ -632,6 +645,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             src_nodes: list[ast.stmt],
             rebound: set[str] | None = None,
             escaped_out: set[str] | None = None,
+            closure_base: Sequence[ast.AST] | None = None,
         ) -> None:
             """Walk one try branch with dropped SQL and SA bindings."""
             if not block:
@@ -649,6 +663,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 rebound,
                 later_stmts,
                 escaped_out=escaped_out,
+                closure_base=closure_base,
             )
 
         try_esc: set[str] = set()
@@ -658,6 +673,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         try_mut = _sa.mutated_names(stmt.body) | try_esc
         try_sa = _sa.mutated_names(stmt.body, include_calls=False)
         pre_esc = set(try_esc)
+        try_closures = tuple(st.closures)
+        # Except-star handlers may all execute; ordinary handlers are exclusive.
+        handler_closures = try_closures if isinstance(stmt, ast.Try) else None
         handlers: list[ast.stmt] = []
         for handler in stmt.handlers:
             h_names = {handler.name} if handler.name else set()
@@ -668,9 +686,17 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 stmt.body,
                 h_names,
                 escaped_out=pre_esc,
+                closure_base=handler_closures,
             )
             handlers.extend(handler.body)
-        walk_try_branch(stmt.orelse, try_mut, try_sa, stmt.body, escaped_out=pre_esc)
+        walk_try_branch(
+            stmt.orelse,
+            try_mut,
+            try_sa,
+            stmt.body,
+            escaped_out=pre_esc,
+            closure_base=try_closures,
+        )
         pre_fin = [*stmt.body, *handlers, *stmt.orelse]
         walk_try_branch(
             stmt.finalbody,
@@ -687,6 +713,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     ) -> list[dict[str, str]]:
         """Walk `if`, `with`/`async with`, and `while` compound blocks."""
         block_seens: list[dict[str, str]] = []
+        closure_base = tuple(st.closures) if isinstance(stmt, ast.If) else None
         for block in child_blocks:
             child_env, child_aliases = dict(st.env), dict(st.aliases)
             if isinstance(stmt, (ast.With, ast.AsyncWith)):
@@ -709,7 +736,14 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 _sa.drop_sa_attr_and_star(stmt.body, child_aliases)
             block_seens.append(
-                _walk_block(st, block, child_env, child_aliases, trailing=later_stmts)
+                _walk_block(
+                    st,
+                    block,
+                    child_env,
+                    child_aliases,
+                    trailing=later_stmts,
+                    closure_base=closure_base,
+                )
             )
         return block_seens
 

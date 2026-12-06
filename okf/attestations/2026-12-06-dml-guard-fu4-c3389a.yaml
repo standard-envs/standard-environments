@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/dml-guard-fu4"
+  at: "2026-12-06T10:12:00.162142Z"
+  kind: reread
+  status: pass
+  method: "Read the static guard rule against branch-local closure state in _walk_block, _walk_match_stmt, _walk_try_stmt and _walk_other_compound, plus the red-first DDL-only cases; other runbook sections not reread."
+  details: "Exclusive branches share inherited closures but not sibling definitions; joined paths retain possible definitions; try body/except-star conservatism unchanged."

@@ -308,6 +308,9 @@ or unresolvable dynamic SQL in `.execute(...)`, `.exec_driver_sql(...)`, `.scala
 preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
 or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` without `USING`,
 `ADD COLUMN ... DEFAULT`, or `GENERATED ... STORED` inside `.execute(...)` are not flagged statically.
+The static walk keeps closure definitions local in mutually exclusive `if`, `match`,
+and ordinary exception-handler/else branches, then retains all possible definitions at
+the join; a try body can reach its handlers, and except-star handlers can coexecute.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while
