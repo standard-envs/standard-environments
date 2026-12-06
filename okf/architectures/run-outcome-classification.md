@@ -711,7 +711,8 @@ Rules that keep it honest:
   for a source-only regrade, that it names the source job's task; `Trial.task_digest`
   keeps the grader lock's digest, which may differ (#2563). A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
-  ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
+  ingested under the older stamp. Any grader's `[<grader>] NOT SCORED`, line-start
+  `NOT SCORED`, or `HARD FAIL` line counts, and the
   detail adds the exception that ends a traceback, or the last line when none
   names a refusal, so the failure no longer reads only Harbor's `RewardFileNotFoundError`.
 - **Every failure detail is scrubbed** before it is persisted or shown.

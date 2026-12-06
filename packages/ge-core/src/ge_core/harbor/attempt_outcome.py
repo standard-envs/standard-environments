@@ -74,8 +74,10 @@ ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
-#: Every grader family's refusal line: `[<grader>] NOT SCORED`, or a `HARD FAIL` line.
-_NOT_SCORED_LINE = re.compile(r"\[[^\]\n]+\] NOT SCORED|HARD FAIL")
+#: Refusal lines, including unprefixed `NOT SCORED` and `HARD FAIL`.
+_NOT_SCORED_LINE = re.compile(
+    r"\[[^\]\n]+\] NOT SCORED|HARD FAIL|(?m:^[ \t]*NOT SCORED(?=[:\s]|$))"
+)
 #: The last line of a Python traceback: `module.SomeError: message`.
 _EXCEPTION_LINE = re.compile(r"[\w.]+(?:Error|Exception): ")
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024

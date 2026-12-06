@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-459"
+  at: "2026-12-06T06:55:26.307647Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch incomplete and verifier refusal passages against attempt_outcome.py and its failing-first tests; the rest of the note was not reverified."
+  details: "Unprefixed line-start NOT SCORED refusals are classified and surfaced with their reason."
