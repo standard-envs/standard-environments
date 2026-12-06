@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from typing import Literal
 
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
@@ -108,8 +109,8 @@ INTROSPECT_CALLS = frozenset(
     }
 )
 
-_LamScope = tuple[str, int, frozenset[str], tuple[tuple[str, ast.AST], ...]]
-_CompScope = tuple[str, ast.expr, ast.expr]
+_LamScope = tuple[Literal["lam"], int, frozenset[str], tuple[tuple[str, ast.AST], ...]]
+_CompScope = tuple[Literal["comp"], ast.expr, ast.expr]
 ExprScope = _LamScope | _CompScope
 _ExprScope = ExprScope
 

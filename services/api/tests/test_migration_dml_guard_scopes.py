@@ -946,6 +946,22 @@ _SCOPE_AND_FLOW_CASES: list[tuple[str, str]] = [
         '        case x if (attach(x), x["run"]("DELETE FROM t")):\n'
         "            pass\n",
     ),
+    (
+        "operator_setitem_globals_dml",
+        "import operator\n"
+        "from alembic import op\n"
+        'SQL = "SELECT 1"\n'
+        "def upgrade():\n"
+        '    operator.setitem(globals(), "SQL", "DELETE FROM t")\n'
+        "    op.execute(SQL)\n",
+    ),
+    (
+        "lambda_walrus_restores_dropped_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    (lambda: ((run := print), (run := op.execute), run("DELETE FROM t")))()\n',
+    ),
 ]
 
 

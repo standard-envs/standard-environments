@@ -418,48 +418,56 @@ DICT_MUTATING_METHODS = frozenset(
 _SA_CAND_CACHE: WeakKeyDictionary[ast.stmt, tuple[ast.AST, ...]] = WeakKeyDictionary()
 
 
-def _stmt_sa_patch_cands(stmt: ast.stmt) -> tuple[ast.AST, ...]:
-    """Return SA-relevant import/target/call nodes owned by `stmt`, cached."""
-    cached = _SA_CAND_CACHE.get(stmt)
-    if cached is not None:
-        return cached
-    cands: list[ast.AST] = []
-    stack: list[ast.AST] = [stmt]
-    while stack:
-        cur = stack.pop()
-        if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        if (
+def _is_sa_patch_cand(cur: ast.AST) -> bool:
+    """True if `cur` is a wildcard import, write target, or mutating call for SA."""
+    return (
+        (
+            isinstance(cur, ast.ImportFrom)
+            and any(a.name == "*" for a in cur.names)
+            and (cur.module or "") != "alembic.op"
+        )
+        or isinstance(
+            cur,
             (
-                isinstance(cur, ast.ImportFrom)
-                and any(a.name == "*" for a in cur.names)
-                and (cur.module or "") != "alembic.op"
-            )
-            or isinstance(
-                cur,
-                (
-                    ast.Assign,
-                    ast.AnnAssign,
-                    ast.AugAssign,
-                    ast.Delete,
-                    ast.For,
-                    ast.AsyncFor,
-                    ast.With,
-                    ast.AsyncWith,
-                ),
-            )
-            or (isinstance(cur, ast.Call) and bool(setattr_sa_roots(cur)))
-            or (
-                isinstance(cur, ast.Call)
-                and isinstance(cur.func, ast.Attribute)
-                and cur.func.attr in DICT_MUTATING_METHODS
-            )
-        ):
-            cands.append(cur)
-        append_ast_children(cur, stack, AST_LEAF_NODES)
-    res = tuple(cands)
-    _SA_CAND_CACHE[stmt] = res
-    return res
+                ast.Assign,
+                ast.AnnAssign,
+                ast.AugAssign,
+                ast.Delete,
+                ast.For,
+                ast.AsyncFor,
+                ast.With,
+                ast.AsyncWith,
+            ),
+        )
+        or (isinstance(cur, ast.Call) and bool(setattr_sa_roots(cur)))
+        or (
+            isinstance(cur, ast.Call)
+            and isinstance(cur.func, ast.Attribute)
+            and cur.func.attr in DICT_MUTATING_METHODS
+        )
+    )
+
+
+def _stmt_sa_patch_cands(stmt: ast.stmt) -> tuple[ast.AST, ...]:
+    """Return SA-relevant nodes owned by `stmt`, cached without retaining `stmt`."""
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return ()
+    cached = _SA_CAND_CACHE.get(stmt)
+    if cached is None:
+        cands: list[ast.AST] = []
+        stack: list[ast.AST] = []
+        # Cache strict descendants only so WeakKeyDictionary values never retain `stmt`.
+        append_ast_children(stmt, stack, AST_LEAF_NODES)
+        while stack:
+            cur = stack.pop()
+            if isinstance(cur, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if _is_sa_patch_cand(cur):
+                cands.append(cur)
+            append_ast_children(cur, stack, AST_LEAF_NODES)
+        cached = tuple(cands)
+        _SA_CAND_CACHE[stmt] = cached
+    return (stmt, *cached) if _is_sa_patch_cand(stmt) else cached
 
 
 def drop_sa_attr_and_star(nodes: Sequence[ast.stmt], aliases: dict[str, str]) -> None:
@@ -771,8 +779,6 @@ def mutated_container_globals(tree: ast.AST, *, has_global: bool = True) -> set[
         scope_globals = decl_names(scope, ast.Global, enabled=has_global)
         local = (args | no_calls) - scope_globals
         mutated.update(calls - no_calls - local)
-        if not scope_globals:
-            continue
         stmt_stack: list[ast.stmt] = list(scope.body)
         while stmt_stack:
             sub = stmt_stack.pop()

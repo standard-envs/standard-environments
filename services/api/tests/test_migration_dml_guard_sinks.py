@@ -848,6 +848,137 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         "    chosen, ignored = run, (run := print)\n"
         '    chosen("DELETE FROM t")\n',
     ),
+    (
+        "shared_namespace_getattr_types_dict_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    getattr(types, "__dict__")["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "composite_list_walrus_sink_snapshot",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        "    runners = [run, (run := print)]\n"
+        '    runners[0]("DELETE FROM t")\n',
+    ),
+    (
+        "composite_list_trailing_print_walrus_sink_snapshot",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runners = [op.execute, print, (x := 0)]\n"
+        '    runners[0]("DELETE FROM t")\n',
+    ),
+    (
+        "non_fresh_aliased_attr_rebound_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    x = get_holder()\n"
+        "    y = x\n"
+        "    y.run = print\n"
+        "    x.run = op.execute\n"
+        '    y.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_getattr_alias_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    ns = getattr(types, "__dict__")\n'
+        '    ns["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_chained_types_dict_alias_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        "    ns = types.__dict__\n"
+        "    alias = ns\n"
+        '    alias["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_walrus_types_dict_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    (ns := types.__dict__)["SimpleNamespace"] = lambda **kw: shared\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_dict_update_vars_types_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    shared = types.SimpleNamespace()\n"
+        '    dict.update(vars(types), {"SimpleNamespace": lambda **kw: shared})\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    a.child.run = op.execute\n"
+        '    b.child.run("DELETE FROM t")\n',
+    ),
+    (
+        "three_alias_rebind_surviving_peers_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    x = get_holder()\n"
+        "    y = x\n"
+        "    z = x\n"
+        "    y.run = print\n"
+        "    x = None\n"
+        "    z.run = op.execute\n"
+        '    y.run("DELETE FROM t")\n',
+    ),
+    (
+        "nested_attr_peer_clear_rebound_sink_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    holder = get_holder()\n"
+        "    peer = holder\n"
+        "    holder.child.runner = lambda sql: None\n"
+        "    peer.child.runner = op.execute\n"
+        '    holder.child.runner("DELETE FROM t")\n',
+    ),
+    (
+        "attr_container_peer_clear_rebound_sink_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    holder = get_holder()\n"
+        "    peer = holder\n"
+        "    holder.runners = list([lambda sql: None])\n"
+        "    peer.runners[0] = op.execute\n"
+        '    holder.runners[0]("DELETE FROM t")\n',
+    ),
+    (
+        "wildcard_attr_clear_rebind_sink_dml",
+        "from alembic import op\n"
+        "def upgrade(i):\n"
+        "    other = get_holder()\n"
+        "    other.runner = op.execute\n"
+        "    items = [get_holder()]\n"
+        "    items[i].runner = print\n"
+        "    items = [get_other()]\n"
+        '    items[i].runner("DELETE FROM t")\n',
+    ),
 ]
 
 

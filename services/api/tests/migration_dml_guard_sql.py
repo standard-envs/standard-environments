@@ -25,6 +25,8 @@ ANY_ATTR_PREFIX = "anyattr:"
 SINK_RET_PREFIX = "ret:"
 SUB_PARAM_PREFIX = "sub_param:"
 FN_FX_PREFIX = "fn_fx:"
+ATTR_CLEAR_PREFIX = "meta:attr_clear:"
+OBJ_ALIAS_PREFIX = "meta:alias:"
 
 _BOUNDED_COMMENT = re.compile(r"^#\s*bounded:\s*\S", re.IGNORECASE)
 ALWAYS_BOUNDED_METHODS = frozenset(
@@ -73,6 +75,10 @@ class LoopRows(tuple[str, ...]):
         return obj
 
 
+class DictKeys(tuple[str, ...]):
+    """Flattened dict keys preserving hashable key-only semantics across `tuple(d)`."""
+
+
 _FN_CALL_PAT = (
     r"(?:"
     r"\."
@@ -95,7 +101,7 @@ _TOP_LEVEL_DML = re.compile(
     rf"|VALUES\b.*{_FN_CALL_PAT}"
     r"|EXPLAIN\b.*\bANALYZE\b"
     r"|PREPARE\b|EXECUTE\b"
-    rf"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})))",
+    rf"|WITH\b.*\b(?:(?:INSERT|UPDATE|DELETE|MERGE)\b|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})))",
     re.IGNORECASE | re.DOTALL,
 )
 _DOLLAR_TAG = re.compile(r"\$(?:[^\W\d]\w*)?\$")
@@ -426,6 +432,8 @@ def eval_sql_expr(
             return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
     if isinstance(node, (ast.Tuple, ast.List)):
+        if any(isinstance(elt, (ast.List, ast.Dict, ast.Set)) for elt in node.elts):
+            return None
         elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
         if (
@@ -439,12 +447,13 @@ def eval_sql_expr(
             return LoopRows(flat, rows) if len({len(r) for r in rows}) == 1 else flat
         return flat
     if isinstance(node, ast.Dict):
-        return flatten_sql_vals(
+        keys_flat = flatten_sql_vals(
             [
                 None if key is None else eval_sql_expr(key, env, sa_refs)
                 for key in node.keys
             ]
         )
+        return DictKeys(keys_flat) if keys_flat is not None else None
     if isinstance(node, ast.Call):
         overrides = _CALL_OVERRIDES.get()
         if overrides is not None and id(node) in overrides:
@@ -939,7 +948,11 @@ def attr_prefixes(target_prefix: str) -> tuple[str, ...]:
 
 def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
     """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
-    prefixes = attr_prefixes(target_prefix)
+    p = target_prefix
+    prefixes = (
+        *attr_prefixes(p),
+        *(f"{ATTR_CLEAR_PREFIX}{prefix}" for prefix in attr_prefixes(p)),
+    )
     for key in [k for k in aliases if k.startswith(prefixes)]:
         aliases.pop(key, None)
 
