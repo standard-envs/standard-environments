@@ -12,7 +12,7 @@ import tarfile
 import tomllib
 import unicodedata
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -379,23 +379,53 @@ def git_ignored(root: Path, path: Path, *, directory: bool = False) -> bool:
     return excluded
 
 
+#: Flags that keep a collected read off links and FIFOs where the platform has them.
+_READ_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_BINARY", 0)
+)
+
+
+def _walk(
+    root: Path, onerror: Callable[[OSError], None]
+) -> Iterator[tuple[str, list[str], list[str], int | None]]:
+    """Each folder under *root* with its descriptor, or None where the platform has no
+    `os.fwalk` (Windows), so its checks and reads go by path."""
+    if hasattr(os, "fwalk"):
+        yield from os.fwalk(root, follow_symlinks=False, onerror=onerror)
+        return
+    for directory, directories, filenames in os.walk(
+        root, followlinks=False, onerror=onerror
+    ):
+        yield directory, directories, filenames, None
+
+
+def _entry(directory: str, name: str, directory_fd: int | None) -> str:
+    """*name* as an `os` call takes it: relative to *directory_fd*, else a full path."""
+    return name if directory_fd is not None else os.path.join(directory, name)
+
+
 def _read_checked(
-    name: str, directory_fd: int, checked: os.stat_result, relative: str
+    entry: str, directory_fd: int | None, checked: os.stat_result, relative: str
 ) -> bytes:
-    """Read *name* in *directory_fd* without following a link, refusing it when it is
-    no longer the file *checked* describes."""
+    """Read *entry* without following a link, refusing it when it is no longer the file
+    *checked* describes or has grown past the size the tree budget charged."""
+    changed = f"Source path changed while collected: {relative}"
     try:
-        descriptor = os.open(
-            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd
-        )
+        descriptor = os.open(entry, _READ_FLAGS, dir_fd=directory_fd)
     except OSError as exc:
         if exc.errno != errno.ELOOP:
             raise
-        raise ValueError(f"Source path changed while collected: {relative}") from exc
+        raise ValueError(changed) from exc
     with os.fdopen(descriptor, "rb") as handle:
         if not os.path.samestat(os.fstat(handle.fileno()), checked):
-            raise ValueError(f"Source path changed while collected: {relative}")
-        return handle.read()
+            raise ValueError(changed)
+        content = handle.read(checked.st_size + 1)
+    if len(content) > checked.st_size:
+        raise ValueError(changed)
+    return content
 
 
 def local_files(root: Path) -> SourceFiles:
@@ -411,17 +441,21 @@ def local_files(root: Path) -> SourceFiles:
         """Never publish a partial tree when a source directory cannot be read."""
         raise error
 
-    # Every check and read goes through the walk's directory descriptors, so a link
-    # swapped in after a check cannot send a read outside the tree.
-    for directory, directories, filenames, directory_fd in os.fwalk(
-        root, follow_symlinks=False, onerror=refuse_traversal_error
+    # Where the walk has folder descriptors, every check and read goes through them, so
+    # a link swapped in after a check cannot send a read outside the tree.
+    for directory, directories, filenames, directory_fd in _walk(
+        root, refuse_traversal_error
     ):
         current = Path(directory)
         directories[:] = [
             name
             for name in directories
             if name not in ignored
-            and not stat.S_ISLNK(os.lstat(name, dir_fd=directory_fd).st_mode)
+            and not stat.S_ISLNK(
+                os.lstat(
+                    _entry(directory, name, directory_fd), dir_fd=directory_fd
+                ).st_mode
+            )
             and not git_ignored(root, current / name, directory=True)
         ]
         for name in filenames:
@@ -431,7 +465,8 @@ def local_files(root: Path) -> SourceFiles:
                 for part in file.relative_to(root).parts
             ):
                 continue
-            metadata = os.lstat(name, dir_fd=directory_fd)
+            entry = _entry(directory, name, directory_fd)
+            metadata = os.lstat(entry, dir_fd=directory_fd)
             if stat.S_ISLNK(metadata.st_mode):
                 continue
             relative = safe_path(file.relative_to(root).as_posix())
@@ -444,7 +479,7 @@ def local_files(root: Path) -> SourceFiles:
                 raise ValueError(
                     "Source tree exceeds expanded size or file count limit"
                 )
-            files[relative] = _read_checked(name, directory_fd, metadata, relative)
+            files[relative] = _read_checked(entry, directory_fd, metadata, relative)
             if metadata.st_mode & 0o111:
                 files.executables.add(relative)
     return files

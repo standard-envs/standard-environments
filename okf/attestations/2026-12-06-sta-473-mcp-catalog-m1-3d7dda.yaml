@@ -439,3 +439,10 @@
   status: pass
   method: "Re-read the private raw download and OpenAPI-body sentences and the covers list against routers/source_responses.py (file_response, FILE_BODY, ARCHIVE_BODY) and its imports in routers/harnesses.py and routers/mcp_catalog.py at this head."
   details: "Round 4 on #3608: file_response and the OpenAPI bodies moved from services/harness_versions.py to routers/source_responses.py."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T05:54:16.872291Z"
+  kind: reread
+  status: pass
+  method: "Re-read the collector sentences against ge_core.harness_package _walk, _entry and _read_checked (bounded read, os.walk fallback without os.fwalk) at this head."
+  details: "Round 5 on #3608: the read stops at the size charged to the budget, and collection falls back to a by-path os.walk where os.fwalk is missing."

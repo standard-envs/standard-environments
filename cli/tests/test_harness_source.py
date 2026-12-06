@@ -386,6 +386,35 @@ def test_local_files_refuses_a_file_swapped_for_a_link_after_its_checks(
         _harness.local_files(source)
 
 
+def test_local_files_refuses_a_file_that_grows_after_its_checks(tmp_path, monkeypatch):
+    """A file growing in place after its size is charged never reads past that size."""
+    (tmp_path / "main.py").write_bytes(b"inside\n")
+
+    def grow():
+        """Append to the checked file, keeping its inode."""
+        with (tmp_path / "main.py").open("ab") as handle:
+            handle.write(b"x" * 4096)
+
+    _swap_before_read(monkeypatch, tmp_path / "main.py", grow)
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: main.py$"
+    ):
+        _harness.local_files(tmp_path)
+
+
+def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
+    tmp_path, monkeypatch
+):
+    """Windows has no `os.fwalk`: collection walks by path and keeps its rules."""
+    import os
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "main.py").write_bytes(b"inside\n")
+    (tmp_path / "linked.py").symlink_to(tmp_path / "pkg" / "main.py")
+    monkeypatch.delattr(os, "fwalk")
+    assert dict(_harness.local_files(tmp_path)) == {"pkg/main.py": b"inside\n"}
+
+
 def test_local_files_reads_the_walked_folder_after_a_parent_swap(tmp_path, monkeypatch):
     """A folder swapped for a link mid-walk still reads the folder the walk opened."""
     source, outside = tmp_path / "source", tmp_path / "outside"
