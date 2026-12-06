@@ -307,6 +307,9 @@ sends it, so only its row is checked. Its "Prompt caching on Claude calls" part 
 2026-11-20) lists the conditions `fill_end_marker` applies; no test holds that text to the
 hook. The Credentials lines open the section
 through the `ui.openGuide` action.
+Its Your keys section describes the Runs button for active keys, session grouping,
+no-session single-call rows, owner-only live totals, paging, unknown or partial
+usage, and the unavailable state without a live connection (STA-509).
 Its Call records section describes the account-scoped deletion API, pending status, account
 deletion, the seven-day restoration window after storage deletion, and the unset-by-default retention period,
 and names failed-call code, class and message fields plus the callback's exact provider-key replacement

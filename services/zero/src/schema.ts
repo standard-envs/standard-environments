@@ -80,6 +80,17 @@ const apiKeys = table('apiKeys').from('api_keys').columns({
   createdAt: number().from('created_at'), lastUsedAt: number().from('last_used_at').optional(),
   expiresAt: number().from('expires_at').optional(), revokedAt: number().from('revoked_at').optional(),
 }).primaryKey('prefix');
+// Per-key aggregate display fields only; raw call records and storage references stay private.
+const gatewayKeyRuns = table('gatewayKeyRuns').from('gateway_key_runs').columns({
+  userId: string().from('user_id'), seKeyPrefix: string().from('se_key_prefix'), runId: string().from('run_id'),
+  hasSession: boolean().from('has_session'), callCount: number().from('call_count'),
+  promptTokens: number().from('prompt_tokens'), promptTokensKnown: number().from('prompt_tokens_known'),
+  completionTokens: number().from('completion_tokens'), completionTokensKnown: number().from('completion_tokens_known'),
+  cacheReadTokens: number().from('cache_read_tokens'), cacheReadTokensKnown: number().from('cache_read_tokens_known'),
+  cacheWriteTokens: number().from('cache_write_tokens'), cacheWriteTokensKnown: number().from('cache_write_tokens_known'),
+  costUsd: number().from('cost_usd'), costUsdKnown: number().from('cost_usd_known'),
+  startedAt: number().from('started_at').optional(), endedAt: number().from('ended_at').optional(),
+}).primaryKey('userId', 'seKeyPrefix', 'runId');
 // Owner-visible metadata and prepared allowance only; private guards and vault references are never replicated.
 const userCredentials = table('userCredentials').from('user_credentials').columns({
   credentialId: string().from('credential_id'), userId: string().from('user_id'), provider: string(), kind: string(), label: string(), hint: string(),
@@ -507,6 +518,9 @@ const runGroupSummaryRelations = relationships(runGroupSummaries, /** A summary 
 const runGroupReviewEventRelations = relationships(runGroupReviewEvents, /** A review counter is read through its group's keys. */ ({many}) => ({
   keys: many({sourceField: ['groupId'], destField: ['groupId'], destSchema: runGroupKeys}),
 }));
+const apiKeyRelations = relationships(apiKeys, /** A key's summaries match both its prefix and its owner. */ ({many}) => ({
+  runs: many({sourceField: ['prefix', 'userId'], destField: ['seKeyPrefix', 'userId'], destSchema: gatewayKeyRuns}),
+}));
 const repoSourcesRelations = relationships(repoSources, /** A repository's links follow the source row its owner read. */ ({many}) => ({
   benchmarks: many({sourceField: ['sourceId'], destField: ['sourceId'], destSchema: repoBenchmarks}),
 }));
@@ -546,8 +560,8 @@ const customBenchmarkTaskMemberRelations = relationships(customBenchmarkTaskMemb
   forkFacts: one({sourceField: ['taskId'], destField: ['taskId'], destSchema: benchmarkMemberForkFacts}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, apiKeys, gatewayKeyRuns, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, apiKeyRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
 export type SyncContext = {userId: string; keys?: string[]; role?: string};

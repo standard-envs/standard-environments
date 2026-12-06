@@ -570,6 +570,28 @@
       ]
     },
     {
+      "table": "gateway_key_runs",
+      "columns": [
+        "cache_read_tokens",
+        "cache_read_tokens_known",
+        "cache_write_tokens",
+        "cache_write_tokens_known",
+        "call_count",
+        "completion_tokens",
+        "completion_tokens_known",
+        "cost_usd",
+        "cost_usd_known",
+        "ended_at",
+        "has_session",
+        "prompt_tokens",
+        "prompt_tokens_known",
+        "run_id",
+        "se_key_prefix",
+        "started_at",
+        "user_id"
+      ]
+    },
+    {
       "table": "github_installation_grants",
       "columns": [
         "account_login",

@@ -985,3 +985,19 @@ def test_plugins_guide_states_conversational_and_external_unsaved_defaults():
 
     assert "conversational and external plugins" in text
     assert "count as Admins only" in text
+
+
+def test_api_keys_guide_names_live_session_runs_and_unavailable_usage():
+    """Owners can find live runs and distinguish unknown from zero usage."""
+    runs = _text(_block("settings-api-keys", "settings-api-keys-your-keys-runs"))
+    assert "Runs" in runs and "active key" in runs
+    assert "session" in runs and "one call per row" in runs
+    assert (
+        "calls, input and output tokens, cache read and write tokens, and cost" in runs
+    )
+    assert "live" in runs and "owner" in runs
+    assert "Without a live connection" in runs and "unavailable" in runs
+    assert "unknown" in runs and "zero" in runs
+    records = _text(_block("settings-api-keys", "settings-api-keys-call-records-p"))
+    assert "only the run summaries" in records
+    assert "No page shows records yet" not in records

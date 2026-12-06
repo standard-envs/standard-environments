@@ -1715,7 +1715,12 @@ count, token/cost sums and known counts, and earliest start/latest end. Unknown 
 count as zero usage. A deletion or expiry removes only returned counted rows; a filled legacy
 row replaces its contribution under its source-row lock. The same atomic delta upsert locks
 groups in key order and recalculates extrema from remaining marked rows after removal; an empty
-summary is deleted. These rows are not yet published to Zero or read by a page.
+summary is deleted. Zero publishes only the named summary columns (never the call index or
+its object locators); the Settings > API keys Runs panel subscribes to the expanded active key.
+The query anchors the related summaries on the verified account’s matching unrevoked
+key row; a missing key is not an empty run list.
+Without a live replica the panel is unavailable, and pending or refused reads show no cached
+rows. Known usage and cost counts distinguish unknown, partial and zero values.
 
 After the new worker has replaced the old one, the existing `call_record_backfill --apply`
 command also seeds all eligible unmarked SE call-index rows in keyset batches, with no object
@@ -1753,7 +1758,7 @@ notification on `users/` (`JSON_API_V1`, which carries the object's metadata) pu
 (`GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION`) adds an eligible `gateway_call_records` row from the notice's metadata, size and creation time,
 never reading the object body, with `on conflict do nothing` on `object_name`, and acks after
 the insert and post-commit check. A notice with no valid creation time is stored without one and acked, because a redelivery repeats the same payload. With the subscription unset, records stay in GCS
-unindexed. No page reads records yet. `POST /settings/gateway-calls/deletion` asks to remove the
+unindexed. The Runs panel reads only the stored summary rows, not the records themselves. `POST /settings/gateway-calls/deletion` asks to remove the
 caller's objects created through the request and `GET` reports whether the request is pending.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation
@@ -1818,7 +1823,7 @@ before the provider call; the record reads LiteLLM's own copy of the request hea
 plugin traffic on their keys) is kept with its full request and response unless they turn the
 switch off. Turning it off stops recording once the worker has written the switch, and records
 already kept stay. The bucket
-is private and no page shows records yet. A body's `no-log: true` does not stop a record; the
+is private and no page shows the full records yet. A body's `no-log: true` does not stop a record; the
 switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` or
 `litellm_credential_name` a client puts in the body are never written into a record.
 

@@ -440,6 +440,18 @@ export function useZeroApiKeys(enabled: boolean): ZeroApiKey[] | { zeroReadRevok
   return useZeroRows<ZeroApiKey>("apiKeys", openApiKeys, pickApiKey, enabled, { emptyIsAnswer: true, read: "apiKeys.own" });
 }
 
+/** A stored gateway run's usage totals and the number of calls measured for each total. */
+export type ZeroApiKeyRun = Row<typeof schema.tables.gatewayKeyRuns>;
+/** An owned active key anchors its run list, including an empty list. */
+export type ZeroApiKeyRuns = ZeroApiKey & { readonly runs: readonly ZeroApiKeyRun[] };
+/** Read an expanded key's stored run summaries from its live replica only. */
+export function useZeroApiKeyRuns(prefix: string, enabled: boolean): ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const connected = useZeroConnected();
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.apiKeys.runs({ prefix }), { ttl: 60 }), [prefix]);
+  const answer = useZeroDisplay(prefix ? JSON.stringify(["api-key-runs", prefix]) : undefined, materialize, enabled && !!prefix);
+  return (answer === ZERO_PENDING || connected ? answer : undefined) as ZeroApiKeyRuns | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+}
+
 /** One named member of an org, with the published account name and role the page shows. */
 export type ZeroOrgMember = { org: string; userId: string; role: string; user?: { displayName?: string | null } | null };
 /** One fresh GitHub App grant on an installation: a GitHub-only member, or a login the viewer may link. */

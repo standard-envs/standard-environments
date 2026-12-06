@@ -1,0 +1,35 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-509-gateway-runs-zero"
+  at: "2026-12-06T09:46:09.714542Z"
+  kind: reread
+  status: pass
+  method: "Read gateway stored summaries and call-record privacy, Zero Settings owner/read rules and API keys seed-guide sections against the registered key anchor/compound relation, published columns, live panel and guide content; other sections not reread."
+  details: "Runs are owner-scoped live summaries for expanded active keys; no REST fallback, missing/withdrawn/unavailable state, no raw call records published; guide names usage and paging."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-509-gateway-runs-zero"
+  at: "2026-12-06T09:46:09.714542Z"
+  kind: reread
+  status: pass
+  method: "Read gateway stored summaries and call-record privacy, Zero Settings owner/read rules and API keys seed-guide sections against the registered key anchor/compound relation, published columns, live panel and guide content; other sections not reread."
+  details: "Runs are owner-scoped live summaries for expanded active keys; no REST fallback, missing/withdrawn/unavailable state, no raw call records published; guide names usage and paging."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-509-gateway-runs-zero"
+  at: "2026-12-06T09:46:09.714542Z"
+  kind: reread
+  status: pass
+  method: "Read gateway stored summaries and call-record privacy, Zero Settings owner/read rules and API keys seed-guide sections against the registered key anchor/compound relation, published columns, live panel and guide content; other sections not reread."
+  details: "Runs are owner-scoped live summaries for expanded active keys; no REST fallback, missing/withdrawn/unavailable state, no raw call records published; guide names usage and paging."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-509-gateway-runs-zero"
+  at: "2026-12-06T09:46:29.736136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched gateway, API keys, Zero and replica passages; campaign board readers and prior comparison experiment do not read Settings key-run summaries; rest not reread."
+  details: "Dependency-only: new own-key summary read with no campaign or comparison changes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-509-gateway-runs-zero"
+  at: "2026-12-06T09:46:29.736136Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched gateway, API keys, Zero and replica passages; campaign board readers and prior comparison experiment do not read Settings key-run summaries; rest not reread."
+  details: "Dependency-only: new own-key summary read with no campaign or comparison changes."
