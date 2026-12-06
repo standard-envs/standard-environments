@@ -36,6 +36,8 @@ ROOT = Path(__file__).resolve().parents[2]
         ("uv.lock", "certifi", "2026.10.19"),
         ("infra/litellm/uv.lock", "certifi", "2026.10.19"),
         ("uv.lock", "pillow", "13.0.0"),
+        # GHSA-2xm2-c8xx-p9vh: bundled roots trust compromised eMudhra intermediates.
+        ("uv.lock", "grpcio", "1.83.2"),
     ],
 )
 def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
