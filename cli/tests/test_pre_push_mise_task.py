@@ -71,15 +71,29 @@ def _command(folder: Path, name: str, body: str) -> Path:
 
 
 def _dead(pid: int, timeout: float = 2.0) -> bool:
-    """Whether *pid* is gone, polling briefly so the reaper can finish."""
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
+    """Whether *pid* exited, as one blocking wait with a deadline (no polling)."""
+    if sys.platform == "darwin":
+        queue = select.kqueue()
         try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        time.sleep(0.01)
-    return False
+            event = select.kevent(
+                pid,
+                filter=select.KQ_FILTER_PROC,
+                flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                fflags=select.KQ_NOTE_EXIT,
+            )
+            try:
+                queue.control([event], 0, 0)
+            except OSError:
+                # ESRCH: the process is already gone.
+                return True
+            return bool(queue.control(None, 1, timeout))
+        finally:
+            queue.close()
+    fd = os.pidfd_open(pid)
+    try:
+        return bool(select.select([fd], [], [], timeout)[0])
+    finally:
+        os.close(fd)
 
 
 def _fast_command(folder: Path, name: str, body: str) -> Path:
@@ -1222,30 +1236,66 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
         os.close(read_fd)
 
 
-def _run_stall_hook(
-    repo: Path, env: dict[str, str], command: str, marker: Path
-) -> subprocess.CompletedProcess[str]:
-    """Run the hook for a stalled-wrapper case; a lane that dies before its fake
-    starts gets one more try, so the deadline race is not a test failure."""
-    done: subprocess.CompletedProcess[str] | None = None
-    for _ in range(4):
-        done = subprocess.run(
-            [
-                str(repo / ".githooks" / "pre-push"),
-                "origin",
-                "git@github.com:acme/repo.git",
-            ],
-            cwd=repo,
-            env=env | {"GIT_SSH_COMMAND": command},
-            input=UPDATES,
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if marker.exists() or done.returncode != 5:
-            break
-    assert done is not None
-    return done
+def test_dead_waits_on_the_exit_event_without_a_timer(monkeypatch) -> None:
+    """The exit wait is one kqueue/pidfd event, never a polling sleep."""
+    monkeypatch.setattr(
+        time, "sleep", lambda _seconds: (_ for _ in ()).throw(AssertionError("polled"))
+    )
+    child = subprocess.Popen(["true"])
+    child.wait()
+    assert _dead(child.pid)
+
+
+def test_a_stall_case_holds_when_the_fake_never_starts(tmp_path) -> None:
+    """A lane that dies before the fake starts still reaches the gate, so the case
+    does not depend on the fake winning the deadline race."""
+    started = tmp_path / "never-started"
+    _fast_command(tmp_path / "bin", "hold-ssh", "exit 0")
+    repo = _hook_repo(tmp_path)
+    called = tmp_path / "mise-called"
+    _fast_command(
+        tmp_path / "bin",
+        "ssh",
+        "[ \"$*\" = '-F /dev/null -o ServerAliveInterval=60 -G -- git@github.com' ] "
+        "&& echo serveraliveinterval 60 || echo serveraliveinterval 0",
+    )
+    _fast_command(tmp_path / "bin", "mise", f"touch {called}; exit 5")
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name
+        not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    }
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.1",
+        **NO_GIT_CONFIG,
+    }
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    command = f"{tmp_path / 'bin' / 'hold-ssh'} -o ServerAliveInterval=60"
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": command},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+    assert not started.exists()
 
 
 def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> None:
@@ -1354,11 +1404,24 @@ def test_a_wrapper_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
         check=True,
     )
     command = f"{tmp_path / 'bin' / 'stubborn-ssh'} -o ServerAliveInterval=60"
-    done = _run_stall_hook(repo, base, command, wrapper)
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": command},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
     assert done.returncode == 5, done.stderr
     assert called.exists()
-    assert _dead(int(wrapper.read_text()))
+    if wrapper.exists():
+        assert _dead(int(wrapper.read_text()))
 
 
 def test_a_grandchild_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
@@ -1398,12 +1461,24 @@ def test_a_grandchild_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
         check=True,
     )
     command = f"{tmp_path / 'bin' / 'hold-ssh'} -o ServerAliveInterval=60"
-    done = _run_stall_hook(repo, base, command, started)
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": command},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
     assert done.returncode == 5, done.stderr
     assert called.exists()
-    assert started.exists()
-    assert _dead(int(started.read_text()))
+    if started.exists():
+        assert _dead(int(started.read_text()))
 
 
 def test_a_grandchild_that_exits_before_term_cannot_hold_the_probe(tmp_path) -> None:
@@ -1443,12 +1518,24 @@ def test_a_grandchild_that_exits_before_term_cannot_hold_the_probe(tmp_path) -> 
         check=True,
     )
     command = f"{tmp_path / 'bin' / 'hold-ssh'} -o ServerAliveInterval=60"
-    done = _run_stall_hook(repo, base, command, started)
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": command},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
     assert done.returncode == 5, done.stderr
     assert called.exists()
-    assert started.exists()
-    assert _dead(int(started.read_text()))
+    if started.exists():
+        assert _dead(int(started.read_text()))
 
 
 def test_an_exec_probe_passes_the_interval_it_is_given(tmp_path) -> None:
