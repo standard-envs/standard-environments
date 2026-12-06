@@ -50,7 +50,7 @@ def _ready(patch: str, tmp_path: Path, judge: object) -> SimpleNamespace:
     rubric = tmp_path / "rubric"
     (rubric / "fix").mkdir(parents=True)
     branch = {"files": [*want["fix_paths"], TEST], "deleted": [], "patch": patch, "merges_cleanly": True}
-    return SimpleNamespace(branch=branch, want=want, fix_judge=judge, rubric=rubric)
+    return SimpleNamespace(branch=branch, want=want, fix_judge=judge, rubric=rubric, judge_work=tmp_path / "work")
 
 
 def _reward(verdict: finish.Verdict) -> tuple[dict[str, float], dict[str, object]]:

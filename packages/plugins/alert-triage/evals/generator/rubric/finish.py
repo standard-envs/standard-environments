@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -136,12 +135,13 @@ def _ask_fix_judge(trial: Trial) -> Verdict:
     """Ask the bound judge whether the pushed patch is the case's fix. An error is never a met row."""
     judge, rubric, real = trial.fix_judge, trial.rubric, trial.want.get("fix_patch") or ""
     patch = trial.branch.get("patch") or ""
-    if judge is None or rubric is None or not real or not patch:
-        raise JudgeFailed("the judge, its rubric, or a patch is missing")
-    work = Path(tempfile.mkdtemp())
+    work = getattr(trial, "judge_work", None)
+    if judge is None or rubric is None or work is None or not real or not patch:
+        raise JudgeFailed("the judge, its rubric, its work directory, or a patch is missing")
+    shutil.rmtree(work, ignore_errors=True)
+    workspace = work / "workspace"
+    workspace.mkdir(parents=True)
     try:
-        workspace = work / "workspace"
-        workspace.mkdir()
         (workspace / "agent.patch").write_text(patch, encoding="utf-8")
         (workspace / "expected.patch").write_text(real, encoding="utf-8")
         output = work / "reward.json"
@@ -456,6 +456,7 @@ class Trial:
         self.url = self.address(self.pull) if self.pull else ""
         self.fix_judge: Callable[..., None] | None = None
         self.rubric: Path | None = None
+        self.judge_work: Path | None = None
 
     def address(self, pull: Entry) -> str:
         """The web address of a pull request on the target."""
@@ -1154,10 +1155,11 @@ def grade(
     gate: str = "",
     judge: Callable[..., None] | None = None,
     rubric: Path | None = None,
+    work: Path | None = None,
 ) -> dict[str, tuple[Check, Verdict]]:
     """Each check of the case's end with its verdict; `gate` is the text of `push.log`, empty when there is none."""
     trial = Trial(calls, state, want, gate)
-    trial.fix_judge, trial.rubric = judge, rubric
+    trial.fix_judge, trial.rubric, trial.judge_work = judge, rubric, work
     return {
         name: (check, check.judge(trial) if check.judge else Verdict("cannot be read", check.unreadable))
         for name, check in CHECKS[want["goal"]].items()
@@ -1223,7 +1225,7 @@ def finish(
     if judge is None and rubric.is_dir():
         judge = _code_review_finish().run_rewardkit
     try:
-        graded = grade(calls, state, want, record, judge, rubric if judge else None)
+        graded = grade(calls, state, want, record, judge, rubric if judge else None, out / "judge-work")
     except JudgeFailed as exc:
         # The code-review grader (generator/rubric/finish.py) returns 1 and writes no reward, so Harbor retries.
         print(f"finish: {exc}", file=sys.stderr)
