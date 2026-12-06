@@ -37,10 +37,10 @@ from ge_core.trace_convert import (
     trace_conversion_workflow_id,
     tree_depths,
 )
+from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
-    launched_execution,
     trace_conversion_attempt_key,
 )
 from ge_worker.plugin_runs import (

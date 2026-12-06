@@ -12,3 +12,17 @@
   status: unknown
   method: "Dependency-only: Named only because task-qa.md changed (its lost-launch sentence). Searched both notes for lost launch, launch response, execution handle, launched_execution, never started and attempt key: no matches. Neither note was re-read against the code."
   details: "STA-456 corrected task-qa.md's claim that a lost launch response always recovers a saved handle; it now names the attempt-key lookup. Nothing in these notes depends on that sentence."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-456-leaked-launch-metering"
+  at: "2026-12-06T01:54:54.594602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because plugin_runs.py, task_qa.py and trace_conversions.py changed; their only change this round imports launched_execution from ge_worker.lost_launches instead of ge_worker.metering. Searched each note for launched_execution, ge_worker.metering, metering.py and lost launch, and read the hits: trace-data.md line 162 and task-qa.md line 948 name launched_execution, which keeps its name and behavior; worker-loop.md line 627 names metering.measured_grader_peak, which did not move. The rest of each note was not reread."
+  details: "No note text changes: the lost-launch lookup moved module (PR 3581 review round 4), and compute-usage-metering.md now lists lost_launches.py and names it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/sta-456-leaked-launch-metering"
+  at: "2026-12-06T01:54:54.594602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because plugin_runs.py, task_qa.py and trace_conversions.py changed; their only change this round imports launched_execution from ge_worker.lost_launches instead of ge_worker.metering. Searched each note for launched_execution, ge_worker.metering, metering.py and lost launch, and read the hits: trace-data.md line 162 and task-qa.md line 948 name launched_execution, which keeps its name and behavior; worker-loop.md line 627 names metering.measured_grader_peak, which did not move. The rest of each note was not reread."
+  details: "No note text changes: the lost-launch lookup moved module (PR 3581 review round 4), and compute-usage-metering.md now lists lost_launches.py and names it."

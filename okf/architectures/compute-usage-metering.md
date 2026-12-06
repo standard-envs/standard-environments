@@ -48,6 +48,7 @@ covers:
   - "services/api/tests/test_compute_usage_view_rebuild.py"
   - "services/worker/src/ge_worker/billing_job.py"
   - "services/worker/src/ge_worker/billing_sync.py"
+  - "services/worker/src/ge_worker/lost_launches.py"
   - "services/worker/src/ge_worker/metering.py"
   - "services/worker/src/ge_worker/price_catalog.py"
   - "services/worker/src/ge_worker/usage_allocate.py"
@@ -145,8 +146,10 @@ before `:run` and close from the execution's own start and completion. Each `:ru
 carries its attempt key, and only the key, in the env var `GE_USAGE_ATTEMPT` (`ATTEMPT_ENV`),
 so an execution whose worker died after `:run` but before the lane wrote its handle can still
 be named. When neither the workflow nor the row holds a handle, the trace, plugin-run and
-Task QA finishes call `launched_execution`, which asks the lane about the subject's open
-attempts, newest first. Cloud Run lists the job's executions newest first and stops after the
+Task QA finishes call `launched_execution` (`lost_launches.py`), which asks the lane about
+the subject's open attempts, newest first. Each lane looks only in this deployment's region,
+the only one its `get` and `cancel` accept, so after a region move a launch left in the
+former region is not recovered, as before STA-456. Cloud Run lists the job's executions newest first and stops after the
 page that reaches back past the attempt's `started_at`; a Batch plugin run reads the job its
 attempt key names. A found execution is cancelled, confirmed stopped and closed from its own
 times. A lookup that fails (the lane or the database refuses it) is logged and returns

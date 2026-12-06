@@ -115,10 +115,10 @@ from ge_core.run_plugins import (
 from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
+from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
-    launched_execution,
     plugin_run_attempt_key,
 )
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling

@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_plugin_run_activities import LeakedJobs
+from test_plugin_run_activities import LeakedJobs, RefusingJobs
 from test_plugin_run_activities import store as store
 
 from ge_api.db.tables import (
@@ -181,6 +181,54 @@ async def test_finish_without_a_handle_stops_the_launch_its_generation_marks() -
         compile_kwargs={"literal_binds": True}
     )
     assert f"compute_usage_attempts.attempt_key = '{key}'" in str(lookup)
+
+
+async def test_a_refused_lookup_still_fails_the_generation_and_deletes_its_secret() -> (
+    None
+):
+    """STA-456 review: a lane refusing the lost-launch lookup leaves nothing to stop;
+    finish still fails the generation, closes its attempt and deletes its secret."""
+    session_id = "00000000-0000-0000-0000-0000000004a8"
+    key = task_qa_attempt_key(session_id, 2)
+    attempt = ComputeUsageAttempt(
+        attempt_key=key,
+        subject_kind="task_qa_session",
+        subject_id=session_id,
+        started_at=datetime.now(UTC),
+    )
+    row = TaskQaSession(
+        session_id=UUID(session_id),
+        deployment="qa-test",
+        generation=2,
+        execution=None,
+        status="starting",
+    )
+    jobs = RefusingJobs()
+    db = AsyncMock(spec=AsyncSession)
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session holding the generation's row."""
+        yield db
+
+    db.begin = MagicMock(side_effect=lambda: sessions())
+    db.get.return_value = row
+    db.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+    deps = SimpleNamespace(sessions=sessions, jobs=jobs, secrets=AsyncMock())
+    activities = TaskQaActivities(deps, AsyncMock(), "q", "qa-test", "", sessions)  # type: ignore[arg-type]
+    with (
+        patch.object(TaskQaActivities, "publish_rotation", AsyncMock()),
+        patch.object(TaskQaActivities, "_fail", AsyncMock()) as fail,
+        patch.object(TaskQaActivities, "_release_gateway", AsyncMock()),
+        patch("ge_worker.task_qa.close_cloud_run", new=AsyncMock()) as close,
+    ):
+        await activities.finish(session_id, 2, "", "launch lost")
+
+    assert jobs.asked == [key]
+    assert jobs.cancelled == []
+    assert fail.await_args.args[-1] == "launch lost"
+    assert close.await_args.args[2:] == (key, "")
+    deps.secrets.delete_secret.assert_awaited_once_with(f"ge-task-qa-{session_id}-2")
 
 
 class _FakeQa:

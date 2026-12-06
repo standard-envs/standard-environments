@@ -34,6 +34,7 @@ from ge_api.services.credentials import (
     register_credential,
 )
 from ge_core.adapters.cloud_run_jobs import (
+    CloudRunJobError,
     ExecutionState,
     ExecutionView,
     JobShape,
@@ -146,6 +147,28 @@ class LeakedJobs:
         stopped = name in self.cancelled
         state = ExecutionState.CANCELLED if stopped else ExecutionState.RUNNING
         return ExecutionView(name, state)
+
+
+class RefusingJobs:
+    """A lane that refuses the lost-launch lookup, as a 403 on its listing would."""
+
+    def __init__(self) -> None:
+        """No lookup asked and nothing cancelled yet."""
+        self.asked: list[str] = []
+        self.cancelled: list[str] = []
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """Refuse the lookup for any key."""
+        self.asked.append(attempt_key)
+        raise CloudRunJobError("Cloud Run 403: permission denied")
+
+    async def cancel(self, name: str) -> None:
+        """Record the cancel."""
+        self.cancelled.append(name)
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """No execution to read."""
+        return None
 
 
 class FakeSecrets:
@@ -600,3 +623,51 @@ async def test_finish_without_a_handle_stops_the_launch_its_attempt_marks(
     close.assert_awaited_once()
     assert close.await_args.args[2:] == (key, execution)
     assert jobs.asked[:1] == [(key, started)]
+
+
+async def test_a_refused_lookup_still_closes_the_attempt_and_deletes_the_secret() -> (
+    None
+):
+    """STA-456 review: a lane refusing the lost-launch lookup leaves nothing to stop;
+    finish still closes the attempt with no handle, deletes the run's files and key."""
+    key = plugin_run_attempt_key(ANALYSIS_ID)
+    attempt = ComputeUsageAttempt(
+        attempt_key=key,
+        subject_kind="analysis",
+        subject_id=ANALYSIS_ID,
+        started_at=datetime(2026, 12, 5, 16, 0, tzinfo=UTC),
+    )
+    jobs = RefusingJobs()
+    session = AsyncMock(spec=AsyncSession)
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session: the run row has no handle and is gone."""
+        yield session
+
+    session.begin = MagicMock(side_effect=lambda: sessions())
+    session.scalar.return_value = None
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+    deps = SimpleNamespace(
+        sessions=sessions,
+        jobs=jobs,
+        named=SimpleNamespace(delete_prefix=AsyncMock()),
+        secrets=AsyncMock(),
+    )
+    with (
+        patch.object(plugin_runs, "release_gateway", AsyncMock()),
+        patch.object(plugin_runs, "read_plugin_result", AsyncMock(return_value=None)),
+        patch.object(plugin_runs, "close_cloud_run", AsyncMock()) as close,
+    ):
+        await PluginRunActivities(deps, deployment="dev").finish(  # type: ignore[arg-type]
+            ANALYSIS_ID, Seen(state=ExecutionState.FAILED, message="launch lost")
+        )
+
+    assert jobs.asked == [key]
+    assert jobs.cancelled == []
+    close.assert_awaited_once()
+    assert close.await_args.args[3] == ""
+    deps.named.delete_prefix.assert_awaited_once()
+    deps.secrets.delete_secret.assert_awaited_once_with(
+        f"{plugin_runs.SECRET_PREFIX}{ANALYSIS_ID}"
+    )

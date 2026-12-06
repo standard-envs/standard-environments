@@ -42,11 +42,11 @@ from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE
 from ge_core.task_qa import task_qa_workflow_id
+from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
     conversation_feature,
-    launched_execution,
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (

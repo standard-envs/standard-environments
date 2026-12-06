@@ -830,65 +830,6 @@ def cloud_run_recorder(
     return record
 
 
-class _Launches(Protocol):
-    """The part of `LaneJobs` that finds a launch whose response was lost."""
-
-    async def launched(self, attempt_key: str, since: datetime) -> str | None:
-        """The execution launched under *attempt_key* at or after *since*."""
-        ...
-
-
-async def launched_execution(
-    sessions: async_sessionmaker[AsyncSession],
-    jobs: _Launches,
-    *,
-    subject_kind: str,
-    subject_id: str,
-    attempt_key: str | None = None,
-) -> str:
-    """The execution the lane finds for the subject's open attempts, newest first; ""
-    when none is found or the lookup fails (STA-456: a finish that lost its handle)."""
-    query = (
-        sa.select(ComputeUsageAttempt)
-        .where(
-            ComputeUsageAttempt.subject_kind == subject_kind,
-            ComputeUsageAttempt.subject_id == subject_id,
-            ~sa.exists().where(
-                ComputeUsageClose.attempt_id == ComputeUsageAttempt.attempt_id
-            ),
-        )
-        .order_by(ComputeUsageAttempt.started_at.desc())
-    )
-    if attempt_key is not None:
-        query = query.where(ComputeUsageAttempt.attempt_key == attempt_key)
-    try:
-        async with sessions() as session:
-            attempts = (await session.scalars(query)).all()
-        for attempt in attempts:
-            try:
-                if name := await jobs.launched(attempt.attempt_key, attempt.started_at):
-                    return name
-            except Exception:  # noqa: BLE001 -- one lane's refusal leaves the rest to ask
-                logger.warning(
-                    "lost-launch lookup failed for %s %s (attempt %s)",
-                    subject_kind,
-                    subject_id,
-                    attempt.attempt_key,
-                    exc_info=True,
-                )
-    # Review (PR 3581): a failed lookup is not retried. Raising would hold every finish,
-    # and its secret, behind a lane that refuses the listing; answering "" runs finish
-    # exactly as it ran before STA-456.
-    except Exception:  # noqa: BLE001 -- a failed lookup leaves finish as it was before
-        logger.warning(
-            "lost-launch lookup failed for %s %s",
-            subject_kind,
-            subject_id,
-            exc_info=True,
-        )
-    return ""
-
-
 _EXECUTION_OUTCOMES = {
     ExecutionState.SUCCEEDED: AttemptOutcome.COMPLETED,
     ExecutionState.CANCELLED: AttemptOutcome.CANCELLED,
@@ -992,7 +933,6 @@ __all__ = [
     "CLOUD_RUN_LANE",
     "close_cloud_run",
     "cloud_run_recorder",
-    "launched_execution",
     "plugin_run_attempt_key",
     "conversation_feature",
     "task_qa_attempt_key",

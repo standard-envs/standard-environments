@@ -24,7 +24,7 @@ from ge_core.ports.runner import (
     RunnerLaunchMetering,
     RunStatus,
 )
-from ge_worker import metering
+from ge_worker import lost_launches
 from ge_worker.metering import (
     JobUsageMeter,
     close_cloud_run,
@@ -192,7 +192,7 @@ async def test_launched_execution_asks_open_attempts_newest_first():
     name = "projects/p/locations/us-east1/jobs/ge-plugin-batch-0a6c"
     jobs = LeakedJobs("ge-plugin-batch-0a6c", name)
 
-    found = await metering.launched_execution(
+    found = await lost_launches.launched_execution(
         sessions,  # type: ignore[arg-type]
         jobs,
         subject_kind="analysis",
@@ -234,7 +234,7 @@ async def test_launched_execution_reads_only_the_named_open_attempts(
         """The mocked session with no open attempts."""
         yield session
 
-    await metering.launched_execution(
+    await lost_launches.launched_execution(
         sessions,  # type: ignore[arg-type]
         LeakedJobs("task_qa:s1:2", "e1"),
         subject_kind="task_qa_session",
@@ -257,8 +257,8 @@ async def test_launched_execution_reads_only_the_named_open_attempts(
 
 
 async def test_launched_execution_falls_back_when_the_lane_cannot_be_read(caplog):
-    """STA-456 review: a lane that refuses the lookup leaves finish as it was before, so
-    the secret is still deleted and the attempt closed; the failure is logged."""
+    """STA-456 review: a lane refusing the lookup answers "" and logs it; the finish
+    tests show each caller then still closes the attempt and deletes the secret."""
     attempt = ComputeUsageAttempt(attempt_key="task_qa:s1:2", started_at=NOW)
     session = AsyncMock()
     session.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
@@ -271,8 +271,8 @@ async def test_launched_execution_falls_back_when_the_lane_cannot_be_read(caplog
     refused = CloudRunJobError("Cloud Run 403: permission denied")
     jobs = MagicMock(launched=AsyncMock(side_effect=refused))
 
-    with caplog.at_level(logging.WARNING, logger="ge_worker.metering"):
-        found = await metering.launched_execution(
+    with caplog.at_level(logging.WARNING, logger="ge_worker.lost_launches"):
+        found = await lost_launches.launched_execution(
             sessions,  # type: ignore[arg-type]
             jobs,
             subject_kind="task_qa_session",
@@ -302,8 +302,8 @@ async def test_launched_execution_asks_on_when_one_lane_refuses(caplog):
     refused = PermissionDenied("Batch 403: permission denied")
     jobs = MagicMock(launched=AsyncMock(side_effect=[refused, name]))
 
-    with caplog.at_level(logging.WARNING, logger="ge_worker.metering"):
-        found = await metering.launched_execution(
+    with caplog.at_level(logging.WARNING, logger="ge_worker.lost_launches"):
+        found = await lost_launches.launched_execution(
             sessions,  # type: ignore[arg-type]
             jobs,
             subject_kind="analysis",
