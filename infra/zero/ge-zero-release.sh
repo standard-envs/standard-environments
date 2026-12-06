@@ -493,7 +493,7 @@ swap_to_standby() {
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
   # Review (2026-12-05), shown invalid: a marker that cannot be written stops the swap before green starts;
   # /run is root-owned, so a symlink there is tampering, and failed-image is keyed per release attempt,
-  # so the next Deploy run retries the image.
+  # so the next Deploy run retries the image. Dated on purpose: CLAUDE.md Git rule 8 keeps this note here.
   mark_stale_standby "$standby" || return 1
   pre_lineages="$(list_lineages)"
   # Zero ends the old slot once the standby takes the change log; a Docker restart would take it back (STA-477).

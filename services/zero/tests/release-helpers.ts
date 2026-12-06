@@ -14,7 +14,8 @@ export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.m
 export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
 /** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
 export const hookTimeoutMs = 5000;
-/** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06). */
+/** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06).
+ * The dated incident stays: CLAUDE.md Code rule 12 requires one beside every cap. */
 export const scriptTimeoutMs = 10000;
 
 /** Perl that runs bash in its own process group and relays its output until every holder closes the pipes.
