@@ -54,8 +54,21 @@ test('runBash kills the process group when the deadline passes', {timeout: hookT
     const started = Date.now();
     const res = runBash(['-c', 'sleep 30 & echo $!; wait'], process.env, 200);
     const pid = Number(String(res.stdout).trim());
-    t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } });
+    t.after(/** Kill the grandchild if the deadline left it running. */ () => {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    });
     assert.equal(res.status, 124);
     assert.ok(Date.now() - started < 2000, String(Date.now() - started));
+    assert.equal(isRunning(pid), false);
+  });
+
+test('runBash kills the process group when the capture buffer fills', {timeout: hookTimeoutMs},
+  /** Verify a full stdout buffer still ends the detached grandchild. */
+  t => {
+    const res = runBash(['-c', 'sleep 30 & echo $!; python3 -c \'print("x"*1500000)\'; wait'], process.env, 3000);
+    const pid = Number(String(res.stdout).split('\n')[0]);
+    t.after(/** Kill the grandchild if the buffer path left it running. */ () => {
+      try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+    });
     assert.equal(isRunning(pid), false);
   });

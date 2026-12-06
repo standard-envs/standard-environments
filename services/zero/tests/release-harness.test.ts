@@ -103,7 +103,7 @@ test('acquire_lock holds the swap lock through python when flock is off PATH', {
     const hold = join(zero.directory, 'hold-gate');
     assert.equal(spawnSync('mkfifo', [hold]).status, 0);
     let holder: ReturnType<typeof spawn> | undefined;
-    t.after(() => {
+    t.after(/** Stop the lock holder and unblock its fifo. */ () => {
       stopTree(holder);
       unblockFifo(hold);
     });

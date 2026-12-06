@@ -12,7 +12,8 @@ export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '179
   green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
 export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
-/** One-shot hang bound for a hook wait (2026-12-05) and a script spawn (2026-12-06). */
+/** One-shot hang bound for a hook wait (2026-12-05) and a script spawn (2026-12-06).
+ * These dates name the incidents for this cap and stay beside it. */
 export const hookTimeoutMs = 5000;
 /** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06).
  * The dated incident stays: CLAUDE.md Code rule 12 requires one beside every cap. */
@@ -45,21 +46,29 @@ export function isRunning(pid: number): boolean {
   return state !== '' && !state.startsWith('Z');
 }
 
-/** Run bash in its own process group and kill that group at the deadline.
- * 2026-12-06: 14 hold-restart spawns otherwise ran for about 70 min. */
+/** Run bash in its own process group and kill that group at the deadline. */
 export function runBash(args: readonly string[], env: NodeJS.ProcessEnv, timeoutMs = hookTimeoutMs): SpawnSyncReturns<string> {
   const wrapper = `
 import {spawn} from 'node:child_process';
 const ms = Number(process.argv[1]);
+// inherit writes into this wrapper's pipes. spawnSync reads them, so echo returns stdout rather than null.
 const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: 'inherit'});
 let timedOut = false;
-const timer = setTimeout(() => {
-  timedOut = true;
+/** Kill the detached bash group. A full capture buffer otherwise leaves it running. */
+const killGroup = () => {
   if (child.pid !== undefined) {
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group is already gone */ }
   }
+};
+process.on('SIGTERM', /** Kill the group when a full capture buffer ends this process. */ () => {
+  killGroup();
+  process.exit(1);
+});
+const timer = setTimeout(/** Kill the process group when the deadline passes. */ () => {
+  timedOut = true;
+  killGroup();
 }, ms);
-child.on('close', code => {
+child.on('close', /** Exit 124 when the deadline fired, otherwise the child status. */ code => {
   clearTimeout(timer);
   process.exit(timedOut ? 124 : (code ?? 1));
 });
@@ -141,7 +150,8 @@ if [ "\${1:-}" = - ] && [ -f "\${TEST_STATE:-}/prune-deny" ]; then
     *)
       case "$script" in
         *'def rmtree_at'*)
-          script=$(printf '%s\\n' "$script" | awk -v deny="$deny" '$0 ~ /Recursively delete entry under parent_fd/ { print; print "    if name == \\"" deny "\\":"; print "        raise OSError(13, \\"Permission denied\\")"; next } { print }')
+          # The injection sits on the def line. Rewording the docstring must not move it.
+          script=$(printf '%s\\n' "$script" | awk -v deny="$deny" '$0 ~ /def rmtree_at/ { print; print "    if name == \\"" deny "\\":"; print "        raise OSError(13, \\"Permission denied\\")"; next } { print }')
           ;;
       esac
       ;;
