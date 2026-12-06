@@ -401,6 +401,24 @@ def test_the_committed_evals_match_a_fresh_regeneration(tmp_path):
         assert "repo/.git/index" not in tar.getnames()
 
 
+def test_the_grader_pins_rewardkit_and_binds_the_age_date():
+    """Harbor reads a bare --exclude-newer date as a package. The date stays on the flag, and
+    the vendored wheel is installed as name[all]==version."""
+    from harbor.lint.task import _commands, _lines, _packages, _unpinned
+
+    text = GEN.grader_dockerfile(BUNDLE)
+    flagged = [
+        package
+        for _, logical in _lines(text)
+        for command, _sep in _commands(logical)
+        for package in _packages(command)
+        if _unpinned(package)
+    ]
+    assert flagged == []
+    assert "harbor-rewardkit[all]==0.1.8" in text
+    assert "--exclude-newer=2026-09-24" in text
+
+
 @pytest.mark.parametrize(("machine", "build"), [("x86_64", "x64"), ("aarch64", "arm64")])
 def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
     tmp_path, monkeypatch, machine, build

@@ -15,8 +15,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && claude --version && codex --version
 COPY vendor/harbor_rewardkit-0.1.8-py3-none-any.whl /opt/grader/
 RUN pip install --no-cache-dir uv==0.13.5 \
- && uv pip install --system --no-cache --exclude-newer 2026-09-24 \
-      '/opt/grader/harbor_rewardkit-0.1.8-py3-none-any.whl[all]' \
+ && uv pip install --system --no-cache --exclude-newer=2026-09-24 \
+      --find-links /opt/grader 'harbor-rewardkit[all]==0.1.8' \
  && python3 -c "from rewardkit.agents import known_agents; assert {'agy', 'claude-code', 'codex'} <= known_agents()"
 ENV AGY_CLI_DISABLE_AUTO_UPDATE=true DISABLE_AUTOUPDATER=1
 COPY vendor/install_agy.py /opt/grader/

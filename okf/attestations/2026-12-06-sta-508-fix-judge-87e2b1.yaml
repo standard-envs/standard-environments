@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: pyproject.toml ruff exclude gained packages/plugins/alert-triage/evals/tasks. Impact named these notes only because pyproject.toml changed. The notes were not read."
   details: "Generated eval tasks are excluded from ruff, as the other eval task trees already are."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "agent8/sta-508-fix-judge"
+  at: "2026-12-06T10:07:15.921091Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-CLI and base-images bullets against grader_dockerfile. The rest of the note was not re-read."
+  details: "The grader RUN now installs harbor-rewardkit[all]==0.1.8 from the vendored wheel and binds --exclude-newer to the date."

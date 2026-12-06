@@ -231,6 +231,12 @@ WORKDIR {a["workdir"]}
 """
 
 
+def _wheel_requirement(filename: str) -> str:
+    """The vendored wheel as an exact extra install, name[all]==version."""
+    parts = filename.removesuffix(".whl").split("-")
+    return f"{parts[0].replace('_', '-')}[all]=={parts[1]}"
+
+
 def grader_dockerfile(b: dict) -> str:
     """The separate grader image: Reward Kit with its judge backends, and the tests."""
     i = b["images"]
@@ -251,8 +257,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \\
  && claude --version && codex --version
 COPY vendor/{i["rewardkit_wheel"]} /opt/grader/
 RUN pip install --no-cache-dir uv=={i["uv"]} \\
- && uv pip install --system --no-cache --exclude-newer {i["exclude_newer"]} \\
-      '/opt/grader/{i["rewardkit_wheel"]}[all]' \\
+ && uv pip install --system --no-cache --exclude-newer={i["exclude_newer"]} \\
+      --find-links /opt/grader '{_wheel_requirement(i["rewardkit_wheel"])}' \\
  && python3 -c "from rewardkit.agents import known_agents; assert {{'agy', 'claude-code', 'codex'}} <= known_agents()"
 ENV {UPDATE_OFF_ENV}
 COPY vendor/install_agy.py /opt/grader/
