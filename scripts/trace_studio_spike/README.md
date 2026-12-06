@@ -71,12 +71,16 @@ file descriptors, then drops real/effective/saved UID and GID to the existing
 65534 identity with no supplementary groups. Every sandbox action uses this
 boundary; the echo and dashboard children assert that same identity. The
 probe checks non-root, isolated HOME, credential absence, and denied metadata
-and relay connectivity before starting the fixture. The terminal is a fixed byte-echo program inside
+and relay connectivity before starting the fixture. Only policy or route-denial
+errors prove isolation; local resource failures and ambiguous connection
+failures do not. The terminal is a fixed byte-echo program inside
 private tmux, not an arbitrary command shell. The dashboard request adapter
 accepts only the pinned synthetic dashboard's exact methods and paths over the
 provider command channel. No model or private traces are needed for this test.
 Both hosted listeners share the signal-driven shutdown path, without polling.
-The provider CLI is required; unsupported isolation or command transport fails
+The [provider CLI contract](https://docs.cloud.google.com/run/docs/reference/sandbox-cli)
+was checked on 2026-12-05; no undocumented PTY flags are used. The provider
+CLI is required; unsupported isolation or command transport fails
 closed. Refused isolation emits only a fixed category, known boolean check results,
 and an allowlisted failing step and symbolic errno if available. No provider
 output, environment values or credential material crosses this receipt. The job deletes its

@@ -29,13 +29,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
-from scripts.trace_studio_spike.launcher import REQUEST_HEADERS, RESPONSE_HEADERS
+from scripts.trace_studio_spike.launcher import (
+    REQUEST_HEADERS,
+    RESPONSE_HEADERS,
+    SYNTHETIC_DASHBOARD_ENDPOINTS,
+)
 
 if TYPE_CHECKING:
     import uvicorn
 
-# CLI contract checked before implementation, 2026-12-05; no undocumented PTY flags.
-CLI_REFERENCE = "https://docs.cloud.google.com/run/docs/reference/sandbox-cli"
 SANDBOX_BINARY = "/usr/local/gcp/bin/sandbox"
 PYTHON = "/usr/local/bin/python"
 MODULE = "scripts.trace_studio_spike.cloud_sandbox"
@@ -51,20 +53,7 @@ CHILD_ENV = {
     "LANG": "C.UTF-8",
 }
 ALLOWED_ENV = frozenset((*CHILD_ENV, "LC_CTYPE"))
-ALLOWED_REQUESTS = frozenset(
-    [
-        ("GET", path)
-        for path in (
-            "/",
-            "/app.js",
-            "/style.css",
-            "/api/state",
-            "/api/session",
-            "/api/graph",
-        )
-    ]
-    + [("POST", "/api/spike-write")]
-)
+ALLOWED_REQUESTS = SYNTHETIC_DASHBOARD_ENDPOINTS
 PROOF_KEYS = frozenset(
     {
         "non_root",
@@ -434,6 +423,7 @@ class NamedCloudSandbox:
         self._ready = False
         self._closed = True
         if self._ownership_uncertain:
+            # STA-279 plan line 11: only owned resources may be deleted.
             # The CLI has no ownership inspection; a failed start proves no ownership.
             raise SandboxUnavailable(
                 "Sandbox ownership unconfirmed; cleanup unverified."
@@ -452,8 +442,13 @@ def _connection_denied(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=1):
             return False
-    except OSError:
-        return True
+    except OSError as error:
+        return error.errno in {
+            errno.EACCES,
+            errno.EPERM,
+            errno.ENETUNREACH,
+            errno.EHOSTUNREACH,
+        }
 
 
 def _credential_absent(path: str) -> bool:

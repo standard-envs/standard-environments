@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import errno
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -897,3 +898,115 @@ async def test_ambiguous_start_cannot_delete_or_report_cleanup_confirmed(failure
     with pytest.raises(sandbox.SandboxUnavailable, match="ownership unconfirmed"):
         await fixture.close()
     assert runner.await_count == 1
+
+
+@pytest.mark.parametrize(
+    "number,denied",
+    [
+        (errno.EMFILE, False),
+        (errno.ENFILE, False),
+        (errno.ENOMEM, False),
+        (errno.EINVAL, False),
+        (None, False),
+        (errno.ECONNREFUSED, False),
+        (errno.ETIMEDOUT, False),
+        (errno.EACCES, True),
+        (errno.EPERM, True),
+        (errno.ENETUNREACH, True),
+        (errno.EHOSTUNREACH, True),
+    ],
+)
+def test_connection_denial_requires_network_error(monkeypatch, number, denied):
+    """Local setup errors cannot masquerade as verified network denial."""
+    connect = Mock(side_effect=OSError(number, "synthetic"))
+    monkeypatch.setattr(sandbox.socket, "create_connection", connect)
+    assert sandbox._connection_denied("192.0.2.1", 443) is denied
+    connect.assert_called_once_with(("192.0.2.1", 443), timeout=1)
+
+
+def test_successful_connection_is_not_denied(monkeypatch):
+    """A completed connection never proves isolation."""
+    connection = Mock()
+    connection.__enter__ = Mock(return_value=connection)
+    connection.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(
+        sandbox.socket, "create_connection", Mock(return_value=connection)
+    )
+    assert sandbox._connection_denied("192.0.2.1", 443) is False
+    connection.__exit__.assert_called_once()
+
+
+def test_sandbox_reuses_launcher_route_registry():
+    """The fixed adapter and launcher reference one exact route registry."""
+    from scripts.trace_studio_spike import launcher
+
+    assert sandbox.ALLOWED_REQUESTS is launcher.SYNTHETIC_DASHBOARD_ENDPOINTS
+
+
+async def test_default_command_runner_captures_only_fixed_output(monkeypatch):
+    """The runner passes stdin and retains the status and stdout, not stderr."""
+    process = Mock(
+        returncode=7,
+        communicate=AsyncMock(return_value=(b"receipt", None)),
+        wait=AsyncMock(),
+    )
+    spawned = AsyncMock(return_value=process)
+    monkeypatch.setattr(sandbox.asyncio, "create_subprocess_exec", spawned)
+    argv = ("synthetic-cli", "fixed-action")
+    assert await sandbox.run_command(argv, stdin=b"input") == sandbox.CommandResult(
+        7, b"receipt"
+    )
+    spawned.assert_awaited_once_with(
+        *argv,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    process.communicate.assert_awaited_once_with(b"input")
+    process.kill.assert_not_called()
+    process.wait.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["timeout", "cancel"])
+async def test_default_command_runner_kills_and_reaps_failed_child(
+    monkeypatch, failure
+):
+    """A timeout or cancellation joins the actual runner's mocked child."""
+    entered = asyncio.Event()
+    events = []
+
+    async def communicate(stdin):
+        """Block until the runner's deadline or caller cancellation."""
+        assert stdin is None
+        entered.set()
+        await asyncio.Event().wait()
+
+    def kill():
+        """Record that the child was killed before waiting."""
+        events.append("kill")
+
+    async def wait():
+        """Model the reaped child without an OS process."""
+        events.append("wait")
+        return -9
+
+    process = Mock(
+        communicate=AsyncMock(side_effect=communicate),
+        kill=Mock(side_effect=kill),
+        wait=AsyncMock(side_effect=wait),
+    )
+    spawned = AsyncMock(return_value=process)
+    monkeypatch.setattr(sandbox.asyncio, "create_subprocess_exec", spawned)
+    if failure == "timeout":
+        timeout = asyncio.timeout
+        monkeypatch.setattr(sandbox.asyncio, "timeout", lambda _: timeout(0))
+    task = asyncio.create_task(sandbox.run_command(("synthetic-cli", "fixed-action")))
+    await entered.wait()
+    if failure == "cancel":
+        task.cancel()
+    with pytest.raises(
+        TimeoutError if failure == "timeout" else asyncio.CancelledError
+    ):
+        await task
+    assert events == ["kill", "wait"]
+    assert spawned.await_args.kwargs["stdin"] == asyncio.subprocess.DEVNULL

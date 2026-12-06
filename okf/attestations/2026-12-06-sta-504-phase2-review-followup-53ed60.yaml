@@ -1,0 +1,7 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-504-phase2-review-followup"
+  at: "2026-12-06T07:18:03.441732Z"
+  kind: reread
+  status: pass
+  method: "Reread TM-39 against exact denial errno predicate, shared route registry, scope/ownership notes, guest cleanup independent receipt and mocked behavior/mutation tests; no hosted run"
+  details: "Record precise egress proof and retained approved resource scope"

@@ -557,6 +557,7 @@ class Experiment:
                 "300s",
                 "--min-instances",
                 "0",
+                # STA-279 plan (2026-12-05): one disposable single-instance relay.
                 "--max-instances",
                 "1",
                 "--cpu",
@@ -627,6 +628,7 @@ class Experiment:
                 "--sandbox-launcher",
                 "--execution-environment",
                 "gen2",
+                # STA-279 phase2 plan (2026-12-05): exactly one disposable job/task.
                 "--tasks",
                 "1",
                 "--parallelism",
@@ -809,6 +811,7 @@ class Experiment:
                                 sanitized["errno"] = errno_name
                     records.append(sanitized)
                 elif fixture in {"sandbox_cleanup_completed", "sandbox_cleanup_failed"}:
+                    # Guest cleanup is a separate receipt, not a new acceptance gate.
                     records.append({"fixture": fixture})
             self.event("job_isolation_receipts", records=records)
 
@@ -850,6 +853,7 @@ class Experiment:
         if absent(result):
             self.verify_absent("image_absent", image, result)
             return None
+        # STA-279 image ruling: delete by attested digest, never a merely visible tag.
         if (
             not self.digest
             or self.digest == self.base_digest

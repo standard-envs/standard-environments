@@ -785,3 +785,50 @@ def test_unattested_registry_collision_is_never_deleted(
         args[1:5] == ("artifacts", "docker", "images", "delete") for args in actions
     )
     assert experiment.cleanup_errors
+
+
+@pytest.mark.parametrize("drift", ["latest", "partial", "foreign"])
+def test_relay_traffic_drift_refuses_job_execution(offline, monkeypatch, drift):
+    """Public relay profile drift must refuse before any job starts."""
+    experiment, state, actions, _, _ = offline
+    original = experiment.cloud
+
+    def cloud(*args, stage, **kwargs):
+        """Drift only the public profile after the private profile passed."""
+        result = original(*args, stage=stage, **kwargs)
+        if stage == "service_profile_verify" and state["public"]:
+            payload = json.loads(result.stdout)
+            status = payload["status"]
+            if drift == "latest":
+                status["latestCreatedRevisionName"] = experiment.name + "-unexpected"
+            elif drift == "partial":
+                status["traffic"][0]["percent"] = 99
+            else:
+                status["traffic"].append(
+                    {"revisionName": experiment.name + "-foreign", "percent": 1}
+                )
+            return subprocess.CompletedProcess(
+                result.args, result.returncode, json.dumps(payload), result.stderr
+            )
+        return result
+
+    monkeypatch.setattr(experiment, "cloud", cloud)
+    assert experiment.run() == 1
+    assert state["browser"] == 0
+    assert not any(args[1:5] == ("beta", "run", "jobs", "create") for args in actions)
+
+
+def test_guest_cleanup_failure_is_preserved_as_independent_receipt(offline):
+    """Guest cleanup failure is recorded separately from owned host teardown."""
+    experiment, state, _, _, _ = offline
+    state["logs"] = [{"jsonPayload": {"fixture": "sandbox_cleanup_failed"}}]
+    assert experiment.run() == 0
+    rows = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    record = next(row for row in rows if row["stage"] == "job_isolation_receipts")
+    assert record["records"] == [{"fixture": "sandbox_cleanup_failed"}]
+    assert not any(state[key] for key in ("job", "service", "pushed"))

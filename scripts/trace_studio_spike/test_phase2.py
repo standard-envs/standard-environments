@@ -310,3 +310,50 @@ async def test_ambiguous_sandbox_create_reports_unverified_cleanup(
     ]
     terminal.assert_not_called()
     assert runner.await_count == 1
+
+
+async def test_job_signal_handler_joins_sandbox_close_before_removal(
+    monkeypatch, tmp_path
+):
+    """SIGTERM cancels the active launcher and joins owned cleanup before exit."""
+    import asyncio
+    import signal
+
+    entered = asyncio.Event()
+    events = []
+    callbacks = {}
+
+    async def launch(*args):
+        """Model an active launcher with no real socket or PTY."""
+        entered.set()
+        await asyncio.Event().wait()
+
+    async def close():
+        """Record the mocked owned cleanup result."""
+        events.append("closed")
+
+    def add(sig, callback):
+        """Capture the real installed signal callback without installing it."""
+        callbacks[sig] = callback
+
+    def remove(sig):
+        """Require cleanup completed before the signal callback is removed."""
+        assert sig == signal.SIGTERM
+        events.append("removed")
+
+    fixture = Mock(
+        start=AsyncMock(), close=AsyncMock(side_effect=close), proof={"non_root": True}
+    )
+    monkeypatch.setattr(phase2, "NamedCloudSandbox", Mock(return_value=fixture))
+    monkeypatch.setattr(phase2, "PtySession", Mock())
+    monkeypatch.setattr(phase2, "run_launcher", launch)
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(loop, "add_signal_handler", add)
+    monkeypatch.setattr(loop, "remove_signal_handler", remove)
+    task = asyncio.create_task(phase2._job_until_signal(_settings(), tmp_path))
+    await entered.wait()
+    callbacks[signal.SIGTERM]()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert events == ["closed", "removed"]
+    fixture.close.assert_awaited_once()
