@@ -1,6 +1,8 @@
 """A `mcp` install pins pydantic in that pip command, no pin is older than main's,
 and the demo's sources use the names of the mcp major it pins."""
 
+import importlib.util
+import os
 import re
 import subprocess
 import tomllib
@@ -109,17 +111,30 @@ def _floors(lock_text: str) -> dict[str, Version]:
     }
 
 
+def _dockerfile_names(root: Path) -> list[str]:
+    """Repo-relative `Dockerfile` paths under root, skipping hidden dirs."""
+    names = []
+    for folder, dirs, filenames in os.walk(root):
+        # Hidden dirs (git, worktrees, venvs, local data) and node_modules hold
+        # no tracked files, so git ls-files would never list them.
+        dirs[:] = [
+            name for name in dirs if not name.startswith(".") and name != "node_modules"
+        ]
+        for filename in filenames:
+            path = Path(folder, filename)
+            relative = path.relative_to(root).as_posix()
+            if "Dockerfile" in relative and path.is_file():
+                names.append(relative)
+    return sorted(names)
+
+
 def _mcp_dockerfiles() -> list[str]:
-    """Tracked Dockerfiles, repo-relative, with a pip command that installs `mcp`."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "*Dockerfile*"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split("\0")
-    files = [name for name in listed if name and (ROOT / name).is_file()]
-    return [name for name in files if _mcp_installs((ROOT / name).read_text())]
+    """Dockerfiles under ROOT, repo-relative, with a pip command that installs `mcp`."""
+    return [
+        name
+        for name in _dockerfile_names(ROOT)
+        if _mcp_installs((ROOT / name).read_text())
+    ]
 
 
 def test_every_image_that_installs_mcp_pins_pydantic() -> None:
@@ -135,13 +150,18 @@ def test_every_image_that_installs_mcp_pins_pydantic() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    "dockerfile",
-    [
-        pytest.param(name, marks=FROZEN_WORLD if WORLD.fullmatch(name) else ())
-        for name in _mcp_dockerfiles()
-    ],
-)
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Parametrize `dockerfile` over the mcp Dockerfiles, listed at collection."""
+    if "dockerfile" in metafunc.fixturenames:
+        metafunc.parametrize(
+            "dockerfile",
+            [
+                pytest.param(name, marks=FROZEN_WORLD if WORLD.fullmatch(name) else ())
+                for name in _mcp_dockerfiles()
+            ],
+        )
+
+
 def test_no_pin_is_older_than_the_floor(dockerfile: str) -> None:
     """An image's pydantic, mcp and fastmcp pins are no older than main's (rule 4)."""
     floors = _floors((ROOT / "uv.lock").read_text())
@@ -294,19 +314,49 @@ def test_the_locked_version_is_read_by_exact_package_name() -> None:
     assert _locked_version(lock, "pydantic") == Version("2.14.0")
 
 
-def test_a_tracked_path_with_a_space_is_scanned(
+def test_a_path_with_a_space_is_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`git ls-files -z` prints a name whole, so a space does not split the path."""
+    """The walk keeps a path whole, so a space in a directory name does not split it."""
     name = "odd dir/Dockerfile"
     (tmp_path / "odd dir").mkdir()
     (tmp_path / name).write_text("RUN pip install mcp==1.13.1\n")
 
-    def fake_git(args: list[str], **_: object) -> "subprocess.CompletedProcess[str]":
-        """Print the one tracked name as git does with and without `-z`."""
-        end = "\0" if "-z" in args else "\n"
-        return subprocess.CompletedProcess(args, 0, stdout=name + end)
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    assert _mcp_dockerfiles() == [name]
+
+
+def test_importing_the_module_starts_no_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Importing this module runs no process, so collecting it starts none."""
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        """Fail the import if it starts a process."""
+        raise AssertionError("a process started while the module was imported")
+
+    monkeypatch.setattr(subprocess, "run", refuse)
+    spec = importlib.util.spec_from_file_location("pins_import_check", __file__)
+    assert spec is not None and spec.loader is not None
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+
+
+def test_nested_dockerfile_is_listed_but_hidden_and_node_modules_are_not(
+    tmp_path: Path,
+) -> None:
+    """The walk keeps a nested Dockerfile and prunes hidden dirs and node_modules."""
+    for folder in ("app", ".hidden", "node_modules"):
+        (tmp_path / folder / "sub").mkdir(parents=True)
+        (tmp_path / folder / "sub" / "Dockerfile").write_text("FROM scratch\n")
+    assert _dockerfile_names(tmp_path) == ["app/sub/Dockerfile"]
+
+
+def test_a_hidden_directory_is_not_scanned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hidden directories hold local data and virtualenvs that git does not track."""
+    (tmp_path / ".ge-data").mkdir()
+    (tmp_path / ".ge-data" / "Dockerfile").write_text("RUN pip install mcp==1.13.1\n")
 
     monkeypatch.setitem(globals(), "ROOT", tmp_path)
-    monkeypatch.setattr(subprocess, "run", fake_git)
-    assert _mcp_dockerfiles() == [name]
+    assert _mcp_dockerfiles() == []
