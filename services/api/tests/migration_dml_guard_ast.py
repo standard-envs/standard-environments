@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
@@ -963,3 +964,32 @@ def invalidate_fresh_loads(
     for root_expr in exprs:
         for name in escaped_load_roots(root_expr, discard_call, obj_dict_target):
             aliases.pop(f"{FRESH_PREFIX}{name}", None)
+
+
+@dataclass(frozen=True, slots=True)
+class WalkCtx:
+    """Inherited scope configuration passed across `walk_stmts` blocks."""
+
+    enclosing_env: SqlEnv | None = None
+    dict_vars: set[str] | None = None
+    enclosing_dicts: set[str] | None = None
+    enclosing_aliases: dict[str, str] | None = None
+    enclosing_trailing: Sequence[ast.stmt] = ()
+    check_def_calls: bool = True
+    scope_shadows: frozenset[str] = frozenset()
+    closure_shadows: frozenset[str] = frozenset()
+    enclosing_vars: Iterable[str] = ()
+    scope_effects: dict[str, dict[str, str]] | None = None
+
+
+@dataclass(slots=True)
+class BlockState:
+    """Mutable statement-block state shared by compound branch handlers."""
+
+    env: SqlEnv
+    aliases: dict[str, str]
+    seen: dict[str, str]
+    dicts: set[str]
+    effects: dict[str, dict[str, str]]
+    vars: set[str]
+    ctx: WalkCtx

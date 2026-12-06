@@ -175,8 +175,8 @@ def strip_sql_non_top_level(sql: str) -> str | None:
             continue
         if tok in {"'", '"'}:
             quote = tok
-            # PR #3476 note: PG keeps E'...' escape mode across newline-only
-            # continuations (4.1.2.1; scan.l <xqs>), while escaped '\\' closes '.
+            # PG keeps E'...' escape mode across newline-only continuations
+            # (4.1.2.1; scan.l <xqs>), while escaped '\\' closes '.
             if quote == "'" and cont_escape is not None and saw_nl:
                 escape_backslash = cont_escape
             else:

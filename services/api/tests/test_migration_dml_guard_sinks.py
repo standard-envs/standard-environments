@@ -817,6 +817,20 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         "    a, b = b, a\n"
         '    b.child.run("DELETE FROM t")\n',
     ),
+    (
+        "list_dict_key_sink_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    run = list({op.execute: "cleanup"})[0]\n'
+        '    run("DELETE FROM t")\n',
+    ),
+    (
+        "next_iter_dict_key_sink_alias",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    run = next(iter({op.execute: "cleanup"}))\n'
+        '    run("DELETE FROM t")\n',
+    ),
 ]
 
 

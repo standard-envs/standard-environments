@@ -19,10 +19,13 @@ from migration_dml_guard_ast import (
 )
 
 
-def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset[str]:
+def collect_fresh_shadows(
+    tree: ast.Module, names: Collection[str], *, has_builtins: bool = True
+) -> frozenset[str]:
     """Return tracked fresh constructor/module names bound or shadowed in `tree`."""
     watched = frozenset(names)
     shadows: set[str] = set()
+    saw_builtin = False
     named_nodes = (
         ast.FunctionDef,
         ast.AsyncFunctionDef,
@@ -34,6 +37,8 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                if alias.name == "builtins":
+                    saw_builtin = True
                 local = alias.asname or alias.name.split(".")[0]
                 if local in watched and not (
                     alias.name == "types" and alias.asname is None
@@ -58,23 +63,25 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
                 shadows.add(node.name)
         elif isinstance(node, ast.arg) and node.arg in watched:
             shadows.add(node.arg)
-        elif (
-            isinstance(node, ast.Name)
-            and isinstance(node.ctx, (ast.Store, ast.Del))
-            and node.id in watched
-        ):
-            shadows.add(node.id)
-        elif isinstance(node, ast.Attribute) and isinstance(
-            node.ctx, (ast.Store, ast.Del)
-        ):
-            if node.attr == "SimpleNamespace":
-                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
-            elif (
-                isinstance(node.value, ast.Name)
-                and node.value.id == "types"
-                and "types" in watched
-            ):
-                shadows.add("types")
+        elif isinstance(node, ast.Name):
+            if node.id in {"builtins", "__builtins__", "setattr"}:
+                saw_builtin = True
+            if isinstance(node.ctx, (ast.Store, ast.Del)) and node.id in watched:
+                shadows.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            if node.attr in {"setattr", "__setattr__"}:
+                saw_builtin = True
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                if node.attr == "SimpleNamespace":
+                    shadows.update(
+                        k for k in ("types", "SimpleNamespace") if k in watched
+                    )
+                elif (
+                    isinstance(node.value, ast.Name)
+                    and node.value.id == "types"
+                    and "types" in watched
+                ):
+                    shadows.add("types")
         elif isinstance(node, ast.Subscript) and isinstance(
             node.ctx, (ast.Store, ast.Del)
         ):
@@ -109,7 +116,7 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
                     )
             elif (
                 isinstance(fn, ast.Attribute)
-                and fn.attr in _ast.MUTATING_METHODS | {"__setitem__", "__delitem__"}
+                and fn.attr in _ast.MUTATING_METHODS
                 and (
                     (
                         isinstance(fn.value, ast.Attribute)
@@ -138,7 +145,8 @@ def collect_fresh_shadows(tree: ast.Module, names: Collection[str]) -> frozenset
                 shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
         elif isinstance(node, ast.MatchMapping) and node.rest in watched:
             shadows.add(node.rest)
-    shadows.update(builtin_namespace_shadows(tree, watched))
+    if has_builtins and saw_builtin:
+        shadows.update(builtin_namespace_shadows(tree, watched))
     return frozenset(shadows)
 
 
@@ -705,9 +713,13 @@ def _record_sa_bind(
         mutator_binds.append((val, targets))
 
 
-def is_sa_monkeypatched(tree: ast.Module) -> bool:
+def is_sa_monkeypatched(
+    tree: ast.Module, *, has_sys: bool = True, has_builtins: bool = True
+) -> bool:
     """True when `sqlalchemy` mod/submod/`text`/alias/dict/`sys.modules` is patched."""
-    sys_roots, sys_mod_roots = _sa.sys_module_aliases(tree)
+    sys_roots, sys_mod_roots = (
+        _sa.sys_module_aliases(tree) if has_sys else (("sys",), ())
+    )
     sa_roots, imported_sa_roots = set(_sa.DEFAULT_SA_ROOTS), {"sqlalchemy"}
     sa_text_roots: set[str] = set()
     sa_dict_roots: set[str] = set()
@@ -727,22 +739,27 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
     write_targets: list[ast.Attribute | ast.Subscript] = []
     aug_targets: list[ast.expr] = []
     walk_stack: list[ast.AST] = [tree]
+
+    def record(val: ast.expr, targets: list[ast.expr]) -> None:
+        """Queue candidate SA module, dict, or mutator bindings."""
+        _record_sa_bind(
+            val,
+            targets,
+            sa_roots,
+            alias_binds,
+            dict_binds,
+            mutator_binds,
+            sa_text_roots,
+            sys_roots,
+            sys_mod_roots,
+        )
+
     while walk_stack:
         node = walk_stack.pop()
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             fn_args_by_name.setdefault(node.name, []).append(node.args)
             for p_name, d_expr in _sql.param_default_pairs(node.args):
-                _record_sa_bind(
-                    d_expr,
-                    [ast.Name(id=p_name)],
-                    sa_roots,
-                    alias_binds,
-                    dict_binds,
-                    mutator_binds,
-                    sa_text_roots,
-                    sys_roots,
-                    sys_mod_roots,
-                )
+                record(d_expr, [ast.Name(id=p_name)])
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -767,17 +784,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
             continue
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            _record_sa_bind(
-                node.value,
-                targets,
-                sa_roots,
-                alias_binds,
-                dict_binds,
-                mutator_binds,
-                sa_text_roots,
-                sys_roots,
-                sys_mod_roots,
-            )
+            record(node.value, targets)
         for tgt in _ast.iter_write_leaf_targets(_sa.write_targets_of(node)):
             if isinstance(tgt, (ast.Attribute, ast.Subscript)):
                 base = tgt if isinstance(tgt, ast.Attribute) else tgt.value
@@ -790,17 +797,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
             if isinstance(node.op, ast.BitOr):
                 aug_targets.append(node.target)
         if isinstance(node, ast.NamedExpr):
-            _record_sa_bind(
-                node.value,
-                [node.target],
-                sa_roots,
-                alias_binds,
-                dict_binds,
-                mutator_binds,
-                sa_text_roots,
-                sys_roots,
-                sys_mod_roots,
-            )
+            record(node.value, [node.target])
         elif isinstance(node, ast.Call):
             fn = node.func
             if (
@@ -818,7 +815,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         _ast.append_ast_children(node, walk_stack, _ast.AST_LEAF_NODES)
     if not call_candidates and not write_targets and not aug_targets:
         return False
-    if builtin_namespace_shadows(tree, ("__import__",)):
+    if has_builtins and builtin_namespace_shadows(tree, ("__import__",)):
         return True
     for call in param_calls:
         if isinstance(call.func, ast.Name) and (
@@ -826,17 +823,7 @@ def is_sa_monkeypatched(tree: ast.Module) -> bool:
         ):
             for fn_args in defs:
                 for val, p_tgts in _ast.call_param_binds(call, fn_args):
-                    _record_sa_bind(
-                        val,
-                        p_tgts,
-                        sa_roots,
-                        alias_binds,
-                        dict_binds,
-                        mutator_binds,
-                        sa_text_roots,
-                        sys_roots,
-                        sys_mod_roots,
-                    )
+                    record(val, p_tgts)
     mutator_dests = {
         "setattr": setattr_aliases,
         "unbound_dict": unbound_dict_mut_aliases,

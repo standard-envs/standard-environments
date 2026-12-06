@@ -227,15 +227,22 @@ def exec_alias_method(node: ast.AST, aliases: dict[str, str]) -> str | None:
             return _lambda_sink_return(fn, aliases)
         if (
             isinstance(fn, ast.Name)
-            and fn.id in {"list", "tuple", "set", "iter", "next"}
+            and fn.id in {"list", "tuple", "set", "sorted", "reversed", "iter", "next"}
             and node.args
         ):
+            arg0 = node.args[0]
             nxt = (
                 exec_alias_method(node.args[1], aliases)
                 if fn.id == "next" and len(node.args) >= 2
                 else None
             )
-            return combine_sink_methods(exec_alias_method(node.args[0], aliases), nxt)
+            return combine_sink_methods(
+                combine_sink_methods(
+                    exec_alias_method(arg0, aliases),
+                    dict_key_alias_method(arg0, aliases),
+                ),
+                nxt,
+            )
         if (
             isinstance(fn, ast.Attribute)
             and fn.attr in {"values", "copy", "__next__"}
