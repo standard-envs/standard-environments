@@ -22,10 +22,11 @@ def _module():
 
 
 def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
-    monkeypatch,
+    monkeypatch, tmp_path: Path
 ) -> None:
     """Build passes the workflow's `--image-version sha-<commit>` to Docker."""
     module = _module()
+    monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
     calls: list[list[str]] = []
 
     def copy(source: Path, target: Path) -> None:
@@ -62,9 +63,12 @@ def test_main_builds_and_pushes_the_commit_tag_with_the_default_registry(
     )
 
 
-def test_main_stops_when_the_registry_cannot_be_read(monkeypatch) -> None:
+def test_main_stops_when_the_registry_cannot_be_read(
+    monkeypatch, tmp_path: Path
+) -> None:
     """A transient inspection failure must not rebuild and push the commit tag."""
     module = _module()
+    monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
     built = []
     monkeypatch.setattr(
         module.subprocess,
@@ -81,9 +85,10 @@ def test_main_stops_when_the_registry_cannot_be_read(monkeypatch) -> None:
     assert built == []
 
 
-def test_main_rebuilds_the_mutable_main_tag(monkeypatch) -> None:
+def test_main_rebuilds_the_mutable_main_tag(monkeypatch, tmp_path: Path) -> None:
     """A manual `main` rebuild must not reuse the published mutable tag."""
     module = _module()
+    monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
     monkeypatch.setattr(
         module.subprocess,
         "run",
@@ -102,9 +107,10 @@ def test_main_rebuilds_the_mutable_main_tag(monkeypatch) -> None:
     assert built
 
 
-def test_main_reuses_an_existing_immutable_tag(monkeypatch) -> None:
+def test_main_reuses_an_existing_immutable_tag(monkeypatch, tmp_path: Path) -> None:
     """A re-run must not replace a released commit tag with a rebuilt image."""
     module = _module()
+    monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
     inspected: list[list[str]] = []
 
     def inspect(command: list[str], **kwargs: object):
@@ -126,9 +132,10 @@ def test_main_reuses_an_existing_immutable_tag(monkeypatch) -> None:
     )
 
 
-def test_main_returns_the_docker_failure(monkeypatch) -> None:
+def test_main_returns_the_docker_failure(monkeypatch, tmp_path: Path) -> None:
     """A failed build must fail Build, not leave a green release."""
     module = _module()
+    monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
     monkeypatch.setattr(
         module.shutil, "copytree", lambda source, target: target.mkdir()
     )
@@ -161,7 +168,7 @@ def test_a_commit_lock_serializes_publication(monkeypatch, tmp_path: Path) -> No
     one.start()
     assert first.wait(1)
     two.start()
-    time.sleep(0.05)
+    time.sleep(0.2)
     assert not second.is_set()
     release.set()
     one.join(1)

@@ -82,7 +82,7 @@ def test_deploy_records_the_sidecar_digest_in_the_release() -> None:
     ]
     assert "harbor-egress-sidecar:sha-${COMMIT}" in resolve["run"]
     assert "Manifest.Digest" in resolve["run"]
-    assert "scripts/retry_network.sh" in resolve["run"]
+    assert "scripts/retry_network.sh docker buildx imagetools inspect" in resolve["run"]
     (payload,) = [
         step for step in steps if step.get("name") == "Assemble the release payload"
     ]

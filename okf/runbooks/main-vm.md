@@ -427,7 +427,7 @@ logged nothing.
 
    | What changed | VM step | What restarts |
    |---|---|---|
-   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata before the release; no manual step | The containers whose compose entry changed |
+   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | The containers whose compose entry changed |
    | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
    | `startup.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |

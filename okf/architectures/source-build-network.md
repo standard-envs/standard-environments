@@ -266,7 +266,7 @@ GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
 
 The release chain also runs this script: Build images publishes the immutable
 `ge/harbor-egress-sidecar:sha-<commit>` from the pinned Harbor, holding a per-host
-lock for the commit tag so two Builds cannot publish it concurrently. Deploy records
+lock for the commit tag so two Builds cannot publish it concurrently on that host. Deploy records
 that image's digest in the release payload, and `ge-release.sh` passes it to the
 API/worker as `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE`; old payloads fall back to the
 configured `:main` tag. A Build cannot change the network runtime of a release. The registry
