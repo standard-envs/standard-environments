@@ -47,3 +47,10 @@
   status: pass
   method: "Read the score-projection requeue paragraph and TOOL_CLASSES/SHELL_TOOLS discussion against the additive Kiro shell-field row and trace_metrics call sites. The former default CommandLine remains for all other harnesses; Kiro has no admitted run and old projections are unaffected. No production requeue or writes; rest not reread."
   details: "Only new Kiro route recognizes its command field."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/lane4"
+  at: "2026-12-06T03:11:57.605236Z"
+  kind: reread
+  status: pass
+  method: "Read the saved transcript and trace metrics preparation paragraph against compact_trajectory and trace_tool_metrics: passes trajectory_harness only for shell program/class extraction. Kiro run_command uses command, every prior harness retains the prior map. No change to prepared display storage, scrub, read path, scheduling or authority. Focused 295 tests passed; other sections not reread."
+  details: "STA-478 review fix, Kiro-only metrics correction."
