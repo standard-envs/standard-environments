@@ -843,7 +843,7 @@ test(
   },
 );
 
-/** Checks the built terms page has its title and the T3 section headings, in our names. */
+/** Checks the built terms page has its title and the section headings of the t3.codes terms, in our names. */
 test("the terms page is built at /terms/ with its title and the sections it covers", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.ok(html, "terms/index.html was not built");
@@ -853,14 +853,19 @@ test("the terms page is built at /terms/ with its title and the sections it cove
   }
 });
 
-/** Checks the built terms page carries the T3 protections and leaves hosted-run pricing without a number. */
-test("the terms page carries the T3 protections and states no hosted-run price", () => {
+/** Checks the built terms page carries the protections of the t3.codes terms and leaves hosted-run pricing without a number. */
+test("the terms page carries the t3.codes terms' protections and states no hosted-run price", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.match(html, /href="\/privacy\/"/, "the privacy policy is not linked");
   assert.match(html, /<h2[^>]*>Disclaimers<\/h2>/, "disclaimers are not their own section");
   assert.match(html, /<h2[^>]*>Limitation of liability<\/h2>/, "limitation of liability is not its own section");
-  assert.match(html, /\$100/, "the liability cap is missing");
-  assert.match(html, /JAMS/, "the arbitration administrator is missing");
+  const liability = html.split("<h2>Limitation of liability</h2>")[1]?.split("<h2")[0] ?? "";
+  assert.match(liability, /aggregate liability[^.]* will not exceed the greater of \$100 or the amount you paid[^.]* during the 12 months/, "the liability cap is not the greater of $100 or 12 months of fees paid");
+  const arbitration = html.split("<h3>Binding arbitration</h3>")[1]?.split("<h3>")[0] ?? "";
+  assert.match(arbitration, /unresolved dispute will be resolved by binding individual arbitration administered by JAMS/, "disputes are not sent to binding individual arbitration by JAMS");
+  const classActions = html.split("<h3>No class actions</h3>")[1]?.split("<h3>")[0] ?? "";
+  assert.match(classActions, /neither party may participate in a class, collective, consolidated, or representative action or arbitration/, "the class and representative action waiver is missing");
+  assert.match(classActions, /waives any right to a jury trial/, "the jury waiver is missing");
   const optOut = html.split("<h3>Opt out</h3>")[1]?.split("<h2")[0] ?? "";
   assert.match(optOut, /within 30 days after you first accept these terms/, "the arbitration opt-out does not run 30 days from acceptance");
   const informal = html.split("<h3>Informal resolution</h3>")[1]?.split("<h3>")[0] ?? "";
