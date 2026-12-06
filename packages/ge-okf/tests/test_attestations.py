@@ -588,6 +588,28 @@ def test_a_stamp_file_missing_at_the_merge_base_is_skipped_as_before(
     assert {key[1] for key in held} == {"claude/b"}
 
 
+def test_a_merge_base_stamp_file_reaches_the_parser_to_its_last_byte(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stamp file with no final newline reaches `parse_records` whole, so the
+    field that ends the file keeps its last character."""
+    method = "Read the passage against service.py."
+    text = PASS.replace(f'"{method}"', method).rstrip("\n").encode()
+    oid = "a" * 40
+    listing = f"100644 blob {oid}\tokf/attestations/2026-10-01-pr.yaml\0".encode()
+    batch = f"{oid} blob {len(text)}\n".encode() + text + b"\n"
+
+    def git(command: list[str], *args: Any, **kwargs: Any) -> Any:
+        """Answer `ls-tree` and `cat-file --batch` as git does for one stamp file."""
+        output = listing if command[1] == "ls-tree" else batch
+        return subprocess.CompletedProcess(command, 0, output, b"")
+
+    monkeypatch.setattr(subprocess, "run", git)
+    held = impact_module._base_records(Path("unused"), "base", "okf/attestations")
+
+    assert {key[5] for key in held} == {method}
+
+
 def test_a_note_missing_at_the_merge_base_still_fails_impact(repository: Path) -> None:
     """A note blob the object store lacks stops impact, as `git show` failing did."""
     base = _commit(repository)
