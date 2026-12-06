@@ -363,3 +363,77 @@ it("enforces literal kind='mcp' and view='original' in mcpSourceTreeSchema", /**
   expect(mcpSourceTreeSchema.safeParse({ ...sampleTree, kind: "github" }).success).toBe(false);
   expect(mcpSourceTreeSchema.safeParse({ ...sampleTree, view: "adapter" }).success).toBe(false);
 });
+
+it("clears the other copy indicator when switching between file and snippet copies", /** Verify file and snippet copies keep only the latest copied action marked. */ async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  renderSource();
+
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Copy snippet" }));
+  expect(await screen.findByRole("button", { name: "Copied snippet" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Copy" }));
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy snippet" })).toBeVisible();
+  expect(writeText).toHaveBeenCalledTimes(3);
+});
+
+it("clears file copy confirmation when the source tree revision changes", /** Verify copied feedback resets when the same file path moves to a new digest. */ async () => {
+  const user = userEvent.setup();
+  let digest = sampleServer.digest;
+  vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve updated digest and tree when refetched after catalogue refresh. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") {
+        return Response.json({ ...sampleTree, revision: digest });
+      }
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+        return new Response(`content for ${digest}\n`);
+      }
+      if (url === "/api/ge/mcp-catalog/github-mcp") {
+        return Response.json({ ...sampleServer, digest });
+      }
+      return Response.json({ detail: "Not found" }, { status: 404 });
+    }),
+  );
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
+
+  await user.click(await screen.findByRole("button", { name: "Copy" }));
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+
+  digest = "sha256:newdigest0002";
+  await client.invalidateQueries({ queryKey: ["mcp-server"] });
+  expect(await screen.findByText("github-mcp · sha256:newdigest0002")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Copy" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+});
+
+it("does not show Reading source tree while server metadata is pending or failed", /** Verify tree loading copy stays hidden until metadata succeeds. */ async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Keep server metadata failing so the disabled tree query never renders a loading spinner. */ async () =>
+      Response.json({ detail: "Server missing" }, { status: 404 }),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="missing-mcp" />
+    </QueryClientProvider>,
+  );
+
+  expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
+  expect(await screen.findByText("Server missing")).toBeVisible();
+  expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
+});

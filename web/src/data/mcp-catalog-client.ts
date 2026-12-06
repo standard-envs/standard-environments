@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
-import { ApiRequestError } from "./client";
+import { fetchCheckedText, fetchSchemaJson } from "./schema-request";
 
 /** One MCP server record returned by M1's `/mcp-catalog` endpoints. */
 export const mcpServerSchema = z.object({
@@ -39,24 +39,9 @@ export const mcpSourceTreeSchema = z.object({
 export type McpServer = z.infer<typeof mcpServerSchema>;
 export type McpSourceTree = z.infer<typeof mcpSourceTreeSchema>;
 
-/** Read an error detail message from a failed HTTP response body. */
-async function readErrorDetail(response: Response): Promise<string> {
-  const body = await response.json().catch(/** Treat unreadable error JSON as missing detail. */ () => null);
-  return typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`;
-}
-
 /** Perform a schema-validated JSON GET against an MCP catalogue endpoint. */
-async function mcpRequest<T>(url: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, { signal });
-  if (!response.ok) {
-    throw new ApiRequestError(await readErrorDetail(response), response.status);
-  }
-  const payload: unknown = await response.json().catch(/** Let schema validation report malformed JSON. */ () => null);
-  const parsed = schema.safeParse(payload);
-  if (!parsed.success) {
-    throw new Error("MCP catalogue response was invalid. Reload and try again.");
-  }
-  return parsed.data;
+function mcpRequest<T>(url: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+  return fetchSchemaJson(url, schema, "MCP catalogue response was invalid. Reload and try again.", { signal });
 }
 
 /** List all real, distinct MCP servers in the catalogue. */
@@ -89,10 +74,6 @@ export function mcpArchiveUrl(slug: string): string {
 }
 
 /** Fetch UTF-8 preview text for a file inside an MCP server archive. */
-export async function fetchMcpFile(slug: string, revision: string, path: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetch(mcpFileUrl(slug, revision, path, false), { signal });
-  if (!response.ok) {
-    throw new ApiRequestError(await readErrorDetail(response), response.status);
-  }
-  return response.text();
+export function fetchMcpFile(slug: string, revision: string, path: string, signal?: AbortSignal): Promise<string> {
+  return fetchCheckedText(mcpFileUrl(slug, revision, path, false), signal);
 }

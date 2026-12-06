@@ -115,15 +115,15 @@ export function McpSource({
   }, []);
 
   /** Copy file contents or TOML snippet with visible clipboard denial feedback. */
-  async function copyText(value: string, kind: "file" | "snippet", activePath?: string) {
+  async function copyText(value: string, kind: "file" | "snippet", activeKey?: string) {
     const token = ++copyTokenRef.current;
     setCopyError(null);
-    if (kind === "file") setCopiedPath(null);
-    else setCopiedSnippet(false);
+    setCopiedPath(null);
+    setCopiedSnippet(false);
     try {
       await navigator.clipboard.writeText(value);
       if (copyTokenRef.current !== token) return;
-      if (kind === "file") setCopiedPath(activePath ?? null);
+      if (kind === "file") setCopiedPath(activeKey ?? null);
       else setCopiedSnippet(true);
     } catch {
       if (copyTokenRef.current !== token) return;
@@ -137,6 +137,7 @@ export function McpSource({
 
   const upstream = safeUpstreamUrl(server.data?.upstream);
   const snippet = server.data ? taskTomlSnippet(server.data) : null;
+  const copyFileKey = tree.data && path ? `${tree.data.revision}:${path}` : null;
 
   return (
     <div data-docs-target="mcp-source" tabIndex={-1} className="h-full overflow-y-auto">
@@ -228,7 +229,7 @@ export function McpSource({
           </section>
         )}
 
-        {tree.isPending && <p className="text-sm text-muted">Reading source tree…</p>}
+        {server.data && tree.isPending && <p className="text-sm text-muted">Reading source tree…</p>}
 
         {tree.data && (
           <>
@@ -245,8 +246,10 @@ export function McpSource({
               content={file.data}
               loading={file.isFetching}
               error={file.error}
-              copied={!!path && copiedPath === path}
-              onCopy={/** Copy the currently previewed MCP source file. */ (value) => copyText(value, "file", path)}
+              copied={!!copyFileKey && copiedPath === copyFileKey}
+              onCopy={/** Copy the currently previewed MCP source file. */ (value) =>
+                copyText(value, "file", copyFileKey ?? undefined)
+              }
               rawUrl={path ? mcpFileUrl(slug, tree.data.revision, path, true) : undefined}
             />
           </>
