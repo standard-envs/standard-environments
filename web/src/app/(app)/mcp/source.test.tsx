@@ -257,6 +257,7 @@ it("updates the previewed file when initialPath changes via query navigation", /
   expect(await screen.findByRole("region", { name: "Preview src/index.ts" })).toHaveTextContent(
     "export const ok = true;",
   );
+  expect(screen.getByRole("button", { name: /index\.ts/ })).toBeVisible();
 });
 
 it("reports distinct clipboard denial guidance for file vs snippet copies", /** Verify snippet copy suggests manual selection while file copy suggests Raw / download. */ async () => {

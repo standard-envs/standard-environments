@@ -159,6 +159,20 @@ it("offers a retry control when loading the MCP catalogue fails", /** Verify err
   expect(await screen.findByRole("link", { name: "GitHub" })).toBeVisible();
 });
 
+it("falls back to HTTP status text when an error response body is not JSON", /** Verify HTML or unreadable HTTP error bodies surface Request failed (status) instead of a JSON parse error. */ async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Return an HTTP 502 HTML gateway error without a JSON payload. */ async () =>
+      new Response("<html><body>Bad Gateway</body></html>", {
+        status: 502,
+        headers: { "content-type": "text/html" },
+      }),
+    ),
+  );
+  renderLibrary();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Request failed (502)");
+});
+
 it("keeps previously loaded servers visible when a background refetch fails", /** Verify cached catalogue rows stay mounted beneath an error alert on refresh failure. */ async () => {
   const fetchMock = vi
     .fn()

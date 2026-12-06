@@ -228,7 +228,7 @@ export function McpSource({
               </span>
             </div>
             <SourceBrowser
-              key={`${slug}-${tree.data.revision}`}
+              key={`${slug}-${tree.data.revision}-${initialPath ?? ""}`}
               tree={tree.data}
               path={path}
               onSelect={selectFile}
