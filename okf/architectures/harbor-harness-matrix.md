@@ -890,17 +890,17 @@ Rows delivered through Harbor's `agent_settings` argument (harbor-patches#26, pi
 
 | Agent | Sent as `agent_settings` | Why it lands on N | Lands for C | Read in |
 | --- | --- | --- | --- | --- |
-| kimi-cli | `loop_control.compaction_trigger_ratio=0.99`, `loop_control.reserved_context_size=15872` (131,072 - N) | with the ratio at its maximum, it compacts when that reserve is all that is left of the 131,072 Harbor states for the model | up to 144,179 | kimi-cli 1.52.0 (now pinned to 1.51.0; unconfirmed on 1.51.0) |
+| kimi-cli | `loop_control.compaction_trigger_ratio=0.99`, `loop_control.reserved_context_size=15872` (131,072 - N) | with the ratio at its maximum, it compacts when that reserve is all that is left of the 131,072 Harbor states for the model | up to 144,179 | `MoonshotAI/kimi-cli` `1.51.0`, `src/kimi_cli/config.py` (`LoopControl`) |
 | kimi-code | the same two keys, reserve `146944` (262,144 - N) | the same rule, against the 262,144 it assumes when no window is stated | up to 288,358 | @moonshot-ai/kimi-code 2.1.1 |
-| hermes | `compression.threshold_tokens=115200`, `compression.threshold=0.95` | its token cap decides once the ratio beside it is raised above it | up to 270,223 when it cannot probe the server | Hermes agent `v2026.9.24` (now pinned to `v0.23.3`; unconfirmed on `v0.23.3`) |
+| hermes | `compression.threshold_tokens=115200`, `compression.threshold=0.95` | its token cap decides once the ratio beside it is raised above it | up to 270,223 when it cannot probe the server | `NousResearch/hermes-agent` `v0.23.3`, `hermes_cli/config_defaults.py`, `agent/context_compressor.py` |
 | pi | `compaction.reserveTokens=12800` (128,000 - N) | it compacts when that reserve is all that is left of the 128,000 it assumes | up to 142,222 | pi `v1.0.4` |
 | qwen-coder | `context.autoCompactThreshold=0.576` (N / 200,000) | a share of the 200,000 it assumes, capped 33,000 below it | up to 185,555 | `QwenLM/qwen-code` `v0.25.0` |
 | deerflow | `summarization.trigger=[{type: tokens, value: 115200}]` | its own token trigger | any | DeerFlow v2.1.0 |
 | openhands-sdk | `condenser.max_tokens=115200` | Harbor's runner builds the SDK's summarizing condenser with that cap | any | openhands-sdk `v1.53.0` |
 
 Not confirmed for these seven: that kimi-code reads a `config.toml` that exists before its
-first run, what hermes probes from a self-hosted server, and whether kimi-cli `1.51.0` and
-hermes `v0.23.3` honour those keys identically to the versions originally read.
+first run, and what hermes probes from a self-hosted server (end-to-end 115k compaction triggers
+not executed in runtime tests).
 
 Agents whose compaction cannot be set without a context size, or is fixed in the agent:
 
