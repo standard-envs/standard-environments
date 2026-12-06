@@ -111,6 +111,8 @@ const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 const searchWordArgs = z.strictObject({word: z.string().refine(isSearchWord)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
+/** One SE key's summaries; the verified context supplies the owner. */
+const apiKeyRunsArgs = z.strictObject({prefix: z.string()});
 /** One plugin's stored source display; authority always comes from the verified context. */
 const pluginSourcesArgs = z.strictObject({plugin: z.string()});
 /** One deferred roster context for the signed-in viewer. */
@@ -285,7 +287,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'apiKeys.runs': apiKeyRunsArgs, 'gatewayCallDeletions.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
@@ -812,6 +814,10 @@ export const queries = defineQueries({
     // The viewer's own keys, newest first as REST lists them; the hash and salt are in no published column.
     own: defineQuery(viewerArgs, ({ctx}) => zql.apiKeys.where('userId', ctx.userId)
       .orderBy('createdAt', 'desc').orderBy('prefix', 'asc')),
+    runs: defineQuery(apiKeyRunsArgs, /** Read only the token owner's selected key summaries while that key still belongs to them. */ ({ctx, args}) =>
+      zql.apiKeys.where('userId', ctx.userId).where('prefix', args.prefix).where('revokedAt', 'IS', null)
+        .related('runs', /** Keep recorded runs newest first with a deterministic tie break. */ runs => runs
+          .orderBy('startedAt', 'desc').orderBy('runId', 'desc')).one()),
   },
   agentVerdicts: {
     list: defineQuery(agentVerdictArgs, /** Read the viewer's marker and one ordered verdict context together. */ ({ctx, args}) =>

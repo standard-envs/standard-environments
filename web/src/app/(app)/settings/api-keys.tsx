@@ -11,6 +11,7 @@ import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatViewerDate } from "@/lib/utils";
 
+import { ApiKeyRuns } from "./api-key-runs";
 import { settingsSectionHref } from "./settings-sections";
 
 /** The user's own keys for the `ge` CLI: create one (secret shown once), list, revoke. */
@@ -21,6 +22,7 @@ export function ApiKeys() {
   const create = useCreateApiKey(identity.userId, keys.data);
   const revoke = useRevokeApiKey(identity.userId, keys.data);
   const [label, setLabel] = useState("");
+  const [expandedRuns, setExpandedRuns] = useState<ReadonlySet<string>>(new Set());
   // Every key expires: 90 days unless chosen, a year at most (ADR-0013).
   const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
@@ -131,7 +133,7 @@ export function ApiKeys() {
         {keys.data && live.length === 0 ? <p className="text-[11.5px] text-faint">No active keys.</p> : null}
         <ul className="divide-y divide-border text-[12px]">
           {live.map((key) => (
-            <li key={key.prefix} className="flex flex-wrap items-center gap-4 py-2">
+            <li key={`${identity.userId}:${key.prefix}`} className="flex flex-wrap items-center gap-4 py-2">
               <span className="font-medium">{key.label ?? "unnamed"}</span>
               <code className="font-mono text-[11.5px] text-muted">{key.startsWith}…</code>
               <span className="text-faint">created {formatViewerDate(key.createdAt)}</span>
@@ -139,6 +141,18 @@ export function ApiKeys() {
                 {key.lastUsedAt ? `last used ${formatViewerDate(key.lastUsedAt)}` : "never used"}
               </span>
               {key.expiresAt ? <span className="text-faint">expires {formatViewerDate(key.expiresAt)}</span> : null}
+              <Button
+                size="sm"
+                aria-label={`Runs for ${key.label ?? key.prefix}`}
+                aria-expanded={expandedRuns.has(`${identity.userId}:${key.prefix}`)}
+                aria-controls={`key-runs-${key.prefix}`}
+                onClick={() => setExpandedRuns((current) => {
+                  const next = new Set(current);
+                  const id = `${identity.userId}:${key.prefix}`;
+                  if (next.has(id)) next.delete(id); else next.add(id);
+                  return next;
+                })}
+              >Runs</Button>
               <Button
                 variant="danger"
                 size="sm"
@@ -151,6 +165,11 @@ export function ApiKeys() {
               >
                 Revoke
               </Button>
+              {expandedRuns.has(`${identity.userId}:${key.prefix}`) ? (
+                <section id={`key-runs-${key.prefix}`} aria-label={`Runs for ${key.label ?? key.prefix}`} className="w-full rounded border border-border p-3">
+                  <ApiKeyRuns key={`${identity.userId}:${key.prefix}`} prefix={key.prefix} />
+                </section>
+              ) : null}
             </li>
           ))}
         </ul>

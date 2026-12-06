@@ -1773,7 +1773,12 @@ count as zero usage. Each delete (owner deletion, expiry, the creation-time back
 only the counted rows its `RETURNING` names. The legacy metadata fill locks the source row, then
 subtracts its old contribution and adds the new one. Each summary upsert locks its runs in key
 order. After a removal, one `UPDATE` recomputes start and end from the run's remaining calls, and
-a run with no calls left is deleted. No page reads these rows yet, and Zero does not publish them.
+a run with no calls left is deleted. Zero publishes only the named summary columns (never the call
+index or its object locators); the Settings > API keys Runs panel subscribes to the expanded active
+key. The query anchors the related summaries on the verified account's matching unrevoked key row;
+a missing key is not an empty run list. Without a live replica the panel is unavailable, and
+pending or refused reads show no cached rows. Known usage and cost counts distinguish unknown,
+partial and zero values.
 
 Once the new worker has replaced the old one and the jobs in flight at the callback rollout have
 finished, as above, run the existing `call_record_backfill --apply`.
@@ -1821,7 +1826,8 @@ the insert and post-commit check. A notice with no valid creation time is stored
 unindexed. `GET /settings/gateway-calls/records` and `GET /settings/gateway-calls/sessions`
 provide owner-scoped metadata reads (no admin bypass, `Cache-Control: private, no-store`,
 immediately excluding rows covered by a caller's pending `gateway_call_deletions` cutoff or
-account tombstone, and omitting raw GCS `object_name` paths). No page reads the record contents yet.
+account tombstone, and omitting raw GCS `object_name` paths). The Runs panel reads only the stored
+summary rows, not the records themselves; no page reads the record contents yet.
 Settings → Call records offers Delete saved call records, with a confirmation, disabled action
 while pending, a completion status and request errors.
 `POST /settings/gateway-calls/deletion` asks to remove the caller's objects created through the
@@ -1924,7 +1930,7 @@ before the provider call; the record reads LiteLLM's own copy of the request hea
 plugin traffic on their keys) is kept with its full request and response unless they turn the
 switch off. Turning it off stops recording once the worker has written the switch, and records
 already kept stay. The bucket
-is private and no page shows records yet. A body's `no-log: true` does not stop a record; the
+is private and no page shows the full records yet. A body's `no-log: true` does not stop a record; the
 switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` or
 `litellm_credential_name` a client puts in the body are never written into a record.
 

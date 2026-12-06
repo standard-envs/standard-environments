@@ -1101,3 +1101,19 @@ def test_run_setup_explains_gateway_effort_once():
     """Inline formatting must not duplicate the effort instructions."""
     text = _text(_block("run-setup", "run-setup-harness-options-gateway"))
     assert text.count("only when the picked model lists levels") == 1
+
+
+def test_api_keys_guide_names_live_session_runs_and_unavailable_usage():
+    """Owners can find live runs and distinguish unknown from zero usage."""
+    runs = _text(_block("settings-api-keys", "settings-api-keys-your-keys-runs"))
+    assert "Runs" in runs and "active key" in runs
+    assert "session" in runs and "one call per row" in runs
+    assert (
+        "calls, input and output tokens, cache read and write tokens, and cost" in runs
+    )
+    assert "live" in runs and "owner" in runs
+    assert "Without a live connection" in runs and "unavailable" in runs
+    assert "unknown" in runs and "zero" in runs
+    records = _text(_block("settings-api-keys", "settings-api-keys-call-records-p"))
+    assert "only the run summaries" in records
+    assert "No page shows records yet" not in records
