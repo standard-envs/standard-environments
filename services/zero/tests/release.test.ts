@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
 import {existsSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
-import {NEW, OLD, REGISTRY, THIRD, composed, script, vm} from './release-helpers.ts';
+import {NEW, OLD, REGISTRY, THIRD, composed, script, spawnScript, vm} from './release-helpers.ts';
 
 test('a new digest swaps to standby, redirects 4848 atomically before reporting, then retires old slot',
   /** Verify new digest triggers green swap, atomic redirect, report, and blue retirement. */
@@ -92,8 +91,8 @@ function strandedSwap() {
   return zero;
 }
 
-test('a poll that moves traffic back to the recorded slot starts it again before the standby is torn down',
-  /** Verify reconcile restores the stopped active slot when it takes traffic back from a stranded standby. */
+test('a poll that moves traffic back to the recorded slot tears the standby down before starting that slot again',
+  /** Verify reconcile removes the stranded standby, which holds the change log, before restarting the active slot. */
   t => {
     const zero = strandedSwap();
     t.after(zero.clean);
@@ -102,6 +101,9 @@ test('a poll that moves traffic back to the recorded slot starts it again before
     assert.equal(zero.nftPort(), '14848');
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+    const order = zero.order();
+    assert.notEqual(order.indexOf('start:zero-blue'), -1, order.join(' '));
+    assert.equal(order.indexOf('rm:zero-green') < order.indexOf('start:zero-blue'), true, order.join(' '));
   });
 
 test('a resumed swap that moves traffic back and then fails leaves the recorded slot running',
@@ -193,13 +195,117 @@ test('a restart policy that could not be restored is tried again on the next pol
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
   });
 
+test('a serving slot that fails to start again after a failed standby is started on the next poll',
+  /** Verify a failed docker start in restore_slot keeps the stale marker, so the next poll retries it. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.failStartOnce('zero-blue');
+    zero.run();
+    assert.deepEqual(zero.runningContainers(), {});
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a failed stale-standby cleanup keeps its marker even when it could not be written again',
+  /** Verify cleanup removes the marker only after the standby is gone, so no rewrite can lose the retry. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.breakTeardown('zero-green');
+    zero.run();
+    assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), true);
+    zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
+    const res = zero.run();
+    assert.equal(readFileSync(join(zero.directory, 'ge-zero-stale-standby'), 'utf8').trim(), 'green');
+    assert.match(res.stderr, /retrying next poll/);
+  });
+
+test('a stale-standby cleanup tears the standby down before its marker removal fails, and says so',
+  /** Verify a marker that cannot be removed neither skips the teardown nor fails silently. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.breakTeardown('zero-green');
+    zero.run();
+    rmSync(join(zero.directory, 'stop-fails-zero-green'));
+    zero.failStaleRm();
+    const res = zero.run();
+    assert.equal('zero-green' in zero.runningContainers(), false);
+    assert.match(res.stderr, /cannot remove ge-zero-stale-standby marker/);
+  });
+
+test('a boot hold that cannot stop a restarting slot fails so the active slot is not started beside it',
+  /** Verify a failed stop of a restarting slot is reported as unheld (2), since its pending restart still fires. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    zero.restarting('zero-blue');
+    zero.breakTeardown('zero-blue');
+    const res = spawnScript([script, '--hold-restart', 'blue'], zero.spawnEnv());
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /could not stop restarting ge-zero-zero-blue-1/);
+  });
+
+test('a stale standby that cannot be recorded is reported instead of promising a retry',
+  /** Verify reconcile logs a failed marker write after a failed restore rather than claiming it is armed. */
+  t => {
+    const zero = rolledBackWhileGreenServes('zero-blue');
+    t.after(zero.clean);
+    rmSync(join(zero.directory, 'restore-fails-once'));
+    zero.breakTeardown('zero-green');
+    zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
+    const res = zero.locked();
+    assert.match(res.stderr, /could not record stale standby zero-green/);
+    assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), false);
+  });
+
+test('a fresh swap whose stale marker cannot be written never starts the standby or holds the serving slot',
+  /** Verify swap_to_standby stops at a failed marker write, before restart=no or wait_healthy can run. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
+    const res = zero.locked();
+    assert.match(res.stderr, /could not record stale standby zero-green/);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('retiring a legacy container that is restarting and cannot be stopped keeps its replica files',
+  /** Verify --retire-legacy counts a restarting ge-zero-zero-1 as up, so it never deletes files under it. */
+  t => {
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    zero.restarting('ge-zero-zero-1');
+    zero.breakTeardown('ge-zero-zero-1');
+    const res = spawnScript([script, '--retire-legacy'], zero.spawnEnv());
+    assert.notEqual(res.status, 0);
+    assert.equal(zero.dataExists('replica.db'), true);
+  });
+
+test('--slot-up reports a restarting slot as up, a missing one as down, and a failed probe as unknown',
+  /** Verify the one container probe start.sh shares: 0 up (running or restarting), 1 down, 2 when docker ps fails. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    /** Return the --slot-up exit code for one slot: 0 up, 1 down, 2 when Docker cannot say. */
+    const slotUp = (slot: string) => spawnScript([script, '--slot-up', slot], zero.spawnEnv()).status;
+    zero.restarting('zero-blue');
+    assert.equal(slotUp('blue'), 0);
+    assert.equal(slotUp('green'), 1);
+    zero.failPs('zero-blue');
+    assert.equal(slotUp('blue'), 2);
+  });
+
 test('restoring a restart policy from the command line takes the swap lock',
   /** Verify --restore-restart cannot change a policy while the poller is mid-swap. */
   t => {
     const zero = vm(undefined);
     t.after(zero.clean);
     writeFileSync(join(zero.directory, 'probe-swap-lock'), join(zero.directory, 'ge-zero-swap.lock'));
-    const res = spawnSync('bash', [script, '--restore-restart', 'blue'], {encoding: 'utf8', env: zero.spawnEnv()});
+    const res = spawnScript([script, '--restore-restart', 'blue'], zero.spawnEnv());
     assert.equal(res.status, 0, res.stderr);
     assert.equal(readFileSync(join(zero.directory, 'probe-swap-lock-status'), 'utf8').trim(), '1');
   });
@@ -258,6 +364,53 @@ test('a boot that cannot hold the running slot at restart=no starts nothing besi
     assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
   });
 
+test('a boot that cannot tell whether the other slot is running starts nothing beside it',
+  /** Verify a failed docker ps probe exits for a systemd retry instead of reading as "not running". */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.failPs('zero-green');
+    assert.notEqual(zero.start().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+    assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
+  });
+
+test('a boot holds a restarting slot at restart=no before the active slot starts',
+  /** Verify a slot Docker is restarting is held, since it comes back holding the change log otherwise. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.restarting('zero-green');
+    const res = zero.start();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
+  });
+
+test('a boot stops a held slot that began restarting before its restart=no took effect',
+  /** Verify the hold reads the slot again after restart=no, since docker update leaves a restart already scheduled. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.restartsDuringHold('zero-green');
+    const res = zero.start();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
+  });
+
+test('a boot that cannot read the held slot again after restart=no starts nothing beside it',
+  /** Verify a failed second hold probe returns 2, so start.sh exits for a systemd retry instead of starting blue. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.failPsAfterHold('zero-green');
+    const res = zero.start();
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /could not tell whether ge-zero-zero-green-1 is running/);
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+  });
+
 test('a boot that cannot give the active slot its restart policy back fails so systemd retries it',
   /** Verify a failed restore is not discarded, and the retry leaves the active slot at unless-stopped. */
   t => {
@@ -313,7 +466,7 @@ test('a long-running poller retries a failed restore after an earlier pass alrea
   t => {
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'rollback'}));
     t.after(zero.clean);
-    const result = spawnSync('bash', ['-c', [
+    const result = spawnScript(['-c', [
       'source "$GE_ZERO_RELEASE_BIN"',
       'apply_once',
       'mv "$1/containers/zero-blue" "$1/containers/zero-blue.stopped"',
@@ -323,7 +476,7 @@ test('a long-running poller retries a failed restore after an earlier pass alrea
       'printf "table inet ge_zero_redirect {\\n  chain prerouting { tcp dport 4848 redirect to :24848 }\\n}\\n" >"$1/nft-rule"',
       ': >"$1/restore-fails-once"',
       'apply_once',
-    ].join('\n'), 'call', zero.directory, NEW], {encoding: 'utf8', env: zero.spawnEnv()});
+    ].join('\n'), 'call', zero.directory, NEW], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
@@ -630,7 +783,7 @@ test('a failed swap frees stale images before the pull and keeps the old image a
     assert.equal(zero.activeImage(), OLD);
     assert.match(zero.reports(), /could not start .*zero@sha256:b.*; keeping .*zero@sha256:a/);
     assert.deepEqual(zero.images(), [OLD, NEW]);
-    assert.deepEqual(zero.order(), ['prune', 'stop:zero-green', 'rm:zero-green', 'report']);
+    assert.deepEqual(zero.order(), ['prune', 'stop:zero-green', 'rm:zero-green', 'start:zero-blue', 'report']);
   });
 
 test('a poll that swaps nothing prunes nothing',

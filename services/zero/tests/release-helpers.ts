@@ -14,6 +14,36 @@ export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.m
 export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
 /** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
 export const hookTimeoutMs = 5000;
+/** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06).
+ * The dated incident stays: CLAUDE.md Code rule 12 requires one beside every cap. */
+export const scriptTimeoutMs = 10000;
+
+/** Perl that runs bash in its own process group and relays its output until every holder closes the pipes.
+ * At the deadline it kills that group, then itself with SIGKILL, even after bash has exited. */
+const GROUP_DEADLINE = 'use Time::HiRes qw(alarm); use IO::Select; my $t = shift;'
+  + ' pipe(my $or, my $ow) or die "pipe: $!"; pipe(my $er, my $ew) or die "pipe: $!"; my $pid = fork // die "fork: $!";'
+  + ' if (!$pid) { setpgrp(0, 0); open STDOUT, ">&", $ow; open STDERR, ">&", $ew; close $_ for $or, $er, $ow, $ew;'
+  + ' exec @ARGV or exit 127 }'
+  + ' close $ow; close $ew; $SIG{ALRM} = sub { kill "KILL", -$pid; waitpid $pid, 0; kill "KILL", $$ }; alarm $t;'
+  + ' my $sel = IO::Select->new($or, $er); while ($sel->count) { for my $fh ($sel->can_read) {'
+  + ' my $n = sysread $fh, my $buf, 65536; $n ? syswrite($fh == $or ? \\*STDOUT : \\*STDERR, $buf) : $sel->remove($fh) } }'
+  + ' waitpid $pid, 0; alarm 0; kill($? & 127, $$) if $? & 127; exit($? >> 8);';
+
+/** Run bash with args, its whole process tree killed at the deadline so a hung script fails its test instead of outliving it. */
+export function spawnScript(args: string[], env: NodeJS.ProcessEnv, {timeoutMs = scriptTimeoutMs, input}: {timeoutMs?: number; input?: string} = {}) {
+  return spawnSync('/usr/bin/perl', ['-e', GROUP_DEADLINE, String(timeoutMs / 1000), 'bash', ...args], {encoding: 'utf8', env, input});
+}
+
+/** True when pid is still scheduled. A zombie has exited and is not running. */
+export function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const state = spawnSync('ps', ['-o', 'state=', '-p', String(pid)], {encoding: 'utf8'}).stdout.trim();
+  return state !== '' && !state.startsWith('Z');
+}
 
 /** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */
 const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
@@ -126,12 +156,18 @@ case "$verb" in
     probe_lock
     if [ -f "$TEST_STATE/restore-fails-once" ] && [[ " $* " != *" --restart=no "* ]]; then rm -f "$TEST_STATE/restore-fails-once"; exit 1; fi
     case " $* " in *" --restart=no "*) echo no >"$TEST_STATE/policy-$service" ;; *) rm -f "$TEST_STATE/policy-$service" ;; esac
+    if [ -f "$TEST_STATE/ps-fails-after-hold-$service" ] && [[ " $* " == *" --restart=no "* ]]; then mv "$TEST_STATE/ps-fails-after-hold-$service" "$TEST_STATE/ps-fails-$service"; fi
+    if [ -f "$TEST_STATE/restarts-during-hold-$service" ] && [[ " $* " == *" --restart=no "* ]]; then mv "$TEST_STATE/restarts-during-hold-$service" "$TEST_STATE/restarting-$service"; fi
     exit 0 ;;
   start)
+    echo "start:$service" >>"$TEST_STATE/order"
+    if [ -f "$TEST_STATE/start-fails-once-$service" ]; then rm -f "$TEST_STATE/start-fails-once-$service"; exit 1; fi
     [ -f "$containers/$service.stopped" ] && mv "$containers/$service.stopped" "$containers/$service"
     exit 0 ;;
   ps)
     if [ -f "$TEST_STATE/ps-fails-$service" ]; then exit 1; fi
+    # A restarting container is missing from a probe that filters on status=running alone.
+    if [ -f "$TEST_STATE/restarting-$service" ] && [[ " $* " == *" status=running "* ]] && [[ " $* " != *" status=restarting "* ]]; then exit 0; fi
     ps_file=""
     if [ -f "$containers/$service" ]; then
       ps_file="$containers/$service"
@@ -143,6 +179,7 @@ case "$verb" in
       health="healthy"; [ -f "$TEST_STATE/unhealthy-$service" ] && health="unhealthy"
       case " $* " in
         *"Health"*) printf '%s|%s\\n' "$img" "$health" ;;
+        *"{{.State}}"*) [ -f "$TEST_STATE/restarting-$service" ] && echo restarting || echo running ;;
         *) printf '%s\\n' "$img" ;;
       esac
     fi
@@ -155,6 +192,7 @@ case "$verb" in
     echo "$verb:$service" >>"$TEST_STATE/order"
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
     if [ "$verb" = rm ] && { [ -f "$TEST_STATE/stop-fails-$service" ] || [ -f "$TEST_STATE/rm-fails-$service" ]; }; then exit 1; fi
+    rm -f "$TEST_STATE/restarting-$service"
     if [ -f "$TEST_STATE/stay-running-$service" ]; then exit 0; fi
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
     if [ "$verb" = stop ]; then
@@ -192,8 +230,13 @@ case "$verb" in
     # Zero hands the change log to the slot that just started; the old one exits 14 and Docker restarts it unless its policy is no.
     for other in zero-blue zero-green ge-zero-zero-1; do
       [ "$other" != "$service" ] && [ -f "$containers/$other" ] && [ ! -f "$TEST_STATE/keeps-running-$other" ] || continue
+      # A restart Docker already scheduled still fires; docker update does not cancel it, only stop does.
+      if [ -f "$TEST_STATE/restarting-$other" ]; then echo "restart:$other" >>"$TEST_STATE/order"; continue; fi
       if [ "$(cat "$TEST_STATE/policy-$other" 2>/dev/null)" = no ]; then mv "$containers/$other" "$containers/$other.stopped"
       else echo "restart:$other" >>"$TEST_STATE/order"; fi
+    done
+    for other in zero-blue zero-green ge-zero-zero-1; do
+      [ "$other" = "$service" ] || [ ! -f "$TEST_STATE/ps-fails-after-up-$other" ] || mv "$TEST_STATE/ps-fails-after-up-$other" "$TEST_STATE/ps-fails-$other"
     done
     if [ -f "$TEST_STATE/exits-once" ] && [ "$image" = "$(cat "$TEST_STATE/exits-once")" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then while IFS= read -r lin; do [ -n "$lin" ] && mkdir -p "$GE_ZERO_DATA_DIR/litestream/$lin"; done <"$TEST_STATE/next-lineage"; fi
@@ -204,12 +247,12 @@ exit 0
 `;
 }
 
-/** Mv stub body. A recorded target fails once, and every other rename is the host mv. */
+/** Mv stub body. A recorded target (config-relative or absolute) fails once; every other rename is the host mv. */
 function mvStub(): string {
   return `#!/usr/bin/env bash
 target="\${!#}"
 fail_target=""; [ -f "$TEST_STATE/fail-mv-target" ] && fail_target="$(cat "$TEST_STATE/fail-mv-target")"
-if [ -n "$fail_target" ] && [ "$target" = "$GE_ZERO_CONFIG_DIR/$fail_target" ]; then
+if [ -n "$fail_target" ] && { [ "$target" = "$GE_ZERO_CONFIG_DIR/$fail_target" ] || [ "$target" = "$fail_target" ]; }; then
   rm -f "$TEST_STATE/fail-mv-target"
   echo "mv failed for $target" >&2
   exit 1
@@ -315,14 +358,13 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     TEST_STATE: directory, ...extra});
 
   /** One poll of the release script against this VM's stubs. */
-  const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8', env: spawnEnv()});
+  const run = () => spawnScript([script, '--once'], spawnEnv());
   /** Source the release script and call one function. The poller does not run. */
-  const call = (name: string, ...args: string[]) => spawnSync('bash',
-    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args],
-    {encoding: 'utf8', env: spawnEnv()});
+  const call = (name: string, ...args: string[]) => spawnScript(
+    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args], spawnEnv());
   /** Source start.sh and call main. Sourcing does not run main by itself. */
-  const start = (extra: NodeJS.ProcessEnv = {}) => spawnSync('bash',
-    ['-c', 'source "$1"; main', 'call', startScript], {encoding: 'utf8', env: spawnEnv(extra)});
+  const start = (extra: NodeJS.ProcessEnv = {}) => spawnScript(
+    ['-c', 'source "$1"; main', 'call', startScript], spawnEnv(extra));
   /** Call swap_to_standby or reconcile_active_slot for the zero.json this VM stored. */
   const locked = () => {
     const body = JSON.parse(readFileSync(join(directory, 'zero.json'), 'utf8')) as {image: string; commit?: string; attempt?: string};
@@ -347,8 +389,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
       'else swap_to_standby "$1" "$2" "$3" "$4" || true',
       'fi',
     ].join('\n');
-    return spawnSync('bash', ['-c', bash, 'call', active, standby, body.image, current, running, mode],
-      {encoding: 'utf8', env: spawnEnv()});
+    return spawnScript(['-c', bash, 'call', active, standby, body.image, current, running, mode], spawnEnv());
   };
   /** Read a stub state file, or '' when absent. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
@@ -458,6 +499,16 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
     /** Keep a container running when another slot starts, as a Zero that has not handed over the change log yet. */
     keepsRunning: (service: string) => writeFileSync(join(directory, `keeps-running-${service}`), ''),
+    /** Fail docker ps for the service once it has been held at restart=no, as a daemon that stops answering mid-hold. */
+    failPsAfterHold: (service: string) => writeFileSync(join(directory, `ps-fails-after-hold-${service}`), ''),
+    /** Fail docker ps for the service once another slot starts, as a daemon that stops answering mid-boot. */
+    failPsAfterUp: (service: string) => writeFileSync(join(directory, `ps-fails-after-up-${service}`), ''),
+    /** Have a running service exit while it is held, so Docker schedules a restart under the policy restart=no replaces. */
+    restartsDuringHold: (service: string) => writeFileSync(join(directory, `restarts-during-hold-${service}`), ''),
+    /** Fail the next docker start of the named service. */
+    failStartOnce: (service: string) => writeFileSync(join(directory, `start-fails-once-${service}`), ''),
+    /** List the container as restarting: a status=running-only probe misses it, and its pending restart fires unless it is stopped. */
+    restarting: (service: string) => writeFileSync(join(directory, `restarting-${service}`), ''),
     /** Leave the container listed running after stop and rm both return 0. */
     stayRunning: (service: string) => writeFileSync(join(directory, `stay-running-${service}`), ''),
     /** Configure the docker stub to fail only compose rm on a specific service container. */
@@ -466,7 +517,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     hasStoppedContainer: (service: string) => existsSync(join(containers, `${service}.stopped`)),
     /** Fail nft redirect updates targeting a specific port. */
     failNftPort: (port: string) => writeFileSync(join(directory, `nft-fail-on-port-${port}`), ''),
-    /** Fail the next mv into config/<name> to exercise partial-commit rollback. */
+    /** Fail the next mv into config/<name>, or into an absolute path, to exercise partial-commit rollback. */
     failMv: (name: string) => writeFileSync(join(directory, 'fail-mv-target'), name),
     directory,
     bin,

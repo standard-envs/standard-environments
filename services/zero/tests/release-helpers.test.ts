@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import test from 'node:test';
-import {hookTimeoutMs, waitStdoutHook} from './release-helpers.ts';
+import {hookTimeoutMs, isRunning, spawnScript, waitStdoutHook} from './release-helpers.ts';
 
 test('waitStdoutHook rejects when the child exits before the marker', {timeout: hookTimeoutMs},
   /** Verify the hook follows child close and does not wait on a clock. */
@@ -24,4 +24,26 @@ test('waitStdoutHook detaches stream and close listeners after settling', {timeo
     assert.equal(closed.stdout?.listenerCount('data'), 0);
     assert.equal(closed.stderr?.listenerCount('data'), 0);
     assert.equal(closed.listenerCount('close'), 0);
+  });
+
+test('spawnScript kills a script that outlives its deadline', {timeout: hookTimeoutMs},
+  /** Verify a hung release script fails its test instead of blocking node and outliving it as an orphan. */
+  () => {
+    const started = performance.now();
+    const res = spawnScript(['-c', 'sleep 3 & echo $!; wait'], process.env, {timeoutMs: 200});
+    assert.ok(performance.now() - started < 1000, 'returns at the deadline, not when the child exits');
+    assert.equal(res.signal, 'SIGKILL');
+    const child = Number(res.stdout.trim());
+    assert.ok(child > 0);
+    assert.equal(isRunning(child), false, 'the script child dies with it');
+  });
+
+test('spawnScript keeps its deadline after bash exits while a child still holds the output pipe', {timeout: hookTimeoutMs},
+  /** Verify a script that exits early cannot leave node waiting on a pipe its background child keeps open. */
+  () => {
+    const started = performance.now();
+    const res = spawnScript(['-c', 'sleep 3 & echo $!'], process.env, {timeoutMs: 200});
+    assert.ok(performance.now() - started < 1000, 'returns at the deadline, not when the child closes the pipe');
+    assert.equal(res.signal, 'SIGKILL');
+    assert.equal(isRunning(Number(res.stdout.trim())), false, 'the child holding the pipe is killed');
   });
