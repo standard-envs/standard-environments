@@ -853,7 +853,7 @@ test("the terms page is built at /terms/ with its title and the sections it cove
   }
 });
 
-/** Checks the built terms page carries the protections of the t3.codes terms, including the limited User Content license, and leaves hosted-run pricing without a number. */
+/** Checks the built terms page carries the protections of the t3.codes terms, including the limited User Content license and the Feedback grant's limits, and leaves hosted-run pricing without a number. */
 test("the terms page carries the t3.codes terms' protections and states no hosted-run price", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.match(html, /href="\/privacy\/"/, "the privacy policy is not linked");
@@ -866,6 +866,7 @@ test("the terms page carries the t3.codes terms' protections and states no hoste
   assert.match(license, /The license ends when the content is no longer needed for those purposes/, "the User Content license has no end condition");
   assert.match(license, /A third-party model call runs on the subscription or API key you bring/, "the provider statement is not limited to third-party model calls");
   assert.match(license, /A self-hosted model call is routed through the platform gateway to the endpoint you configure/, "self-hosted model calls are not described as routed through the platform gateway");
+  assert.match(license, /An administrator can analyze any run they can read, including another member.s, with their own provider key/, "the administrator-analysis exception to the user-supplied provider key is not stated");
   const arbitration = html.split("<h3>Binding arbitration</h3>")[1]?.split("<h3>")[0] ?? "";
   assert.match(arbitration, /unresolved dispute will be resolved by binding individual arbitration administered by JAMS/, "disputes are not sent to binding individual arbitration by JAMS");
   const classActions = html.split("<h3>No class actions</h3>")[1]?.split("<h3>")[0] ?? "";
@@ -877,8 +878,10 @@ test("the terms page carries the t3.codes terms' protections and states no hoste
   assert.match(informal, /at least 30 days/, "the informal-resolution period is not 30 days");
   const early = html.split("<h2>Beta and early access</h2>")[1]?.split("<h2")[0] ?? "";
   assert.match(early, /lose data\. Do not rely on early access as the only copy of important work/, "the early-access section does not warn of data loss or tell users to keep another copy");
+  const feedback = html.split("<h2>Feedback</h2>")[1]?.split("<h2")[0] ?? "";
+  assert.match(feedback, /you grant Standard Environments a perpetual, irrevocable, worldwide, royalty-free right to use and commercialize that feedback without restriction or compensation to you\./, "the Feedback grant is not limited to the feedback itself");
+  assert.match(feedback, /This does not transfer ownership of your User Content\./, "the Feedback section does not keep the User Content carve-out");
   // The effective date is set by hand when the terms ship, and a pinned date would mirror the page and need a test edit with every change.
-  // So this checks its format and rejects the known-wrong values below.
   assert.match(html, /<p>Effective date: [A-Z][a-z]+ \d{1,2}, \d{4}<\/p>/, "the effective date is not a calendar date");
   assert.doesNotMatch(html, /November 30, 2026/, "the old effective date is still on the page");
   assert.doesNotMatch(html, /this version merges/, "the effective date is still a merge placeholder");
