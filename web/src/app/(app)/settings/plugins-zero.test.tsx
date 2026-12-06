@@ -763,3 +763,33 @@ it("orders equal-timestamp overflow cursors strictly by lowercase session id", /
   expect(panel.querySelector('[data-analysis-id="session-eq-50b"]')).toBeInTheDocument();
   expect(panel.querySelector('[data-analysis-id="session-eq-50A"]')).toBeNull();
 });
+
+it("keeps the overflow tail after an authority generation bump without row changes", /** Accept settled nextTail under the new authority so later inserts cannot drop the floor row. */ async () => {
+  const user = userEvent.setup();
+  const all = Array.from({ length: 101 }, /** Build one conversation row. */ (_, index) => conversation(index + 1));
+  const inserted = { ...conversation(999), createdAt: "2026-12-03T12:00:02.000000Z" };
+  const page1Key = JSON.stringify(["benchmark-builder", undefined]);
+  const page2Key = JSON.stringify(["benchmark-builder", { createdAt: all[49].createdAt, id: all[49].sessionId }]);
+  const shiftedPage2Key = JSON.stringify(["benchmark-builder", { createdAt: all[48].createdAt, id: all[48].sessionId }]);
+  const tailPage3Key = JSON.stringify(["benchmark-builder", { createdAt: all[98].createdAt, id: all[98].sessionId }]);
+  chatRows({
+    listGeneration: 1,
+    [page1Key]: all.slice(0, 51),
+    [page2Key]: all.slice(50, 101),
+  });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent conversations" });
+  await user.click(await within(panel).findByRole("button", { name: "Load more" }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
+
+  act(/** Change authority without changing the loaded rows. */ () => replica.commit({ listGeneration: 2 }));
+  act(/** Shift the old tail row into a pending overflow page. */ () => replica.commit({
+    conversations: {
+      [page1Key]: [inserted, ...all.slice(0, 50)],
+      [shiftedPage2Key]: all.slice(49, 100),
+      [tailPage3Key]: ZERO_PENDING,
+    },
+  }));
+  expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
+});

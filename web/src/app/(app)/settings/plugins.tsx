@@ -765,16 +765,14 @@ function PluginConversationHistory({ plugin }: { plugin: string }) {
   const [pages, setPages] = useState(1);
   const [tail, setTail] = useState<ConversationTail | undefined>(undefined);
   const loadMore = useCallback(/** Expand past any live overflow tail without reloading 0 new rows. */ (depth: number, pageFull: boolean) =>
-    setPages((count) => Math.max(count + 1, pageFull ? depth + 1 : depth)), []);
-  const report = useCallback(/** Publish history state and update the displayed tail boundary on settle. */ (
-    nextHistory: PluginHistoryState,
-    rootAuthority: string,
-    chainAuthority?: string,
-    nextTail?: ConversationTail,
-  ) => {
+    setPages(/** Advance the visible page window when overflow or scrolling needs more rows. */ (count) => Math.max(count + 1, pageFull ? depth + 1 : depth)), []);
+  const report = useCallback(/** Publish history state and update the displayed tail boundary on settle. */ (nextHistory: PluginHistoryState, rootAuthority: string, chainAuthority?: string, nextTail?: ConversationTail) => {
     setHistory(nextHistory);
-    setTail((current) => {
-      if (current && rootAuthority !== current.authority) return undefined;
+    setTail(/** Keep tail revocation across fetches and accept a settled tail matching the current authority. */ (current) => {
+      if (current && rootAuthority !== current.authority) {
+        if (nextTail?.authority === rootAuthority) return nextTail;
+        return (nextHistory.isError || nextHistory.isFetching) && current.revoked ? { ...current, items: EMPTY_HISTORY.items, revoked: true } : undefined;
+      }
       if (nextHistory.isError) return current ? { ...current, items: EMPTY_HISTORY.items, revoked: true } : undefined;
       if (nextHistory.isFetching) {
         if (!current) return undefined;
