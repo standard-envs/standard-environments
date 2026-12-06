@@ -1,5 +1,5 @@
-import type { RoundJudge } from "@/data/dataset-client";
-import { effortLabel } from "./effort-label";
+import type { DatasetLeaderboardContributor, RoundJudge } from "@/data/dataset-client";
+import { PROVIDER_DEFAULT, effortLabel } from "./effort-label";
 import { displayModelName } from "./self-hosted";
 
 /** Frozen values as "name value" pairs; an argument list reads as it was typed. */
@@ -33,6 +33,51 @@ export function judgesText(judges: readonly RoundJudge[]): string {
       return `${displayModelName(judge.backend)}/${displayModelName(judge.model)}${quantization} · ${effortLabel({ reasoningEffort: judge.effort })} (${judge.trialCount})`;
     })
     .join(", ");
+}
+
+/** A table line: its text, and a task count shown beside it only where several share the round. */
+export interface CountedLine {
+  readonly text: string;
+  readonly count: number | null;
+}
+
+/** One line per judge: its model, a harness backend dropped and a routed one kept, then any quantization or
+ *  effort set; the tasks it graded count unless one judge graded all *taskCount* of them. */
+export function judgeLines(judges: readonly RoundJudge[], taskCount: number): CountedLine[] {
+  return judges.map((judge) => {
+    const backend = displayModelName(judge.backend);
+    const model = displayModelName(judge.model);
+    const quantization = judge.modelQuantization ? ` · ${judge.modelQuantization}` : "";
+    const effort = judge.effort && judge.effort !== PROVIDER_DEFAULT ? ` · ${effortLabel({ reasoningEffort: judge.effort })}` : "";
+    return {
+      text: `${backend.includes("/") ? `${backend}/${model}` : model}${quantization}${effort}`,
+      count: judges.length > 1 || judge.trialCount !== taskCount ? judge.trialCount : null,
+    };
+  });
+}
+
+/** One line per contributor, largest share first as the API orders them; the task count shows unless one person covers all *taskCount*. */
+export function contributorLines(contributors: readonly DatasetLeaderboardContributor[], taskCount: number): CountedLine[] {
+  return contributors.map((share) => ({
+    text: share.name,
+    count: contributors.length > 1 || share.taskCount !== taskCount ? share.taskCount : null,
+  }));
+}
+
+/** The attempts figure, with the attempts beyond one per task as "(+n)" and spelled out in its hover text. */
+export function attemptsCell(attemptCount: number, taskCount: number): { text: string; title?: string } {
+  const extra = attemptCount - taskCount;
+  return extra > 0
+    ? { text: `${attemptCount} (+${extra})`, title: `${extra} extra attempts` }
+    : { text: `${attemptCount}` };
+}
+
+/** Agent options as "name=value" pairs without a `reasoning_effort` that only repeats the Reasoning cell, or "—" when none remain. */
+export function optionsCell(options: Readonly<Record<string, unknown>>, reasoningEffort: string | null): string {
+  const kept = Object.fromEntries(
+    Object.entries(options).filter(([name, value]) => !(name === "reasoning_effort" && value === reasoningEffort)),
+  );
+  return Object.keys(kept).length ? optionsText(kept) : "—";
 }
 
 /** Agent options as "name=value" pairs in name order, or "default" when none are set. */

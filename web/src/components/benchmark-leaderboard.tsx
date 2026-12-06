@@ -11,19 +11,30 @@ import { configurationModelLabel } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
+import { ColumnPicker } from "@/components/column-picker";
+import { CountedLines } from "@/components/counted-lines";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
-import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
-import { type DatasetLeaderboardProgress } from "@/data/dataset-client";
+import { IncompleteRoundProgress, heldRound, progressActionKey } from "@/components/round-completion";
+import { type DatasetLeaderboardProgress, type DatasetLeaderboardRow } from "@/data/dataset-client";
 import { useDatasetLeaderboard } from "@/data/hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
+import { useHiddenColumns } from "@/lib/leaderboard-columns";
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { formatSeconds, formatViewerDate } from "@/lib/utils";
+import { cn, formatSeconds, formatViewerDate } from "@/lib/utils";
 
-import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
+import {
+  attemptsCell,
+  contributorLines,
+  frozenSuffix,
+  judgeLines,
+  judgesText,
+  optionsCell,
+  optionsText,
+} from "@/lib/leaderboard-format";
 import { ScoresStatus } from "@/components/scores-status";
 
 /** Let dataset setup editability govern personal settings; public edits still require an admin. */
@@ -39,6 +50,105 @@ export function BenchmarkLeaderboard({ datasetId }: { datasetId: string }) {
   );
 }
 
+/** One leaderboard column: its picker id and heading, how a round fills its cell, and the cell's look. */
+interface LeaderboardColumn {
+  readonly id: string;
+  readonly heading: string;
+  readonly cell: (row: DatasetLeaderboardRow, canAnalyze: boolean) => ReactNode;
+  readonly className?: string;
+  readonly align?: "right";
+  readonly title?: (row: DatasetLeaderboardRow) => string | undefined;
+}
+
+/** The completed-rounds table, left to right; the Columns picker lists these and hides them by id. */
+const LEADERBOARD_COLUMNS: readonly LeaderboardColumn[] = [
+  { id: "score", heading: "Mean score", align: "right", className: "font-medium text-ok", cell: (row) => row.score.toFixed(3) },
+  {
+    id: "model",
+    heading: "Model",
+    cell: (row) => (
+      <>
+        {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
+        {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
+        {frozenSuffix(row.configuration)}
+      </>
+    ),
+  },
+  { id: "harness", heading: "Harness", className: "whitespace-nowrap", cell: (row) => `${row.configuration.harness} ${row.configuration.harnessVersion}` },
+  { id: "reasoning", heading: "Reasoning", cell: (row) => effortLabel(row.configuration) },
+  {
+    id: "judge",
+    heading: "Judge",
+    title: (row) => judgesText(row.configuration.judges),
+    cell: (row) => <CountedLines lines={judgeLines(row.configuration.judges, row.taskCount)} />,
+  },
+  {
+    id: "options",
+    heading: "Options",
+    title: (row) => (Object.keys(row.configuration.agentOptions).length ? optionsText(row.configuration.agentOptions) : undefined),
+    cell: (row) => optionsCell(row.configuration.agentOptions, row.configuration.reasoningEffort),
+  },
+  { id: "round", heading: "Round", className: "text-faint", title: () => "Recomputed from currently eligible trials", cell: (row) => `#${row.roundNumber}` },
+  { id: "contributors", heading: "Contributors", cell: (row) => <CountedLines lines={contributorLines(row.contributors, row.taskCount)} /> },
+  {
+    id: "attempts",
+    heading: "Attempts",
+    align: "right",
+    className: "whitespace-nowrap",
+    cell: (row) => {
+      const attempts = attemptsCell(row.attemptCount, row.taskCount);
+      return <span title={attempts.title}>{attempts.text}</span>;
+    },
+  },
+  {
+    id: "evidence",
+    heading: "Evidence",
+    className: "min-w-56",
+    cell: (row) => (
+      <>
+        {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
+        {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
+      </>
+    ),
+  },
+  {
+    id: "cost",
+    heading: "Cost",
+    align: "right",
+    className: "whitespace-nowrap",
+    // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
+    // so this suffix (like the time column's) is the only sign some tasks reported none.
+    title: (row) => row.retainedMetrics?.pricing_basis ?? `${row.costCoveredTasks}/${row.taskCount} tasks reported cost`,
+    cell: (row) => <>{leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {row.costCoveredTasks}/{row.taskCount}</>,
+  },
+  {
+    id: "runtime",
+    heading: "Runtime",
+    align: "right",
+    className: "whitespace-nowrap",
+    title: (row) => `${row.runtimeCoveredTasks}/${row.taskCount} tasks reported runtime`,
+    cell: (row) => <>{formatSeconds(row.runtimeSeconds)} · {row.runtimeCoveredTasks}/{row.taskCount}</>,
+  },
+  { id: "completed", heading: "Completed", className: "whitespace-nowrap", cell: (row) => formatViewerDate(row.completedAt) },
+  {
+    id: "analysis",
+    heading: "Analysis",
+    className: "whitespace-nowrap",
+    cell: (row, canAnalyze) => (
+      <>
+        {row.latestAnalysisId ? (
+          <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
+            View analysis
+          </Link>
+        // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
+        ) : canAnalyze && row.roundId ? null : "—"}
+        {/* Only contributors and admins may launch a round analysis. */}
+        {canAnalyze && row.roundId ? <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} /> : null}
+      </>
+    ),
+  },
+];
+
 /** The incomplete round the leaderboard shows, at its place among the incomplete rounds. */
 interface ShownRound {
   readonly progress: DatasetLeaderboardProgress;
@@ -50,6 +160,8 @@ interface ShownRound {
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const canAnalyze = capabilitiesFor(identity).canWrite;
+  const { hidden, toggle: toggleColumn } = useHiddenColumns(identity.userId);
+  const columns = LEADERBOARD_COLUMNS.filter((column) => !hidden.includes(column.id));
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
   const [incompleteRoundKey, setIncompleteRoundKey] = useState<string | null>(null);
@@ -142,70 +254,33 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               Showing the top {shown.toLocaleString()} of {page.total.toLocaleString()} completed rounds inline.
             </p>
           ) : null}
+          <div className="mb-2 flex justify-end">
+            <ColumnPicker columns={LEADERBOARD_COLUMNS} hidden={hidden} onToggle={toggleColumn} />
+          </div>
+          <div className="table-neutral overflow-hidden rounded-lg border border-border bg-panel">
           <FourRowScroll label="Benchmark leaderboard rounds">
           <table aria-label="Benchmark leaderboard" className="w-full text-left">
-            <thead className="sticky top-0 z-10 bg-panel text-faint">
+            <thead className="sticky top-0 z-10 bg-elev text-faint">
               <tr>
-                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"].map((heading) => (
-                  <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
+                {columns.map(({ id, heading, align }) => (
+                  <th key={id} className={cn("whitespace-nowrap px-3 py-2 font-normal", align === "right" && "text-right")}>{heading}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {page.items.map((row, index) => {
-                // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
-                // so this suffix (like the time column's) is the only sign some tasks reported none.
-                const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;
-                const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
-                const extraAttempts = row.attemptCount - row.taskCount;
-                const options = optionsText(row.configuration.agentOptions);
-                // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
-                const noAnalysis = canAnalyze && row.roundId ? null : "—";
-                return (
-                  <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
-                    <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
-                    <td className="px-2 py-2">
-                      {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
-                      {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
-                      {frozenSuffix(row.configuration)}
+              {page.items.map((row, index) => (
+                <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft hover:bg-elev" title={row.configuration.digest}>
+                  {columns.map(({ id, cell, className, align, title }) => (
+                    <td key={id} title={title?.(row)} className={cn("px-3 py-2 align-top", align === "right" && "text-right tabular-nums", className)}>
+                      {cell(row, canAnalyze)}
                     </td>
-                    <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
-                    <td className="px-2 py-2">{effortLabel(row.configuration)}</td>
-                    <td className="px-2 py-2">
-                      {judgesText(row.configuration.judges)}
-                    </td>
-                    <td className="px-2 py-2">{options}</td>
-                    <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
-                    <td className="px-2 py-2">{contributorsText(row.contributors)}</td>
-                    <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
-                    <td className="px-2 py-2">
-                      {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
-                      {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
-                    </td>
-                    <td className="px-2 py-2" title={row.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
-                      {leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {costCoverage}
-                    </td>
-                    <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
-                      {formatSeconds(row.runtimeSeconds)} · {runtimeCoverage}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
-                    <td className="whitespace-nowrap px-2 py-2">
-                      {row.latestAnalysisId ? (
-                        <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
-                          View analysis
-                        </Link>
-                      ) : noAnalysis}
-                      {/* Only contributors and admins may launch a round analysis. */}
-                      {canAnalyze && row.roundId ? (
-                        <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} />
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
+                  ))}
+                </tr>
+              ))}
             </tbody>
           </table>
           </FourRowScroll>
+          </div>
         </div>
       ) : (
         <p className="py-2 text-faint">No completed benchmark rounds yet.</p>

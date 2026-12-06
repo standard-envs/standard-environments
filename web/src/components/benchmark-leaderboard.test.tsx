@@ -261,8 +261,11 @@ describe("BenchmarkLeaderboard", () => {
         /anthropic\/claude-sonnet-5 · context_length 128000 · temperature 0\.6 · cache_type_kv q8_0 · claude-code 2\.1\.266/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("codex/gpt-5.2 · high (480)")).toBeInTheDocument();
+    // The judge cell shows its short label and keeps the full string, harness backend and task count, in its hover title.
+    expect(screen.getByText("gpt-5.2 · high")).toBeInTheDocument();
+    expect(screen.getByTitle("codex/gpt-5.2 · high (480)")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
+    expect(screen.getByText("482 (+2)")).toHaveAttribute("title", "2 extra attempts");
     expect(screen.queryByRole("navigation", { name: "Completed round pages" })).not.toBeInTheDocument();
     expect(screen.getByText("Showing the top 1 of 1,001 completed rounds inline.")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Incomplete round pages" })).toHaveTextContent(
@@ -290,7 +293,7 @@ describe("BenchmarkLeaderboard", () => {
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Contributors: Ada · 300, Contributor · 179",
     );
-    expect(screen.getByText("Ada · 480")).toBeInTheDocument();
+    expect(screen.getByText("Ada")).toBeInTheDocument();
     const analysis = screen.getByRole("link", { name: "View analysis" });
     expect(analysis).toHaveAttribute("href", "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10");
     expect(analysis).toHaveClass(...BUTTON_CLASSES);
@@ -321,6 +324,13 @@ describe("BenchmarkLeaderboard", () => {
     expect(viewport).toHaveStyle({ maxHeight: "270px" });
     expect(within(viewport).getByRole("columnheader", { name: "Mean score" }).closest("thead")).toHaveClass("sticky", "top-0");
     expect(within(viewport).getByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    // A viewer hides a column from the Columns checklist, and the choice is kept in this browser under their own key.
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    await user.click(screen.getByRole("checkbox", { name: "Judge" }));
+    expect(within(viewport).queryByRole("columnheader", { name: "Judge" })).not.toBeInTheDocument();
+    expect(within(viewport).getByRole("columnheader", { name: "Options" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Columns (1 hidden)" })).toBeInTheDocument();
+    expect(localStorage.getItem(`ge.leaderboard-columns:${identityStore.PRESETS.contributor.userId}`)).toBe('["judge"]');
     expect(activity).not.toHaveBeenCalled();
   });
 

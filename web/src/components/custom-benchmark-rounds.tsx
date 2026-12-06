@@ -6,9 +6,12 @@ import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
 
+import { CountedLines } from "@/components/counted-lines";
 import {
   frozenSuffix,
+  judgeLines,
   judgesText,
+  optionsCell,
   optionsText,
 } from "@/lib/leaderboard-format";
 import type { CustomBenchmarkRound } from "@/data/custom-benchmark-rounds-client";
@@ -186,8 +189,12 @@ function RoundRow({
         {configuration.harness} {configuration.harnessVersion}
       </td>
       <td className="px-2 py-2">{effortLabel(configuration)}</td>
-      <td className="px-2 py-2">{judgesText(configuration.judges)}</td>
-      <td className="px-2 py-2">{optionsText(configuration.agentOptions)}</td>
+      <td className="px-2 py-2" title={judgesText(configuration.judges)}>
+        <CountedLines lines={judgeLines(configuration.judges, round.coveredTasks)} />
+      </td>
+      <td className="px-2 py-2" title={Object.keys(configuration.agentOptions).length ? optionsText(configuration.agentOptions) : undefined}>
+        {optionsCell(configuration.agentOptions, configuration.reasoningEffort)}
+      </td>
       <td className="px-2 py-2">#{round.roundNumber}</td>
       <td className="px-2 py-2" title={round.complete ? "Complete" : "In progress"}>
         {round.complete ? tasks : `${tasks} · in progress`}

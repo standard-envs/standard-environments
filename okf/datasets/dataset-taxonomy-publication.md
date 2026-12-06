@@ -149,6 +149,11 @@ covers:
   - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
   - "web/src/components/benchmark-card-parts.tsx"
   - "web/src/components/benchmark-leaderboard.tsx"
+  - "web/src/components/column-picker.tsx"
+  - "web/src/components/counted-lines.tsx"
+  - "web/src/components/custom-benchmark-rounds.tsx"
+  - "web/src/lib/leaderboard-columns.ts"
+  - "web/src/lib/leaderboard-format.ts"
   - "web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/runbooks/controlled-taxonomy-rollout.md"
@@ -690,6 +695,17 @@ recorded and estimated round costs without an `estimated` label (`leaderboardRet
 `benchmark-leaderboard.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
 `pricing_basis` when present (else `<covered>/<total> tasks reported cost`) in the hover title,
 while completed-runs and Run scores tables keep `estimated`.
+The table's Judge, Contributors, Attempts and Options cells are built by `leaderboard-format.ts` (2026-12-05, STA-335).
+A judge is one line by model with the harness backend dropped unless it routed through a provider, its
+quantization and effort appended, and the full `judgesText` string in the hover title; a judge's or
+contributor's task count is a muted figure beside it unless that one judge or person covers every task of the
+round. Attempts reads `<n> (+<extra>)` with `<extra> extra attempts` in the hover title. Options omits a
+`reasoning_effort` equal to the row's own reasoning effort, which the Reasoning column already shows, and prints
+a dash when no option is left; the hover title keeps every option. The custom benchmark's completed-rounds table
+(`custom-benchmark-rounds.tsx`) builds its Judge and Options cells the same way and has no Columns picker. The
+Columns checklist (`column-picker.tsx`) hides any Leaderboard-tab column for the viewer alone: every column
+shows by default, and the choice is kept in browser storage under `ge.leaderboard-columns:<user id>`
+(`leaderboard-columns.ts`).
 The "Closest incomplete round" section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor

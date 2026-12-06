@@ -237,6 +237,29 @@
 .report-rows > li + li { border-top: 1px solid var(--border-soft); }
 .report-rows > li:nth-child(even) { background: var(--elev); }
 
+/* A data table on neutral grey instead of the app's slate blue (STA-335): it restates only the
+   tokens its cells read, so the global palette is untouched. */
+.table-neutral {
+  --panel: oklch(0.255 0.004 260);
+  --elev: oklch(0.295 0.004 260);
+  --elev2: oklch(0.33 0.004 260);
+  --border: oklch(0.4 0.004 260);
+  --border-soft: oklch(0.31 0.004 260);
+  --text: oklch(0.95 0.002 260);
+  --muted: oklch(0.82 0.003 260);
+  --faint: oklch(0.74 0.004 260);
+}
+[data-theme="light"] .table-neutral {
+  --panel: oklch(1 0 0);
+  --elev: oklch(0.965 0.002 260);
+  --elev2: oklch(0.945 0.002 260);
+  --border: oklch(0.86 0.002 260);
+  --border-soft: oklch(0.93 0.002 260);
+  --text: oklch(0.2 0.004 260);
+  --muted: oklch(0.34 0.004 260);
+  --faint: oklch(0.43 0.004 260);
+}
+
 /* Map tokens into Tailwind's theme so `bg-panel` / `text-faint` /
    `border-border-soft` exist as first-class utilities. `inline` keeps the
    var() reference live, so utilities follow the theme attribute. */
