@@ -41,14 +41,15 @@ def test_docker_options_check_drops_keys_it_does_not_declare(name, runtime):
 
 
 @pytest.mark.parametrize("runtime", ["plain", "pinned", "source"])
+@pytest.mark.parametrize("request_field", ["stream", "record"])
 @pytest.mark.parametrize("requested_stream", [False, True])
 @pytest.mark.parametrize("role", ["environment", "tests"])
 @pytest.mark.parametrize("compose_at_creation", [False, True])
 def test_docker_factory_preserves_requested_stream_and_compose_policy(
-    tmp_path, runtime, requested_stream, role, compose_at_creation
+    tmp_path, runtime, request_field, requested_stream, role, compose_at_creation
 ):
-    """The real Harbor factory passes the job start options check, keeps the requested
-    SSH access (`stream`) and the resolved privileges."""
+    """The real Harbor factory passes the job start options check, keeps the SSH access
+    a job requests (`stream` or `record`) and the resolved privileges."""
     from harbor.environments.factory import EnvironmentFactory
     from harbor.models.job.config import JobConfig
     from harbor.models.task.config import EnvironmentConfig
@@ -76,7 +77,7 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
             harbor_job_config={
                 "agents": [{"name": "nop"}],
                 "environment": {
-                    "stream": requested_stream,
+                    request_field: requested_stream,
                     "kwargs": {
                         "enable_ssh": not requested_stream,
                         "requested_docker_stream": not requested_stream,
@@ -85,7 +86,7 @@ def test_docker_factory_preserves_requested_stream_and_compose_policy(
             },
         )
     )
-    assert config["environment"]["stream"] is requested_stream
+    assert config["environment"][request_field] is requested_stream
     parsed = JobConfig.model_validate(config)
     EnvironmentFactory.validate_options(parsed.environment)
     root = tmp_path / "task"

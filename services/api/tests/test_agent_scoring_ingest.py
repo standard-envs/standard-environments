@@ -176,6 +176,44 @@ async def test_ingest_scores_an_oracle_solution_exit_as_harbor_025_did(
         assert rewards == [("reward", 1.0, "scored")]
 
 
+@pytest.mark.parametrize(
+    ("agent", "failed"), [("oracle", False), ("claude-code", True)]
+)
+async def test_ingest_scores_a_split_runs_oracle_solution_exit(
+    monkeypatch: pytest.MonkeyPatch, agent: str, failed: bool
+) -> None:
+    """A split run's agent record carries the oracle's `solve.sh` exit: the grader's
+    score stands, as on 0.25, and another agent's exit still fails the attempt."""
+    finished = "2026-12-05T23:00:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "verifier": {"started_at": finished},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+    }
+    evidence = results._TrialEvidence(
+        authority="batch_attested",
+        batch_tree=True,
+        reward_details_present=True,
+        agent_record={
+            "finished_at": finished,
+            "agent_info": {"name": agent, "version": "1.0.0", "model_info": None},
+            "exception_info": {
+                "exception_type": "NonZeroAgentExitCodeError",
+                "exception_message": "Oracle solution exited with code 3",
+            },
+            "agent_execution": {"finished_at": finished},
+            "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+        },
+    )
+
+    stored, rewards = await _capture_grade(monkeypatch, payload, evidence)
+
+    assert (stored["harbor_payload"].get("_ge_attempt_outcome") == "failed") is failed
+    if not failed:
+        assert rewards == [("reward", 1.0, "scored")]
+
+
 async def _capture_grade(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],

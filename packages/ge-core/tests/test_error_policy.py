@@ -178,7 +178,8 @@ _VERIFIER_FAILURES = frozenset(
 )
 
 
-def test_every_harbor_verifier_failure_is_a_grader_exception():
-    """Harbor's verifier failure rows stay in its table and in SE's grader set."""
+def test_the_verifier_failures_0_25_named_stay_grader_exceptions():
+    """The four rows 0.25 marked VERIFIER_FAILED stay in Harbor's table and SE's grader
+    set; 0.28 names no cause, so a new verifier row does not fail this test."""
     assert set(harbor_table.ERROR_POLICIES) >= _VERIFIER_FAILURES
     assert _VERIFIER_FAILURES <= GRADER_EXCEPTION_TYPES

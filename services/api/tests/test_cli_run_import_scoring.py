@@ -33,6 +33,36 @@ def test_import_keeps_an_oracle_solution_exit_succeeded(
 
 
 @pytest.mark.parametrize(
+    ("agent", "status"),
+    [("oracle", RunStatus.SUCCEEDED), ("claude-code", RunStatus.FAILED)],
+)
+def test_import_keeps_a_split_runs_oracle_solution_exit_succeeded(
+    agent: str, status: RunStatus
+) -> None:
+    """A split run's agent record carries the oracle's `solve.sh` exit; the scored run
+    succeeds as on 0.25, and any other agent's exit still fails it."""
+    finished = "2026-12-05T23:00:00Z"
+    grader = {
+        "finished_at": finished,
+        "verifier": {"started_at": finished},
+        "verifier_result": {"rewards": {"reward": 1.0}},
+    }
+    evidence = _TrialEvidence(
+        agent_record={
+            "finished_at": finished,
+            "agent_info": {"name": agent},
+            "exception_info": {"exception_type": "NonZeroAgentExitCodeError"},
+            "agent_execution": {"finished_at": finished},
+        },
+        authority="batch_attested",
+        batch_tree=True,
+        reward_details_present=True,
+    )
+
+    assert cli_run_import._status(grader, evidence=evidence) == status
+
+
+@pytest.mark.parametrize(
     ("kind", "status"),
     [
         ("ContentPolicyViolationError", RunStatus.SUCCEEDED),

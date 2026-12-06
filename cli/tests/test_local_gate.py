@@ -392,6 +392,9 @@ def _fake_harbor_artifacts(
     exception_message: str = "",
     agent: str | None = None,
 ) -> None:
+    """Patch Harbor's run to write one trial's verifier files and result.json, with
+    `agent` as the result's agent name when given."""
+
     def fake(**kwargs: object):
         jobs_dir = Path(str(kwargs["jobs_dir"]))
         trial = jobs_dir / "job" / "demo__trial"
