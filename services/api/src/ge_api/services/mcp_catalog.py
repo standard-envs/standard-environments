@@ -118,30 +118,47 @@ def _text(value: object) -> str | None:
     )
 
 
-_MANIFEST_NAMES = frozenset({"package.json", "pyproject.toml", "METADATA", "PKG-INFO"})
+def _json_manifest(text: str) -> tuple[str | None, str | None]:
+    """Description and licence from a `package.json`."""
+    data = json.loads(text)
+    if isinstance(data, dict):
+        return _text(data.get("description")), _text(data.get("license"))
+    return None, None
+
+
+def _toml_manifest(text: str) -> tuple[str | None, str | None]:
+    """Description and licence from a `pyproject.toml`."""
+    project = tomllib.loads(text).get("project")
+    if isinstance(project, dict):
+        found = project.get("license")
+        if isinstance(found, dict):
+            found = found.get("text")
+        return _text(project.get("description")), _text(found)
+    return None, None
+
+
+def _metadata_manifest(text: str) -> tuple[str | None, str | None]:
+    """Description and licence from a core-metadata `METADATA` or `PKG-INFO`."""
+    headers = HeaderParser().parsestr(text)
+    found = headers.get("License-Expression") or headers.get("License")
+    return _text(headers.get("Summary")), _text(found)
+
+
+#: The file names a package manifest uses, with the parser for each.
+_MANIFESTS = {
+    "package.json": _json_manifest,
+    "pyproject.toml": _toml_manifest,
+    "METADATA": _metadata_manifest,
+    "PKG-INFO": _metadata_manifest,
+}
 
 
 def _manifest_fields(name: str, content: bytes) -> tuple[str | None, str | None]:
     """The description and licence one package manifest declares, if it is one."""
-    if name not in _MANIFEST_NAMES:
+    parser = _MANIFESTS.get(name)
+    if parser is None:
         return None, None
-    text = content.decode("utf-8", errors="replace")
-    if name == "package.json":
-        data = json.loads(text)
-        if isinstance(data, dict):
-            return _text(data.get("description")), _text(data.get("license"))
-    elif name == "pyproject.toml":
-        project = tomllib.loads(text).get("project")
-        if isinstance(project, dict):
-            found = project.get("license")
-            if isinstance(found, dict):
-                found = found.get("text")
-            return _text(project.get("description")), _text(found)
-    elif name in ("METADATA", "PKG-INFO"):
-        headers = HeaderParser().parsestr(text)
-        found = headers.get("License-Expression") or headers.get("License")
-        return _text(headers.get("Summary")), _text(found)
-    return None, None
+    return parser(content.decode("utf-8", errors="replace"))
 
 
 def shallowest(paths: Iterable[str], name: re.Pattern[str]) -> str | None:
@@ -189,7 +206,7 @@ def describe(files: dict[str, bytes]) -> Description:
     description = license = None
     for path in sorted(own, key=lambda path: (path.count("/"), path)):
         name = path.rsplit("/", 1)[-1]
-        if name not in _MANIFEST_NAMES:
+        if name not in _MANIFESTS:
             continue
         try:
             found, declared = _manifest_fields(name, own[path])

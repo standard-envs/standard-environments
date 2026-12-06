@@ -396,10 +396,6 @@ def _walk(
     if hasattr(os, "fwalk"):
         yield from os.fwalk(root, follow_symlinks=False, onerror=onerror)
         return
-    # A child swapped for a link after the filter above is pruned by `os.walk` at
-    # descent (`followlinks=False` re-checks `is_symlink`); reproduced with the swap
-    # inside the filter and after the parent's yield, no outside file collected. The
-    # residual race is inside `os.walk` itself, not this filter.
     for directory, directories, filenames in os.walk(
         root, followlinks=False, onerror=onerror
     ):
@@ -428,7 +424,10 @@ def _read_checked(
             raise ValueError(changed)
         content = handle.read(checked.st_size + 1)
     if len(content) != checked.st_size:
-        raise ValueError(changed)
+        raise ValueError(
+            f"Source path changed while collected: {relative} (size changed during "
+            "the read; retry the package)"
+        )
     return content
 
 
@@ -451,6 +450,11 @@ def local_files(root: Path) -> SourceFiles:
         root, refuse_traversal_error
     ):
         current = Path(directory)
+        # The no-fwalk fallback filters here and then lets `os.walk` descend by path.
+        # A child swapped for a link between the two is pruned by the walk's own
+        # `is_symlink` check at descent: reproduced with the swap inside this filter and
+        # after the parent's yield, no outside file collected. The residual race is
+        # inside `os.walk` itself, not this filter.
         directories[:] = [
             name
             for name in directories

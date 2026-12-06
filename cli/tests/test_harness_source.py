@@ -297,7 +297,6 @@ def test_local_files_refuses_special_files_before_reading(
     tmp_path, monkeypatch, kind, ignored
 ):
     """FIFO and socket entries are never opened; Git exclusions still take priority."""
-    import os
     import socket
     from contextlib import ExitStack
     from pathlib import Path
@@ -397,9 +396,7 @@ def test_local_files_refuses_a_file_that_grows_after_its_checks(tmp_path, monkey
             handle.write(b"x" * 4096)
 
     _swap_before_read(monkeypatch, tmp_path / "main.py", grow)
-    with pytest.raises(
-        ValueError, match="^Source path changed while collected: main.py$"
-    ):
+    with pytest.raises(ValueError, match="size changed during the read"):
         _harness.local_files(tmp_path)
 
 
@@ -412,9 +409,7 @@ def test_local_files_refuses_a_file_truncated_after_its_checks(tmp_path, monkeyp
         (tmp_path / "main.py").write_bytes(b"in")
 
     _swap_before_read(monkeypatch, tmp_path / "main.py", truncate)
-    with pytest.raises(
-        ValueError, match="^Source path changed while collected: main.py$"
-    ):
+    with pytest.raises(ValueError, match="size changed during the read"):
         _harness.local_files(tmp_path)
 
 
@@ -422,7 +417,6 @@ def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
     tmp_path, monkeypatch
 ):
     """Windows has no `os.fwalk`: collection walks by path and keeps its rules."""
-    import os
 
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "main.py").write_bytes(b"inside\n")
@@ -445,14 +439,31 @@ def test_local_files_reads_the_walked_folder_after_a_parent_swap(tmp_path, monke
         (source / "pkg").symlink_to(outside)
 
     _swap_before_read(monkeypatch, source / "pkg" / "main.py", replace)
-    if hasattr(os, "fwalk"):
-        assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
-    else:
-        # Without folder descriptors the read goes by path and sees the swap.
-        with pytest.raises(
-            ValueError, match="^Source path changed while collected: pkg/main.py$"
-        ):
-            _harness.local_files(source)
+    assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
+
+
+def test_local_files_refuses_a_parent_swap_where_the_platform_has_no_fwalk(
+    tmp_path, monkeypatch
+):
+    """Without folder descriptors the read goes by path and sees the swap."""
+
+    source, outside = tmp_path / "source", tmp_path / "outside"
+    (source / "pkg").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "main.py").write_bytes(b"outside\n")
+    (source / "pkg" / "main.py").write_bytes(b"inside\n")
+
+    def replace():
+        """Move the walked folder aside and link its name to a folder outside."""
+        (source / "pkg").rename(tmp_path / "moved")
+        (source / "pkg").symlink_to(outside)
+
+    monkeypatch.delattr(os, "fwalk", raising=False)
+    _swap_before_read(monkeypatch, source / "pkg" / "main.py", replace)
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: pkg/main.py$"
+    ):
+        _harness.local_files(source)
 
 
 def test_root_harness_registration_exposes_authoring_commands(tmp_path):
@@ -613,7 +624,6 @@ def test_local_files_propagates_directory_traversal_errors(
     tmp_path, monkeypatch, error_code
 ):
     """Unreadable or failing directories cannot silently produce partial uploads."""
-    import os
 
     blocked = tmp_path / "nested"
     blocked.mkdir()
