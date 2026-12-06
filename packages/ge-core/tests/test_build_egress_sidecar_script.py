@@ -6,7 +6,6 @@ import importlib.util
 import multiprocessing
 import subprocess
 import threading
-from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -19,16 +18,18 @@ def _hold_commit_lock(version: str, root: str, entered, release) -> None:
     module.LOCK_ROOT = Path(root)
     with module._tag_lock(version):
         entered.set()
-        release.wait(2)
+        release.wait()
 
 
-def _take_commit_lock(version: str, root: str, attempted, acquired) -> None:
-    """Attempt the same commit lock from another process."""
+def _probe_commit_lock(version: str, root: str, blocked) -> None:
+    """Prove the commit lock is held, without waiting on it."""
     module = _module()
-    module.LOCK_ROOT = Path(root)
-    attempted.set()
-    with module._tag_lock(version):
-        acquired.set()
+    path = Path(root) / f"{version}.lock"
+    with path.open("w") as handle:
+        try:
+            module.fcntl.flock(handle, module.fcntl.LOCK_EX | module.fcntl.LOCK_NB)
+        except BlockingIOError:
+            blocked.set()
 
 
 def _module():
@@ -169,40 +170,32 @@ def test_main_serializes_concurrent_publication(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
     entered: list[str] = []
     first_entered = threading.Event()
-    second_attempted = threading.Event()
+    blocked = threading.Event()
     release = threading.Event()
-    original = module._tag_lock
-
-    @contextmanager
-    def tracked(version: str):
-        """Signal an attempt before entering the real commit lock."""
-        if entered:
-            second_attempted.set()
-        with original(version):
-            yield
 
     def publish(args, tag: str) -> int:
-        """Hold the first publication until the second has attempted."""
+        """Hold publication until the probe has seen the lock."""
         entered.append(tag)
-        if len(entered) == 1:
-            first_entered.set()
-            release.wait(1)
+        first_entered.set()
+        release.wait()
         return 0
 
-    monkeypatch.setattr(module, "_tag_lock", tracked)
     monkeypatch.setattr(module, "_publish", publish)
     version = "sha-" + "f" * 40
     one = threading.Thread(target=lambda: module.main(["--image-version", version]))
-    two = threading.Thread(target=lambda: module.main(["--image-version", version]))
-    one.start()
-    assert first_entered.wait(1)
-    two.start()
-    assert second_attempted.wait(1)
+    try:
+        one.start()
+        assert first_entered.wait(2)
+        two = threading.Thread(
+            target=_probe_commit_lock, args=(version, str(tmp_path), blocked)
+        )
+        two.start()
+        assert blocked.wait(2)
+        assert len(entered) == 1
+    finally:
+        release.set()
+        one.join(2)
     assert len(entered) == 1
-    release.set()
-    one.join(1)
-    two.join(1)
-    assert len(entered) == 2
 
 
 def test_a_commit_lock_serializes_separate_processes(tmp_path: Path) -> None:
@@ -210,22 +203,20 @@ def test_a_commit_lock_serializes_separate_processes(tmp_path: Path) -> None:
     context = multiprocessing.get_context("fork")
     version = "sha-" + "a" * 40
     entered = context.Event()
-    attempted = context.Event()
-    acquired = context.Event()
+    blocked = context.Event()
     release = context.Event()
     one = context.Process(
         target=_hold_commit_lock, args=(version, str(tmp_path), entered, release)
     )
     two = context.Process(
-        target=_take_commit_lock,
-        args=(version, str(tmp_path), attempted, acquired),
+        target=_probe_commit_lock, args=(version, str(tmp_path), blocked)
     )
-    one.start()
-    assert entered.wait(2)
-    two.start()
-    assert attempted.wait(2)
-    assert not acquired.is_set()
-    release.set()
-    one.join(2)
-    two.join(2)
-    assert acquired.is_set()
+    try:
+        one.start()
+        assert entered.wait(2)
+        two.start()
+        assert blocked.wait(2)
+    finally:
+        release.set()
+        one.join(2)
+        two.join(2)
