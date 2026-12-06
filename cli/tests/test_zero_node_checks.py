@@ -37,9 +37,12 @@ def test_zero_wrapper_defaults_to_the_test_script(
 ) -> None:
     """With no script named, the gate runs the `test` script."""
     commands: list[list[str]] = []
-    monkeypatch.setattr(
-        wrapper.subprocess, "run", lambda command, **_kwargs: commands.append(command)
-    )
+
+    def record(command, **_kwargs):
+        """Record the npm command without starting it."""
+        commands.append(command)
+
+    monkeypatch.setattr(wrapper.subprocess, "run", record)
     wrapper.run_tests()
     assert commands == [["npm", "--prefix", "services/zero", "run", "test"]]
 
