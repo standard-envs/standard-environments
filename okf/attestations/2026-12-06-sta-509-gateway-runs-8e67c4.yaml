@@ -1,0 +1,35 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-509-gateway-runs"
+  at: "2026-12-06T09:27:32.768123Z"
+  kind: reread
+  status: pass
+  method: "Read Gateway callback/index/privacy/backfill and worker call-record consumer sections against actual insert, deletion, fill, seed and summary delta statements; other sections not reread."
+  details: "Counted SE run rows group by owner/key/session, no session separate; backfill seeds once; no Zero publication or display yet."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-509-gateway-runs"
+  at: "2026-12-06T09:27:32.768123Z"
+  kind: reread
+  status: pass
+  method: "Read Gateway callback/index/privacy/backfill and worker call-record consumer sections against actual insert, deletion, fill, seed and summary delta statements; other sections not reread."
+  details: "Counted SE run rows group by owner/key/session, no session separate; backfill seeds once; no Zero publication or display yet."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-509-gateway-runs"
+  at: "2026-12-06T09:28:37.470422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched guide seed/settings, gateway/call record and session/launch passages; the new exported SE summary table is not an execution route, Task QA or guide change; other passages not read."
+  details: "Dependency-only: new gateway summary storage export, no page, guide or job admission behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-509-gateway-runs"
+  at: "2026-12-06T09:28:37.470422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched guide seed/settings, gateway/call record and session/launch passages; the new exported SE summary table is not an execution route, Task QA or guide change; other passages not read."
+  details: "Dependency-only: new gateway summary storage export, no page, guide or job admission behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-509-gateway-runs"
+  at: "2026-12-06T09:28:37.470422Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched guide seed/settings, gateway/call record and session/launch passages; the new exported SE summary table is not an execution route, Task QA or guide change; other passages not read."
+  details: "Dependency-only: new gateway summary storage export, no page, guide or job admission behavior."
