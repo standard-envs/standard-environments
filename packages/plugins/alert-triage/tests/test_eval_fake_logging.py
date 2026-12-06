@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
+import re2
 from alert_triage.monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from at_support import DATA, PLUGIN, world_module
 
@@ -711,3 +712,22 @@ def test_re2_treats_unrepresentable_repetition_as_literal_text() -> None:
     accepts = filters.compiled('textPayload=~"a{9999999999}"')
     assert accepts({"textPayload": "a{9999999999}"})
     assert not accepts({"textPayload": "aaa"})
+
+
+@pytest.mark.parametrize("operator,matched", [("=~", True), ("!~", False)])
+def test_grouped_repetition_uses_re2(monkeypatch: pytest.MonkeyPatch, operator: str, matched: bool) -> None:
+    """Grouped repetitions go through RE2 and retain both Logging comparison meanings."""
+    compile_re2 = re2.compile
+    compiled: list[str] = []
+
+    def record_compile(pattern: str, **kwargs):
+        """Record the real RE2 compilation, without replacing its matching behavior."""
+        compiled.append(pattern)
+        return compile_re2(pattern, **kwargs)
+
+    monkeypatch.setattr(re2, "compile", record_compile)
+    expression = "(ab|cd)+"
+    accepts = filters.compiled(f'textPayload{operator}"{expression}"')
+    assert accepts({"textPayload": "abcd"}) is matched
+    assert accepts({"textPayload": "xy"}) is not matched
+    assert compiled == [expression]
