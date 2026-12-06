@@ -1,56 +1,56 @@
 - note: "okf/architectures/harbor-fork-chain.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:30.495419Z"
+  at: "2026-12-06T03:58:40.167186Z"
   kind: reread
   status: pass
-  method: "Scoped reread against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock, and harbor-patches commits 48691d77..72b7b9ba; updated Current pin in harbor-fork-chain.md and the new pin-history entry in harbor-fork-pin-history.md. Other sections were not reread."
-  details: "Draft GE pin move 6d793796 -> 72b7b9ba (harbor-patches#127) for beast gateway smokes."
+  method: "Scoped reread against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock, and rebased harbor-patches commits b4b766e6..463b2365; updated Current pin in harbor-fork-chain.md and the pin-history entry + beast smoke proofs in harbor-fork-pin-history.md. Other sections were not reread."
+  details: "Pin move 6d793796 -> 463b2365 (harbor-patches#127 on patched/v0.28.0) after beast gateway smokes passed."
 - note: "okf/architectures/harbor-fork-pin-history.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:30.495419Z"
+  at: "2026-12-06T03:58:40.167186Z"
   kind: reread
   status: pass
-  method: "Scoped reread against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock, and harbor-patches commits 48691d77..72b7b9ba; updated Current pin in harbor-fork-chain.md and the new pin-history entry in harbor-fork-pin-history.md. Other sections were not reread."
-  details: "Draft GE pin move 6d793796 -> 72b7b9ba (harbor-patches#127) for beast gateway smokes."
+  method: "Scoped reread against packages/ge-core/pyproject.toml, packages/ge-criteria/pyproject.toml, uv.lock, and rebased harbor-patches commits b4b766e6..463b2365; updated Current pin in harbor-fork-chain.md and the pin-history entry + beast smoke proofs in harbor-fork-pin-history.md. Other sections were not reread."
+  details: "Pin move 6d793796 -> 463b2365 (harbor-patches#127 on patched/v0.28.0) after beast gateway smokes passed."
 - note: "okf/architectures/harbor-harness-matrix.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:31.658242Z"
+  at: "2026-12-06T03:58:41.425563Z"
   kind: reread
   status: pass
-  method: "Scoped reread of the agent_settings compaction table (lines 890-903) against harbor-patches commits 48691d77 (hermes v0.23.3) and 72b7b9ba (kimi-cli 1.51.0); marked those two rows unconfirmed on the pinned versions. Rest of note not reread."
+  method: "Scoped reread of the agent_settings compaction table (lines 890-903) against rebased harbor-patches commits b4b766e6 (hermes v0.23.3) and 463b2365 (kimi-cli 1.51.0); marked those two rows unconfirmed on the pinned versions. Rest of note not reread."
   details: "Marked kimi-cli 1.51.0 and hermes v0.23.3 agent_settings compaction settings unconfirmed on the pinned versions."
 - note: "okf/research/aikido-2026-10-05.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:32.858995Z"
+  at: "2026-12-06T03:58:42.737539Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 72b7b9ba), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 463b2365), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/research/aikido-2026-10-23.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:32.858995Z"
+  at: "2026-12-06T03:58:42.737539Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 72b7b9ba), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 463b2365), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/research/aikido-2026-10-25.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:32.858995Z"
+  at: "2026-12-06T03:58:42.737539Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 72b7b9ba), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 463b2365), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:32.858995Z"
+  at: "2026-12-06T03:58:42.737539Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 72b7b9ba), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 463b2365), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/runbooks/pants-pilot.md"
   by: "antigravity/fix-agent-install-drift"
-  at: "2026-12-06T03:41:32.858995Z"
+  at: "2026-12-06T03:58:42.737539Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 72b7b9ba), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 6d793796, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (6d793796 -> 463b2365), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
