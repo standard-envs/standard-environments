@@ -5,3 +5,59 @@
   status: pass
   method: "Read the Logging filter parser, fake response path, cloud-logging contract and generator bundle against the RE2 source and exact dependency pin. Exercised benign old-engine red regressions and the affected Logging, generator and world tests."
   details: "Use google-re2 for user regex comparison syntax and linear matching; preserve Unparseable errors after the dated sidecar incident."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "codex/sta-432-logging-re2"
+  at: "2026-12-06T08:22:29.168744Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched notes for google-re2, regex engine and alert-triage; compared manifest and lock entries against origin/main. They are named only by shared manifest/lock dependency; these notes were not reread in full."
+  details: "Only google-re2==1.1.20251105 is added to the dev group and its lock entry. No existing package versions or Harbor pin change; no setup or historical Aikido procedure changes."
