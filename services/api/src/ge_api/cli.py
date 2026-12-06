@@ -2402,6 +2402,7 @@ async def _run_dataset_taxonomy_backfill(args: argparse.Namespace) -> int:
     print(f"missing={len(report.missing)}")
     print(f"suggestions={len(report.suggestions)}")
     print(f"errors={len(report.errors)}")
+    print(f"skipped={report.skipped}")
     return 0
 
 

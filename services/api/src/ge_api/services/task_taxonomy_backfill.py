@@ -6,6 +6,7 @@ import re
 import tomllib
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -88,6 +89,7 @@ class TaxonomyBackfillReport:
     changed: int
     unchanged: int
     errors: tuple[TaxonomyBackfillError, ...]
+    skipped: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -127,14 +129,14 @@ async def _backfill_task_taxonomy(
 ) -> TaxonomyBackfillReport:
     """Run one deterministic pass, with preview writes isolated by the caller."""
     snapshot = load_catalog_snapshot(catalog_root)
+    locked: set[UUID] = set()
     if apply:
         from ge_api.services.canonical_task_counts import lock_task_writes
 
         # Every task it may label locks first, in one call (`lock_order.py`).
         names = text_array(e.definition.catalog_dataset_id for e in snapshot.entries)
-        await lock_task_writes(
-            session,
-            tasks=await session.scalars(
+        locked = set(
+            await session.scalars(
                 sa.select(Task.task_id)
                 .join(
                     CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
@@ -149,8 +151,9 @@ async def _backfill_task_taxonomy(
                     Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
                     sa.or_(Task.domain.is_(None), Task.category.is_(None)),
                 )
-            ),
+            )
         )
+        await lock_task_writes(session, tasks=locked)
     datasets: list[TaxonomyDatasetAudit] = []
     decisions: list[TaxonomyBackfillDecision] = []
     missing: list[TaxonomyMissingEvidence] = []
@@ -158,6 +161,7 @@ async def _backfill_task_taxonomy(
     errors: list[TaxonomyBackfillError] = []
     changed = 0
     unchanged = 0
+    skipped = 0
     changed_rows = 0
 
     for entry in sorted(
@@ -195,6 +199,9 @@ async def _backfill_task_taxonomy(
         for membership, task in rows:
             if task.domain is not None and task.category is not None:
                 unchanged += len(_KINDS)
+            elif apply and task.task_id not in locked:
+                # A membership committed after the lock is read here unlocked: next run.
+                skipped += 1
             else:
                 pending_rows.append((membership, task))
         if not pending_rows:
@@ -412,6 +419,7 @@ async def _backfill_task_taxonomy(
                 ),
             )
         ),
+        skipped=skipped,
     )
 
 

@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
+from pathlib import PurePosixPath
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
+import pytest
 from sqlalchemy.dialects import postgresql
 
+from ge_api.services import canonical_task_counts, task_taxonomy_backfill
 from ge_api.services.controlled_taxonomy_backfill import (
     backfill_controlled_taxonomy,
 )
+from ge_api.services.task_taxonomy import ExtractedTaxonomy, ResolvedTaxonomy
 from ge_core.task_taxonomy import (
     AxisDecision,
     ClassifierResponse,
@@ -123,3 +129,57 @@ async def test_large_resume_exclusion_uses_one_postgres_array_bind(
     assert report.selected == 0
     assert "!= ALL" in str(compiled)
     assert compiled.params["controlled_taxonomy_excluded_task_ids"] == list(excluded)
+
+
+async def test_apply_labels_only_the_tasks_its_lock_took(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A membership committed after the lock reaches the dataset read unlocked; the
+    backfill leaves that task for the next run and counts it as skipped."""
+    locked = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
+    late = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
+    definition = SimpleNamespace(
+        catalog_dataset_id="d",
+        manifest_path=PurePosixPath("d/dataset.toml"),
+        dataset_root=PurePosixPath("d"),
+        tasks_path=PurePosixPath("d/tasks"),
+    )
+    found = SimpleNamespace(source="task.toml")
+    monkeypatch.setattr(
+        task_taxonomy_backfill,
+        "load_catalog_snapshot",
+        lambda root: SimpleNamespace(entries=[SimpleNamespace(definition=definition)]),
+    )
+    monkeypatch.setattr(task_taxonomy_backfill, "maintenance_blockers", lambda e: ())
+    monkeypatch.setattr(task_taxonomy_backfill, "_read_toml", lambda path: {})
+    monkeypatch.setattr(task_taxonomy_backfill, "_read_texts", lambda root, ps: {})
+    monkeypatch.setattr(
+        task_taxonomy_backfill,
+        "extract_taxonomy",
+        lambda *args: ExtractedTaxonomy(domain=found, category=found),
+    )
+    monkeypatch.setattr(
+        task_taxonomy_backfill,
+        "resolve_taxonomy",
+        AsyncMock(return_value=ResolvedTaxonomy("math", "proof", ())),
+    )
+    lock = AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
+    rows = MagicMock()
+    rows.all.return_value = [
+        (SimpleNamespace(source_task_id="a"), locked),
+        (SimpleNamespace(source_task_id="b"), late),
+    ]
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[locked.task_id]),
+        execute=AsyncMock(return_value=rows),
+        flush=AsyncMock(),
+    )
+    report = await task_taxonomy_backfill.backfill_task_taxonomy(
+        session, catalog_root=tmp_path, apply=True
+    )
+    assert set(lock.await_args.kwargs["tasks"]) == {locked.task_id}
+    assert (locked.domain, locked.category) == ("math", "proof")
+    assert (late.domain, late.category) == (None, None)
+    assert (report.changed, report.skipped) == (2, 1)
+    assert report.to_dict()["skipped"] == 1
