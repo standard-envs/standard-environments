@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { CustomBenchmarkDetail } from "@/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { customBenchmarkKeys, useMembersRefreshOnSettle } from "@/data/custom-benchmarks-hooks";
+import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as personNamesApi from "@/data/person-names-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { useRunGroups } from "@/data/run-groups-hooks";
@@ -99,6 +100,12 @@ function zeroMember(ordinal: number, taskId: string, name: string, title: string
     version: 1,
     digest: `sha256:${name}`,
     forkedFromDigest: null,
+    signedInRunCount: 0,
+    signedInGradedTrialCount: 0,
+    runReadiness: { runnable: true, admission: "accepted", reason: null },
+    runKeys: [{ key: "user:alice" }],
+    viewerCounts: [],
+    forkFacts: null,
     createdAt: Date.parse("2026-12-01T00:00:00Z"),
   };
 }
@@ -197,22 +204,68 @@ afterEach(/** Unmount rendered trees after each test. */ () => {
   cleanup();
 });
 
-it("reads custom benchmark members and visible documents from Zero without REST member walks or identity/names calls", /** Zero renders Tasks rows, warms visible documents, applies counts, and saves reorders with zero REST walks. */ async () => {
+it("maps viewer counts and updates them when the replica changes", /** Stored facts drive rows without a counts request. */ () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const row = {
+    ...zeroMember(0, TASK_A, "alpha", "Alpha Task"),
+    signedInRunCount: 3, signedInGradedTrialCount: 2,
+    viewerCounts: [
+      { key: "audience:evidence", runCount: 5, gradedTrialCount: 4 },
+      { key: "user:alice", runCount: 7, gradedTrialCount: 6 },
+    ],
+  };
+  zeroMocks.memberList.mockReturnValue({ items: [row], total: 1 });
+  const counts = vi.spyOn(globalThis, "fetch");
+  const { result, rerender } = renderHook(/** Read the complete replica list. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(result.current.data?.[0]).toMatchObject({ runCount: 7, gradedTrialCount: 6, canRun: true });
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...row, viewerCounts: [{ key: "user:alice", runCount: 9, gradedTrialCount: 8 }] }], total: 1 });
+  rerender();
+  expect(result.current.data?.[0]).toMatchObject({ runCount: 9, gradedTrialCount: 8 });
+  expect(counts.mock.calls.filter(/** Count only removed endpoint calls. */ ([url]) => String(url).includes("/tasks/counts"))).toHaveLength(0);
+});
+
+it("falls back when a fork's viewer-specific origin is missing", /** A missing origin is not a known null. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  zeroMocks.memberList.mockReturnValue({ items: [{
+    ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [] },
+  }], total: 1 });
+  const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0,
+  });
+  const { result } = renderHook(/** Read members through the fallback. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(/** Wait for the authorized fallback. */ () => expect(result.current.fromZero).toBe(false));
+  await waitFor(/** Confirm the fresh REST member is shown. */ () => expect(result.current.data?.[0]?.runCount).toBe(1));
+  expect(rest).toHaveBeenCalledTimes(1);
+});
+
+it("maps the authorized fork origin and accepts an explicit null", /** Each viewer sees only its own stored fork facts. */ () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const fork = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 3, can_update: true } }] } };
+  zeroMocks.memberList.mockReturnValue({ items: [fork], total: 1 });
+  const { result, rerender } = renderHook(/** Read the authorized fork fact. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "Original", forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } });
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...fork, forkFacts: { ...fork.forkFacts, viewerOrigins: [{ viewerId: "alice", origin: null }] } }], total: 1 });
+  rerender();
+  expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "Original", forkOrigin: null });
+});
+
+it("reads custom benchmark member facts from Zero and saves reorders without extra reads", /** Replica facts render the table without counts or document reads. */ async () => {
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
   const orderSpy = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);
-  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
-    items: new Map([
-      [TASK_A, { taskId: TASK_A, runCount: 2, gradedTrialCount: 5, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: false, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: "Terminal-Bench", forkOrigin: null }],
-      [TASK_C, { taskId: TASK_C, runCount: 1, gradedTrialCount: 1, canRun: true, runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" }, sourceBenchmark: null, forkOrigin: null }],
-    ]),
-    unrunnableTaskIds: [TASK_C],
-  });
+  const countsSpy = vi.spyOn(globalThis, "fetch");
   zeroMocks.memberList.mockReturnValue({
     items: [
-      zeroMember(0, TASK_A, "alpha", "Alpha Task"),
-      zeroMember(1, TASK_B, "beta", "Beta Task"),
-      zeroMember(2, TASK_C, "gamma", "Gamma Task"),
+      { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), signedInRunCount: 2, signedInGradedTrialCount: 5 },
+      { ...zeroMember(1, TASK_B, "beta", "Beta Task"), runKeys: [] },
+      { ...zeroMember(2, TASK_C, "gamma", "Gamma Task"), runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" } },
     ],
     total: 3,
   });
@@ -224,8 +277,8 @@ it("reads custom benchmark members and visible documents from Zero without REST 
   expect(screen.getByText("Gamma Task")).toBeTruthy();
   expect(membersSpy).not.toHaveBeenCalled();
   expect(personNamesApi.fetchPersonNames).not.toHaveBeenCalled();
-  expect(countsSpy).toHaveBeenCalledWith(BENCH_ID, [TASK_A, TASK_B, TASK_C], expect.any(AbortSignal), true);
-  expect(zeroMocks.memberDocuments).toHaveBeenCalledWith(BENCH_ID, [TASK_A, TASK_B, TASK_C], true);
+  expect(countsSpy.mock.calls.filter(/** Count only removed endpoint calls. */ ([url]) => String(url).includes("/tasks/counts"))).toHaveLength(0);
+  expect(zeroMocks.memberDocuments).not.toHaveBeenCalled();
 
   await waitFor(/** Wait for batched graded trial count. */ () => expect(screen.getByText("5")).toBeTruthy());
   expect(screen.getByRole("button", { name: "Fork acme/alpha" })).toBeTruthy();
@@ -247,14 +300,14 @@ it("fails closed on Zero revocation and falls back to REST without retaining sta
     items: [restMember(0, TASK_A, "alpha", "Rest Alpha")],
     total: 1, limit: 500, offset: 0,
   });
-  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts");
+  const countsSpy = vi.spyOn(globalThis, "fetch");
   zeroMocks.memberList.mockReturnValue({ zeroReadRevokedAt: Date.now() });
 
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
 
   await waitFor(/** Wait for REST fallback row. */ () => expect(screen.getByText("Rest Alpha")).toBeTruthy());
   expect(membersSpy).toHaveBeenCalledTimes(1);
-  expect(countsSpy).not.toHaveBeenCalled();
+  expect(countsSpy.mock.calls.filter(/** Count only removed endpoint calls. */ ([url]) => String(url).includes("/tasks/counts"))).toHaveLength(0);
 });
 
 it("masks cached REST member rows on Zero revocation until a fresh REST read confirms access", /** Cached REST rows stay hidden while post-revocation REST is pending or refuses with 403, then appear on 200. */ async () => {
@@ -288,13 +341,12 @@ it("masks cached REST member rows on Zero revocation until a fresh REST read con
   await waitFor(/** Confirm fresh 200 rows appear after Retry. */ () => expect(screen.getByText("Fresh Authorized Alpha")).toBeTruthy());
 });
 
-it("fails closed on 404 from batched counts without leaving stale Zero members visible", /** Counts 404 unmounts Zero rows and shows the access error without falling back to REST. */ async () => {
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockRejectedValue(
+it("fails closed on 404 from the authorized member fallback", /** An incomplete replica cannot retain its rows after REST refuses access. */ async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
     new customBenchmarksApi.CustomBenchmarkRequestError("Custom benchmark not found", 404),
   );
-  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
   zeroMocks.memberList.mockReturnValue({
-    items: [zeroMember(0, TASK_A, "alpha", "Stale Zero Alpha")],
+    items: [{ ...zeroMember(0, TASK_A, "alpha", "Stale Zero Alpha"), runReadiness: null }],
     total: 1,
   });
 
@@ -302,19 +354,15 @@ it("fails closed on 404 from batched counts without leaving stale Zero members v
 
   await waitFor(/** Wait for 404 banner. */ () => expect(screen.getByText(/Custom benchmark not found/i)).toBeTruthy());
   expect(screen.queryByText("Stale Zero Alpha")).toBeNull();
-  expect(membersSpy).not.toHaveBeenCalled();
 });
 
-it("falls back to REST members when batched counts hits a non-access error", /** A 503 counts error triggers REST member fallback. */ async () => {
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockRejectedValue(
-    new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503),
-  );
+it("falls back to REST members when replica readiness is incomplete", /** Missing stored facts trigger the authorized member read. */ async () => {
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
     items: [restMember(0, TASK_A, "alpha", "Fallback Alpha")],
     total: 1, limit: 500, offset: 0,
   });
   zeroMocks.memberList.mockReturnValue({
-    items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")],
+    items: [{ ...zeroMember(0, TASK_A, "alpha", "Zero Alpha"), runReadiness: null }],
     total: 1,
   });
 
@@ -324,7 +372,7 @@ it("falls back to REST members when batched counts hits a non-access error", /**
   expect(membersSpy).toHaveBeenCalledTimes(1);
 });
 
-it("invalidates visible memberCounts on run settle without walking REST members", /** Settling a run group invalidates memberCounts while making zero REST member walks. */ async () => {
+it("invalidates REST members on run settle without walking them while Zero answers", /** Settling a run group marks the fallback stale without a REST walk. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const invalidateSpy = vi.spyOn(client, "invalidateQueries");
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
@@ -355,20 +403,13 @@ it("invalidates visible memberCounts on run settle without walking REST members"
   await waitFor(/** Wait for running group snapshot. */ () => expect(screen.getByTestId("status")).toHaveTextContent("running"));
   await client.refetchQueries({ queryKey: ["run-groups"] });
   await waitFor(/** Wait for settled group fetch. */ () => expect(groupsSpy).toHaveBeenCalledTimes(2));
-  await waitFor(/** Confirm memberCounts prefix was invalidated. */ () =>
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: customBenchmarkKeys.memberCounts("alice", BENCH_ID) }),
+  await waitFor(/** Confirm the REST member cache was invalidated. */ () =>
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: customBenchmarkKeys.members("alice", BENCH_ID), exact: true }),
   );
   expect(membersSpy).not.toHaveBeenCalled();
 });
 
 it("retains Zero-backed MemberTable and unsaved order when switching from Tasks to Runs and back", /** Hiding Tasks preserves unsaved drag/reorder drafts without unmounting MemberTable. */ async () => {
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
-    items: new Map([
-      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-    ]),
-    unrunnableTaskIds: [],
-  });
   zeroMocks.memberList.mockImplementation(/** Yield undefined when disabled and rows when enabled. */ (_id?: string, enabled?: boolean) =>
     enabled === false
       ? undefined
@@ -385,55 +426,29 @@ it("retains Zero-backed MemberTable and unsaved order when switching from Tasks 
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
 });
 
-it("keeps MemberTable mounted with unsaved order during non-access counts fallback until REST settles", /** Counts 503 keeps unsaved drafts mounted while gating selection until REST arrives. */ async () => {
-  let rejectSecond!: (error: Error) => void;
-  const countsSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts")
-    .mockResolvedValueOnce({
-      items: new Map([
-        [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-        [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-      ]),
-      unrunnableTaskIds: [],
-    })
-    .mockImplementationOnce(/** Defer second counts call to inject 503. */ () => new Promise((_, reject) => { rejectSecond = reject; }));
+it("keeps unsaved order while incomplete replica facts fall back to REST", /** A missing fact gates selection until fresh member rows arrive. */ async () => {
   let resolveRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
     /** Hold REST fallback open to verify gating. */ () => new Promise((resolve) => { resolveRest = resolve; }),
   );
-  zeroMocks.memberList.mockReturnValue({
-    items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
-    total: 2,
-  });
-
-  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
-  await waitFor(/** Wait for initial counts. */ () => expect(countsSpy).toHaveBeenCalledTimes(1));
+  const members = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")];
+  zeroMocks.memberList.mockReturnValue({ items: members, total: 2 });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Wait for replica rows. */ () => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
-  await waitFor(/** Wait for reordered counts call. */ () => expect(countsSpy).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
-
-  rejectSecond(new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503));
-  await waitFor(/** Wait for REST fallback to start. */ () => expect(membersSpy).toHaveBeenCalledTimes(1));
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...members[0], runReadiness: null }, members[1]], total: 2 });
+  rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" /></QueryClientProvider>);
+  await waitFor(/** Wait for the member fallback. */ () => expect(membersSpy).toHaveBeenCalledTimes(1));
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
   expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
-
-  resolveRest({
-    items: [restMember(0, TASK_A, "alpha", "Alpha Task", true), restMember(1, TASK_B, "beta", "Beta Task", false)],
-    total: 2, limit: 500, offset: 0,
-  });
-  await waitFor(/** Wait for REST readiness to unlock runnable row. */ () => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  resolveRest({ items: [restMember(0, TASK_A, "alpha", "Alpha Task", true), restMember(1, TASK_B, "beta", "Beta Task", false)], total: 2, limit: 500, offset: 0 });
+  await waitFor(/** A fresh authorized row unlocks selection. */ () => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
   expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
 });
 
 it("preserves unsaved order and gates selection during a Zero disconnect fallback until REST settles", /** Disconnect keeps Zero rows mounted with selection gated until REST answers. */ async () => {
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
-    items: new Map([
-      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-      [TASK_B, { taskId: TASK_B, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-    ]),
-    unrunnableTaskIds: [],
-  });
   let resolveRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
     /** Hold REST fallback open to verify gating. */ () => new Promise((resolve) => { resolveRest = resolve; }),
@@ -471,12 +486,6 @@ it("refetches REST and gates selection during disconnect fallback even with fres
   const staleRestMember = restMember(0, TASK_A, "alpha", "Stale Cached Alpha", true);
   client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), [staleRestMember]);
 
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
-    items: new Map([
-      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-    ]),
-    unrunnableTaskIds: [],
-  });
   let resolveFreshRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
     /** Hold fresh REST fallback open to verify gating. */ () => new Promise((resolve) => { resolveFreshRest = resolve; }),
@@ -511,12 +520,6 @@ it("refetches REST and gates selection during disconnect fallback even with fres
 it("keeps Zero rows and readiness gating on a failed fallback fetch even when stale REST rows are cached", /** Failed non-access fallback keeps Zero rows gated instead of exposing stale REST rows. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   client.setQueryData(customBenchmarkKeys.members("alice", BENCH_ID), [restMember(0, TASK_A, "alpha", "Stale Cached Alpha", true)]);
-  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkTaskCounts").mockResolvedValue({
-    items: new Map([
-      [TASK_A, { taskId: TASK_A, runCount: 0, gradedTrialCount: 0, canRun: true, runReadiness: { runnable: true, admission: "accepted", reason: null }, sourceBenchmark: null, forkOrigin: null }],
-    ]),
-    unrunnableTaskIds: [],
-  });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
     new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503),
   );

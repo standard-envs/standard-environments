@@ -8,7 +8,7 @@ import { TASK_QA_PLUGIN } from "@/components/task-qa/types";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 
 import {
   BenchmarkDeleteConfirm,
@@ -151,23 +151,11 @@ function CustomBenchmarkDetailView({
   const qaWorkspace = useRef<HTMLDivElement>(null);
   const [qaOpened, setQaOpened] = useState(view === "qa");
   if (view === "qa" && !qaOpened) setQaOpened(true);
-  const [forceRestMembers, setForceRestMembers] = useState<{ key: string; active: boolean }>({
-    key: `${identity.userId}:${benchmarkId}`,
-    active: false,
-  });
-  const memberFallbackKey = `${identity.userId}:${benchmarkId}`;
-  const membersForceRest = forceRestMembers.key === memberFallbackKey && forceRestMembers.active;
-  const triggerMembersRestFallback = useCallback(
-    /** Fall back to REST member pages when batched counts fail with a non-access error. */
-    () => setForceRestMembers({ key: memberFallbackKey, active: true }),
-    [memberFallbackKey],
-  );
   // Member pages are needed only when Tasks or the Task QA evidence picker opens.
   const members = useCustomBenchmarkMembers(
     identity.userId,
     benchmarkId,
     view === "tasks" || qaOpened,
-    membersForceRest,
   );
   // Run counts move only when a run group over this benchmark settles; members are reread
   // then, never on a timer, since a reread walks every member page.
@@ -290,8 +278,6 @@ function CustomBenchmarkDetailView({
   // Membership can change without a grant change; reread it independently of access.
   useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
     customBenchmarkKeys.members(identity.userId, benchmarkId));
-  useLiveSubjects([followsGrant && liveSubject.comparisonDefinition(benchmarkId, identity.userId)],
-    customBenchmarkKeys.memberCounts(identity.userId, benchmarkId));
   // Review finding shown invalid: the benchmark API makes archive permanent,
   // so a masked grant cannot return its mounted draft to active editing.
   // Archived detail masks Edit even when the underlying share did not change.
@@ -651,7 +637,6 @@ function CustomBenchmarkDetailView({
                     members={members.data}
                     fromZero={members.fromZero}
                     readinessPending={members.restFallbackPending}
-                    onCountsFallback={triggerMembersRestFallback}
                     active={view === "tasks"}
                     editable={editable}
                     canLaunch={launchable}
@@ -704,7 +689,6 @@ function MemberTable({
   members,
   fromZero = false,
   readinessPending = false,
-  onCountsFallback,
   editable,
   canLaunch,
   devUserId,
@@ -720,8 +704,6 @@ function MemberTable({
   fromZero?: boolean;
   /** True while retained Zero rows wait for REST fallback readiness facts. */
   readinessPending?: boolean;
-  /** Called when batched counts fail with a non-access error so the view falls back to REST. */
-  onCountsFallback?: () => void;
   editable: boolean;
   /** Whether the reader may select members and launch runs over them. */
   canLaunch: boolean;
@@ -797,27 +779,18 @@ function MemberTable({
     setSelected(new Set([...selected].filter((id) => byId.has(id))));
   }
   const membersMoved = dirty && base.join() !== savedKey;
-  const membershipKey = members.map(/** Key membership cache by id, digest, and review state. */ (member) => `${member.task.id}:${member.task.digest}:${member.task.state}`).join();
   const visibleTaskIds = order.slice(pageStart, pageStart + pageSize);
   const {
-    countsAccessError,
     countsReady,
     pageRows,
     isMemberReadinessKnown,
     isRowSelectionBlocked,
-    retryCounts,
   } = useMemberTableCounts({
-    active,
-    benchmarkId: benchmark.benchmarkId,
-    devUserId,
     fromZero,
     readinessPending,
-    saved,
-    savedKey: membershipKey,
     visibleTaskIds,
     pageStart,
     byId,
-    onCountsFallback,
   });
   const gradedTaskIds = pageRows
     .filter(/** Keep visible rows that have at least one graded trial. */ (row) => (row.gradedTrialCount ?? 0) > 0)
@@ -879,10 +852,6 @@ function MemberTable({
         await onSaved();
       }
     }
-  }
-
-  if (countsAccessError) {
-    return <LoadError error={countsAccessError} onRetry={retryCounts} />;
   }
 
   if (members.length === 0 && !launching) {

@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { openCustomMemberList } from "./zero-custom-members";
+import { openCustomMemberList, pickCustomMemberList, type ZeroCustomMember } from "./zero-custom-members";
 import { ZERO_PENDING } from "./zero-connection";
 import {
   ZeroReadProvider,
@@ -19,6 +19,25 @@ vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")
 const BENCH_ID = "11111111-1111-4111-8111-111111111111";
 
 afterEach(resetSync);
+
+it("detaches member facts from later replica mutations", /** A retained answer must not mutate in place. */ () => {
+  const row = {
+    taskId: "task", tags: [], appSlugs: [],
+    runReadiness: { runnable: true, admission: "accepted", reason: null },
+    runKeys: [{ key: "user:alice" }],
+    viewerCounts: [{ key: "user:alice", runCount: 3, gradedTrialCount: 2 }],
+    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 2, can_update: true } }] },
+  };
+  const snapshot = pickCustomMemberList({ total: 1, items: [row as unknown as ZeroCustomMember] });
+  row.runReadiness.runnable = false;
+  row.runKeys[0].key = "user:bob";
+  row.viewerCounts[0].runCount = 9;
+  row.forkFacts.viewerOrigins[0].origin.latest_version = 3;
+  expect(snapshot.items[0]).toMatchObject({
+    runReadiness: { runnable: true }, runKeys: [{ key: "user:alice" }],
+    viewerCounts: [{ runCount: 3 }], forkFacts: { viewerOrigins: [{ origin: { latest_version: 2 } }] },
+  });
+});
 
 it("composes a custom benchmark member page from the count and keyset window", /** Combine scalar count and limit+1 keyset window into one page snapshot. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");

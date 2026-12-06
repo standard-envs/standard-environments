@@ -6,7 +6,7 @@ import { useRefinementEvalMembers } from "@/components/task-qa/refinement-eval-m
 import { useCanonicalTaskPage } from "@/data/canonical-task-page";
 import { corpusTasksKey, useCorpusTasks } from "@/data/corpus-task-hooks";
 import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
-import { useCustomBenchmarkMemberCounts, useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
+import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 
@@ -910,6 +910,12 @@ it("clears retainedZero on provider revocation during forceRest so stale Zero ro
         version: 1,
         digest: "sha256:zero",
         forkedFromDigest: null,
+        signedInRunCount: 0,
+        signedInGradedTrialCount: 0,
+        runReadiness: { runnable: true, admission: "accepted", reason: null },
+        runKeys: [{ key: "user:alice" }],
+        viewerCounts: [],
+        forkFacts: null,
         createdAt: Date.parse("2026-12-01T00:00:00Z"),
       },
     ],
@@ -937,7 +943,7 @@ it("clears retainedZero on provider revocation during forceRest so stale Zero ro
   );
   expect(screen.getByTestId("state")).toHaveTextContent("pending:false|fallbackPending:false|names:zero-retained-member");
 
-  // Counts failure activates forceRest (disabling useZeroCustomMemberList) while provider revocation fires.
+  // Force a REST read while provider revocation fires.
   zeroMocks.customList.mockReturnValue(undefined);
   zeroMocks.providerRevokedAt.mockReturnValue(Date.now());
   rerender(
@@ -1001,48 +1007,6 @@ it("suppresses refused previousQuery rows from useCorpusTasks placeholderData wh
   );
   await waitFor(/** Confirm page 2 request started. */ () => expect(fetchSpy).toHaveBeenCalledTimes(4));
   expect(screen.getByTestId("state")).toHaveTextContent("placeholder:false|rows:0|names:");
-});
-
-it("suppresses refused previousQuery counts from useCustomBenchmarkMemberCounts placeholderData on page flips", /** Parity check: member counts placeholderData drops rows sourced from a 403-refused page. */ async () => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
-  const countsSpy = vi
-    .spyOn(customApi, "fetchCustomBenchmarkTaskCounts")
-    .mockResolvedValueOnce({
-      items: new Map([["t-1", { taskId: "t-1", runCount: 2, gradedTrialCount: 1, canRun: true, runReadiness: { runnable: true, admission: "ready", reason: null }, sourceBenchmark: null, forkOrigin: null }]]),
-      unrunnableTaskIds: ["t-blocked"],
-    })
-    .mockRejectedValueOnce(new customApi.CustomBenchmarkRequestError("403 Forbidden", 403))
-    .mockImplementationOnce(/** Hold page 2 counts pending so refused placeholderData would surface. */ () => new Promise(() => {}));
-
-  /** Render custom member counts placeholder state for the active task page. */
-  function Probe({ taskIds }: { readonly taskIds: readonly string[] }) {
-    const counts = useCustomBenchmarkMemberCounts("alice", BENCHMARK_ID, taskIds, true);
-    return (
-      <span data-testid="counts">{`placeholder:${counts.isPlaceholderData}|hasData:${counts.data !== undefined}|unrunnable:${counts.data?.unrunnableTaskIds?.join(",") ?? ""}`}</span>
-    );
-  }
-
-  const { rerender } = render(
-    <QueryClientProvider client={client}>
-      <Probe taskIds={["t-1"]} />
-    </QueryClientProvider>,
-  );
-  await waitFor(/** Confirm page 1 counts load. */ () =>
-    expect(screen.getByTestId("counts")).toHaveTextContent("placeholder:false|hasData:true|unrunnable:t-blocked"),
-  );
-
-  // Page 1 counts refetch fails with 403.
-  await client.refetchQueries({ queryKey: customBenchmarkKeys.memberCountsForPage("alice", BENCHMARK_ID, ["t-1"], "") });
-  await waitFor(/** Confirm 403 refetch ran. */ () => expect(countsSpy).toHaveBeenCalledTimes(2));
-
-  // Flip to page 2 while pending: refused page 1 counts must NOT be kept as placeholderData.
-  rerender(
-    <QueryClientProvider client={client}>
-      <Probe taskIds={["t-2"]} />
-    </QueryClientProvider>,
-  );
-  await waitFor(/** Confirm page 2 counts request started. */ () => expect(countsSpy).toHaveBeenCalledTimes(3));
-  expect(screen.getByTestId("counts")).toHaveTextContent("placeholder:false|hasData:false|unrunnable:");
 });
 
 it("serializes and fences overlapping revocation sweeps so a superseded sweep cannot wipe a newer fresh fetch", /** When revokedAt=2000 supersedes an in-flight revokedAt=1000 sweep, only 2000 removes queries and fresh data survives. */ async () => {

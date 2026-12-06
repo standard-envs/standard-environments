@@ -2819,35 +2819,6 @@ class CustomBenchmarkTaskRead(BaseModel):
     task: TaskRead
 
 
-class CustomBenchmarkTaskCountsRequest(BaseModel):
-    """The visible-page member ids a custom benchmark Tasks view requests."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    # Matches ApiSettings.max_page_size (500, 2026-08-26) and UI BENCHMARK_PAGE_SIZES.
-    task_ids: list[UUID] = Field(min_length=1, max_length=500)
-    include_unrunnable: bool = False
-
-
-class CustomBenchmarkTaskCountRead(BaseModel):
-    """One custom member's viewer-scoped counts, runnable grant, and page facts."""
-
-    task_id: UUID
-    run_count: int
-    graded_trial_count: int = Field(default=0, ge=0)
-    can_run: bool = False
-    run_readiness: RunReadinessRead
-    source_benchmark: str | None = None
-    fork_origin: ForkOriginRead | None = None
-
-
-class CustomBenchmarkTaskCountsResponse(BaseModel):
-    """Visible-page member viewer facts plus optional benchmark-wide unrunnable ids."""
-
-    items: list[CustomBenchmarkTaskCountRead]
-    unrunnable_task_ids: list[UUID] | None = None
-
-
 class TaxonomyTermRead(BaseModel):
     """One registry term a benchmark field may name."""
 

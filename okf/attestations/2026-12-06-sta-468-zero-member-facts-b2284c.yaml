@@ -1,0 +1,105 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:01.864231Z"
+  kind: reread
+  status: pass
+  method: "Read custom member, count, fork and fallback passages against the Zero query, web member hook, REST member route and focused tests; other sections not reverified."
+  details: "Tasks consumes stored viewer member facts and falls back to authorized member GET; unused counts POST and document prewarm are removed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:01.864231Z"
+  kind: reread
+  status: pass
+  method: "Read custom member, count, fork and fallback passages against the Zero query, web member hook, REST member route and focused tests; other sections not reverified."
+  details: "Tasks consumes stored viewer member facts and falls back to authorized member GET; unused counts POST and document prewarm are removed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:30:23.098275Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:32:23.936546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:32:23.936546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:32:23.936546Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the removed custom counts route, CustomBenchmarkTaskCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only custom benchmark member facts and the counts POST changed."

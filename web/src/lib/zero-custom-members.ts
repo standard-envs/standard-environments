@@ -2,6 +2,8 @@ import type { Row, Zero } from "@rocicorp/zero";
 
 import { MAX_MEMBER_PAGE_SIZE, queries } from "../../../services/zero/src/queries";
 import type { Schema } from "../../../services/zero/src/schema";
+import type { RunReadiness } from "@/data/dataset-client";
+import type { ZeroCanonicalForkFact, ZeroCanonicalViewerCount } from "./zero-reads";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
 
 /** One custom benchmark member row replicated in `custom_benchmark_task_members`. */
@@ -12,6 +14,11 @@ export type ZeroCustomMember = {
   primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string;
   provenance: string; state: string; version: number; digest: string;
   forkedFromDigest?: string | null; createdAt: number;
+  signedInRunCount?: number; signedInGradedTrialCount?: number;
+  runReadiness?: RunReadiness | null;
+  runKeys?: readonly { key: string }[];
+  viewerCounts?: readonly ZeroCanonicalViewerCount[];
+  forkFacts?: ZeroCanonicalForkFact | null;
 };
 
 /** One custom member row with its ready v1 task display document. */
@@ -208,8 +215,19 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
 /** Copy chained custom member list arrays into plain arrays. */
 export const pickCustomMemberList = (list: ZeroCustomMemberList): ZeroCustomMemberList => ({
   total: list.total,
-  items: list.items.map(/** Clone mutable tag and appSlug lists. */ (row) => ({
+  items: list.items.map(/** Detach member facts from the replica view. */ (row) => ({
     ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
+    ...(row.runReadiness ? { runReadiness: { ...row.runReadiness } } : {}),
+    ...(row.runKeys ? { runKeys: row.runKeys.map(/** Detach a run key. */ (key) => ({ ...key })) } : {}),
+    ...(row.viewerCounts ? { viewerCounts: row.viewerCounts.map(/** Detach a viewer count. */ (count) => ({ ...count })) } : {}),
+    ...(row.forkFacts ? { forkFacts: {
+      ...row.forkFacts,
+      ...(row.forkFacts.viewerOrigins ? { viewerOrigins: row.forkFacts.viewerOrigins.map(
+        /** Detach one viewer's origin. */ (viewer) => ({
+          ...viewer, ...(viewer.origin ? { origin: { ...viewer.origin } } : {}),
+        }),
+      ) } : {}),
+    } } : {}),
   })),
 });
 
