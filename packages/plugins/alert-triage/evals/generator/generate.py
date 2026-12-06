@@ -319,23 +319,29 @@ def reviewer_names(b: dict[str, Any]) -> tuple[str, str]:
 
 
 def reviewer_env(b: dict[str, Any]) -> dict[str, str]:
-    """`main`'s four reviewer values: model and provider from the bundle; gateway address and key file path set only
-    when the host sets a key, so with none the fixer has no reviewer, as before."""
+    """`main`'s four reviewer values: model and provider from the bundle; the sidecar relay's address and the placeholder
+    file's path set only when the host sets a key, so with none the fixer has no reviewer, as before."""
     prefix, key_name = reviewer_names(b)
-    key, gateway = sidecar.REVIEWER_KEY_ENV, f"{prefix}BASE_URL"
-    # Review (headless, 2026-12-05), not changed: Compose ran this nested form in three trials (STA-421). No key gives an
-    # empty value, a key and an address give the address, and a key alone stops with the message below.
+    key = sidecar.REVIEWER_KEY_ENV
     return {
         f"{prefix}MODEL": b["reviewer"]["model"],
         f"{prefix}PROVIDER": b["reviewer"]["provider"],
-        gateway: f"${{{key}:+${{{gateway}:?a reviewer key needs its gateway address}}}}",
+        f"{prefix}BASE_URL": f"${{{key}:+http://{SERVICE}:{sidecar.RELAY}}}",
         f"{prefix}API_KEY_FILE": f"${{{key}:+{b['agent']['home']}/{key_name}}}",
     }
 
 
+def relay_env() -> dict[str, str]:
+    """The sidecar's two reviewer values, which stay in it: the host's key and the gateway address its relay calls."""
+    key, gateway = sidecar.REVIEWER_KEY_ENV, sidecar.REVIEWER_GATEWAY_ENV
+    # Review (headless, 2026-12-05), not changed: Compose ran this nested form in three trials (STA-421). No key gives an
+    # empty value, a key and an address give the address, and a key alone stops with the message below.
+    return {key: f"${{{key}:-}}", gateway: f"${{{key}:+${{{gateway}:?a reviewer key needs its gateway address}}}}"}
+
+
 def reviewer_key_step(b: dict[str, Any], keys: str, home: str) -> str:
-    """The start.sh step that leaves the sidecar's reviewer key in `home` as a fresh owner-only file (never written
-    through a leftover file or link there), when the sidecar relayed a key."""
+    """The start.sh step that leaves the reviewer file the sidecar published (a placeholder, never the key) in `home`
+    as a fresh owner-only file (never written through a leftover file or link there), when the sidecar put one up."""
     source, made = f'"{keys}/{sidecar.REVIEWER_KEY_FILE}"', f'"{home}/{reviewer_names(b)[1]}"'
     return f"""if [ -s {source} ]; then
   (umask 077; rm -f {made}; cat {source} > {made})
@@ -353,8 +359,8 @@ def start_sh(b: dict[str, Any]) -> str:
     # `start-test-postgres`, and the second call, `gate_setup` as triage, exits 0 once this cluster answers as `ge`.
     return f"""#!/bin/sh
 # harbor-canary GUID {b["canary"]}
-# Trust the world, run the opening driver, install the reviewer's key when the host gave one, hand the agent its
-# HOME, start the gate's Postgres (only root may), then say `main` is ready.
+# Trust the world, run the opening driver, install the reviewer's placeholder file when the host gave a key, hand the
+# agent its HOME, start the gate's Postgres (only root may), then say `main` is ready.
 set -eu
 trust={trust}
 name={name}
@@ -391,7 +397,7 @@ def compose(b: dict[str, Any]) -> str:
     trust, keys = sidecar.TRUST, sidecar.KEYS
     init = "    init: true\n" if plugin_exec.DOCKER_ROLE_INIT else ""
     main_env = "\n".join(f"      {name}: {json.dumps(value)}" for name, value in reviewer_env(b).items())
-    key = sidecar.REVIEWER_KEY_ENV
+    world_env = "\n".join(f"      {name}: {json.dumps(value)}" for name, value in relay_env().items())
     # Review (headless, 2026-12-05), not changed: a platform lane's Compose gets only `SERVICE_CHANNEL_NAMES`, so a
     # model trial there has no reviewer; the PR body, the OKF note and the README name it, and refusing that lane
     # is a change to ge-core's guard, outside this PR.
@@ -400,7 +406,8 @@ def compose(b: dict[str, Any]) -> str:
 # Named volumes have no options, as the platform requires; each trial is its own Compose project.
 services:
   main:
-{init}    # The reviewer's values; the host's key goes to the sidecar alone, which relays it as a file start.sh installs.
+{init}    # The reviewer's values; the host's key and gateway address go to the sidecar alone, whose relay calls the gateway.
+    # The file start.sh installs holds only a placeholder, which the agent may read (STA-488).
     environment:
 {main_env}
     volumes:
@@ -411,7 +418,7 @@ services:
     build:
       context: ./world
     environment:
-      {key}: "${{{key}:-}}"
+{world_env}
     volumes:
       - {trust.name}:{trust}
       - {keys.name}:{keys}

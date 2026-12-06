@@ -24,6 +24,7 @@ from step_world import step_module
 world_builder = world_module("world")
 pytestmark = pytest.mark.usefixtures("no_pin_copy")
 sidecar_module = world_module("sidecar")
+reviewer_relay = world_module("reviewer_relay")
 SignIn = world_module("fake_google_sign_in").GoogleSignIn
 SecretManager = world_module("fake_secret_manager").SecretManager
 store = step_module("intake.secret_store")
@@ -205,35 +206,55 @@ def test_a_published_key_is_never_readable_by_others_even_when_setting_its_mode_
     ]
 
 
-def test_the_hosts_reviewer_key_lands_on_the_keys_volume_as_an_owner_only_file(tmp_path):
-    """The key the host gave the sidecar becomes `reviewer-key` on the volume `main` mounts, readable by its owner
-    alone, with no landing file left beside it."""
+def test_the_volume_main_reads_holds_a_placeholder_and_never_the_hosts_key(tmp_path):
+    """The host's key stays in the sidecar. The file `main` installs for the fixer holds the relay's placeholder
+    (owner-only), and no file on the volume holds the key, because the agent runs as that file's owner."""
     keys = tmp_path / "keys"
-    sidecar_module.publish_reviewer_key(keys, {sidecar_module.REVIEWER_KEY_ENV: "sentinel-key"})
+    sidecar_module.publish_reviewer_placeholder(keys, {sidecar_module.REVIEWER_KEY_ENV: "sentinel-key"})
     made = keys / sidecar_module.REVIEWER_KEY_FILE
-    assert made.read_text() == "sentinel-key" and stat.S_IMODE(made.stat().st_mode) == 0o600
+    assert made.read_text() == reviewer_relay.PLACEHOLDER and stat.S_IMODE(made.stat().st_mode) == 0o600
     assert [path.name for path in keys.iterdir()] == [made.name]
+    assert not any("sentinel-key" in path.read_text() for path in keys.iterdir())
 
 
 @pytest.mark.parametrize("env", [{}, {"GE_SUBAGENT_REVIEWER_KEY": ""}])
-def test_no_reviewer_key_is_published_when_the_host_set_none(tmp_path, env):
+def test_no_reviewer_placeholder_is_published_when_the_host_set_no_key(tmp_path, env):
     """No key (or an empty one) writes nothing, so `main` gets no reviewer file and the fixer runs as it does today."""
-    sidecar_module.publish_reviewer_key(tmp_path / "keys", env)
+    sidecar_module.publish_reviewer_placeholder(tmp_path / "keys", env)
     assert not (tmp_path / "keys").exists()
 
 
-def test_the_reviewer_key_is_published_before_the_job_key_start_sh_waits_for(tmp_path, monkeypatch):
-    """`start.sh` waits for the job key, then reads the reviewer key, so the job key lands after it."""
+@pytest.mark.parametrize(
+    "env", [{}, {"GE_SUBAGENT_REVIEWER_KEY": "sentinel-key"}, {"GE_SUBAGENT_REVIEWER_BASE_URL": "https://gw.example"}]
+)
+def test_the_relay_starts_only_when_the_host_set_both_a_key_and_a_gateway(env):
+    """With no key, or a key and no address, the sidecar starts no relay, as before STA-488."""
+    assert sidecar_module.reviewer_relay_servers(0, env) == []
+
+
+def test_the_relay_listens_on_the_given_port_with_the_hosts_key_and_gateway():
+    """A key and its gateway address start one relay, which holds that key and calls that gateway."""
+    env = {"GE_SUBAGENT_REVIEWER_KEY": "sentinel-key", "GE_SUBAGENT_REVIEWER_BASE_URL": "https://gw.example"}
+    (relay,) = sidecar_module.reviewer_relay_servers(0, env)
+    try:
+        assert (relay.key, relay.gateway.netloc) == ("sentinel-key", "gw.example") and relay.server_port > 0
+    finally:
+        relay.shutdown()
+        relay.server_close()
+
+
+def test_the_reviewer_placeholder_is_published_before_the_job_key_start_sh_waits_for(tmp_path, monkeypatch):
+    """`start.sh` waits for the job key and then reads the reviewer file, so the reviewer file is published first."""
     order = []
     args = SimpleNamespace(
-        case=SLUG, port=0, control=0, out=tmp_path / "out", keys=tmp_path / "keys", trust=tmp_path / "trust"
+        case=SLUG, port=0, control=0, relay=0, out=tmp_path / "out", keys=tmp_path / "keys", trust=tmp_path / "trust"
     )
     world = SimpleNamespace(router=SimpleNamespace(hosts=[]), log=None, job_key=tmp_path / "job-key.json")
     monkeypatch.setattr(sidecar_module, "build", lambda *_: world)
     monkeypatch.setattr(sidecar_module, "certificate", lambda *_: (tmp_path / "authority.pem", None))
     monkeypatch.setattr(sidecar_module, "serve", lambda *_: None)
     monkeypatch.setattr(sidecar_module, "Router", lambda *_: None)
-    monkeypatch.setattr(sidecar_module, "publish_reviewer_key", lambda *_: order.append("reviewer"))
+    monkeypatch.setattr(sidecar_module, "publish_reviewer_placeholder", lambda *_: order.append("reviewer"))
     monkeypatch.setattr(sidecar_module, "_publish", lambda made, *_, **__: order.append(made.name))
     sidecar_module.start(args)
     assert order == ["reviewer", "job-key.json", "authority.pem"]

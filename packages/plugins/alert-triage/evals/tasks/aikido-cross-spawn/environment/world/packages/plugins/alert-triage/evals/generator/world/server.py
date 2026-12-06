@@ -167,10 +167,22 @@ class _Server(ThreadingHTTPServer):
             secure.close()  # the server closes only the socket it accepted, which the wrapping emptied
 
 
-def serve(router: Router, address: tuple[str, int], tls: ssl.SSLContext | None = None) -> ThreadingHTTPServer:
-    """Start the world's server on `address` in a thread of its own; with `tls` it speaks HTTPS."""
-    server = _Server(address, _Handler)
-    server.router, server.tls = router, tls
+def listen(
+    handler: type[BaseHTTPRequestHandler],
+    address: tuple[str, int],
+    tls: ssl.SSLContext | None = None,
+    **held: Any,
+) -> ThreadingHTTPServer:
+    """Start `handler`'s server on `address` in a thread of its own, holding `held` as attributes its handler reads."""
+    server = _Server(address, handler)
+    server.tls = tls
+    for name, value in held.items():
+        setattr(server, name, value)
     server._thread = threading.Thread(target=server.run, daemon=True)
     server._thread.start()
     return server
+
+
+def serve(router: Router, address: tuple[str, int], tls: ssl.SSLContext | None = None) -> ThreadingHTTPServer:
+    """Start the world's server on `address` in a thread of its own; with `tls` it speaks HTTPS."""
+    return listen(_Handler, address, tls, router=router)

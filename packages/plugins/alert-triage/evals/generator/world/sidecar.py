@@ -15,6 +15,8 @@ from pathlib import Path
 
 from authority import certificate
 from exchange import Answer, Call
+from reviewer_relay import PLACEHOLDER
+from reviewer_relay import serve as serve_relay
 from server import Router, serve
 from world import PLUGIN, World, build
 
@@ -23,13 +25,15 @@ CASES = PLUGIN / "evals" / "generator" / "cases"
 SOURCE = PLUGIN.parents[2] / "case-commit.git"
 #: Where the world keeps its log and state (the artifacts), and the two volumes `main` mounts read-only.
 OUT, TRUST, KEYS = Path("/var/world"), Path("/var/world-trust"), Path("/var/world-keys")
-#: The fakes' HTTPS port, and the loopback port only the collect hook in this container can reach.
-PORT, CONTROL = 443, 8099
+#: The fakes' HTTPS port, the loopback port only the collect hook in this container can reach, and the relay's port.
+PORT, CONTROL, RELAY = 443, 8099, 8098
 STATE = "state.json"
 # Review (headless, 2026-12-05), not changed: the host's key name is the operator's own variable, and the role
 # is fixed beside the fixer's `REVIEWER_ENV`; changing it in `bundle.toml` fails the reviewer tests.
-#: The host's reviewer key reaches this container as this env name, and leaves it as this file on the keys volume.
-REVIEWER_KEY_ENV, REVIEWER_KEY_FILE = "GE_SUBAGENT_REVIEWER_KEY", "reviewer-key"
+#: The host's reviewer key and the gateway's address reach this container as these env names and stay in it; `main`
+#: gets the placeholder, as the file `REVIEWER_KEY_FILE` on the keys volume (STA-488).
+REVIEWER_KEY_ENV, REVIEWER_GATEWAY_ENV = "GE_SUBAGENT_REVIEWER_KEY", "GE_SUBAGENT_REVIEWER_BASE_URL"
+REVIEWER_KEY_FILE = "reviewer-key"
 
 
 # Review finding shown invalid: this router adds no stray lines to `calls.jsonl`. Only the collect hook
@@ -66,16 +70,21 @@ def _publish(made: Path, volume: Path, *, mode: int) -> None:
     _land(made.name, made.read_bytes(), volume, mode=mode)
 
 
-def publish_reviewer_key(keys: Path, env: Mapping[str, str] = os.environ) -> None:
-    """Relay the host's reviewer key onto `keys` as an owner-only file; write nothing when the host set none."""
-    key = env.get(REVIEWER_KEY_ENV, "")
-    if key:
-        _land(REVIEWER_KEY_FILE, key.encode(), keys, mode=0o600)
+def publish_reviewer_placeholder(keys: Path, env: Mapping[str, str] = os.environ) -> None:
+    """Write the relay's placeholder (never the key) to `keys` as an owner-only file, unless the host set no key."""
+    if env.get(REVIEWER_KEY_ENV, ""):
+        _land(REVIEWER_KEY_FILE, PLACEHOLDER.encode(), keys, mode=0o600)
+
+
+def reviewer_relay_servers(port: int, env: Mapping[str, str] = os.environ) -> list[ThreadingHTTPServer]:
+    """Start the relay on `port`, holding the host's key and calling its gateway, only when the host set both."""
+    key, gateway = env.get(REVIEWER_KEY_ENV, ""), env.get(REVIEWER_GATEWAY_ENV, "")
+    return [serve_relay(gateway, key, ("0.0.0.0", port))] if key and gateway else []
 
 
 def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
-    """Build the case's world, serve it over HTTPS and its state on loopback, then publish the reviewer's and the job's
-    keys and, last, the authority's certificate, the file a caller waits for to know the world is ready."""
+    """Build the case's world, serve it over HTTPS, its state on loopback and the reviewer relay, then publish the
+    placeholder and the job's key and, last, the authority's certificate, the file that says the world is ready."""
     args.out.mkdir(parents=True, exist_ok=True)
     world = build(CASES / args.case, args.out, SOURCE)
     # Review finding shown invalid: the leaf's key does not reach the artifacts. `/var/world` is the world's own
@@ -88,17 +97,18 @@ def start(args: argparse.Namespace) -> tuple[World, list[ThreadingHTTPServer]]:
     servers = [
         serve(world.router, ("0.0.0.0", args.port), context),
         serve(Router(world.log, [StateWriter(world, args.out / STATE)]), ("127.0.0.1", args.control)),
+        *reviewer_relay_servers(args.relay),
     ]
     args.keys.mkdir(mode=0o700, parents=True, exist_ok=True)
     args.keys.chmod(0o700)  # a volume folder that exists already keeps its own mode through mkdir
-    publish_reviewer_key(args.keys)  # first: start.sh waits for the job key, so it also finds this file
+    publish_reviewer_placeholder(args.keys)  # first: start.sh waits for the job key, so it also finds this file
     _publish(world.job_key, args.keys, mode=0o600)
     _publish(authority, args.trust, mode=0o644)
     return world, servers
 
 
 def _serve(args: argparse.Namespace) -> int:
-    """Start the world, say where it listens, and wait for SIGTERM or SIGINT; then stop both listeners."""
+    """Start the world, say where it listens, and wait for SIGTERM or SIGINT; then stop every listener."""
     try:
         world, servers = start(args)
     # Review finding shown invalid: a missing case commit is no traceback. `shallow_copy` reads git's exit
@@ -106,7 +116,7 @@ def _serve(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(f"world: {error}", file=sys.stderr)
         return 1
-    hosts, (fakes, control) = len(world.router.hosts), servers
+    hosts, (fakes, control) = len(world.router.hosts), servers[:2]
     print(f"world: {hosts} hosts served on port {fakes.server_port}, state on port {control.server_port}", flush=True)
     stopping = threading.Event()
     for name in (signal.SIGTERM, signal.SIGINT):
@@ -138,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     served = commands.add_parser("serve", help="build the case's world and serve it")
     served.add_argument("--case", required=True, help="the case's folder name under evals/generator/cases/")
     served.add_argument("--port", type=int, default=PORT)
+    served.add_argument("--relay", type=int, default=RELAY)
     served.add_argument("--out", type=Path, default=OUT)
     served.add_argument("--trust", type=Path, default=TRUST)
     served.add_argument("--keys", type=Path, default=KEYS)

@@ -4,11 +4,12 @@
 services:
   main:
     init: true
-    # The reviewer's values; the host's key goes to the sidecar alone, which relays it as a file start.sh installs.
+    # The reviewer's values; the host's key and gateway address go to the sidecar alone, whose relay calls the gateway.
+    # The file start.sh installs holds only a placeholder, which the agent may read (STA-488).
     environment:
       GE_SUBAGENT_REVIEWER_MODEL: "claude-sonnet-5-5"
       GE_SUBAGENT_REVIEWER_PROVIDER: "anthropic"
-      GE_SUBAGENT_REVIEWER_BASE_URL: "${GE_SUBAGENT_REVIEWER_KEY:+${GE_SUBAGENT_REVIEWER_BASE_URL:?a reviewer key needs its gateway address}}"
+      GE_SUBAGENT_REVIEWER_BASE_URL: "${GE_SUBAGENT_REVIEWER_KEY:+http://world:8098}"
       GE_SUBAGENT_REVIEWER_API_KEY_FILE: "${GE_SUBAGENT_REVIEWER_KEY:+/home/triage/.ge-subagent-reviewer-key}"
     volumes:
       - world-trust:/var/world-trust:ro
@@ -19,6 +20,7 @@ services:
       context: ./world
     environment:
       GE_SUBAGENT_REVIEWER_KEY: "${GE_SUBAGENT_REVIEWER_KEY:-}"
+      GE_SUBAGENT_REVIEWER_BASE_URL: "${GE_SUBAGENT_REVIEWER_KEY:+${GE_SUBAGENT_REVIEWER_BASE_URL:?a reviewer key needs its gateway address}}"
     volumes:
       - world-trust:/var/world-trust
       - world-keys:/var/world-keys

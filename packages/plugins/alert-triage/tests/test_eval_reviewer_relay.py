@@ -1,0 +1,218 @@
+"""The sidecar's reviewer relay: the fixer's reviewer reaches the gateway with a key `main` never holds."""
+
+from __future__ import annotations
+
+import http.client
+import json
+from collections.abc import Callable, Iterator
+from http.server import BaseHTTPRequestHandler
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from alert_triage.execute import fixer
+from at_support import world_module
+
+relay_module = world_module("reviewer_relay")
+listen = world_module("server").listen
+
+KEY = "sentinel-key"
+MESSAGE = {
+    "id": "msg_1",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-5-5",
+    "content": [{"type": "text", "text": "[]"}],
+    "stop_reason": "end_turn",
+    "stop_sequence": None,
+    "usage": {"input_tokens": 1, "output_tokens": 1},
+}
+
+
+def _event(name: str, data: dict[str, Any]) -> bytes:
+    """One server-sent event, as the Messages API streams it."""
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n".encode()
+
+
+STREAM = [
+    _event("message_start", {"type": "message_start", "message": {**MESSAGE, "content": [], "stop_reason": None}}),
+    _event(
+        "content_block_start",
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+    ),
+    *(
+        _event(
+            "content_block_delta",
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+        )
+        for text in ("a", "b")
+    ),
+    _event("content_block_stop", {"type": "content_block_stop", "index": 0}),
+    _event(
+        "message_delta",
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+            "usage": {"output_tokens": 2},
+        },
+    ),
+    _event("message_stop", {"type": "message_stop"}),
+]
+
+
+class _Gateway(BaseHTTPRequestHandler):
+    """A gateway that records each request it gets and plays the script its server holds."""
+
+    def _answer(self) -> None:
+        """Record the request, then send the scripted status, headers and body chunks."""
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        headers = [(name.lower(), value) for name, value in self.headers.items()]
+        self.server.seen.append(SimpleNamespace(method=self.command, path=self.path, headers=headers, body=body))  # type: ignore[attr-defined]
+        script = self.server.script  # type: ignore[attr-defined]
+        self.send_response(script["status"])
+        for name, value in script["headers"].items():
+            self.send_header(name, value)
+        self.end_headers()
+        for chunk in script["chunks"]:
+            self.wfile.write(chunk)
+            self.wfile.flush()
+
+    do_GET = do_POST = _answer
+
+    def log_message(self, *args: Any) -> None:
+        """Say nothing on stderr."""
+
+
+def _plain(body: bytes, status: int = 200, headers: dict[str, str] | None = None) -> dict[str, Any]:
+    """A script that answers with `body` whole, its length stated."""
+    return {"status": status, "headers": {"content-length": str(len(body)), **(headers or {})}, "chunks": [body]}
+
+
+@pytest.fixture(autouse=True)
+def _loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clear the shell's proxy variables, since the relay and the gateway are on loopback."""
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+
+
+@pytest.fixture
+def gateway() -> Iterator[SimpleNamespace]:
+    """A fake gateway on a free loopback port: its address, what it saw, and the script it plays."""
+    seen: list[SimpleNamespace] = []
+    script = _plain(json.dumps(MESSAGE).encode(), headers={"content-type": "application/json"})
+    server = listen(_Gateway, ("127.0.0.1", 0), seen=seen, script=script)
+    yield SimpleNamespace(
+        url=f"http://127.0.0.1:{server.server_port}", netloc=f"127.0.0.1:{server.server_port}", seen=seen, script=script
+    )
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def relay(gateway: SimpleNamespace) -> Iterator[Callable[..., int]]:
+    """A function that starts a relay calling the gateway (or a given base address) with `KEY` and returns its port."""
+    started = []
+
+    def start(base: str | None = None) -> int:
+        """One relay on a free loopback port; it is stopped when the test ends."""
+        started.append(relay_module.serve(base or gateway.url, KEY, ("127.0.0.1", 0)))
+        return int(started[-1].server_port)
+
+    yield start
+    for server in started:
+        server.shutdown()
+        server.server_close()
+
+
+def _reviewer(tmp_path: Any, port: int) -> Any:
+    """The fixer's own reviewer model, built from the env `main` gets: the relay's address and the placeholder file."""
+    key_file = tmp_path / ".ge-subagent-reviewer-key"
+    key_file.write_text(relay_module.PLACEHOLDER)
+    env = {
+        f"{fixer.REVIEWER_ENV}MODEL": "claude-sonnet-5-5",
+        f"{fixer.REVIEWER_ENV}PROVIDER": "anthropic",
+        f"{fixer.REVIEWER_ENV}BASE_URL": f"http://127.0.0.1:{port}",
+        f"{fixer.REVIEWER_ENV}API_KEY_FILE": str(key_file),
+    }
+    built = fixer.reviewer_model(env)
+    assert built is not None
+    return built[1]
+
+
+def _sent(seen: SimpleNamespace) -> dict[str, str]:
+    """The headers one recorded request carried, by lower-cased name."""
+    return dict(seen.headers)
+
+
+def test_the_fixers_reviewer_reaches_the_gateway_with_the_real_key_for_a_plain_reply(tmp_path, gateway, relay):
+    """The real `fixer.reviewer_model`, holding only the placeholder, gets the gateway's reply, and the gateway
+    sees the host's key where the placeholder was sent."""
+    answer = _reviewer(tmp_path, relay()).invoke("review the diff")
+    (seen,) = gateway.seen
+    assert answer.text == "[]"
+    assert (seen.method, seen.path) == ("POST", "/v1/messages") and b"review the diff" in seen.body
+    assert _sent(seen)["x-api-key"] == KEY
+    assert relay_module.PLACEHOLDER not in str(seen.headers)
+
+
+def test_the_fixers_reviewer_gets_a_streamed_reply_through_the_relay(tmp_path, gateway, relay):
+    """A reply the gateway streams as server-sent events reaches the reviewer whole, with the real key sent."""
+    gateway.script.update(_plain(b"") | {"headers": {"content-type": "text/event-stream"}, "chunks": STREAM})
+    reply = list(_reviewer(tmp_path, relay()).stream("review the diff"))
+    (seen,) = gateway.seen
+    assert "".join(chunk.text for chunk in reply) == "ab"
+    assert json.loads(seen.body)["stream"] is True and _sent(seen)["x-api-key"] == KEY
+
+
+def _call(port: int, *, path: str = "/v1/messages", headers: dict[str, str] | None = None, body: bytes = b"") -> Any:
+    """POST `body` to the relay on `port` as a client would, and return the response with its body read."""
+    connection = http.client.HTTPConnection("127.0.0.1", port)
+    connection.request("POST", path, body, headers or {})
+    response = connection.getresponse()
+    response.body = response.read()  # type: ignore[attr-defined]
+    connection.close()
+    return response
+
+
+def test_whichever_auth_header_carries_the_placeholder_gets_the_real_key_and_nothing_else_changes(gateway, relay):
+    """The placeholder is replaced where it sits (a bearer token or an API key header); every other header and the
+    body reach the gateway as sent, and the gateway's own host is the one named to it."""
+    headers = {
+        "Authorization": f"Bearer {relay_module.PLACEHOLDER}",
+        "X-Api-Key": relay_module.PLACEHOLDER,
+        "Anthropic-Version": "2023-06-01",
+        "X-Other": "kept as sent",
+    }
+    _call(relay(), headers=headers, body=b'{"a": 1}')
+    (seen,) = gateway.seen
+    sent = _sent(seen)
+    assert (sent["authorization"], sent["x-api-key"]) == (f"Bearer {KEY}", KEY)
+    assert (sent["anthropic-version"], sent["x-other"], seen.body) == ("2023-06-01", "kept as sent", b'{"a": 1}')
+    assert sent["host"] == gateway.netloc
+
+
+def test_the_gateways_status_headers_and_body_come_back_as_they_are(gateway, relay):
+    """A refusal such as a rate limit reaches the caller with its status, headers and body."""
+    gateway.script.update(_plain(b"slow down", 429, {"retry-after": "7"}))
+    response = _call(relay())
+    assert (response.status, response.getheader("retry-after"), response.body) == (429, "7", b"slow down")
+
+
+def test_a_request_that_names_another_host_is_refused_and_forwarded_nowhere(gateway, relay):
+    """Only the configured gateway is ever called: a request line naming a host gets a 400 and no call is made."""
+    response = _call(relay(), path="http://other.example/v1/messages")
+    assert response.status == 400 and gateway.seen == []
+
+
+def test_a_path_is_appended_to_the_gateways_own_address_and_never_replaces_its_host(gateway, relay):
+    """A gateway base with a path prefix keeps it; a path that looks like a URL stays a path on that host."""
+    _call(relay(f"{gateway.url}/anthropic"), path="/http://other.example/v1/messages")
+    (seen,) = gateway.seen
+    assert seen.path == "/anthropic/http://other.example/v1/messages" and _sent(seen)["host"] == gateway.netloc
+
+
+def test_a_gateway_that_cannot_be_reached_is_a_502_naming_the_error_type_only(relay):
+    """The caller gets a 502 whose body names the exception's type, never its text."""
+    response = _call(relay("http://127.0.0.1:1"))
+    assert (response.status, json.loads(response.body)) == (502, {"error": "ConnectionRefusedError"})

@@ -175,21 +175,29 @@ def _bundle() -> dict[str, Any]:
 
 
 def test_main_gets_the_reviewers_four_values_and_only_the_sidecar_gets_its_key() -> None:
-    """`main` carries production's four names, with a key file path and gateway address only when the host sets a
-    key; the key itself is in the sidecar's environment alone, so `env` in `main` never shows it."""
+    """`main` carries production's four names, the relay's address and key file path only when the host sets a key;
+    the key and the gateway address stay in the sidecar's environment, never in `main`'s."""
     services = yaml.safe_load(generate.compose(_bundle()))["services"]
     env = services["main"]["environment"]
+    gateway = "GE_SUBAGENT_REVIEWER_BASE_URL"
     assert sorted(env) == [f"{fixer.REVIEWER_ENV}{name}" for name in ("API_KEY_FILE", "BASE_URL", "MODEL", "PROVIDER")]
     assert (env[f"{fixer.REVIEWER_ENV}MODEL"], env[f"{fixer.REVIEWER_ENV}PROVIDER"]) == (
         "claude-sonnet-5-5",
         "anthropic",
     )
-    assert env[f"{fixer.REVIEWER_ENV}BASE_URL"] == (
-        "${GE_SUBAGENT_REVIEWER_KEY:+${GE_SUBAGENT_REVIEWER_BASE_URL:?a reviewer key needs its gateway address}}"
-    )
+    assert env[f"{fixer.REVIEWER_ENV}BASE_URL"] == f"${{{REVIEWER_KEY}:+http://world:8098}}"
     assert env[f"{fixer.REVIEWER_ENV}API_KEY_FILE"] == f"${{{REVIEWER_KEY}:+/home/triage/.ge-subagent-reviewer-key}}"
-    assert services["world"]["environment"] == {REVIEWER_KEY: f"${{{REVIEWER_KEY}:-}}"}
+    assert services["world"]["environment"] == {
+        REVIEWER_KEY: f"${{{REVIEWER_KEY}:-}}",
+        gateway: f"${{{REVIEWER_KEY}:+${{{gateway}:?a reviewer key needs its gateway address}}}}",
+    }
     assert not any(REVIEWER_KEY in str(value) and ":+" not in str(value) for value in env.values())
+    assert gateway not in str(env.values())
+
+
+def test_the_sidecars_gateway_name_is_the_one_production_gives_the_fixer() -> None:
+    """The sidecar reads the real gateway address under the name the fixer reads its own from."""
+    assert f"{fixer.REVIEWER_ENV}BASE_URL" == generate.sidecar.REVIEWER_GATEWAY_ENV
 
 
 def test_the_oracle_and_main_take_the_model_from_the_one_bundle_value() -> None:
@@ -233,7 +241,7 @@ def test_the_reviewer_values_are_the_shape_production_gives_a_served_role(tmp_pa
 def _install(tmp_path: Path, key: str | None) -> Path:
     """Run start.sh's reviewer-key step under `sh` over a keys folder and a HOME in `tmp_path`; return the key file."""
     keys, home = tmp_path / "keys", tmp_path / "home"
-    keys.mkdir()
+    keys.mkdir(exist_ok=True)
     home.mkdir(exist_ok=True)
     if key is not None:
         (keys / "reviewer-key").write_text(key)
@@ -247,6 +255,15 @@ def test_start_sh_installs_the_reviewers_key_as_a_0600_file_in_home(tmp_path: Pa
     made = _install(tmp_path, "sentinel-key")
     assert made.read_text() == "sentinel-key"
     assert stat.S_IMODE(made.stat().st_mode) == 0o600
+
+
+def test_the_file_triage_owns_never_holds_the_key_the_host_gave_the_sidecar(tmp_path: Path) -> None:
+    """Traced from the host's key through the sidecar's publish and start.sh's step to the agent's HOME, the file
+    the fixer reads is the relay's placeholder, so the agent, which runs as that file's owner, never reads the key."""
+    generate.sidecar.publish_reviewer_placeholder(tmp_path / "keys", {REVIEWER_KEY: "sentinel-key"})
+    made = _install(tmp_path, None)
+    assert made.read_text() == world_module("reviewer_relay").PLACEHOLDER
+    assert "sentinel-key" not in made.read_text()
 
 
 def test_start_sh_replaces_a_leftover_key_file_instead_of_writing_through_it(tmp_path: Path) -> None:
