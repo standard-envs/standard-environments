@@ -40,6 +40,8 @@ class _Relay(BaseHTTPRequestHandler):
         if not self.path.startswith("/"):  # a request line that names a host is never followed to that host
             return self._refuse(400, "a request names a path on the gateway, never a host")
         gateway, key = self.server.gateway, self.server.key  # type: ignore[attr-defined]
+        # Review (PR 3614, drop the review prefix on these notes) shown invalid: Git rule 8 keeps an invalid finding's
+        # note at its code, marked this way in 155 files of this plugin.
         # Review (headless, 2026-12-05), not changed: a chunked request body is not decoded. The fixer's client sends
         # Content-Length, which the real-`reviewer_model` tests in test_eval_reviewer_relay.py read its body by.
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))

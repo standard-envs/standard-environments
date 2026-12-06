@@ -167,6 +167,9 @@ class _Server(ThreadingHTTPServer):
             secure.close()  # the server closes only the socket it accepted, which the wrapping emptied
 
 
+# Review (PR 3614), not changed: `held` stays untyped. `_Handler` reads `self.server.router` through the same ignore,
+# since `BaseHTTPRequestHandler.server` is typed `BaseServer` however the attributes are set, and the relay's forwarding
+# tests send requests, so a misspelled name fails there.
 def listen(
     handler: type[BaseHTTPRequestHandler],
     address: tuple[str, int],

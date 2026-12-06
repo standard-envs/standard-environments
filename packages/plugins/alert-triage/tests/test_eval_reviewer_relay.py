@@ -188,6 +188,15 @@ def test_an_https_gateway_is_called_over_tls_with_its_certificate_checked_and_th
     assert answer.text == "[]" and _sent(seen)["x-api-key"] == KEY
 
 
+def test_a_gateway_whose_certificate_does_not_match_its_address_gets_no_request_and_no_key(secure_gateway, relay):
+    """The certificate is for `localhost`, so a gateway reached as `127.0.0.1` fails verification: the caller gets a
+    502 naming the error and the gateway sees no request, so the key goes to no one."""
+    port = relay(secure_gateway.url.replace("localhost", "127.0.0.1"))
+    response = _call(port, headers={"X-Api-Key": relay_module.PLACEHOLDER})
+    assert (response.status, json.loads(response.body)) == (502, {"error": "SSLCertVerificationError"})
+    assert secure_gateway.seen == []
+
+
 def _call(port: int, *, path: str = "/v1/messages", headers: dict[str, str] | None = None, body: bytes = b"") -> Any:
     """POST `body` to the relay on `port` as a client would, and return the response with its body read."""
     connection = http.client.HTTPConnection("127.0.0.1", port)
