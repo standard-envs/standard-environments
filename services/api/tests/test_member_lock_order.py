@@ -4,7 +4,7 @@ entry point's locks and their seal; `test_member_lock_writers.py` audits the wri
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -137,15 +137,18 @@ def _families(monkeypatch: pytest.MonkeyPatch, *families: tuple[str, str]) -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("given", [list, iter], ids=["list", "one-shot result"])
 async def test_task_writes_lock_task_rows_then_member_rows_and_keys(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, given: Callable[[list[UUID]], Iterable[UUID]]
 ) -> None:
     """Written task rows lock first in id order, then canonical rows, the keys of custom
-    members and of the written tasks, then custom rows."""
+    members and of the written tasks, then custom rows, reading *tasks* only once."""
     _families(monkeypatch, ("o", "t"))
     seen: list[str] = []
     low, high = UUID(int=1), UUID(int=2)
-    await canonical_task_counts.lock_task_writes(_session(seen), tasks=[high, low])
+    await canonical_task_counts.lock_task_writes(
+        _session(seen), tasks=given([high, low])
+    )
     tasks, forks, queued, canonical, keys, custom = seen
     assert tasks.startswith("SELECT tasks.task_id \nFROM tasks")
     assert tasks.index(str(low)) < tasks.index(str(high))
@@ -237,11 +240,119 @@ async def test_the_entry_point_holds_the_families_its_commit_drain_adds(
     if source == "settled ask":
         session.info[SETTLED_KEY] = {job}
     await canonical_task_counts.lock_task_writes(session, families=[written])
+    # Review (2026-12-06, #3585): this repeats no operation under test. Without the
+    # entry point's queue expansion both cases fail, as the seal refuses this call.
     # As `_drain` asks at commit for the queued families and their rows' runs.
     held = await canonical_task_counts.lock_canonical_members(
         session, families=[written], run_job_ids=[job]
     )
     assert held == [written, other]
+
+
+def _members_of_expanded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every expanded family hold member rows."""
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_member_families",
+        AsyncMock(side_effect=lambda session, expanded: sorted(expanded)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_entry_point_follows_a_queue_chain_across_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """J1, queued on a, runs on a and b; J2, queued on b, runs on b and c. The drain
+    finds J2 only after J1 adds b, so a write to a holds c too and the drain passes."""
+    a, b, c = ("o", "a"), ("o", "b"), ("o", "c")
+    j1, j2 = UUID(int=1), UUID(int=2)
+    runs = {j1: {a, b}, j2: {b, c}}
+
+    async def expand(
+        session: Any, *, families: Any = (), run_job_ids: Any = (), **_: Any
+    ) -> set[tuple[str, str]]:
+        """The named families and every family a named job's run touches."""
+        return {*families, *(f for job in run_job_ids for f in runs[job])}
+
+    async def run(statement: Any) -> MagicMock:
+        """Answer a queue scan with the jobs queued on the families it names."""
+        sql = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        if "FROM score_refresh_queue" not in sql:
+            return _result([])
+        queued = ((j1, "a"), (j2, "b"))
+        return _result([(job,) for job, on in queued if f"'{on}'" in sql])
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session()
+    session.execute = run
+    await canonical_task_counts.lock_task_writes(session, families=[a])
+    # As `_drain` asks at commit for a's queued row and its run.
+    held = await canonical_task_counts.lock_canonical_members(
+        session, families=[a], run_job_ids=[j1]
+    )
+    assert held == [a, b, c]
+
+
+@pytest.mark.asyncio
+async def test_the_entry_point_stops_once_a_pass_adds_no_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Score traffic queues a new job on a at every scan, each running only on a; the
+    first pass adds no family, so the scan ends there instead of following arrivals."""
+    a = ("o", "a")
+    scans: list[UUID] = []
+
+    async def expand(
+        session: Any, *, families: Any = (), **_: Any
+    ) -> list[tuple[str, str]]:
+        """The named families: every job here runs on a alone."""
+        return sorted(set(families))
+
+    async def run(statement: Any) -> MagicMock:
+        """Answer each queue scan with a job no earlier scan returned."""
+        if "FROM score_refresh_queue" not in str(statement):
+            return _result([])
+        assert len(scans) < 3, "the closure followed new arrivals"
+        scans.append(UUID(int=len(scans) + 1))
+        return _result([(scans[-1],)])
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session()
+    session.execute = run
+    assert await canonical_task_counts.lock_task_writes(session, families=[a]) == [a]
+    assert len(scans) == 1
+
+
+@pytest.mark.asyncio
+async def test_the_entry_point_holds_the_hop_of_a_family_the_drain_seeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """f returns to p, g to p and h to g. A refresh of p queues the custom-only g, and
+    the drain expands g one hop to h, so a write to f holds h too."""
+    f, g, h, p = ("o", "f"), ("o", "g"), ("o", "h"), ("o", "p")
+    returns = {f: p, g: p, h: g}
+
+    async def expand(
+        session: Any, *, families: Any = (), **_: Any
+    ) -> list[tuple[str, str]]:
+        """One hop over the returns from the named families, as `_expand_families`."""
+        seed = set(families)
+        parents = {returns[family] for family in seed if family in returns}
+        return sorted(seed | parents | {x for x, to in returns.items() if to in seed})
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session()
+    await canonical_task_counts.lock_task_writes(session, families=[f])
+    # As `_drain` asks at commit for the family `_defer_custom_only` queued.
+    held = await canonical_task_counts.lock_canonical_members(session, families=[g])
+    assert held == [f, g, h, p]
 
 
 def test_member_records_take_one_pass_over_the_held_locks(
@@ -463,37 +574,76 @@ async def test_a_fork_return_locks_the_fork_and_parent_rows_its_insert_checks(
     assert call.kwargs["referenced"] == [fork.task_id, parent.task_id]
 
 
+_MODE = re.compile(r"FOR (NO KEY UPDATE|UPDATE|KEY SHARE)$")
+
+
+def _mode(sql: str) -> str:
+    """The row-lock mode a statement ends with."""
+    found = _MODE.search(sql)
+    assert found is not None
+    return found[1]
+
+
 @pytest.mark.asyncio
 async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A removal's version locks end in the one entry point, after the benchmark, task
-    and run group rows its deletes meet, with those rows, predecessors and families."""
+    """A removal locks its rows, the predecessors it rewires and the successor it points
+    them at in one id-ordered pass, then run groups, then the member entry point."""
     from ge_api.services import task_deletion
 
     seen: list[str] = []
-    task_id = uuid4()
+    previous, removed, successor = UUID(int=2), UUID(int=5), UUID(int=9)
 
     async def writes(_session: object, **named: object) -> list[object]:
         """Record the entry point's place among the statements and its selectors."""
         seen.append(f"lock_task_writes {named}")
         return []
 
+    async def run(statement: Any) -> MagicMock:
+        """Answer the predecessor and successor reads; record every statement."""
+        sql = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        seen.append(sql)
+        if "WHERE tasks.superseded_by_task_id IN" in sql:
+            return _result([(previous,)])
+        if sql.startswith("SELECT tasks.superseded_by_task_id"):
+            return _result([(successor,)])
+        return _result([])
+
     monkeypatch.setattr(task_deletion, "lock_task_identities", AsyncMock())
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", writes)
-    previous = uuid4()
-    session = _session(seen, {"tasks": [(previous,)]})
-    await task_deletion.lock_versions(session, [("o", "t", task_id)])
-    *rows, predecessors, last = seen
-    assert [sql.split("FROM ")[1].split()[0] for sql in rows] == [
-        "custom_benchmarks",
-        "tasks",
-        "run_groups",
+    session = _session()
+    session.execute = run
+    await task_deletion.lock_versions(session, [("o", "t", removed)])
+    locks = [sql for sql in seen if _MODE.search(sql)]
+    tables = [sql.split("FROM ")[1].split()[0] for sql in locks]
+    assert tables == ["custom_benchmarks", "tasks", "tasks", "tasks", "run_groups"]
+    rows = [(UUID(re.findall(r"'([0-9a-f-]{36})'", sql)[0]), sql) for sql in locks[1:4]]
+    assert [(row, _mode(sql)) for row, sql in rows] == [
+        (previous, "NO KEY UPDATE"),
+        (removed, "UPDATE"),
+        (successor, "KEY SHARE"),
     ]
-    # The removal rewires the predecessor (`remove_version`), so it locks as written.
-    assert f"tasks.superseded_by_task_id IN ('{task_id}')" in predecessors
-    held = dict(tasks=[task_id, previous], families=[("o", "t")])
-    assert last == f"lock_task_writes {held}"
+    held = dict(tasks=[removed, previous], families=[("o", "t")])
+    assert seen[-1] == f"lock_task_writes {held}"
+
+
+@pytest.mark.asyncio
+async def test_a_row_held_for_removal_is_not_locked_again() -> None:
+    """A row held `FOR UPDATE` covers a later write or reference of it; a row held as
+    written is locked again `FOR UPDATE` when a removal asks for it."""
+    seen: list[str] = []
+    session, kept, gone = _session(seen), uuid4(), uuid4()
+    await canonical_task_counts.lock_task_rows(session, deleted=[gone], tasks=[kept])
+    await canonical_task_counts.lock_task_rows(session, tasks=[gone], referenced=[gone])
+    await canonical_task_counts.lock_task_rows(session, deleted=[kept])
+    modes = [(_mode(sql), str(kept) in sql) for sql in seen]
+    assert sorted(modes[:2]) == [("NO KEY UPDATE", True), ("UPDATE", False)]
+    assert modes[2:] == [("UPDATE", True)]
 
 
 def test_a_stage_recorded_before_the_transaction_begins_binds_to_it() -> None:

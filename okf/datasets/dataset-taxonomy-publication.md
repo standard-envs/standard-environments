@@ -371,7 +371,12 @@ accounting error and blocks new scheduling until the named batch is reconciled.
 Classifier calls run before task-identity locks are taken. Apply then takes the locks,
 rechecks assignments, and persists only still-unassigned tasks in a short
 database phase, which first locks the accepted tasks' rows and the member rows and task
-keys their label triggers rewrite (`lock_task_writes`, 2026-12-05, STA-413). Composite database constraints require every assignment to
+keys their label triggers rewrite (`lock_task_writes`, 2026-12-05, STA-413). Since
+2026-12-06 (STA-485) every label write (`persist_controlled_taxonomy`, as here and in a
+publication, and `inherit_task_taxonomy`) first reloads the task rows it writes
+(`populate_existing`), so `domain` and `category` are compared with and set over the
+stored row, not values read before the lock that another writer may have replaced.
+Composite database constraints require every assignment to
 reference a classification run for the same task and taxonomy version.
 Accepted task versions sharing a Harbor name are persisted in separate report
 groups within the batch transaction.
@@ -1014,6 +1019,15 @@ counts `benchmark` visibility and forks are private, so they stay out of it too.
 
 `ge-ingest fork-taxonomy-backfill` labels forks made before inheritance, and versions
 pushed over them (`okf/runbooks/controlled-taxonomy-rollout.md`).
+
+`ge-ingest dataset-taxonomy-backfill --report-json PATH [--apply]` fills a blank
+`domain` or `category` on a canonical member of a catalog dataset from the local
+catalog's evidence. With `--apply` it first locks every such task with
+`lock_task_writes`. Since 2026-12-06 (STA-485) a task that a membership committed after
+that lock adds to the per-dataset read is left for the next run, and each such
+membership is counted in `skipped` (the report JSON's `skipped` and the printed
+`skipped=`), not in `errors`. `skipped` counts memberships, while `changed` and
+`unchanged` count label values (a domain or a category).
 
 The Benchmarks index lists only the published catalog and does not fetch
 `GET /custom-benchmarks`. Private collections remain under My tasks and are

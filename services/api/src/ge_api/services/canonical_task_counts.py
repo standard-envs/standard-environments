@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from itertools import groupby
+from operator import itemgetter
 from typing import Any
 from uuid import UUID
 
@@ -691,6 +692,67 @@ def _reach_members(
     reach_all(session, "members", [f"custom_members:{o}/{n}" for o, n in families])
 
 
+async def _queued_jobs(session: AsyncSession, families: Sequence[Family]) -> set[UUID]:
+    """The jobs of score-refresh rows queued on *families*."""
+    if not families:
+        return set()
+    rows = await session.execute(
+        sa.select(ScoreRefreshQueue.job_id)
+        .where(
+            in_arrays(
+                (ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name),
+                text_array(org for org, _ in families),
+                text_array(name for _, name in families),
+            ),
+            ScoreRefreshQueue.job_id.is_not(None),
+        )
+        .distinct()
+    )
+    return {job for (job,) in rows.all()}
+
+
+# The modes a task row is held in, weakest first, as their held-key prefix and
+# `with_for_update` arguments; a row held in its mode or a later one is not asked again.
+# Review (2026-12-05, #3585): for a written row `key_share=True` renders `FOR NO KEY
+# UPDATE`, not `FOR KEY SHARE`; it conflicts with the taxonomy trigger's same lock, so
+# both serialize, and passes the key checks `FOR UPDATE` blocks.
+_ROW_MODES: tuple[tuple[str, dict[str, bool]], ...] = (
+    ("task-ref", {"read": True, "key_share": True}),
+    ("task", {"key_share": True}),
+    ("task-del", {}),
+)
+
+
+async def lock_task_rows(
+    session: AsyncSession,
+    *,
+    tasks: Iterable[UUID] = (),
+    referenced: Iterable[UUID] = (),
+    deleted: Iterable[UUID] = (),
+) -> None:
+    """The task stage in one id-ordered pass: *deleted* rows `FOR UPDATE`, written
+    *tasks*, and rows *referenced* by foreign key in that check's `FOR KEY SHARE`."""
+    from ge_api.services.lock_order import held, reach_all
+
+    asked = dict.fromkeys(referenced, 0) | dict.fromkeys(tasks, 1)
+    asked |= dict.fromkeys(deleted, 2)
+    names = [f"{prefix}:{t}" for t, m in asked.items() for prefix, _ in _ROW_MODES[m:]]
+    have = held(session, "tasks", names)
+    rowkeys = {
+        f"{_ROW_MODES[m][0]}:{t}": (t, m)
+        for t, m in asked.items()
+        if not any(f"{prefix}:{t}" in have for prefix, _ in _ROW_MODES[m:])
+    }
+    new = sorted(rowkeys[k] for k in reach_all(session, "tasks", list(rowkeys)))
+    for mode, run in groupby(new, key=itemgetter(1)):
+        await session.execute(
+            sa.select(Task.task_id)
+            .where(Task.task_id == sa.any_(uuid_array([t for t, _ in run])))
+            .order_by(Task.task_id)
+            .with_for_update(**_ROW_MODES[mode][1])
+        )
+
+
 # Review (2026-12-05, #3585): kept beside the count refresh, not in its own module.
 # `lock_canonical_members` and this entry point take one order through the same
 # `_expand_families`, `_reach_members` and `_lock_member_rows`; a split would import
@@ -712,27 +774,9 @@ async def lock_task_writes(
     """Before the first trigger-firing write, lock the *tasks* it writes or *referenced*
     by foreign key, then each member row and task key (*keys* too) its writes lock."""
     from ge_api.db.session import SETTLED_KEY
-    from ge_api.services.lock_order import held, reach_all
 
-    written = sorted(set(tasks))
-    # A foreign key's check takes its task row `FOR KEY SHARE`, so a referenced row is
-    # taken here in that mode, in id order with the written rows, before member rows.
-    shares = set(referenced) - set(written)
-    shares -= {
-        UUID(k[5:]) for k in held(session, "tasks", (f"task:{t}" for t in shares))
-    }
-    rowkeys = {f"task:{t}": t for t in written} | {f"task-ref:{t}": t for t in shares}
-    new = sorted(rowkeys[k] for k in reach_all(session, "tasks", list(rowkeys)))
-    for shared, run in groupby(new, key=shares.__contains__):
-        # Review (2026-12-05, #3585): for a written row `key_share=True` renders `FOR
-        # NO KEY UPDATE`, not `FOR KEY SHARE`; it conflicts with the taxonomy trigger's
-        # same lock, so both serialize, and passes the key checks `FOR UPDATE` blocks.
-        await session.execute(
-            sa.select(Task.task_id)
-            .where(Task.task_id == sa.any_(uuid_array(list(run))))
-            .order_by(Task.task_id)
-            .with_for_update(read=shared, key_share=True)
-        )
+    written = sorted(set(tasks))  # Read once: a caller may pass a one-shot result.
+    await lock_task_rows(session, tasks=written, referenced=referenced)
     # A written task's statement trigger also rewrites the keys of forks returned to it.
     keyed = {*written, *keys}
     if written:
@@ -750,30 +794,20 @@ async def lock_task_writes(
         dataset_ids=dataset_ids,
         run_job_ids=run_jobs,
     )
-    # The commit's drain also locks the families of runs queued on these (`_drain`).
-    queued = set(session.info.get(SETTLED_KEY) or ())
-    if expanded:
-        orgs = text_array(org for org, _ in expanded)
-        names = text_array(name for _, name in expanded)
-        rows = await session.execute(
-            sa.select(ScoreRefreshQueue.job_id)
-            .where(
-                in_arrays(
-                    (ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name),
-                    orgs,
-                    names,
-                ),
-                ScoreRefreshQueue.job_id.is_not(None),
-            )
-            .distinct()
-        )
-        queued.update(job for (job,) in rows.all())
-    if queued - run_jobs:
-        expanded = await _expand_families(
-            session, families=expanded, run_job_ids=queued - run_jobs
-        )
-    # A refresh of any of these takes one hop more: a fork's parent, its other forks.
-    expanded = await _expand_families(session, families=expanded)
+    # The drain expands a queued family by its queued and settled runs and a fork hop,
+    # so repeat both until a pass adds no family; a job found then runs on held ones.
+    settled = set(session.info.get(SETTLED_KEY) or ())
+    while True:
+        jobs = (settled | await _queued_jobs(session, expanded)) - run_jobs
+        grown = await _expand_families(session, families=expanded, run_job_ids=jobs)
+        if set(grown) <= set(expanded):
+            break
+        run_jobs |= jobs
+        expanded = grown
+    # Review (2026-12-06, #3619): a run another session queues after this scan can
+    # still widen the drain and raise `LockOrderError`, as `analyze-board.md` states
+    # (STA-413). It fails fast rather than deadlocking; closing it would need every
+    # queue writer to take this order.
     # A family whose member rows this transaction writes later is held already.
     _reach_members(session, expanded, sorted(keyed))
     target_families = await _member_families(session, expanded)

@@ -565,8 +565,8 @@ async def jobs_with_other_tasks(
 async def lock_versions(
     session: AsyncSession, versions: list[tuple[str, str, UUID]]
 ) -> None:
-    """Lock (org, name, task_id) versions for removal: identities, benchmarks by id, the
-    task rows, their run groups (as a save and a launch do), then their member rows."""
+    """Lock (org, name, task_id) versions for removal: identities, benchmarks by id,
+    task rows and those it rewires, run groups (as save and launch do), then members."""
     task_ids = [task_id for _, _, task_id in versions]
     # A version save takes the identity before its benchmarks, and a launch holds its
     # benchmark FOR SHARE before it needs the task, so this order meets both.
@@ -583,12 +583,27 @@ async def lock_versions(
         .order_by(CustomBenchmark.benchmark_id)
         .with_for_update()
     )
-    # The row lock blocks a launch's foreign-key check until the delete ends.
-    await session.execute(
-        sa.select(Task.task_id)
-        .where(Task.task_id.in_(task_ids))
-        .order_by(Task.task_id)
-        .with_for_update()
+    from ge_api.services.canonical_task_counts import lock_task_rows, lock_task_writes
+
+    # A removal rewires each predecessor to its successor (`remove_version`), whose
+    # foreign-key check takes the surviving successor, so all three lock in one pass.
+    # Review (2026-12-06, pre-push): read unlocked, but stable: every other writer
+    # supersedes only with a version it just inserted, under the identity lock above.
+    predecessors = await session.execute(
+        sa.select(Task.task_id).where(Task.superseded_by_task_id.in_(task_ids))
+    )
+    rewired = [task_id for (task_id,) in predecessors.all()]
+    successors = await session.execute(
+        sa.select(Task.superseded_by_task_id).where(
+            Task.task_id.in_(task_ids), Task.superseded_by_task_id.is_not(None)
+        )
+    )
+    # The removed rows' lock blocks a launch's foreign-key check until the delete ends.
+    await lock_task_rows(
+        session,
+        deleted=task_ids,
+        tasks=rewired,
+        referenced=[task_id for (task_id,) in successors.all()],
     )
     # Locked too: a row filed on a group the delete removes would go by cascade.
     await session.execute(
@@ -603,15 +618,9 @@ async def lock_versions(
         .order_by(RunGroup.group_id)
         .with_for_update()
     )
-    from ge_api.services.canonical_task_counts import lock_task_writes
-
-    # A removal also rewires each predecessor to its successor (`remove_version`).
-    predecessors = await session.execute(
-        sa.select(Task.task_id).where(Task.superseded_by_task_id.in_(task_ids))
-    )
     # Then the member rows and keys the removal's deletes write (`lock_order.py`).
     await lock_task_writes(
         session,
-        tasks=[*task_ids, *(task_id for (task_id,) in predecessors.all())],
+        tasks=[*task_ids, *rewired],
         families=[(org, name) for org, name, _ in versions],
     )
