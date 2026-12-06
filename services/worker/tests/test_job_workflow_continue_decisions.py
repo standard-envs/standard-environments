@@ -36,8 +36,13 @@ async def test_replayed_waits_get_fresh_patch_ids_and_preserve_admission(
         last_phase=Phase.PREPARE,
         heartbeat_seconds=41,
     )
+
+    def not_suggested() -> bool:
+        """Keep the server from suggesting continuation."""
+        return False
+
     info = SimpleNamespace(
-        first_execution_run_id="first-run", is_continue_as_new_suggested=lambda: False
+        first_execution_run_id="first-run", is_continue_as_new_suggested=not_suggested
     )
     events = []
     reads = 0
@@ -74,11 +79,19 @@ async def test_replayed_waits_get_fresh_patch_ids_and_preserve_admission(
         events.append(("continue", value))
         raise Continued
 
-    monkeypatch.setattr(subject.workflow, "info", lambda: info)
+    def workflow_info():
+        """Return this run's Temporal information."""
+        return info
+
+    def deprecate_patch(_patch):
+        """Ignore patch deprecation at the Temporal boundary."""
+        return None
+
+    monkeypatch.setattr(subject.workflow, "info", workflow_info)
     monkeypatch.setattr(subject.workflow, "execute_activity", activity)
     monkeypatch.setattr(subject.workflow, "wait_condition", wake)
     monkeypatch.setattr(subject.workflow, "patched", patched)
-    monkeypatch.setattr(subject.workflow, "deprecate_patch", lambda _patch: None)
+    monkeypatch.setattr(subject.workflow, "deprecate_patch", deprecate_patch)
     monkeypatch.setattr(subject.workflow, "continue_as_new", continued)
 
     with pytest.raises(Continued):
@@ -115,8 +128,13 @@ async def test_server_suggested_continue_preserves_the_existing_phase(
     request = JobInput(
         job_id="job-73", retry_seconds=23, last_phase=Phase.POLL, heartbeat_seconds=37
     )
+
+    def suggested() -> bool:
+        """Ask the workflow to continue immediately."""
+        return True
+
     info = SimpleNamespace(
-        first_execution_run_id="first-run", is_continue_as_new_suggested=lambda: True
+        first_execution_run_id="first-run", is_continue_as_new_suggested=suggested
     )
     activities = []
     continuation = []
@@ -133,10 +151,18 @@ async def test_server_suggested_continue_preserves_the_existing_phase(
         continuation.append(value)
         raise Continued
 
-    monkeypatch.setattr(subject.workflow, "info", lambda: info)
+    def workflow_info():
+        """Return this run's Temporal information."""
+        return info
+
+    def deprecate_patch(_patch):
+        """Ignore patch deprecation at the Temporal boundary."""
+        return None
+
+    monkeypatch.setattr(subject.workflow, "info", workflow_info)
     monkeypatch.setattr(subject.workflow, "execute_activity", activity)
     monkeypatch.setattr(subject.workflow, "patched", patched)
-    monkeypatch.setattr(subject.workflow, "deprecate_patch", lambda _patch: None)
+    monkeypatch.setattr(subject.workflow, "deprecate_patch", deprecate_patch)
     monkeypatch.setattr(subject.workflow, "continue_as_new", continued)
 
     with pytest.raises(Continued):
