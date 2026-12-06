@@ -94,3 +94,10 @@
   status: pass
   method: "Read the lock-order paragraph against lock_task_writes (the referenced selector and its sorted task-row pass), fork_run_returns.return_runs, lock_benchmark_writes and test_member_lock_order.py (_exits, _guards, DELEGATED, _callers) at this head. The rest of the note was not re-read."
   details: "Added the task stage's foreign-key-referenced rows (referenced), the guard's commit-then-return and guarded-expression rules, and the DELEGATED caller check (STA-413 review round 3)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-413-member-key-lock-order"
+  at: "2026-12-06T00:32:15.728706Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order paragraph against lock_task_writes (FOR KEY SHARE runs for referenced rows, task-ref keys, lock_order.held), bundles.identity_versions and its index_prepared_bundles and ingest lock_batch callers, and task_deletion.lock_versions' predecessor rows at this head. The rest of the note was not re-read."
+  details: "Referenced rows now lock FOR KEY SHARE in id order with written rows; rows a write updates (superseded and refreshed versions, rewired predecessors) are locked as written (STA-413 review round 4)."

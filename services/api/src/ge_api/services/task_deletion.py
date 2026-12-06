@@ -605,9 +605,13 @@ async def lock_versions(
     )
     from ge_api.services.canonical_task_counts import lock_task_writes
 
+    # A removal also rewires each predecessor to its successor (`remove_version`).
+    predecessors = await session.execute(
+        sa.select(Task.task_id).where(Task.superseded_by_task_id.in_(task_ids))
+    )
     # Then the member rows and keys the removal's deletes write (`lock_order.py`).
     await lock_task_writes(
         session,
-        tasks=task_ids,
+        tasks=[*task_ids, *(task_id for (task_id,) in predecessors.all())],
         families=[(org, name) for org, name, _ in versions],
     )

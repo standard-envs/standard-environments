@@ -1916,10 +1916,15 @@ or settled by the transaction (which the commit's drain locks), and the keys of 
 returned to a task it writes (which that task's trigger rewrites). Any family it holds
 may be refreshed later, and that refresh expands one more hop over fork returns, so the
 entry point holds that hop too: a fork's parent reaches the parent's other returned
-forks. Its task stage also takes, in the same sorted pass, the task rows a write's
-foreign keys check (`referenced`: a fork return's fork and parent, the tasks a
-membership write adds), since that check waits on a deletion, visibility change or
-review move holding the row `FOR UPDATE` before member rows. A family outside its set
+forks. Its task stage also takes the task rows a write's foreign keys check
+(`referenced`: a fork return's fork and parent, the tasks a membership write adds) in
+that check's own `FOR KEY SHARE` mode, in id order with the written rows, since the
+check waits on a deletion, visibility change or review move holding the row
+`FOR UPDATE` before member rows; a referenced row a later call writes is locked again.
+Rows a write updates count as written: a publication or ingest batch locks every
+version of the identities it indexes (`identity_versions`), since a new version
+supersedes the newest and a re-index refreshes its own, and a removal locks the
+predecessors it rewires. A family outside its set
 raises `LockOrderError` rather than waiting; a commit by another session that
 adds member rows, a queued run or a return between the lock and that refresh can still
 raise there. `reach_all` records a stage's keys in one pass over the held records.

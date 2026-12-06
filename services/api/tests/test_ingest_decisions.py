@@ -339,7 +339,10 @@ async def test_a_batch_locks_no_member_rows_for_versions_it_will_not_write(monke
         ),
     )
     session = AsyncMock()
-    session.scalars.return_value = [digests[1], digests[2]]
+    # The indexed digests, then every version of the identities the batch may write,
+    # which a new version supersedes or a rehash refreshes (`identity_versions`).
+    versions = [object(), object()]
+    session.scalars.side_effect = [[digests[1], digests[2]], versions]
     storage: Any = object()
     principal: Any = object()
     await ingest.ingest_dataset(
@@ -350,10 +353,10 @@ async def test_a_batch_locks_no_member_rows_for_versions_it_will_not_write(monke
         commit_every=0,
         record_images=False,
     )
-    lock_writes.assert_awaited_once_with(
-        session,
-        families=[("example", "task-0"), ("example", "task-2"), ("example", "task-3")],
-    )
+    written = [("example", "task-0"), ("example", "task-2"), ("example", "task-3")]
+    lock_writes.assert_awaited_once_with(session, tasks=versions, families=written)
+    (statement,) = session.scalars.await_args.args
+    assert str(statement) == str(ingest.identity_versions(written))
 
 
 def test_one_mismatch_in_ten_checked_digests_stops_the_import():

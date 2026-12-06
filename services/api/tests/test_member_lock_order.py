@@ -918,6 +918,46 @@ async def test_a_publication_locks_its_orgs_before_member_rows(
 
 
 @pytest.mark.asyncio
+async def test_a_publication_locks_the_versions_it_supersedes_as_written(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new version supersedes its identity's newest row, which a visibility change
+    holds before member rows, so a publication locks that row as written first."""
+    from ge_api.services import bundles
+    from ge_core.ports.identity import Principal, Role
+
+    newest, held = uuid4(), {}
+
+    async def members(_session: object, **named: object) -> None:
+        """Record the entry point's selectors, then stop before the bundle's writes."""
+        held.update(named)
+        raise LookupError("stop")
+
+    async def scalars(statement: Any) -> list[UUID]:
+        """The identity's versions answer with its newest row, and other reads none."""
+        return [newest] if str(statement) == versions else []
+
+    versions = str(bundles.identity_versions([("o", "t")]))
+    found = MagicMock(**{"tuples.return_value": []})
+    session = AsyncMock(execute=AsyncMock(return_value=found), scalars=scalars)
+    monkeypatch.setattr(bundles, "lock_task_identities", AsyncMock())
+    monkeypatch.setattr(bundles, "org_refusals", AsyncMock(return_value=[None]))
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", members)
+    item = SimpleNamespace(
+        digest="sha256:" + "c" * 64,
+        metadata=SimpleNamespace(org="o", name="t", qualified_name="o/t"),
+    )
+    with pytest.raises(LookupError):
+        await bundles.index_prepared_bundles(
+            session,
+            Principal(user_id="u1", role=Role.CONTRIBUTOR),
+            [item],
+            member_families=[("o", "t")],
+        )
+    assert held["tasks"] == [newest]
+
+
+@pytest.mark.asyncio
 async def test_revalidating_a_fork_holds_its_parents_other_returned_forks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -954,18 +994,34 @@ async def test_revalidating_a_fork_holds_its_parents_other_returned_forks(
 async def test_rows_a_foreign_key_references_lock_with_the_written_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A foreign key's check takes its task row, so a referenced row locks in the same
-    id-ordered pass as a written one, before member rows, and adds no key of its own."""
+    """A foreign key's check takes its task row `FOR KEY SHARE`, so a referenced row
+    locks in that mode, in id order with written ones, and adds no key of its own."""
     _families(monkeypatch, ("o", "t"))
     seen: list[str] = []
     low, high = UUID(int=1), UUID(int=2)
     await canonical_task_counts.lock_task_writes(
         _session(seen), tasks=[high], referenced=[low]
     )
-    tasks, forks, *_, keys, _custom = seen
-    assert tasks.endswith("ORDER BY tasks.task_id FOR NO KEY UPDATE")
-    assert tasks.index(str(low)) < tasks.index(str(high))
+    shared, written, forks, *_, keys, _custom = seen
+    assert str(low) in shared and shared.endswith("FOR KEY SHARE")
+    assert str(high) in written and written.endswith("FOR NO KEY UPDATE")
     assert str(low) not in forks and str(low) not in keys and str(high) in keys
+
+
+@pytest.mark.asyncio
+async def test_a_referenced_row_locked_later_as_written_is_locked_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row first only referenced is held `FOR KEY SHARE`, too weak for a write, so a
+    later write of it locks it again; a row held as written is not re-locked shared."""
+    _families(monkeypatch)
+    seen: list[str] = []
+    session, row = _session(seen), uuid4()
+    await canonical_task_counts.lock_task_writes(session, referenced=[row])
+    await canonical_task_counts.lock_task_writes(session, tasks=[row])
+    await canonical_task_counts.lock_task_writes(session, referenced=[row])
+    shared, written = [sql for sql in seen if "FROM tasks" in sql and "FOR " in sql]
+    assert shared.endswith("FOR KEY SHARE") and written.endswith("FOR NO KEY UPDATE")
 
 
 @pytest.mark.asyncio
@@ -998,7 +1054,7 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A removal's version locks end in the one entry point, after the benchmark, task
-    and run group rows its deletes meet, with those task rows and their families."""
+    and run group rows its deletes meet, with those rows, predecessors and families."""
     from ge_api.services import task_deletion
 
     seen: list[str] = []
@@ -1011,11 +1067,16 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
 
     monkeypatch.setattr(task_deletion, "lock_task_identities", AsyncMock())
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", writes)
-    await task_deletion.lock_versions(_session(seen), [("o", "t", task_id)])
-    *rows, last = seen
+    previous = uuid4()
+    session = _session(seen, {"tasks": [(previous,)]})
+    await task_deletion.lock_versions(session, [("o", "t", task_id)])
+    *rows, predecessors, last = seen
     assert [sql.split("FROM ")[1].split()[0] for sql in rows] == [
         "custom_benchmarks",
         "tasks",
         "run_groups",
     ]
-    assert last == f"lock_task_writes {dict(tasks=[task_id], families=[('o', 't')])}"
+    # The removal rewires the predecessor (`remove_version`), so it locks as written.
+    assert f"tasks.superseded_by_task_id IN ('{task_id}')" in predecessors
+    held = dict(tasks=[task_id, previous], families=[("o", "t")])
+    assert last == f"lock_task_writes {held}"

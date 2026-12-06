@@ -735,6 +735,12 @@ def _named(
     )
 
 
+def identity_versions(pairs: Sequence[tuple[str, str]]) -> sa.Select[tuple[UUID]]:
+    """Every version of *pairs*: indexing one supersedes its newest and may re-index any
+    other's digest, so a batch locks them all as written before member rows."""
+    return sa.select(Task.task_id).where(_named(Task.org, Task.name, pairs))
+
+
 # The one indexer, which `index_prepared_bundle` calls with one bundle; moving it out
 # would give #2850 a second purpose, and its PR body gives the size reason (Git rule 3).
 async def index_prepared_bundles(
@@ -839,7 +845,10 @@ async def index_prepared_bundles(
         # the first write (`lock_order.py`).
         await lock_task_writes(
             session,
-            tasks=[task.task_id for task in existing.values()],
+            tasks=[
+                *(task.task_id for task in existing.values()),
+                *await session.scalars(identity_versions(pairs)),
+            ],
             families=[*pairs, *member_families],
         )
 

@@ -190,6 +190,16 @@ def library_score_is_fenced(
     )
 
 
+def held(
+    session: AsyncSession | Session, stage: Stage, keys: Iterable[str]
+) -> set[str]:
+    """Those of *keys* this transaction holds in *stage*, recording nothing."""
+    chain = _open(session)
+    records = session.info.get(_LOCKS, ()) if chain else ()
+    found = {k for s, k, t in records if s == stage and _outermost(t) is chain[-1]}
+    return found.intersection(keys)
+
+
 def held_owners(session: AsyncSession | Session, owners: Iterable[UUID]) -> set[UUID]:
     """Those of *owners* whose lock (`lock_owners`) this transaction holds."""
     chain = _open(session)

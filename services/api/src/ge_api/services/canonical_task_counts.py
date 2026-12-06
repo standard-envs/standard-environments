@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Any
 from uuid import UUID
 
@@ -711,22 +712,26 @@ async def lock_task_writes(
     """Before the first trigger-firing write, lock the *tasks* it writes or *referenced*
     by foreign key, then each member row and task key (*keys* too) its writes lock."""
     from ge_api.db.session import SETTLED_KEY
-    from ge_api.services.lock_order import reach_all
+    from ge_api.services.lock_order import held, reach_all
 
     written = sorted(set(tasks))
-    # A foreign key's check takes its task row `FOR KEY SHARE`; one sorted pass takes
-    # it here first, as a task row written, so no member row is held while it waits.
-    locking = sorted({*written, *referenced})
-    begun = set(reach_all(session, "tasks", [f"task:{task}" for task in locking]))
-    if new := [task for task in locking if f"task:{task}" in begun]:
-        # Review (2026-12-05, #3585): `key_share=True` renders `FOR NO KEY UPDATE`, not
-        # `FOR KEY SHARE`; it conflicts with the taxonomy trigger's same lock, so both
-        # serialize here, and unlike `FOR UPDATE` it lets foreign-key checks through.
+    # A foreign key's check takes its task row `FOR KEY SHARE`, so a referenced row is
+    # taken here in that mode, in id order with the written rows, before member rows.
+    shares = set(referenced) - set(written)
+    shares -= {
+        UUID(k[5:]) for k in held(session, "tasks", (f"task:{t}" for t in shares))
+    }
+    rowkeys = {f"task:{t}": t for t in written} | {f"task-ref:{t}": t for t in shares}
+    new = sorted(rowkeys[k] for k in reach_all(session, "tasks", list(rowkeys)))
+    for shared, run in groupby(new, key=shares.__contains__):
+        # Review (2026-12-05, #3585): for a written row `key_share=True` renders `FOR
+        # NO KEY UPDATE`, not `FOR KEY SHARE`; it conflicts with the taxonomy trigger's
+        # same lock, so both serialize, and passes the key checks `FOR UPDATE` blocks.
         await session.execute(
             sa.select(Task.task_id)
-            .where(Task.task_id == sa.any_(uuid_array(new)))
+            .where(Task.task_id == sa.any_(uuid_array(list(run))))
             .order_by(Task.task_id)
-            .with_for_update(key_share=True)
+            .with_for_update(read=shared, key_share=True)
         )
     # A written task's statement trigger also rewrites the keys of forks returned to it.
     keyed = {*written, *keys}

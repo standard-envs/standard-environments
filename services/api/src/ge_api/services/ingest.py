@@ -180,6 +180,7 @@ from ge_api.services.bundles import (
     TaskIdentityInAuthoring,
     TaskOrgRefused,
     harbor_content_digest,
+    identity_versions,
     ingest_bundle,
     lock_task_identities,
     parse_bundle,
@@ -632,15 +633,17 @@ async def ingest_dataset(
                 sa.select(Task.digest).where(Task.digest == sa.any_(digests))
             )
         )
+        written = [
+            (org, name)
+            for at, (entry, (org, _, name)) in enumerate(
+                zip(chunk, names, strict=True), start
+            )
+            if entry.digest not in indexed or at in sample
+        ]
         await lock_task_writes(
             session,
-            families=[
-                (org, name)
-                for at, (entry, (org, _, name)) in enumerate(
-                    zip(chunk, names, strict=True), start
-                )
-                if entry.digest not in indexed or at in sample
-            ],
+            tasks=await session.scalars(identity_versions(written)) if written else (),
+            families=written,
         )
 
     # The build context uploads before any lock, because the upload writes no row and
