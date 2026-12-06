@@ -1015,7 +1015,7 @@ export function useAgentRoster(devUserId: string, pluginPicks = false, enabled =
   // only the current identity's client, whose agentVerdicts.list reads that viewer's own marker, and useZeroRows keys rows by
   // client and id without keepWhilePending, so after a viewer switch this hook sees pending, never the last viewer's marker;
   // every caller's devUserId is identity.userId.
-  const fromZero =Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
+  const fromZero = Array.isArray(rows) && rows.length === 1 && rows[0]?.userId === devUserId;
   const pending = rows === ZERO_PENDING;
   const rest = enabled && !fromZero && !pending;
   // Events keep a cached fallback current while Zero waits, without starting a GET.
