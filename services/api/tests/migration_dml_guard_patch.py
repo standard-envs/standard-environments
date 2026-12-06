@@ -391,7 +391,7 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
 UNSAFE_MODULE_DICT_KEYS = frozenset(
     {"__builtins__", "__dict__", "builtins", "modules", "sys", "types", "sqlalchemy"}
 )
-_SAFE_ELEM_BUILTINS = frozenset({"len", "bool", "print", "str", "repr"})
+SAFE_ELEM_BUILTINS = frozenset({"len", "bool", "print", "str", "repr"})
 
 
 def _elem_root(node: ast.AST) -> str | None:
@@ -424,6 +424,10 @@ def has_elem_escape(
         return True
     if isinstance(node, ast.AugAssign) and _elem_root(node.target) in targets:
         return True
+    if isinstance(node, ast.NamedExpr):
+        return has_elem_escape(
+            node.value, targets, shadowed, allow_calls=allow_calls, allow_bare=False
+        )
     if isinstance(node, ast.Call):
         fn, res = node.func, _ast.resolve_getattr_expr(node.func) or node.func
         if isinstance(res, ast.Attribute) and (
@@ -445,7 +449,7 @@ def has_elem_escape(
         if not allow_calls and not (
             isinstance(fn, ast.Name)
             and fn.id not in shadowed
-            and fn.id in _SAFE_ELEM_BUILTINS
+            and fn.id in SAFE_ELEM_BUILTINS
         ):
             return any(
                 has_elem_escape(

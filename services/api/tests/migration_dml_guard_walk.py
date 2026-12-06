@@ -10,7 +10,7 @@ import migration_dml_guard_aliases as _al
 import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
-from migration_dml_guard_patch import has_elem_escape
+from migration_dml_guard_patch import SAFE_ELEM_BUILTINS, has_elem_escape
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,11 +219,13 @@ def bind_assignment(
 _FOR_ITER_CONTAINER_METHODS = frozenset({"keys", "values", "items"})
 _KEY_OR_SCALAR_CONTAINER_METHODS = frozenset({"keys", "count", "index"})
 _SCALAR_CONTAINER_BUILTINS = frozenset({"len", "bool"})
+_COMPREHENSION_CONSUMERS = _SCALAR_CONTAINER_BUILTINS | {"print", "any", "all"}
 _ITER_CONTAINER_BUILTINS = frozenset({"tuple", "sorted", "reversed", "enumerate"})
 CONTAINER_BUILTINS = frozenset(
-    _SCALAR_CONTAINER_BUILTINS
+    _COMPREHENSION_CONSUMERS
+    | SAFE_ELEM_BUILTINS
     | _ITER_CONTAINER_BUILTINS
-    | {"tuple", "set", "frozenset"}
+    | {"set", "frozenset"}
 )
 
 
@@ -414,7 +416,7 @@ def _scan_container_escapes(
         if (
             isinstance(fn, ast.Name)
             and fn.id not in shadowed
-            and fn.id in (_SCALAR_CONTAINER_BUILTINS | {"print", "any", "all"})
+            and fn.id in _COMPREHENSION_CONSUMERS
         ):
             comp_nodes = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
             for arg in (*node.args, *(kw.value for kw in node.keywords)):

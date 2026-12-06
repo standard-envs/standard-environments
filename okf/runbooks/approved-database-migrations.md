@@ -34,6 +34,7 @@ covers:
   - "services/api/tests/migration_dml_guard_walk.py"
   - "services/api/tests/test_migration_dml_guard.py"
   - "services/api/tests/test_migration_dml_guard_sa.py"
+  - "services/api/tests/test_migration_dml_guard_closures.py"
   - "services/api/tests/test_migration_dml_guard_scopes.py"
   - "services/api/tests/test_migration_dml_guard_sinks.py"
 verified:
@@ -310,7 +311,9 @@ or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` 
 `ADD COLUMN ... DEFAULT`, or `GENERATED ... STORED` inside `.execute(...)` are not flagged statically.
 The static walk keeps closure definitions local in mutually exclusive `if`, `match`,
 and ordinary exception-handler/else branches, then retains all possible definitions at
-the join; a try body can reach its handlers, and except-star handlers can coexecute.
+the join; a try body can reach its handlers, and except-star handlers can coexecute. The scanner
+checks shadowing for every trusted container/element builtin and treats a filter
+assignment exporting a mutable element as an escape.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while

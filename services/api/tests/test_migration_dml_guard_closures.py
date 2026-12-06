@@ -1,0 +1,132 @@
+"""Regression cases for closure joins and mutable-element tracking."""
+
+import pytest
+from migration_dml_guard_support import migration_dml_violations
+
+
+def test_dml_guard_keeps_mutually_exclusive_closures_local() -> None:
+    """A helper from an untaken branch cannot invalidate the other branch's list."""
+    source = (
+        "from alembic import op\n"
+        "def upgrade(legacy=False):\n"
+        "    if legacy:\n"
+        "        def add_index(statement):\n"
+        "            statements.append(statement)\n"
+        "        statements = []\n"
+        '        add_index("CREATE INDEX legacy_idx ON t (x)")\n'
+        "        for statement in statements:\n"
+        "            # bounded: exactly one schema index in the legacy branch\n"
+        "            op.execute(statement)\n"
+        "    else:\n"
+        '        statements = ["CREATE INDEX current_idx ON t (x)"]\n'
+        "        for statement in statements:\n"
+        "            op.execute(statement)\n"
+    )
+    assert migration_dml_violations(source, "m.py") == []
+
+
+@pytest.mark.parametrize("branch", ["match", "except", "try-else"])
+def test_dml_guard_keeps_other_exclusive_closures_local(branch: str) -> None:
+    """Exclusive match cases, handlers and else cannot share definitions."""
+    if branch == "match":
+        opening = "    match legacy:\n        case True:\n"
+        next_branch = "        case False:\n"
+        indent = "            "
+    else:
+        opening = (
+            "    try:\n"
+            "        if legacy:\n"
+            "            raise LookupError()\n"
+            + ("        raise ValueError()\n" if branch == "except" else "")
+            + "    except LookupError:\n"
+        )
+        next_branch = (
+            "    except ValueError:\n" if branch == "except" else "    else:\n"
+        )
+        indent = "        "
+    source = (
+        "from alembic import op\n"
+        "def upgrade(legacy=False):\n"
+        f"{opening}"
+        f"{indent}def add_index(statement):\n"
+        f"{indent}    statements.append(statement)\n"
+        f"{indent}statements = []\n"
+        f'{indent}add_index("CREATE INDEX legacy_idx ON t (x)")\n'
+        f"{indent}for statement in statements:\n"
+        f"{indent}    # bounded: one legacy index\n"
+        f"{indent}    op.execute(statement)\n"
+        f"{next_branch}"
+        f'{indent}statements = ["CREATE INDEX current_idx ON t (x)"]\n'
+        f"{indent}for statement in statements:\n"
+        f"{indent}    op.execute(statement)\n"
+    )
+    assert migration_dml_violations(source, "m.py") == []
+
+
+def test_dml_guard_retains_possible_closures_after_branch_join() -> None:
+    """A closure that may exist after an if still makes later SQL uncertain."""
+    source = (
+        "from alembic import op\n"
+        "def upgrade(legacy=False):\n"
+        "    if legacy:\n"
+        "        def add_index(statement):\n"
+        "            statements.append(statement)\n"
+        '    statements = ["CREATE INDEX current_idx ON t (x)"]\n'
+        "    if legacy:\n"
+        '        add_index("CREATE INDEX legacy_idx ON t (x)")\n'
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert len(migration_dml_violations(source, "m.py")) == 1
+
+
+@pytest.mark.parametrize("consumer", ["print", "any", "all"])
+def test_shadowed_consumers_do_not_hide_mutable_sql_changes(consumer: str) -> None:
+    """A rebound scalar consumer can change a mutable SQL object."""
+    source = (
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        f"    def {consumer}(items):\n"
+        '        items[0].text = "CREATE INDEX replacement_idx ON t (x)"\n'
+        '    statements = [sa.text("SELECT 1")]\n'
+        f"    {consumer}([statement for statement in statements])\n"
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert len(migration_dml_violations(source, "m.py")) == 1
+
+
+def test_comprehension_filter_binding_does_not_hide_mutable_sql_change() -> None:
+    """A filter's bound element may be reassigned outside the comprehension."""
+    source = (
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    statements = [sa.text("SELECT 1")]\n'
+        "    [0 for statement in statements if (saved := statement) is not None]\n"
+        '    saved.text = "CREATE INDEX replacement_idx ON t (x)"\n'
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert len(migration_dml_violations(source, "m.py")) == 1
+
+
+@pytest.mark.parametrize("consumer", ["str", "repr"])
+def test_shadowed_element_consumers_do_not_hide_mutable_sql_changes(
+    consumer: str,
+) -> None:
+    """A replacement element formatter is not a harmless builtin read."""
+    source = (
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        f"    def {consumer}(statement):\n"
+        '        statement.text = "CREATE INDEX replacement_idx ON t (x)"\n'
+        '        return "formatted"\n'
+        '    statements = [sa.text("SELECT 1")]\n'
+        f"    [0 for statement in statements if {consumer}(statement)]\n"
+        "    for statement in statements:\n"
+        "        op.execute(statement)\n"
+    )
+    assert len(migration_dml_violations(source, "m.py")) == 1
