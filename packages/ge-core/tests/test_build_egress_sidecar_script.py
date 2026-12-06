@@ -11,24 +11,34 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "build_egress_sidecar_image.py"
 
 
-def _hold_commit_lock(version: str, root: str, entered, release) -> None:
-    """Hold one commit lock in a separate process."""
+def _main_hold(version: str, root: str, entered, release) -> None:
+    """Run `main` and hold its publication open."""
     module = _module()
     module.LOCK_ROOT = Path(root)
-    with module._tag_lock(version):
+
+    def publish(args, tag: str) -> int:
+        """Signal entry and wait for the parent's release."""
         entered.set()
         release.wait()
+        return 0
+
+    module._publish = publish
+    module.main(["--image-version", version])
 
 
-def _probe_commit_lock(version: str, root: str, blocked) -> None:
-    """Prove the commit lock is held, without waiting on it."""
+def _main_take(version: str, root: str, attempted, entered) -> None:
+    """Run `main` as the competing builder."""
     module = _module()
-    path = Path(root) / f"{version}.lock"
-    with path.open("w") as handle:
-        try:
-            module.fcntl.flock(handle, module.fcntl.LOCK_EX | module.fcntl.LOCK_NB)
-        except BlockingIOError:
-            blocked.set()
+    module.LOCK_ROOT = Path(root)
+    attempted.set()
+
+    def publish(args, tag: str) -> int:
+        """Signal that publication entered."""
+        entered.set()
+        return 0
+
+    module._publish = publish
+    module.main(["--image-version", version])
 
 
 def _module():
@@ -164,24 +174,28 @@ def test_main_returns_the_docker_failure(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_a_commit_lock_serializes_separate_processes(tmp_path: Path) -> None:
-    """The file lock, not a process-local lock, serializes Build processes."""
+    """Two `main` processes for one commit cannot enter publication together."""
     context = multiprocessing.get_context("fork")
     version = "sha-" + "a" * 40
     entered = context.Event()
-    blocked = context.Event()
+    attempted = context.Event()
+    second_entered = context.Event()
     release = context.Event()
     one = context.Process(
-        target=_hold_commit_lock, args=(version, str(tmp_path), entered, release)
+        target=_main_hold, args=(version, str(tmp_path), entered, release)
     )
     two = context.Process(
-        target=_probe_commit_lock, args=(version, str(tmp_path), blocked)
+        target=_main_take,
+        args=(version, str(tmp_path), attempted, second_entered),
     )
     try:
         one.start()
         assert entered.wait(2)
         two.start()
-        assert blocked.wait(2)
+        assert attempted.wait(2)
+        assert not second_entered.wait(0.2)
     finally:
         release.set()
         one.join(2)
         two.join(2)
+    assert second_entered.wait(1)
