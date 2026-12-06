@@ -25,6 +25,7 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["border: 1px solid rgb(0, 0, 0)", true],
     ["border-top: 2px solid hsl(0 0% 0%)", true],
     ["border: inherit", true],
+    ["background: #fff/**/0", true],
     ["border: initial", false],
     ["--footer-accent: var(--button-text)", false],
     ["color: var(--plain)", false],
@@ -41,6 +42,7 @@ test("a footer-link declaration counts as a button's box only when it draws one"
     ["background-color: rgb(0 0 0 / 0%)", false],
     ["background: transparent !important", false],
     ["background: transparent ! important", false],
+    ["background: transparent !important /* reset */", false],
     ["background: transparent /* was var(--button) */", false],
     ["background: #0000", false],
     ["padding: 0 0", false],
@@ -70,11 +72,22 @@ test("a rule body splits into declarations at semicolons outside strings and cal
     ["content", "var(--brand)"],
     ["--x", '"\\48 arbor"'],
   ]);
+  // A comment keeps the tokens on each side apart, as CSS reads them, so `1/**/px` is never the length `1px`.
+  assert.deepEqual(declarations("padding: 1/**/px; background: #fff/**/0"), [
+    ["padding", "1 px"],
+    ["background", "#fff 0"],
+  ]);
   // A bracket or brace inside an unquoted `url()` is text, so it opens no block that would hide the declaration after it.
   assert.deepEqual(declarations("--icon: url(icon[.svg); padding: 4px; background: URL(x{y); content: 'Harbor'"), [
     ["--icon", "url(icon[.svg)"],
     ["padding", "4px"],
     ["background", "url(x{y)"],
+    ["content", "'harbor'"],
+  ]);
+  // CSS decodes a name before it looks for `url(`, so `ur\6c(` and `\75 rl(` open that token too.
+  assert.deepEqual(declarations(String.raw`background: ur\6c(x{y); --icon: \75 rl(icon[.svg); content: 'Harbor'`), [
+    ["background", String.raw`ur\6c(x{y)`],
+    ["--icon", String.raw`\75 rl(icon[.svg)`],
     ["content", "'harbor'"],
   ]);
   // Only a whole `url(` name opens that token, so `image-url(` is a call that its own `)` closes.
@@ -87,10 +100,18 @@ test("a rule body splits into declarations at semicolons outside strings and cal
     ["content", '"url(x"'],
     ["background", "url(y)"],
   ]);
-  const page =["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
+  // A stray `)` or `]` closes nothing, so the next `;` still ends its declaration.
+  assert.deepEqual(declarations("color: red); padding: 4px]; background: blue"), [
+    ["color", "red)"],
+    ["padding", "4px]"],
+    ["background", "blue"],
+  ]);
+  const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, 'footer::after { background: url(x{y); content: "Harbor" }', [page]), ["x.html: footer::after"]);
+  assert.deepEqual(footerReach(harborAim, String.raw`footer::after { background: u\72l(x{y); content: "Harbor" }`, [page]), ["x.html: footer::after"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: url(icon[.svg); padding: 4px }", [page]), ["x.html: footer a"]);
   assert.deepEqual(footerReach(buttonAim, "footer a { --icon: image-url(var(--asset)); padding: 4px }", [page]), ["x.html: footer a"]);
+  assert.deepEqual(footerReach(buttonAim, "footer a { color: red); background: var(--button) }", [page]), ["x.html: footer a"]);
 });
 
 /** Checks a brace inside a string, comment or unquoted `url()` neither opens nor closes a rule, so a rule showing "Harbor {}" is read whole and reported. */
@@ -105,8 +126,24 @@ test("a brace inside a string, comment or unquoted url() leaves its rule whole",
     { selectors: ["b"], body: " background: URL( x\\){y ) " },
     { selectors: ["c"], body: ' background: url("z)}") ' },
   ]);
+  assert.deepEqual(styleRules(String.raw`d { background: ur\6c(x}y) } e { background: \75 rl(x}y) }`), [
+    { selectors: ["d"], body: String.raw` background: ur\6c(x}y) ` },
+    { selectors: ["e"], body: String.raw` background: \75 rl(x}y) ` },
+  ]);
+  // A `{}` inside a call or `[]` belongs to it, as CSS reads it, so it opens no rule in a value or a selector.
+  assert.deepEqual(styleRules("f { background: var(--x, {}); padding: 4px } g:is(a, {b}) { color: red } h[x='{'] { color: blue }"), [
+    { selectors: ["f"], body: " background: var(--x, {}); padding: 4px " },
+    { selectors: ["g:is(a, {b})"], body: " color: red " },
+    { selectors: ["h[x='{']"], body: " color: blue " },
+  ]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer::after"]);
+  // CSS closes each block still open where the stylesheet ends, so a rule missing its `}` keeps its declarations.
+  assert.deepEqual(styleRules("i { color: red } footer::after { content: 'Harbor}"), [
+    { selectors: ["i"], body: " color: red " },
+    { selectors: ["footer::after"], body: " content: 'Harbor}" },
+  ]);
+  assert.deepEqual(footerReach(harborAim, 'footer::after { content: "Harbor"', [page]), ["x.html: footer::after"]);
   // An escaped brace is text too, so `\}` in a custom property neither ends its rule nor hides the Harbor after it.
   const escaped = '.a\\{ { --x: \\}; } footer::after { --y: \\}; content: "Harbor" }';
   assert.deepEqual(styleRules(escaped), [
@@ -155,6 +192,14 @@ test("a nested rule and a statement at-rule leave each rule's selector and decla
   assert.deepEqual(footerReach(buttonAim, nested, [page]), ["x.html: footer a", "x.html: :is(footer nav) a:hover", 'x.html: :is(footer nav) a[title="&"]']);
 });
 
+/** Checks a keyframe stop is never reported: footerReach skips a percentage stop, which linkedom cannot match, and a `from` or `to`
+ * stop matches no footer element, since linkedom reads it as an element name. */
+test("a keyframe stop styles no footer element and is not reported", () => {
+  const page = ["x.html", '<html><body><footer><nav><a href="/x">x</a></nav></footer></body></html>'];
+  const css = "@keyframes pulse { 0% { padding: 4px } 50%, to { background: var(--button) } from { padding: 2px } }";
+  assert.deepEqual(footerReach(buttonAim, css, [page]), []);
+});
+
 /** Checks harborValue on values the built styles may not contain: each way a value can show Harbor and each it does not. */
 test("a style value names Harbor only when the text it shows does", () => {
   // `--label` reaches `--brand` through a `var()`; `--front` and `--end` each hold half the name; `--plain` shows other text; `--loop` reads itself.
@@ -182,6 +227,7 @@ test("a style value names Harbor only when the text it shows does", () => {
     ["var(--front) var(--end)", true],
     ['"Har" var(--missing,) "bor"', true],
     ['"Har" var(--missing, "bor")', true],
+    ['"Har" var(--missing,"bor")', true],
     ['"Built on" var(--plain)', false],
     ['var(--loop) "Har"', false],
     ['"Har" counter(n) "bor"', false],
@@ -236,6 +282,8 @@ test("a footer rule's state names are read in any case, and its strings and esca
   const page = ["x.html", '<html><body><footer><a href="/x" title=":hover::b,c" class="x:hover">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(buttonAim, css, [page]), ["x.html: footer a:HOVER", "x.html: footer a:NOT(:Hover)", 'x.html: footer a[title*="::"]', 'x.html: footer a[title^=":hover"]', "x.html: .x\\:hover", 'x.html: footer a[title*=","]', 'x.html: :is(footer) a[title$="b,c"]', 'x.html: footer :is(nav, a[title*=","])']);
   assert.deepEqual(footerReach(harborAim, 'footer a::BEFORE { content: "Harbor" }', [page]), ["x.html: footer a::BEFORE"]);
+  // A `)` ends its `:not(`, so a state written after `:not(.external)` belongs to the link itself and is read as reachable.
+  assert.deepEqual(footerReach(buttonAim, "footer a:not(.external):hover { padding: 4px }", [page]), ["x.html: footer a:not(.external):hover"]);
 });
 
 /** Checks a list marker or `counter()` that uses a `@counter-style` whose symbols or suffix show Harbor is reported, including one reached
@@ -249,11 +297,12 @@ test("a footer list marker or counter() that uses a counter style showing Harbor
   assert.deepEqual(footerReach(harborAim, css, [page]), ["x.html: footer li", "x.html: footer ul", "x.html: footer ul a::before"]);
 });
 
-/** Checks harborValue reads each counter-style descriptor that draws text, follows `extends` and `fallback`, and ends a style that extends itself. */
+/** Checks harborValue reads each counter-style descriptor that draws text, follows `extends` and `fallback` but not a `system` keyword such
+ * as `cyclic` that a style is also named, and ends a style that extends itself. */
 test("a counter style shows Harbor through each descriptor that draws text", () => {
-  const styles = Object.entries({ symbols: 'symbols: "Harbor"', additive: 'additive-symbols: 1 "Harbor"', prefix: 'prefix: "Harbor"', suffix: 'suffix: "Harbor"', negative: 'negative: "Harbor"', pad: 'pad: 2 "Harbor"', base: "system: extends symbols", backup: "fallback: symbols", loop: "system: extends loop; fallback: loop", plain: 'symbols: "*"; prefix: "Port"' });
+  const styles = Object.entries({ symbols: 'symbols: "Harbor"', additive: 'additive-symbols: 1 "Harbor"', prefix: 'prefix: "Harbor"', suffix: 'suffix: "Harbor"', negative: 'negative: "Harbor"', pad: 'pad: 2 "Harbor"', base: "system: extends symbols", backup: "fallback: symbols", loop: "system: extends loop; fallback: loop", plain: 'symbols: "*"; prefix: "Port"', cyclic: 'symbols: "Harbor"', fixed: 'symbols: "Harbor"', keyword: 'system: cyclic; symbols: "*"', first: 'system: fixed 2; symbols: "*"' });
   const harbor = harborValue(styleRules(styles.map(/** Writes one counter style. */ ([name, body]) => `@counter-style ${name} { ${body} }`).join(" ")));
-  for (const [name] of styles) assert.equal(harbor(`counter(n, ${name})`), !["loop", "plain"].includes(name), name);
+  for (const [name] of styles) assert.equal(harbor(`counter(n, ${name})`), !["loop", "plain", "keyword", "first"].includes(name), name);
 });
 
 /** Checks a counter style whose pieces spell Harbor only when joined, or with a capital written as an escape, is reported: a prefix and a symbol,
@@ -262,7 +311,7 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
   const harbor = harborValue(
     styleRules(
       '@counter-style a { system: cyclic; prefix: "Har"; symbols: "bor" } @counter-style b { system: cyclic; symbols: "bor" } @counter-style c { system: extends b; prefix: "Har" } ' +
-        '@counter-style d { system: numeric; symbols: "bor" "Har" } @counter-style e { system: additive; additive-symbols: 2 "Ha", 1 rb, 1 "or" } @counter-style f { symbols: "Har" "bour" } ' +
+        '@counter-style d { system: numeric; symbols: "bor" "Har" } @counter-style e { system: additive; additive-symbols: 4 "Ha", 2 rb, 1 "or" } @counter-style f { symbols: "Har" "bour" } ' +
         '@counter-style g { system: cyclic; symbols: "\\48 arbor" } @counter-style h { system: cyclic; prefix: "\\48 \\41 R"; symbols: bor }',
     ),
   );
@@ -272,6 +321,10 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
   assert.deepEqual(anonymous.map(/** Checks one value. */ (value) => harbor(value)), [true, true, false]);
   const page = ["x.html", '<html><body><footer><a href="/x">x</a></footer></body></html>'];
   assert.deepEqual(footerReach(harborAim, 'footer a::after { content: counter(n, symbols(alphabetic "bor" "Har")) }', [page]), ["x.html: footer a::after"]);
+  // A list marker uses an anonymous style directly, so `list-style-type: symbols(cyclic "Harbor")` draws Harbor on its own.
+  const list = ["x.html", '<html><body><footer><ul><li><a href="/x">x</a></li></ul></footer></body></html>'];
+  const markers = 'footer li { list-style-type: symbols(cyclic "Harbor") } footer ul { list-style: symbols(cyclic "Har" "bor") inside } footer ol { list-style: symbols(cyclic "*") }';
+  assert.deepEqual(footerReach(harborAim, markers, [list]), ["x.html: footer li", "x.html: footer ul"]);
 });
 
 /** Checks a `@counter-style` name written with escapes, with or without the space that ends one, and in any case, is read as the name
@@ -279,9 +332,15 @@ test("a counter style whose symbols and affixes spell Harbor only together is re
 test("a counter style named with escapes is matched to its use", () => {
   const css =
     '@counter-style m\\61 rk { symbols: "Harbor" } @counter-style T\\61G { symbols: "Harbor" } @counter-style b\\000061 r { symbols: "Harbor" } ' +
-    '@counter-style lead { system: extends m\\61 rk } @counter-style plain { symbols: "*" }';
+    '@counter-style lead { system: extends m\\61 rk } @counter-style plain { symbols: "*" } ' +
+    // An at-rule's name is decoded and read in any case too, so `@\63 ounter-style` and `@COUNTER-STYLE` each define a style.
+    '@\\63 ounter-style cue { symbols: "Harbor" } @COUNTER-STYLE loud { symbols: "Harbor" }';
   const harbor = harborValue(styleRules(css));
-  assert.deepEqual(["mark", "tag", "bar", "lead", "plain"].map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false]);
+  const names = ["mark", "tag", "bar", "lead", "plain", "cue", "loud"];
+  assert.deepEqual(names.map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false, true, true]);
+  // A name that starts with a digit, or with `-` and a digit, reads as a number unless escaped, so `declarations()` must keep its escape.
+  const digit = harborValue(styleRules('@counter-style \\31 mark { symbols: "Harbor" } @counter-style -\\31 x { symbols: "Harbor" }'));
+  assert.deepEqual(declarations("list-style-type: \\31 mark; content: counter(n, -\\31 x)").map(/** Checks one use. */ ([, value]) => digit(value)), [true, true]);
 });
 
 /** Checks `counter()`, `counters()` and `attr()` read their first argument as a counter or attribute name, and a string as text, so
@@ -333,7 +392,8 @@ test("a typed attr() is read as its attribute's CSS and as its fallback", () => 
   // A typed `attr()` shows its attribute as CSS, so a counter style that CSS names, written in any case, is read.
   const marked = '@counter-style mark { system: cyclic; symbols: "Harbor" } footer a::after { content: attr(data-token type(*)) }';
   const token = /** Builds a page whose footer link carries `value`. */ (name, value) => [name, `<html><body><footer><a href="/x" data-token="${value}">x</a></footer></body></html>`];
-  assert.deepEqual(footerReach(harborAim, marked, [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)")]), ["style.html: footer a::after"]);
+  const tokens = [token("style.html", "counter(n, Mark)"), token("name.html", "counter(mark)"), token("upper.html", "COUNTER(mark)"), token("escaped.html", "counter(n, m\\61 rk)")];
+  assert.deepEqual(footerReach(harborAim, marked, tokens), ["style.html: footer a::after", "escaped.html: footer a::after"]);
 });
 
 /** Checks footerReach reads a `::marker`, which shows generated content on a list item, and a property name written with escapes. */
