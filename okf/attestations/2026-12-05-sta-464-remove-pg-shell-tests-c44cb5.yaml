@@ -31,7 +31,7 @@
   at: "2026-12-05T22:43:27.306291Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because mise.toml lost the control-plane:db:test-transfer task and the note lists two test files as governed sources whose dead helpers (_heard, _sent, _sent_messages) were deleted with no test case added or removed. Searched the note with rg for those helper names, test-transfer and run_zero_tests and found no mention. Did not re-read the rest of the note."
+  method: "Dependency-only: Named only because mise.toml lost the control-plane:db:test-transfer task and the note lists two test files as governed sources: test_live_changes.py lost _heard, and test_studio_in_use_events.py lost _heard, _sent and _sent_messages, with no test case added or removed. Searched the note with rg for those helper names, test-transfer and run_zero_tests and found no mention. Did not re-read the rest of the note."
   details: "Removed one mise task and unused test helpers; no behaviour the note describes changed."
 - note: "okf/architectures/benchmark-builder.md"
   by: "claude/sta-464-remove-pg-shell-tests"
