@@ -77,10 +77,9 @@ function linkHostTools(bin: string): void {
     if (found !== undefined) symlinkSync(found, join(bin, name));
   }
   wrapHostTool(bin, 'python3', PYTHON_SEAM);
-  installFlockSeam(bin);
 }
 
-/** Put a flock script in the test bin. A host with no flock still locks through python. */
+/** Put the flock signal in one VM bin. The serialize test is the only caller. */
 function installFlockSeam(bin: string): void {
   const linked = join(bin, 'flock');
   const real = existsSync(linked) ? readlinkSync(linked) : '';
@@ -450,6 +449,13 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     start,
     locked,
     spawnEnv,
+    /** Install the flock signal. Only the serialize test needs it. */
+    installFlockSeam: () => installFlockSeam(bin),
+    /** Remove flock so acquire_lock uses the python fallback. */
+    dropFlock: () => {
+      const linked = join(bin, 'flock');
+      if (existsSync(linked)) rmSync(linked);
+    },
     /** Return contents of config/.env. */
     env: () => readFileSync(join(config, '.env'), 'utf8'),
     /** Return trimmed active-slot name, or legacy when unset. */

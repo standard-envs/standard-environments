@@ -478,6 +478,35 @@ test('the release poller holds the swap lock while the standby container starts'
     assert.equal(trySwapLock(lockFile), 0, 'lock must be released when apply_once returns');
   });
 
+test('acquire_lock holds the swap lock through python when flock is off PATH', {timeout: hookTimeoutMs},
+  /** Verify the python fallback keeps the lock while the holder is blocked. */
+  async t => {
+    const zero = vm(undefined);
+    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
+    const hold = join(zero.directory, 'hold-gate');
+    assert.equal(spawnSync('mkfifo', [hold]).status, 0);
+    let holder: ReturnType<typeof spawn> | undefined;
+    t.after(() => {
+      stopTree(holder);
+      unblockFifo(hold);
+    });
+    t.after(zero.clean);
+    zero.dropFlock();
+    const env = zero.spawnEnv();
+    holder = spawn('bash', ['-c', [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'set -uo pipefail',
+      'umask 077',
+      'exec 9>"$lock_file"',
+      'acquire_lock',
+      'echo HELD',
+      'read -r _ <"$1"',
+    ].join('\n'), 'call', hold], {env, detached: true});
+    await waitStdoutHook(holder, 'HELD');
+    assert.notEqual(trySwapLock(lockFile), 0, 'python fallback holds the swap lock');
+    writeFileSync(hold, 'go\n');
+  });
+
 test('start.sh holds the shared swap lock across slot selection through redirect', {timeout: hookTimeoutMs},
   /** Verify start.sh holds the shared lock while starting the active slot before redirect. */
   async t => {
@@ -507,6 +536,7 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
   /** Verify start.sh is blocked in flock before the holder lets go. */
   async t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    zero.installFlockSeam();
     const lockFile = join(zero.directory, 'ge-zero-swap.lock');
     const hold = join(zero.directory, 'hold-gate');
     const up = join(zero.directory, 'up-gate-zero-blue');
