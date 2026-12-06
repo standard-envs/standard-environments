@@ -14,6 +14,8 @@ from test_gateway_smoke import _Runner, _settings, _trial_result
 
 from ge_cli import _gateway_smoke
 from ge_core.adapters.litellm_proxy import GatewayUsage, LiteLlmProxyError
+from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.ports.gateway_route import GatewayProtocol
 
 
 @pytest.fixture(autouse=True)
@@ -50,17 +52,24 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
         revoke_alias.assert_not_awaited()
 
 
-@pytest.fixture(scope="module")
-def registry_snapshot() -> dict:
-    """Discover the real harness registry once per module."""
-    return _gateway_smoke.discover_harness_registry()
-
-
 @pytest.fixture
-def warm_registry(monkeypatch: pytest.MonkeyPatch, registry_snapshot: dict) -> None:
-    """Keep cold registry discovery out of individual test call durations."""
+def warm_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub registry discovery with a lightweight plan so every test runs under 1 s."""
+
+    def _plan(harness: str, gateway_model: str) -> SimpleNamespace:
+        """Return a minimal gateway smoke plan without importing Harbor agents."""
+        channel = gateway_channel_for(harness)
+        return SimpleNamespace(
+            channel=channel,
+            harbor_model=channel.harbor_model(gateway_model),
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        )
+
+    monkeypatch.setattr(_gateway_smoke, "discover_harness_registry", lambda: {})
     monkeypatch.setattr(
-        _gateway_smoke, "discover_harness_registry", lambda: registry_snapshot
+        _gateway_smoke.HarnessRegistryView,
+        "from_snapshot",
+        classmethod(lambda cls, _snapshot: SimpleNamespace(gateway_smoke_plan=_plan)),
     )
 
 
@@ -185,13 +194,23 @@ async def test_smoke_gateway_accepts_zero_agent_tokens_with_gateway_usage(
             ),
             "gateway tokens=0",
         ),
+        (
+            GatewayUsage(
+                requests=1,
+                prompt_tokens=50,
+                completion_tokens=10,
+                spend_usd=0.0,
+                failed_requests=1,
+            ),
+            "gateway tokens=0",
+        ),
         (None, "gateway tokens=unavailable"),
         (
             LiteLlmProxyError("boom sk-test-scoped-smoke"),
             "gateway tokens=unavailable",
         ),
     ],
-    ids=("zero-usage", "none-usage", "proxy-error"),
+    ids=("zero-usage", "failed-only-usage", "none-usage", "proxy-error"),
 )
 async def test_smoke_gateway_refuses_zero_agent_and_zero_gateway_tokens(
     tmp_path: Path,

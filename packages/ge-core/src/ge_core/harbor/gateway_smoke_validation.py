@@ -19,7 +19,11 @@ def exception_label(info: object) -> str:
     if not stripped:
         return "present"
     first_line = stripped.splitlines()[0]
-    if "sk-" in first_line or any(ch.isspace() for ch in first_line):
+    if (
+        not first_line.isprintable()
+        or "sk-" in first_line
+        or any(ch.isspace() for ch in first_line)
+    ):
         return "present"
     return first_line
 

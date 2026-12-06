@@ -116,6 +116,8 @@ async def _single_gateway_token_count(
         return None
     if usage is None:
         return None
+    if usage.requests <= usage.failed_requests:
+        return 0
     return usage.prompt_tokens + usage.completion_tokens
 
 
