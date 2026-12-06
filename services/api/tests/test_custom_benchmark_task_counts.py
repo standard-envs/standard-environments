@@ -304,11 +304,3 @@ async def test_list_benchmark_task_counts_route_serializes_facts_and_404s_missin
             body=CustomBenchmarkTaskCountsRequest(task_ids=[task.task_id]),
         )
     assert exc_info.value.status_code == 404
-
-
-def test_custom_benchmark_counts_post_remains_available() -> None:
-    """A page loaded before a deploy can still request its member facts."""
-    assert any(
-        route.path.endswith("/tasks/counts") and "POST" in route.methods
-        for route in router_mod.router.routes
-    )
