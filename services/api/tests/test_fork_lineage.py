@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+from row_shape_support import DIGEST, is_stored_digest
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import ClauseElement
@@ -379,7 +380,8 @@ async def test_read_task_forks_grants_admin_full_lineage() -> None:
 @pytest.mark.anyio
 async def test_read_task_forks_lists_drafts_and_tasks_oldest_first() -> None:
     """Drafts and fork tasks are each read by creation time, then by id."""
-    parent = _task_row(contributor_id="contrib-1", digest="sha256:p1")
+    parent = _task_row(contributor_id="contrib-1", digest=DIGEST)
+    assert is_stored_digest(parent.digest)
     fake = _FakeSession(parent=parent, scalar_batches=[[], []])
     admin = Principal(user_id="admin-1", role=Role.ADMIN)
     await fork_lineage.read_task_forks(cast(AsyncSession, fake), admin, parent.task_id)
