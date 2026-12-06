@@ -100,9 +100,10 @@ def hold_the_loop() -> None:
         pass
 
 
-# Review finding (this file repeats test_startup.py) shown invalid: after #3577
-# that file keeps no Harbor, listener, WorkOS or timer test beyond the two dropped
-# here, so this file holds the only copy of every check it names.
+# Review finding (this file repeats test_startup.py) shown invalid: on main, where
+# #3577 deleted its database tests, that file keeps no Harbor, listener, WorkOS or
+# timer test beyond the two dropped here. This branch's older base still shows them.
+# The merged tree holds no second copy of any check named here.
 async def test_api_only_process_starts_without_harbor(
     lifespan_stubs: LifespanStubs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
