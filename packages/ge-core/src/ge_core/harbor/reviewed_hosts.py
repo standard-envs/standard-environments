@@ -63,7 +63,9 @@ _NODE_SETUP_HOSTS = (
 REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
     {
         "claude-code": HarnessHosts(
-            # Harbor uses the native bootstrap on Debian and npm on Alpine.
+            # Harbor 0.28 runs the native bootstrap on every image, Alpine
+            # included; 0.25 already ran it on every other image. A review asked
+            # for a digest check before it, which CLAUDE.md Code rule 14 rules out.
             setup=(*_NODE_SETUP_HOSTS, "downloads.claude.ai"),
             installers=("claude.ai",),
             inference=(

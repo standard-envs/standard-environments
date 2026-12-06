@@ -29,3 +29,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: dataset-loading-pipeline.md, which this note depends on, gained one clause: the CLI import reads an oracle trial's solve.sh exit as no error (STA-378). Searched this note for dataset-loading-pipeline, import status, NonZeroAgentExitCodeError, oracle and cli_run_import, and read the two hits (the dataset workflow pointer and the already-run rows sentence); neither describes how an imported trial's status is decided. The rest of the note was not read."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/sta-378-harbor-028-pin"
+  at: "2026-12-06T00:17:30.008722Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact only because reviewed_hosts.py is a source. The edit rewrites the claude-code row's install comment. Searched the note for reviewed_hosts, claude-code, alpine, bootstrap and npm; read its lines 78-90 on the Muse Code row, which the edit leaves unchanged. Did not reread the rest of the note."
+  details: "reviewed_hosts.py: the claude-code row's comment now says Harbor 0.28 runs the native bootstrap on every image, Alpine included."
