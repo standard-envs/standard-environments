@@ -12,6 +12,8 @@ metadata() {
   curl -fsS -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/attributes/$1"
 }
 
+# Pull the secret, start the active slot, and restore the redirect.
+main() {
 project="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)"
 token="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | jq -er .access_token)"
 secret="$(metadata ge-zero-env-secret)"
@@ -73,3 +75,10 @@ fi
 
 GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
   docker compose --project-directory "$config_dir" stop "zero-$other"
+}
+
+# startup.sh:83-88 installs this file; ge-zero.service ExecStart is line 100.
+# The body runs only when this file is executed. Sourcing defines metadata and main.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  main
+fi

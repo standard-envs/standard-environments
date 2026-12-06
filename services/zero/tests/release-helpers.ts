@@ -1,7 +1,7 @@
-import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {spawn, spawnSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 
 export const REGISTRY = 'us-east1-docker.pkg.dev/general-envs-poc-20260824/ge';
 export const OLD = `${REGISTRY}/zero@sha256:${'a'.repeat(64)}`;
@@ -11,21 +11,68 @@ export const THIRD = `${REGISTRY}/zero@sha256:${'c'.repeat(64)}`;
 export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '1796000000003', rotated: '1796000000004',
   green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
+export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
 /** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
 export const hookTimeoutMs = 5000;
 
+/** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */
+const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
+  'find', 'flock', 'grep', 'head', 'id', 'install', 'jq', 'ln', 'ls', 'mkdir', 'mkfifo', 'mktemp', 'mv', 'paste',
+  'python3', 'readlink', 'rm', 'sed', 'sort', 'stat', 'tail', 'tee', 'touch', 'tr', 'uname', 'wc', 'xargs'];
+
+/** True when path is an executable file. A directory shadow is not a tool. */
+function isExecutableFile(path: string): boolean {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Symlink absolute executable host tools into bin. docker, nft, and curl stay unresolved. */
+function linkHostTools(bin: string): void {
+  const dirs = (process.env.PATH ?? '').split(':').filter(Boolean).map(dir => resolve(dir));
+  for (const name of HOST_TOOLS) {
+    const found = dirs.map(dir => join(dir, name)).find(path => isExecutableFile(path));
+    if (found !== undefined) symlinkSync(found, join(bin, name));
+  }
+}
+
+/** Set the immutable bit when the host allows it. Mode 0555 does not stop root. */
+function setImmutable(path: string): boolean {
+  const result = process.platform === 'darwin'
+    ? spawnSync('chflags', ['uchg', path])
+    : spawnSync('chattr', ['+i', path]);
+  return result.status === 0;
+}
+
+/** Clear the immutable bit so cleanup can delete the tree. */
+function clearImmutable(path: string): void {
+  if (process.platform === 'darwin') spawnSync('chflags', ['-R', 'nouchg', path]);
+  else spawnSync('chattr', ['-R', '-i', path]);
+}
+
+/** Export one stub as a bash function. Exit and exec stay in the subshell, and $$ is the script. */
+function stubFunction(name: string, source: string): Record<string, string> {
+  const body = source.replace(/^#![^\n]*\n/, '');
+  return {[`BASH_FUNC_${name}%%`]: `() {  (\n${body}\n)\n}`};
+}
+
 type Slot = 'blue' | 'green' | 'legacy';
 
-/** Write the curl stub script used to emulate GCE metadata and GCS responses. */
-function writeCurlStub(bin: string): void {
-  writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
+/** Curl stub body. curl-fails rejects every call. curl-fails-access rejects only the secret fetch. */
+function curlStub(): string {
+  return `#!/usr/bin/env bash
+test ! -f "$TEST_STATE/curl-fails" || exit 22
 printf '%s\\n' "$*" >>"$TEST_STATE/curl-calls"
 for url in "$@"; do :; done
 case "$url" in
   */attributes/ge-zero-release-bucket) echo release-bucket ;;
   */attributes/ge-zero-registry) echo us-east1-docker.pkg.dev ;;
   */attributes/ge-zero-env-secret) echo env ;;
-  */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
+  */versions/latest:access) test ! -f "$TEST_STATE/curl-fails-access" || exit 22; echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
   */project/project-id) echo general-envs-poc-20260824 ;;
   */default/token) echo '{"access_token":"tok"}' ;;
   */o/zero.json?alt=media) test -f "$TEST_STATE/zero.json" || exit 22; cat "$TEST_STATE/zero.json" ;;
@@ -40,12 +87,12 @@ case "$url" in
     esac ;;
   *) exit 99 ;;
 esac
-`);
+`;
 }
 
-/** Write the docker stub script modeling compose slot containers, images, and failures. */
-function writeDockerStub(bin: string, dockerFailsOn?: string): void {
-  writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
+/** Docker stub body modeling compose slot containers, images, and failures. */
+function dockerStub(dockerFailsOn?: string): string {
+  return `#!/usr/bin/env bash
 service=""
 for arg in "$@"; do case "$arg" in zero-blue|zero-green|ge-zero-zero-1) service="$arg" ;; "name=^/ge-zero-zero-1$") service="ge-zero-zero-1" ;; esac; done
 if [ "$1" = login ] && [ -f "$TEST_STATE/signal-login" ]; then
@@ -60,7 +107,7 @@ printf '%s | %s\\n' "$*" "$image" >>"$TEST_STATE/docker-calls"
 verb=""; for arg in "$@"; do case "$arg" in pull|up|logs|ps|stop|rm) verb="$arg" ;; esac; done
 [ "$1 $2" = "image prune" ] && verb=prune
 [ "$1 $2" = "image inspect" ] && { grep -qxF -- "$3" "$TEST_STATE/images"; exit; }
-if [ -n "$verb" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on" 2>/dev/null)" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$PPID"; exit 1; fi
+if [ -n "$verb" ] && [ -f "$TEST_STATE/kill-on" ] && [ "$verb" = "$(cat "$TEST_STATE/kill-on")" ]; then rm -f "$TEST_STATE/kill-on"; kill -KILL "$$"; exit 1; fi
 [ "$verb" = up ] && [ ! -s "$GE_ZERO_CONFIG_DIR/zero.env" ] && exit 1
 images="$TEST_STATE/images"
 containers="$TEST_STATE/containers"
@@ -90,6 +137,7 @@ case "$verb" in
     echo "$verb:$service" >>"$TEST_STATE/order"
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
     if [ "$verb" = rm ] && { [ -f "$TEST_STATE/stop-fails-$service" ] || [ -f "$TEST_STATE/rm-fails-$service" ]; }; then exit 1; fi
+    if [ -f "$TEST_STATE/stay-running-$service" ]; then exit 0; fi
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
     if [ "$verb" = stop ]; then
       [ -f "$containers/$service" ] && mv "$containers/$service" "$containers/$service.stopped"
@@ -109,12 +157,17 @@ case "$verb" in
   pull)
     test ! -f "$TEST_STATE/registry-down" || exit 1
     grep -qxF -- "$image" "$images" && exit 0
-    limit="$(cat "$TEST_STATE/disk-images" 2>/dev/null)"
+    limit=""; [ -f "$TEST_STATE/disk-images" ] && limit="$(cat "$TEST_STATE/disk-images")"
     if [ -n "$limit" ] && [ "$(wc -l <"$images" | tr -d ' ')" -ge "$limit" ]; then echo "failed to extract layer: no space left on device" >&2; exit 1; fi
     printf '%s\\n' "$image" >>"$images"; exit 0 ;;
   up)
     grep -qxF -- "$image" "$images" || { echo "No such image: $image" >&2; exit 1; }
-    [ "$image" != "$(cat "$TEST_STATE/up-errors" 2>/dev/null)" ] || exit 1
+    [ ! -f "$TEST_STATE/up-errors" ] || [ "$image" != "$(cat "$TEST_STATE/up-errors")" ] || exit 1
+    if [ -f "$TEST_STATE/probe-swap-lock" ]; then
+      probed=0
+      python3 -c 'import fcntl, os, sys; fd=os.open(sys.argv[1], os.O_CREAT|os.O_RDWR); fcntl.flock(fd, fcntl.LOCK_EX|fcntl.LOCK_NB)' "$(cat "$TEST_STATE/probe-swap-lock")" || probed=$?
+      printf '%s\n' "$probed" >"$TEST_STATE/probe-swap-lock-status"
+    fi
     if [ -p "$TEST_STATE/up-gate-$service" ]; then
       echo "HOOK_UP_$service"
       read -r _ <"$TEST_STATE/up-gate-$service" || true
@@ -122,32 +175,32 @@ case "$verb" in
     fi
     rm -f "$containers/$service.stopped"
     printf '%s\\n' "$image" >"$containers/$service"
-    if [ "$image" = "$(cat "$TEST_STATE/exits-once" 2>/dev/null)" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
+    if [ -f "$TEST_STATE/exits-once" ] && [ "$image" = "$(cat "$TEST_STATE/exits-once")" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then while IFS= read -r lin; do [ -n "$lin" ] && mkdir -p "$GE_ZERO_DATA_DIR/litestream/$lin"; done <"$TEST_STATE/next-lineage"; fi
-    if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$PPID"; exit 1; fi ;;
+    if [ -f "$TEST_STATE/kill-after-up-$service" ]; then rm -f "$TEST_STATE/kill-after-up-$service"; kill -KILL "$$"; exit 1; fi ;;
 esac
 test -z "${dockerFailsOn ?? ''}" || { grep -q -- "$image" <<<"${dockerFailsOn ?? ''}" && [ "$verb" = up ] && exit 1; }
 exit 0
-`);
+`;
 }
 
-/** Write the mv stub script allowing tests to inject a rename failure mid-commit. */
-function writeMvStub(bin: string): void {
-  writeFileSync(join(bin, 'mv'), `#!/usr/bin/env bash
+/** Mv stub body. A recorded target fails once, and every other rename is the host mv. */
+function mvStub(): string {
+  return `#!/usr/bin/env bash
 target="\${!#}"
-fail_target="$(cat "$TEST_STATE/fail-mv-target" 2>/dev/null || true)"
+fail_target=""; [ -f "$TEST_STATE/fail-mv-target" ] && fail_target="$(cat "$TEST_STATE/fail-mv-target")"
 if [ -n "$fail_target" ] && [ "$target" = "$GE_ZERO_CONFIG_DIR/$fail_target" ]; then
   rm -f "$TEST_STATE/fail-mv-target"
   echo "mv failed for $target" >&2
   exit 1
 fi
 exec /bin/mv "$@"
-`);
+`;
 }
 
-/** Write the rm stub script allowing tests to fail stale-marker deletion deterministically. */
-function writeRmStub(bin: string): void {
-  writeFileSync(join(bin, 'rm'), `#!/usr/bin/env bash
+/** Rm stub body. Stale-marker deletion can fail once; every other removal is the host rm. */
+function rmStub(): string {
+  return `#!/usr/bin/env bash
 if [ -f "$TEST_STATE/rm-stale-fails" ]; then
   for arg in "$@"; do
     case "$arg" in
@@ -158,12 +211,12 @@ if [ -f "$TEST_STATE/rm-stale-fails" ]; then
   done
 fi
 exec /bin/rm "$@"
-`);
+`;
 }
 
-/** Write the nft stub script modeling atomic table updates, listing, and deletion. */
-function writeNftStub(bin: string): void {
-  writeFileSync(join(bin, 'nft'), `#!/usr/bin/env bash
+/** Nft stub body modeling atomic table updates, listing, and deletion. */
+function nftStub(): string {
+  return `#!/usr/bin/env bash
 if [ "\${1:-}" = list ]; then
   test ! -f "$TEST_STATE/nft-list-fails" || { echo "nft list failed" >&2; exit 1; }
   test -f "$TEST_STATE/nft-rule" || { echo "Error: No such file or directory" >&2; exit 1; }
@@ -171,11 +224,12 @@ if [ "\${1:-}" = list ]; then
   exit 0
 fi
 if [ "\${1:-}" = delete ]; then
+  test ! -f "$TEST_STATE/nft-delete-fails" || exit 1
   test -f "$TEST_STATE/nft-rule" || { echo "Error: No such file or directory" >&2; exit 1; }
   rm -f "$TEST_STATE/nft-rule" "$TEST_STATE/nft-port"
   exit 0
 fi
-rule="$(cat)"
+rule=""; IFS= read -r -d '' rule || true
 test ! -f "$TEST_STATE/nft-fails" || { echo "nft failed" >&2; exit 1; }
 has_table=0
 [ -f "$TEST_STATE/nft-rule" ] && has_table=1
@@ -193,13 +247,13 @@ while IFS= read -r line; do
       has_table=1 ;;
   esac
 done <<<"$rule"
-port="$(sed -n 's/.*redirect to :\\([0-9]*\\).*/\\1/p' <<<"$rule" | head -n 1)"
+port=""; [[ "$rule" =~ 'redirect to :'([0-9]+) ]] && port="\${BASH_REMATCH[1]}"
 if [ -f "$TEST_STATE/nft-fail-on-port-$port" ]; then echo "nft failed for $port" >&2; exit 1; fi
 echo "nft:$port" >>"$TEST_STATE/order"
 printf '%s\\n' "$port" >"$TEST_STATE/nft-port"
 printf '%s\\n' "$rule" >"$TEST_STATE/nft-rule"
-if [ -f "$TEST_STATE/kill-on-nft" ]; then rm -f "$TEST_STATE/kill-on-nft"; kill -KILL "$PPID"; exit 1; fi
-`);
+if [ "\${GE_ZERO_KILL_NFT:-}" = 1 ]; then rm -f "$TEST_STATE/kill-on-nft"; kill -KILL "$$"; exit 1; fi
+`;
 }
 
 /** A VM directory with stub curl, docker, and nft; models blue/green slots and nftables redirect. */
@@ -230,22 +284,60 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   writeFileSync(join(config, 'zero.env'), 'ZERO_UPSTREAM_DB=postgres://zero\n', {mode: 0o600});
   if (zeroJson !== undefined) writeFileSync(join(directory, 'zero.json'), zeroJson);
   writeFileSync(join(directory, 'images'), `${OLD}\n`);
-  writeCurlStub(bin);
-  writeDockerStub(bin, dockerFailsOn);
-  writeNftStub(bin);
-  writeMvStub(bin);
-  writeRmStub(bin);
-
-  for (const name of ['curl', 'docker', 'nft', 'mv', 'rm']) chmodSync(join(bin, name), 0o700);
+  linkHostTools(bin);
+  const functions = {...stubFunction('curl', curlStub()), ...stubFunction('docker', dockerStub(dockerFailsOn)),
+    ...stubFunction('nft', nftStub()), ...stubFunction('mv', mvStub()), ...stubFunction('rm', rmStub())};
+  let heldCwd: string | undefined;
+  /** Environment for every script spawn. PATH has no docker, nft, or curl, and GE_NFT_BIN names the function. */
+  const spawnEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({...process.env, ...functions, PATH: bin,
+    GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: 'nft', GE_ZERO_RELEASE_BIN: script,
+    GE_ZERO_MOCK_SLOT_DIR: '1', ...(existsSync(join(directory, 'kill-on-nft')) ? {GE_ZERO_KILL_NFT: '1'} : {}),
+    TEST_STATE: directory, ...extra});
 
   /** One poll of the release script against this VM's stubs. */
-  const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8',
-    env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config,
-      GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: join(bin, 'nft'), TEST_STATE: directory}});
+  const run = () => spawnSync('bash', [script, '--once'], {encoding: 'utf8', env: spawnEnv()});
+  /** Source the release script and call one function. The poller does not run. */
+  const call = (name: string, ...args: string[]) => spawnSync('bash',
+    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args],
+    {encoding: 'utf8', env: spawnEnv()});
+  /** Source start.sh and call main. Sourcing does not run main by itself. */
+  const start = (extra: NodeJS.ProcessEnv = {}) => spawnSync('bash',
+    ['-c', 'source "$1"; main', 'call', startScript], {encoding: 'utf8', env: spawnEnv(extra)});
+  /** Call swap_to_standby or reconcile_active_slot for the zero.json this VM stored. */
+  const locked = () => {
+    const body = JSON.parse(readFileSync(join(directory, 'zero.json'), 'utf8')) as {image: string; commit?: string; attempt?: string};
+    const slotFile = join(config, 'active-slot');
+    const slot = existsSync(slotFile) ? readFileSync(slotFile, 'utf8').trim() : '';
+    const envText = existsSync(join(config, '.env')) ? readFileSync(join(config, '.env'), 'utf8') : '';
+    const envValue = (key: string) => envText.match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1] ?? '';
+    let active = 'legacy';
+    let current = envValue('GE_ZERO_IMAGE') || envValue('GE_ZERO_BLUE_IMAGE');
+    let standby = 'green';
+    if (slot === 'blue' || slot === 'green') {
+      active = slot;
+      current = envValue(slot === 'green' ? 'GE_ZERO_GREEN_IMAGE' : 'GE_ZERO_BLUE_IMAGE');
+      standby = slot === 'green' ? 'blue' : 'green';
+    }
+    const attempt = body.attempt ?? '';
+    const running = `running ${body.image}${attempt ? ` attempt ${attempt}` : ''}`;
+    const mode = body.image === current ? 'reconcile' : 'swap';
+    const bash = [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'if [ "$6" = reconcile ]; then reconcile_active_slot "$1" "$2" "$4" "$5" || true',
+      'else swap_to_standby "$1" "$2" "$3" "$4" || true',
+      'fi',
+    ].join('\n');
+    return spawnSync('bash', ['-c', bash, 'call', active, standby, body.image, current, running, mode],
+      {encoding: 'utf8', env: spawnEnv()});
+  };
   /** Read a stub state file, or '' when absent. */
   const read = (file: string) => existsSync(join(directory, file)) ? readFileSync(join(directory, file), 'utf8') : '';
   return {
     run,
+    call,
+    start,
+    locked,
+    spawnEnv,
     /** Return contents of config/.env. */
     env: () => readFileSync(join(config, '.env'), 'utf8'),
     /** Return trimmed active-slot name, or legacy when unset. */
@@ -289,18 +381,24 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
-    /** Make config directory read-only to simulate a state commit failure. */
-    lockConfig: () => chmodSync(config, 0o555),
-    /** Restore writable permissions on config directory. */
-    unlockConfig: () => {
-      if (existsSync(config)) chmodSync(config, 0o755);
-    },
-    /** Make a Litestream lineage directory read-only to test prune failure handling. */
-    lockLineage: (name: string) => chmodSync(join(dataDir, 'litestream', name), 0o555),
-    /** Restore writable permissions on a Litestream lineage directory. */
-    unlockLineage: (name: string) => {
+    /** Freeze one lineage so prune cannot remove it, without dropping the script's uid. */
+    lockLineage: (name: string) => {
       const target = join(dataDir, 'litestream', name);
-      if (existsSync(target)) chmodSync(target, 0o755);
+      chmodSync(target, 0o555);
+      if (setImmutable(target) || process.getuid?.() !== 0) return;
+      heldCwd = process.cwd();
+      process.chdir(target);
+    },
+    /** Restore one lineage so cleanup can delete it. */
+    unlockLineage: (name: string) => {
+      if (heldCwd !== undefined) {
+        process.chdir(heldCwd);
+        heldCwd = undefined;
+      }
+      const target = join(dataDir, 'litestream', name);
+      if (!existsSync(target)) return;
+      clearImmutable(target);
+      chmodSync(target, 0o755);
     },
     /** Return recorded docker CLI invocations. */
     calls: () => read('docker-calls'),
@@ -332,6 +430,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     killAtNft: () => writeFileSync(join(directory, 'kill-on-nft'), ''),
     /** Configure the docker stub to fail stop/rm on a specific service container. */
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
+    /** Leave the container listed running after stop and rm both return 0. */
+    stayRunning: (service: string) => writeFileSync(join(directory, `stay-running-${service}`), ''),
     /** Configure the docker stub to fail only compose rm on a specific service container. */
     failRm: (service: string) => writeFileSync(join(directory, `rm-fails-${service}`), ''),
     /** Return true when a stopped container record still exists for the service. */
@@ -363,7 +463,14 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     /** Fail docker image prune attempts in the stub. */
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     /** Delete this temporary stub VM directory tree. */
-    clean: () => rmSync(directory, {recursive: true, force: true}),
+    clean: () => {
+      if (heldCwd !== undefined) {
+        process.chdir(heldCwd);
+        heldCwd = undefined;
+      }
+      if (existsSync(directory)) clearImmutable(directory);
+      rmSync(directory, {recursive: true, force: true});
+    },
   };
 }
 
