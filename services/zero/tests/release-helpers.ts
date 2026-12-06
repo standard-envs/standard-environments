@@ -17,9 +17,15 @@ export const hookTimeoutMs = 5000;
 /** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06). */
 export const scriptTimeoutMs = 10000;
 
-/** Run bash with args, killed at the deadline so a script that never exits fails its test instead of outliving it. */
+/** Perl that runs bash in its own process group; at the deadline it kills that group, then itself with SIGKILL. */
+const GROUP_DEADLINE = 'use Time::HiRes qw(alarm); my $t = shift; my $pid = fork // die "fork: $!";'
+  + ' if (!$pid) { setpgrp(0, 0); exec @ARGV or exit 127 }'
+  + ' $SIG{ALRM} = sub { kill "KILL", -$pid; waitpid $pid, 0; kill "KILL", $$ };'
+  + ' alarm $t; waitpid $pid, 0; alarm 0; kill($? & 127, $$) if $? & 127; exit($? >> 8);';
+
+/** Run bash with args, its whole process tree killed at the deadline so a hung script fails its test instead of outliving it. */
 export function spawnScript(args: string[], env: NodeJS.ProcessEnv, {timeoutMs = scriptTimeoutMs, input}: {timeoutMs?: number; input?: string} = {}) {
-  return spawnSync('bash', args, {encoding: 'utf8', env, input, timeout: timeoutMs, killSignal: 'SIGKILL'});
+  return spawnSync('/usr/bin/perl', ['-e', GROUP_DEADLINE, String(timeoutMs / 1000), 'bash', ...args], {encoding: 'utf8', env, input});
 }
 
 /** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */

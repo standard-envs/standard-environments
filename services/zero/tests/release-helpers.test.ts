@@ -29,7 +29,11 @@ test('waitStdoutHook detaches stream and close listeners after settling', {timeo
 test('spawnScript kills a script that outlives its deadline', {timeout: hookTimeoutMs},
   /** Verify a hung release script fails its test instead of blocking node and outliving it as an orphan. */
   () => {
-    const res = spawnScript(['-c', 'sleep 2'], process.env, {timeoutMs: 200});
+    const started = performance.now();
+    const res = spawnScript(['-c', 'sleep 3 & echo $!; wait'], process.env, {timeoutMs: 200});
+    assert.ok(performance.now() - started < 1000, 'returns at the deadline, not when the child exits');
     assert.equal(res.signal, 'SIGKILL');
-    assert.equal((res.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT');
+    const child = Number(res.stdout.trim());
+    assert.ok(child > 0);
+    assert.throws(() => process.kill(child, 0), {code: 'ESRCH'}, 'the script child dies with it');
   });

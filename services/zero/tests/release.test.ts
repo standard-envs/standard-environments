@@ -261,6 +261,18 @@ test('a stale standby that cannot be recorded is reported instead of promising a
     assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), false);
   });
 
+test('a fresh swap whose stale marker cannot be written never starts the standby or holds the serving slot',
+  /** Verify swap_to_standby stops at a failed marker write, before restart=no or wait_healthy can run. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
+    const res = zero.locked();
+    assert.match(res.stderr, /could not record stale standby zero-green/);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
 test('retiring a legacy container that is restarting and cannot be stopped keeps its replica files',
   /** Verify --retire-legacy counts a restarting ge-zero-zero-1 as up, so it never deletes files under it. */
   t => {
@@ -278,6 +290,7 @@ test('--slot-up reports a restarting slot as up, a missing one as down, and a fa
   t => {
     const zero = vm(undefined);
     t.after(zero.clean);
+    /** Return the --slot-up exit code for one slot: 0 up, 1 down, 2 when Docker cannot say. */
     const slotUp = (slot: string) => spawnScript([script, '--slot-up', slot], zero.spawnEnv()).status;
     zero.restarting('zero-blue');
     assert.equal(slotUp('blue'), 0);
