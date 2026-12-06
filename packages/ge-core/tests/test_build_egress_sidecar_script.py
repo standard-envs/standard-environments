@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import multiprocessing
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -30,7 +31,16 @@ def _main_take(version: str, root: str, attempted, entered) -> None:
     """Run `main` as the competing builder."""
     module = _module()
     module.LOCK_ROOT = Path(root)
-    attempted.set()
+    original = module._tag_lock
+
+    @contextmanager
+    def tracked(version: str):
+        """Signal the attempt immediately before the real commit lock."""
+        attempted.set()
+        with original(version):
+            yield
+
+    module._tag_lock = tracked
 
     def publish(args, tag: str) -> int:
         """Signal that publication entered."""
