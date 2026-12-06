@@ -2075,15 +2075,12 @@ def test_pre_push_tells_the_receipt_checker_the_pushed_ref_and_remote(tmp_path: 
         "import os, sys\nprint('ref', os.environ.get('GE_REVIEW_LOCAL_REF'),"
         " os.environ.get('GE_REVIEW_REMOTE'), file=sys.stderr)\nsys.exit(1)\n"
     )
-    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    # The hook reads the checker from the work tree, so the pushed sha needs no commit.
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    subprocess.run(["git", "add", "."], cwd=repo, check=True)
-    subprocess.run([*git, "commit", "-qm", "b"], cwd=repo, check=True)
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
     result = subprocess.run(
         [str(tooling / ".githooks" / "pre-push"), "fork", "unused"],
         cwd=repo,
-        input=f"refs/heads/child {head.strip()} refs/heads/child {'0' * 40}\n",
+        input=f"refs/heads/child {'1' * 40} refs/heads/child {'0' * 40}\n",
         capture_output=True,
         text=True,
         env=os.environ | {"GE_PRE_PUSH_FULL": "0"},

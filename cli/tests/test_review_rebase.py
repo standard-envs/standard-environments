@@ -18,6 +18,9 @@ def rebased_review(tmp_path, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module._git_review_diffs = module._review_diffs
+    module._git_commits = module._commits
+    # Each range is its head commit alone, so the per-commit fallback compares for real.
+    monkeypatch.setattr(module, "_commits", lambda _base, head: [head])
     review = tmp_path / "review"
     review.mkdir()
     (review / "review.json").write_text("{}")
@@ -217,7 +220,6 @@ def test_selected_directory_includes_only_existing_test_files(tmp_path, monkeypa
 def stacked_review(rebased_review, monkeypatch):
     """Mock reviewed and pushed commit series whose whole diffs no longer match."""
     module, review, _, _, patch = rebased_review
-    module._git_commits = getattr(module, "_commits", None)
     commits = {"reviewed": ["r1", "r2"], "pushed": ["p1", "p2"]}
     diffs = {
         "r1": {"service.py": ("M", "100644", "100644", patch("service.py", "after"))},
@@ -372,6 +374,57 @@ def test_hook_finds_the_stacked_base_from_gh_merge_base_then_upstream(
     monkeypatch.setenv("GE_REVIEW_REMOTE", "origin")
     status = module.main(["review_receipt.py", str(review), "pushed", "new-base"])
     assert status == (0 if accepted else 1)
+
+
+@pytest.mark.parametrize(
+    ("head", "accepted"),
+    [("refs/heads/child", True), ("", False)],
+    ids=["on-branch", "detached"],
+)
+def test_hook_resolves_a_pushed_head_to_its_branch(
+    stacked_review, monkeypatch, head, accepted
+):
+    """`git push origin HEAD` hands the hook HEAD, which names the current branch."""
+    module, review, commits, _, remote = stacked_review
+    commits["pushed"] = ["p1", "fix", "p2"]
+    remote["refs/remotes/origin/parent"].add("fix")
+    answers = {"HEAD": head, "branch.child.gh-merge-base": "parent"}
+
+    def git(command, **kwargs):
+        """Answer git symbolic-ref and git config from the mocked settings."""
+        return subprocess.CompletedProcess(
+            command, 0, stdout=answers.get(command[-1], "")
+        )
+
+    monkeypatch.setattr(module.subprocess, "run", git)
+    monkeypatch.setenv("GE_REVIEW_LOCAL_REF", "HEAD")
+    monkeypatch.setenv("GE_REVIEW_REMOTE", "origin")
+    status = module.main(["review_receipt.py", str(review), "pushed", "new-base"])
+    assert status == (0 if accepted else 1)
+
+
+def test_refusal_reads_the_pushed_commits_once_for_every_receipt(
+    stacked_review, monkeypatch
+):
+    """Receipts that fall back to commits share one read of each pushed commit."""
+    module, review, commits, _, _ = stacked_review
+    (review / "second.json").write_text("{}")
+    commits["pushed"] = ["p1", "fix", "p2"]
+    reads = []
+    review_diffs = module._review_diffs
+
+    def counted(base, head):
+        """Record each diff read before answering it."""
+        reads.append(head)
+        return review_diffs(base, head)
+
+    monkeypatch.setattr(module, "_review_diffs", counted)
+    assert module.refusal(review, "pushed", "new-base") is not None
+    assert sorted(head for head in reads if head in commits["pushed"]) == [
+        "fix",
+        "p1",
+        "p2",
+    ]
 
 
 @pytest.mark.parametrize("fix_first", [False, True], ids=["fix-after", "fix-before"])

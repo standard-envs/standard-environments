@@ -109,9 +109,13 @@ a commit is accepted only when the remote-tracking branch the push is stacked on
 already holds it, as it holds a rebased parent's own commits. The hook passes the
 pushed ref and remote (`GE_REVIEW_LOCAL_REF`, `GE_REVIEW_REMOTE`). The checker takes
 the stacked branch from the branch's `gh-merge-base` setting, else from its upstream
-while that names another branch on the pushed remote. Git sets that upstream when a
-branch is cut from `origin/<parent>`, and `push -u` replaces it only after the hook
-has run. With neither,
+while that names another branch on the pushed remote. A push of `HEAD` is read as the
+branch HEAD names. Git sets that upstream when a branch is cut from `origin/<parent>`,
+and `push -u` replaces it only after the hook has run. The checker trusts that
+remote-tracking ref as last fetched, even when its branch was deleted on the remote and
+never pruned. A child whose parent was squash-merged into main before the child's first
+push is refused, because the parent's reviewed commits no longer appear in the push.
+With neither,
 or from an older hook, an unmatched commit before the last reviewed one is refused. A
 merge commit in either range, a missing commit or a failed comparison requires a new
 review. The existing rule also accepts a reviewed commit still in the push and ahead

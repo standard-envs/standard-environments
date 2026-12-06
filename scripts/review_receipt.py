@@ -595,9 +595,22 @@ def _git_config(key: str) -> str:
     return found.stdout.strip()
 
 
+def _symbolic_head() -> str:
+    """Name the branch HEAD points at, empty when HEAD is detached."""
+    found = subprocess.run(
+        ["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True
+    )
+    return found.stdout.strip()
+
+
+# Review (pre-push), shown invalid: a deleted parent's unpruned tracking ref is trusted
+# as last fetched. Checking the remote would add a refusal, which Code rule 14 leaves to
+# the principal, and the receipt catches a forgotten review rather than locking a push.
 def _stacked_base(local_ref: str | None, remote: str | None) -> str | None:
     """Name the remote branch a first push is stacked on: gh-merge-base, else an
     upstream that names another branch on the pushed remote."""
+    if local_ref == "HEAD":
+        local_ref = _symbolic_head()
     if not local_ref or not remote or not local_ref.startswith("refs/heads/"):
         return None
     branch = local_ref.removeprefix("refs/heads/")
@@ -750,6 +763,7 @@ def _rebased_review_matches(
     manifest: Path | None,
     classifier: Path | None,
     stacked: str | None = None,
+    series: Callable[[str, str], list[tuple[str, Diffs]] | None] = _series,
 ) -> bool:
     """Match the reviewed edits as a whole, else commit by commit in order (STA-476)."""
     try:
@@ -765,7 +779,7 @@ def _rebased_review_matches(
         )
         if _same_edits(old, new, selected):
             return True
-        reviewed, pushed = _series(reviewed_base, head), _series(base, sha)
+        reviewed, pushed = series(reviewed_base, head), series(base, sha)
         if not reviewed or pushed is None:
             return False
         matched = 0
@@ -800,6 +814,8 @@ def refusal(
     if not receipts:
         return f"no readable review receipt in {review_dir}"
     reasons = []
+    # Every receipt that falls back to commits reads the same pushed series once.
+    series = functools.cache(_series)
     for receipt in receipts:
         head, why = reviewed_head(receipt, base)
         if head is not None and _contains(sha, head) and not _contains(base, head):
@@ -808,7 +824,7 @@ def refusal(
             head is not None
             and not _contains(base, head)
             and _rebased_review_matches(
-                head, sha, base, main, manifest, classifier, stacked
+                head, sha, base, main, manifest, classifier, stacked, series
             )
         ):
             return None
