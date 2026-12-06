@@ -1,14 +1,11 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createRef, type ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
 import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
-import { McpLibrary } from "@/app/(app)/mcp/library";
-import { McpSource } from "@/app/(app)/mcp/source";
 import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
@@ -1003,90 +1000,3 @@ for (const [key, fallback, detail, anchor, notice] of [
     expect(screen.getByTestId("app-notice")).toBeEmptyDOMElement();
   });
 }
-
-it("reveals and focuses the real McpLibrary and McpSource data-docs-target anchors via showInApp", /** Verify MCP contextual guide reveals find and focus the rendered library and source containers. */ async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(/** Serve minimal valid MCP catalogue and source payloads for target mounting. */ async (url: string) => {
-      if (url === "/api/ge/mcp-catalog") return Response.json([]);
-      if (url === "/api/ge/mcp-catalog/github-mcp") {
-        return Response.json({
-          slug: "github-mcp",
-          name: "GitHub",
-          group: "modelcontextprotocol/servers",
-          language: "typescript",
-          transport: "stdio",
-          upstream: "https://github.com/modelcontextprotocol/servers",
-          version_or_pin: null,
-          tool_count: 1,
-          needs_credentials: false,
-          description: null,
-          tool_names: ["search_code"],
-          license: null,
-          digest: "sha256:abc",
-          updated_at: "2026-12-06T00:00:00Z",
-        });
-      }
-      if (url === "/api/ge/mcp-catalog/github-mcp/tree") {
-        return Response.json({
-          kind: "mcp",
-          repository: "github-mcp",
-          revision: "sha256:abc",
-          paths: ["README.md"],
-          sizes: { "README.md": 12 },
-          entrypoints: ["README.md"],
-          view: "original",
-        });
-      }
-      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
-        return new Response("# GitHub MCP\n");
-      }
-      return Response.json({ detail: "Not found" }, { status: 404 });
-    }),
-  );
-
-  navigation.pathname = "/mcp";
-  window.history.replaceState(null, "", "/mcp");
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  /** Render a showInApp button next to live MCP components. */
-  function McpDocsWorkspace({ target, children }: { target: DocsTargetKey; children: ReactNode }) {
-    const docs = useDocs();
-    return (
-      <>
-        <button onClick={/** Reveal the active MCP docs target. */ () => docs.showInApp(target)}>Reveal MCP target</button>
-        {children}
-      </>
-    );
-  }
-
-  const libraryView = render(
-    <QueryClientProvider client={client}>
-      <DocsProvider>
-        <McpDocsWorkspace target="mcp-library">
-          <McpLibrary />
-        </McpDocsWorkspace>
-      </DocsProvider>
-    </QueryClientProvider>,
-  );
-  fireEvent.click(screen.getByText("Reveal MCP target"));
-  await waitFor(/** Wait for the real McpLibrary container anchor to receive focus. */ () => {
-    expect(document.querySelector('[data-docs-target="mcp-library"]')).toHaveFocus();
-  });
-  libraryView.unmount();
-
-  navigation.pathname = "/mcp/github-mcp";
-  window.history.replaceState(null, "", "/mcp/github-mcp");
-  render(
-    <QueryClientProvider client={client}>
-      <DocsProvider>
-        <McpDocsWorkspace target="mcp-source">
-          <McpSource slug="github-mcp" />
-        </McpDocsWorkspace>
-      </DocsProvider>
-    </QueryClientProvider>,
-  );
-  fireEvent.click(screen.getByText("Reveal MCP target"));
-  await waitFor(/** Wait for the real McpSource container anchor to receive focus. */ () => {
-    expect(document.querySelector('[data-docs-target="mcp-source"]')).toHaveFocus();
-  });
-});

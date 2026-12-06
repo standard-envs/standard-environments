@@ -115,6 +115,11 @@ it("hides unsafe upstream links and emits url for HTTP and SSE transports", /** 
   expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();
 
   unmount();
+  const credView = renderSource({ upstream: "https://user:token@github.com/modelcontextprotocol/servers" });
+  expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
+
+  credView.unmount();
   const sseView = renderSource({ transport: "sse" });
   expect(await screen.findByText(/transport = "sse"/)).toBeVisible();
   expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();

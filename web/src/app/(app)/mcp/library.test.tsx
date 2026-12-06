@@ -138,6 +138,12 @@ it("filters servers across name, group, upstream, description, and tool names", 
   await user.type(input, "GitHub create_issue");
   expect(screen.getByRole("link", { name: "GitHub" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "SQLite" })).not.toBeInTheDocument();
+
+  await user.clear(input);
+  await user.type(input, "GitHub describe_schema");
+  expect(screen.queryByRole("link", { name: "GitHub" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "SQLite" })).not.toBeInTheDocument();
+  expect(screen.getByText("No MCP servers match your search.")).toBeVisible();
 });
 
 it("offers a retry control when loading the MCP catalogue fails", /** Verify error recovery retries GET /mcp-catalog. */ async () => {
