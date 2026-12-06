@@ -209,18 +209,43 @@ async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
             lifespan_stubs.events.append("storage close failed")
             raise RuntimeError("storage close failed")
 
-    monkeypatch.setattr(
-        main_module, "build_object_storage", lambda _settings: FailingStorage()
-    )
+    class RecordingStorage:
+        """A distinct client that records its close."""
 
+        def __init__(self, name: str) -> None:
+            """Keep the client name for the close record."""
+            self.name = name
+
+        async def close(self) -> None:
+            """Record the close."""
+            lifespan_stubs.events.append(self.name)
+
+    def failing_storage(_settings):
+        """Build the client that fails first."""
+        return FailingStorage()
+
+    def evidence_storage(_settings, _api_settings, _artifact):
+        """Build a separate original-evidence client."""
+        return RecordingStorage("evidence closed")
+
+    monkeypatch.setattr(main_module, "build_object_storage", failing_storage)
+    monkeypatch.setattr(main_module, "build_private_evidence_storage", evidence_storage)
+    app = create_app(ApiSettings())
     with pytest.raises(RuntimeError, match="storage close failed"):
-        async with lifespan(create_app(ApiSettings())):
-            pass
+        async with lifespan(app):
+            app.state.services = replace(
+                app.state.services,
+                storage=RecordingStorage("primary closed"),
+                secrets=RecordingStorage("secrets closed"),
+            )
 
     assert lifespan_stubs.events == [
         "listen",
         "unlisten",
         "storage close failed",
+        "evidence closed",
+        "primary closed",
+        "secrets closed",
         "engine disposed",
     ]
 
