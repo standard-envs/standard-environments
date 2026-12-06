@@ -1,7 +1,6 @@
-"""Install the main VM's release watcher and compose from the applied metadata.
+"""Install the main VM's release watcher and compose from applied metadata.
 
-The startup files are boot-only; this verifies both, swaps the pair, and restores
-them if the watcher fails to restart."""
+Verifies both, keeps a complete previous pair, and restores it on failure."""
 
 from __future__ import annotations
 

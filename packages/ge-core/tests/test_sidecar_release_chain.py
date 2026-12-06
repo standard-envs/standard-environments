@@ -101,4 +101,8 @@ def test_the_launch_path_reads_the_payload_sidecar() -> None:
 
 def test_the_sidecar_builder_is_deployable() -> None:
     """A merge that changes only the sidecar builder still starts Build."""
-    assert _load_deploy_decide().deployable(["scripts/build_egress_sidecar_image.py"])
+    deployable = _load_deploy_decide().deployable
+    assert deployable(["scripts/build_egress_sidecar_image.py"])
+    assert deployable(["infra/main-vm/compose.yaml"])
+    assert deployable(["infra/main-vm/ge-release.sh"])
+    assert not deployable(["infra/main-vm/startup.sh"])
