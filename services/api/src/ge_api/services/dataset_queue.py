@@ -9,9 +9,9 @@ from datetime import timedelta
 #: tunnel's 100 s request limit.
 CATALOG_SYNC_ACTIVITY_TIMEOUT = timedelta(seconds=80)
 CATALOG_SYNC_TIMEOUT = CATALOG_SYNC_ACTIVITY_TIMEOUT + timedelta(seconds=10)
-#: The MCP catalogue walks the extract's files; its manual run measures seconds per
-#: server, so the workflow allows a full catalogue rather than the catalog.json bound.
-MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT = timedelta(minutes=10)
+#: A full local sync of the 2026-12-05 extract (89 stored, 4 refused) took 7.6 s cold
+#: and 7.2 s with nothing changed; two minutes leaves about 16x for beast's GCS uploads.
+MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT = timedelta(minutes=2)
 MCP_CATALOG_SYNC_TIMEOUT = MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT + timedelta(seconds=10)
 #: The submit-time registry probe, local or on the dataset worker; past it the
 #: caller fails open.
