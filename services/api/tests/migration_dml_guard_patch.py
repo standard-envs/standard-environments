@@ -250,6 +250,7 @@ def _is_module_namespace_dict(
     sys_mod_roots: Collection[str] = (),
 ) -> bool:
     """True when `node` names `sys.modules[...]`, `globals()`, `vars()`, or alias."""
+    res = _ast.resolve_getattr_expr(node) or node
     return (
         _sa.is_sys_modules_access(node, sys_roots, sys_mod_roots)
         or (isinstance(node, ast.Name) and node.id in ns_roots)
@@ -259,11 +260,25 @@ def _is_module_namespace_dict(
             and node.value.id in ns_roots
         )
         or (
+            isinstance(res, ast.Attribute)
+            and isinstance(res.value, ast.Name)
+            and res.value.id in sys_roots
+            and res.attr == "__dict__"
+        )
+        or (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id in {"globals", "vars", "locals"}
-            and not node.args
             and not node.keywords
+            and (
+                not node.args
+                or (
+                    node.func.id == "vars"
+                    and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id in sys_roots
+                )
+            )
         )
     )
 
@@ -373,6 +388,81 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
     return any(is_dyn_expr(call.func) for call in calls)
 
 
+UNSAFE_MODULE_DICT_KEYS = frozenset(
+    {"__builtins__", "__dict__", "builtins", "modules", "sys", "types", "sqlalchemy"}
+)
+_SAFE_ELEM_BUILTINS = frozenset({"len", "bool", "print", "str", "repr"})
+
+
+def _elem_root(node: ast.AST) -> str | None:
+    """Return root variable name for Name/Attribute/Subscript targets."""
+    if isinstance(node, ast.Name):
+        return node.id
+    return (
+        _sql.attr_root_name(node)
+        if isinstance(node, ast.Attribute)
+        else _sql.subscript_root_name(node)
+        if isinstance(node, ast.Subscript)
+        else None
+    )
+
+
+def has_elem_escape(
+    node: ast.AST,
+    targets: frozenset[str],
+    shadowed: frozenset[str],
+    *,
+    allow_calls: bool,
+    allow_bare: bool,
+) -> bool:
+    """True if loop or comprehension targets are mutated or escape unsafely."""
+    if (
+        isinstance(node, (ast.Attribute, ast.Subscript))
+        and isinstance(node.ctx, (ast.Store, ast.Del))
+        and _elem_root(node.value) in targets
+    ):
+        return True
+    if isinstance(node, ast.AugAssign) and _elem_root(node.target) in targets:
+        return True
+    if isinstance(node, ast.Call):
+        fn, res = node.func, _ast.resolve_getattr_expr(node.func) or node.func
+        if isinstance(res, ast.Attribute) and (
+            (_elem_root(res.value) in targets and res.attr in _ast.MUTATING_METHODS)
+            or (
+                res.attr in (_ast.MUTATING_METHODS | {"setitem"})
+                and any(_elem_root(a) in targets for a in node.args[:1])
+            )
+        ):
+            return True
+        if (
+            isinstance(fn, ast.Name)
+            and fn.id in {"setattr", "delattr"}
+            and fn.id not in shadowed
+            and node.args
+            and _elem_root(node.args[0]) in targets
+        ):
+            return True
+        if not allow_calls and not (
+            isinstance(fn, ast.Name)
+            and fn.id not in shadowed
+            and fn.id in _SAFE_ELEM_BUILTINS
+        ):
+            return any(
+                has_elem_escape(
+                    a, targets, shadowed, allow_calls=False, allow_bare=False
+                )
+                for a in (*node.args, *(kw.value for kw in node.keywords))
+            )
+    if not allow_bare and isinstance(node, ast.Name) and node.id in targets:
+        return True
+    return any(
+        has_elem_escape(
+            c, targets, shadowed, allow_calls=allow_calls, allow_bare=allow_bare
+        )
+        for c in ast.iter_child_nodes(node)
+    )
+
+
 def arg_exposes_dict(
     expr: ast.AST,
     is_dict: Callable[[ast.AST], bool],
@@ -427,7 +517,7 @@ def has_dynamic_namespace_write(
         frozenset(roots)
         | frozenset(sys_roots)
         | frozenset(sys_mod_roots)
-        | {"__builtins__", "__dict__", "builtins", "sys", "types", "sqlalchemy"}
+        | UNSAFE_MODULE_DICT_KEYS
     )
 
     def is_ns_dict(node: ast.AST) -> bool:

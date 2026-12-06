@@ -13,6 +13,7 @@ import migration_dml_guard_ast as _ast
 import migration_dml_guard_patch as _patch
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
+from migration_dml_guard_fresh import collect_fresh_shadows
 from migration_dml_guard_walk import (
     CONTAINER_BUILTINS,
     AssignCtx,
@@ -20,7 +21,6 @@ from migration_dml_guard_walk import (
     WalkCtx,
     apply_call_side_effects,
     bind_assignment,
-    collect_fresh_shadows,
     collect_global_sinks,
     escaped_container_names,
     flush_bind_snaps,

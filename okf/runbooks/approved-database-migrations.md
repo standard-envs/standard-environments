@@ -26,6 +26,7 @@ covers:
   - "services/api/tests/migration_dml_guard_aliases.py"
   - "services/api/tests/migration_dml_guard_allowlist.py"
   - "services/api/tests/migration_dml_guard_ast.py"
+  - "services/api/tests/migration_dml_guard_fresh.py"
   - "services/api/tests/migration_dml_guard_patch.py"
   - "services/api/tests/migration_dml_guard_sa.py"
   - "services/api/tests/migration_dml_guard_sql.py"
@@ -286,6 +287,7 @@ ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/migration_dml_guard_support.py`,
 `services/api/tests/migration_dml_guard_aliases.py`,
 `services/api/tests/migration_dml_guard_ast.py`,
+`services/api/tests/migration_dml_guard_fresh.py`,
 `services/api/tests/migration_dml_guard_patch.py`,
 `services/api/tests/migration_dml_guard_sa.py`,
 `services/api/tests/migration_dml_guard_sql.py`,
