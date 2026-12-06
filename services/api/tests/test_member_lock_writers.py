@@ -168,7 +168,7 @@ def _raw_write(text: str) -> bool:
     if _RAW_ANY.search(text) or _RAW_DELETE.search(text):
         return True
     return any(
-        re.search(rf"\b{column}\b", match.group(2))
+        re.search(rf"\b{column}\b", match.group(2), re.I)
         for match in _RAW_SET.finditer(text)
         for column in WATCHED[_TABLES[match.group(1).lower()]]
     )
@@ -272,21 +272,36 @@ def _services() -> tuple[dict[str, list[int]], dict[str, Any]]:
     return writes, functions
 
 
+_ROOTS = ((SERVICES, ""), (SERVICES.parent / "routers", "routers."))
+
+
 def _callers(
-    names: Collection[str],
-) -> tuple[dict[str, dict[str, list[int]]], dict[str, Any]]:
-    """Each service or router function calling one of *names* (`module.function`), with
-    the lines of those calls; a private name is called only from its own module."""
+    names: Collection[str], roots: Collection[tuple[Path, str]] = _ROOTS
+) -> tuple[dict[str, dict[str, list[int]]], dict[str, Any], dict[str, set[str]]]:
+    """Each function under *roots* calling one of *names* (`module.function`), the call
+    lines and each name's spellings; a private name is called only in its module."""
     calls: dict[str, dict[str, list[int]]] = {name: {} for name in names}
     bare = {name.rsplit(".", 1)[1]: name for name in names}
-    found = re.compile(rf"\b(?:{'|'.join(map(re.escape, bare))})\(")
+    spellings = {name: {spelled} for spelled, name in bare.items()}
+    found = re.compile(rf"\b(?:{'|'.join(map(re.escape, bare))})\b")
     functions: dict[str, Any] = {}
-    for root, prefix in ((SERVICES, ""), (SERVICES.parent / "routers", "routers.")):
+    for root, prefix in roots:
         for path in sorted(root.rglob("*.py")):
             if not found.search(text := path.read_text()):
                 continue
             module = prefix + ".".join(path.relative_to(root).with_suffix("").parts)
-            stack: list[tuple[ast.AST, str]] = [(ast.parse(text), module)]
+            tree = ast.parse(text)
+            # `from m import writer as w` calls the writer as `w` in this module.
+            local = bare | {
+                alias.asname: bare[alias.name]
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                for alias in node.names
+                if alias.asname and alias.name in bare
+            }
+            for spelled, target in local.items():
+                spellings[target].add(spelled)
+            stack: list[tuple[ast.AST, str]] = [(tree, module)]
             while stack:
                 node, scope = stack.pop()
                 if isinstance(node, ast.AsyncFunctionDef | ast.FunctionDef):
@@ -294,12 +309,12 @@ def _callers(
                     functions[scope] = node
                 if (
                     isinstance(node, ast.Call)
-                    and (name := bare.get(str(_called(node))))
+                    and (name := local.get(str(_called(node))))
                     and (name.startswith(f"{module}.") or "._" not in name)
                 ):
                     calls[name].setdefault(scope, []).append(node.lineno)
                 stack.extend((child, scope) for child in ast.iter_child_nodes(node))
-    return calls, functions
+    return calls, functions, spellings
 
 
 #: Bodies that run whenever their statement does; every other body is a branch.
@@ -371,6 +386,30 @@ def _exits(place: Place) -> tuple[int, str] | None:
     return (id(owner), field) if isinstance(last, ast.Return | ast.Raise) else None
 
 
+def _passes(owner: ast.AST, call: ast.AST) -> bool:
+    """Whether a lock *call* in *owner*'s always-run body holds after it: a `begin()`
+    block commits on exit, and a `try` handler that falls through may skip the lock."""
+    if isinstance(owner, ast.With | ast.AsyncWith):
+        return not any(
+            isinstance(item.context_expr, ast.Call)
+            and _called(item.context_expr) == "begin"
+            for item in owner.items
+        )
+    if isinstance(owner, ast.Try):
+        cover = {str(_called(call))} if isinstance(call, ast.Call) else set()
+        return all(
+            isinstance(handler.body[-1], ast.Return | ast.Raise)
+            or any(
+                isinstance(statement, ast.Expr)
+                and isinstance(statement.value, ast.Await)
+                and _calls(cover, statement.value.value)
+                for statement in handler.body
+            )
+            for handler in owner.handlers
+        )
+    return True
+
+
 def _reached(
     call: ast.AST, parents: dict[ast.AST, ast.AST], top: ast.AST, fixed: set[str]
 ) -> tuple[list[Place], set[str]]:
@@ -388,7 +427,7 @@ def _reached(
             places.append((parent, field, index))
             if (flag := _flag(parent, field)) in fixed:
                 flags.add(str(flag))
-            elif (type(parent), field) not in _ALWAYS:
+            elif (type(parent), field) not in _ALWAYS or not _passes(parent, call):
                 return places, flags
         node = parent
     return places, flags
@@ -420,11 +459,31 @@ def _unlocked(
     }
     fetched = _fetched(function)
     calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
-    commits = [
-        (call.lineno, _exits(_places(call, parents, function)[0]))
+    # An awaited rollback releases the locks too.
+    ends = [
+        call
         for call in calls
         if _called(call) == "commit"
+        or (_called(call) == "rollback" and isinstance(parents.get(call), ast.Await))
     ]
+    commits = [
+        (call.lineno, _exits(_places(call, parents, function)[0])) for call in ends
+    ]
+    # A commit in a loop also precedes, in its next pass, each write in that loop.
+    again = [
+        call
+        for call in ends
+        if not isinstance(
+            getattr(*_places(call, parents, function)[0][:2])[-1],
+            ast.Break | ast.Return | ast.Raise,
+        )
+    ]
+    looped: list[tuple[int, set[int]]] = []
+    for loop in ast.walk(function):
+        if isinstance(loop, ast.For | ast.AsyncFor | ast.While):
+            inside = {id(node) for node in ast.walk(loop)}
+            if any(id(call) in inside for call in again):
+                looped.append((loop.lineno, inside))
     # An async lock call that is not awaited makes a coroutine and takes no lock.
     covers = [
         (call.lineno, *_reached(call, parents, function, fixed))
@@ -451,6 +510,7 @@ def _unlocked(
                     for c, ends in commits
                     if c < node.lineno and ends in [None, *held]
                 ),
+                *(line for line, inside in looped if id(node) in inside),
             ]
         )
         if not any(
@@ -477,30 +537,40 @@ def test_every_trigger_source_writer_names_its_lock() -> None:
     assert late == {}
 
 
-def _calls(bare: str, node: ast.AST) -> bool:
-    """Whether *node* is a call to the function named *bare*."""
-    return isinstance(node, ast.Call) and _called(node) == bare
+def _calls(spellings: Collection[str], node: ast.AST) -> bool:
+    """Whether *node* calls a function by one of its *spellings*."""
+    return isinstance(node, ast.Call) and _called(node) in spellings
 
 
 def test_each_writer_its_callers_lock_for_is_locked_by_every_caller() -> None:
     """Every call to a function `DELEGATED` lists comes from a caller it names, which
     takes the named call on every path before it, or is listed there itself."""
     assert {name for name, c in COVERED.items() if c == CALLERS} <= set(DELEGATED)
-    calls, functions = _callers(DELEGATED)
+    calls, functions, spellings = _callers(DELEGATED)
     late: dict[str, list[int]] = {}
     for name, callers in DELEGATED.items():
         assert set(calls[name]) == set(callers), name
-        bare = name.rsplit(".", 1)[1]
         for caller, cover in callers.items():
             if cover is None:
                 assert caller in DELEGATED, caller
             elif cover.isidentifier():
-                lines = _unlocked(
-                    functions[caller], cover, calls[name][caller], partial(_calls, bare)
-                )
+                hit = partial(_calls, spellings[name])
+                lines = _unlocked(functions[caller], cover, calls[name][caller], hit)
                 if lines:
                     late[caller] = lines
     assert late == {}
+
+
+def test_a_delegated_writer_called_by_an_alias_is_found(tmp_path: Path) -> None:
+    """A caller that imports a delegated writer under another name is found as a caller,
+    and its unlocked call is late."""
+    (tmp_path / "caller.py").write_text(
+        "from m import writer as w\n\nasync def go(s):\n    await w(s)\n"
+    )
+    calls, functions, spellings = _callers({"m.writer"}, ((tmp_path, ""),))
+    assert calls == {"m.writer": {"caller.go": [4]}}
+    hit = partial(_calls, spellings["m.writer"])
+    assert _unlocked(functions["caller.go"], "lock_task_writes", [4], hit) == [4]
 
 
 @pytest.mark.parametrize(
@@ -550,6 +620,55 @@ def test_each_writer_its_callers_lock_for_is_locked_by_every_caller() -> None:
             "    x = s.add(TaskShare(task_id=v)) if other else None",
             [4],
         ),
+        (
+            "try:\n        await lock_task_writes(s)\n    except E:\n        pass\n"
+            "    task.visibility = v",
+            [6],
+        ),
+        (
+            "try:\n        await lock_task_writes(s)\n    except E:\n        raise\n"
+            "    task.visibility = v",
+            [],
+        ),
+        (
+            "try:\n        await lock_task_writes(s)\n    except E:\n"
+            "        await lock_task_writes(s)\n    task.visibility = v",
+            [],
+        ),
+        (
+            "async with s.begin():\n        await lock_task_writes(s)\n"
+            "    task.visibility = v",
+            [4],
+        ),
+        (
+            "async with s.begin():\n        await lock_task_writes(s)\n"
+            "        task.visibility = v",
+            [],
+        ),
+        (
+            "await lock_task_writes(s)\n    await s.rollback()\n"
+            "    task.visibility = v",
+            [4],
+        ),
+        (
+            "await lock_task_writes(s)\n    if other:\n        await s.rollback()\n"
+            "        return\n    task.visibility = v",
+            [],
+        ),
+        (
+            "await lock_task_writes(s)\n    for x in v:\n        task.visibility = x\n"
+            "        await s.commit()",
+            [4],
+        ),
+        (
+            "await lock_task_writes(s)\n    for x in v:\n        task.visibility = x",
+            [],
+        ),
+        (
+            "for x in v:\n        await lock_task_writes(s)\n"
+            "        task.visibility = x\n        await s.commit()",
+            [],
+        ),
     ],
 )
 def test_a_lock_covers_only_the_writes_every_path_reaches(
@@ -593,6 +712,7 @@ def test_a_lock_covers_only_the_writes_every_path_reaches(
         ),
         ("sa.text('DELETE FROM custom_benchmark_tasks WHERE x')", True),
         ("sa.text('UPDATE tasks SET visibility = :v WHERE x')", True),
+        ("sa.text('UPDATE tasks SET VISIBILITY = :v WHERE x')", True),
         ("sa.text('UPDATE custom_benchmarks b SET approved_task_count = 1')", False),
     ],
 )
