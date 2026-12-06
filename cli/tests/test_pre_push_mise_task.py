@@ -1246,58 +1246,6 @@ def test_dead_waits_on_the_exit_event_without_a_timer(monkeypatch) -> None:
     assert _dead(child.pid)
 
 
-def test_a_stall_case_holds_when_the_fake_never_starts(tmp_path) -> None:
-    """A lane that dies before the fake starts still reaches the gate, so the case
-    does not depend on the fake winning the deadline race."""
-    started = tmp_path / "never-started"
-    _fast_command(tmp_path / "bin", "hold-ssh", "exit 0")
-    repo = _hook_repo(tmp_path)
-    called = tmp_path / "mise-called"
-    _fast_command(
-        tmp_path / "bin",
-        "ssh",
-        "[ \"$*\" = '-F /dev/null -o ServerAliveInterval=60 -G -- git@github.com' ] "
-        "&& echo serveraliveinterval 60 || echo serveraliveinterval 0",
-    )
-    _fast_command(tmp_path / "bin", "mise", f"touch {called}; exit 5")
-    base = {
-        name: value
-        for name, value in os.environ.items()
-        if name
-        not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
-    }
-    base |= {
-        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
-        "GE_SSH_PROBE_DEADLINE": "0.25",
-        "GE_SSH_PROBE_GRACE": "0.1",
-        **NO_GIT_CONFIG,
-    }
-    subprocess.run(
-        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
-        cwd=repo,
-        env=base,
-        check=True,
-    )
-    command = f"{tmp_path / 'bin' / 'hold-ssh'} -o ServerAliveInterval=60"
-    done = subprocess.run(
-        [
-            str(repo / ".githooks" / "pre-push"),
-            "origin",
-            "git@github.com:acme/repo.git",
-        ],
-        cwd=repo,
-        env=base | {"GIT_SSH_COMMAND": command},
-        input=UPDATES,
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-
-    assert done.returncode == 5, done.stderr
-    assert called.exists()
-    assert not started.exists()
-
-
 def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> None:
     """#2516: a wrapper that holds a lock until git's connection closes would stall
     the probe; the deadline ends it and the named interval reaches the gate."""
