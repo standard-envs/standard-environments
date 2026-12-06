@@ -92,18 +92,16 @@ async def run_job(settings: Settings, scratch: Path) -> None:
             await sandbox.start()
         except SandboxIsolationRefused as error:
             refusal = error
-            print(
-                json.dumps(
-                    {
-                        "fixture": "isolation_refused",
-                        "reason": refusal.reason,
-                        "stage": refusal.stage,
-                        "errno": refusal.errno_name,
-                        "checks": refusal.checks,
-                    }
-                ),
-                flush=True,
-            )
+            receipt: dict[str, object] = {
+                "fixture": "isolation_refused",
+                "reason": refusal.reason,
+                "stage": refusal.stage,
+                "errno": refusal.errno_name,
+                "checks": refusal.checks,
+            }
+            if refusal.identity is not None:
+                receipt["identity"] = refusal.identity
+            print(json.dumps(receipt), flush=True)
             raise
         print(
             json.dumps({"fixture": "isolation_admitted", "checks": sandbox.proof}),
@@ -133,8 +131,19 @@ async def run_job(settings: Settings, scratch: Path) -> None:
         cleanup_failed = refusal is not None and refusal.cleanup_failed
         cleanup_completed = False
         try:
-            await sandbox.close()
+            deletion = asyncio.create_task(sandbox.close())
+            cancelled = False
+            while True:
+                try:
+                    await asyncio.shield(deletion)
+                    break
+                except asyncio.CancelledError:
+                    if deletion.cancelled():
+                        raise
+                    cancelled = True
             cleanup_completed = True
+            if cancelled:
+                raise asyncio.CancelledError
         except Exception:
             cleanup_failed = True
             if refusal is None:

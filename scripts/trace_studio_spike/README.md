@@ -81,15 +81,32 @@ provider command channel. No model or private traces are needed for this test.
 Both hosted listeners share the signal-driven shutdown path, without polling.
 The provider CLI is required; unsupported isolation or command transport fails
 closed. Refused isolation emits only a fixed category, known boolean check results,
-and an allowlisted failing step and symbolic errno if available. No provider
+and an allowlisted failing step and symbolic errno if available. An identity
+assertion refusal can also include only the observed numeric UID/GID triplets,
+supplementary GIDs and fixed expected ID. No provider
 output, environment values or credential material crosses this receipt. The job deletes its
-owned sandbox on exit and reports cleanup independently.
+owned sandbox on exit, joins deletion even when signaled, and reports cleanup
+independently. Only the atomically finalized receipt file reports acceptance; stdout points
+to it without asserting success. A failed receipt write cannot report accepted
+completion.
 
 `phase2-assets.json` records the immutable parent image and upstream asset pins;
 `prepare_image.py` checks clean committed source and hashes of those exact inputs
 before staging an offline build context. `Dockerfile.phase2` is separate from
 shared release images. The default image command verifies imports rather than
 starting a listener. The fixture must never be used as a general remote terminal.
+
+Hosted outcome: the seventh and final disposable Cloud Run Job execution
+observed UID/GID triplets `[0,0,0]` and no supplementary groups despite the
+image's fixed non-root user. The unchanged identity check refused admission.
+Cloud Run v1's `securityContext.runAsUser` is unsupported; v2's container spec
+and the named-sandbox CLI have no run UID/GID field. See the
+[provider v1 reference](https://docs.cloud.google.com/run/docs/reference/rest/v1/Container#SecurityContext),
+[v2 reference](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container),
+and [sandbox CLI reference](https://docs.cloud.google.com/run/docs/reference/sandbox-cli).
+This configured hosted lane cannot satisfy the fixed identity policy. Keep
+the existing chat and rows-only fallback; no additional hosted run or runtime
+identity change is authorized.
 
 The host-only experiment controller and manual Chromium harness live with this
 source, not inside the deployed image. The controller requires an explicitly

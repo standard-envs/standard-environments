@@ -785,3 +785,148 @@ def test_unattested_registry_collision_is_never_deleted(
         args[1:5] == ("artifacts", "docker", "images", "delete") for args in actions
     )
     assert experiment.cleanup_errors
+
+
+def test_controller_keeps_only_exact_numeric_identity_on_refusal(offline):
+    """The host receipt keeps numeric evidence, never arbitrary provider fields."""
+    experiment, state, actions, _, _ = offline
+    identity = {"uid": [0, 0, 0], "gid": [1, 1, 1], "groups": [0], "sandbox_id": 65534}
+    base = {
+        "fixture": "isolation_refused",
+        "reason": "command_failed",
+        "stage": "identity_assert",
+        "errno": None,
+        "checks": {},
+    }
+    state["logs"] = [
+        {"jsonPayload": {**base, "identity": identity}},
+        {"jsonPayload": {**base, "identity": {**identity, "groups": ["secret"]}}},
+        {"jsonPayload": {**base, "stage": "home", "identity": identity}},
+    ]
+    assert experiment.run() == 0
+    log_read = next(args for args in actions if args[1:3] == ("logging", "read"))
+    assert "jsonPayload.identity" in log_read[log_read.index("--format") + 1]
+    rows = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    records = next(
+        row["records"] for row in rows if row["stage"] == "job_isolation_receipts"
+    )
+    assert records == [{**base, "identity": identity}, base, {**base, "stage": "home"}]
+
+
+def test_duration_receipt_failure_cannot_report_acceptance(offline, monkeypatch):
+    """A failed duration receipt must make the final recorded acceptance false."""
+    experiment, _, _, _, _ = offline
+    original = experiment.event
+
+    def event(stage, **values):
+        """Model a failed write of the duration receipt only."""
+        if stage == "duration":
+            experiment.receipt_failed = True
+        original(stage, **values)
+
+    monkeypatch.setattr(experiment, "event", event)
+    assert experiment.run() == 1
+    rows = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert rows[-1]["stage"] == "experiment_end" and rows[-1]["acceptance"] is False
+
+
+@pytest.mark.parametrize("sink", ["stdout", "disk"])
+def test_final_receipt_write_failure_never_publishes_true_acceptance(
+    offline, monkeypatch, capsys, sink
+):
+    """A failed final sink must not leave a successful receipt in the other sink."""
+    import builtins
+
+    experiment, _, _, _, _ = offline
+    finishing = False
+    original_event, original_print, original_open = (
+        experiment.event,
+        builtins.print,
+        Path.open,
+    )
+
+    def event(stage, **values):
+        """Arm only after the complete duration receipt."""
+        nonlocal finishing
+        original_event(stage, **values)
+        if stage == "duration":
+            finishing = True
+
+    def print_receipt(*args, **kwargs):
+        """Fail the final stdout write only."""
+        if finishing and sink == "stdout":
+            raise OSError("mocked final stdout failure")
+        original_print(*args, **kwargs)
+
+    def open_receipt(path, mode="r", *args, **kwargs):
+        """Fail the final file write only, regardless of staging implementation."""
+        if finishing and sink == "disk" and ("a" in mode or "w" in mode):
+            raise OSError("mocked final file failure")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(experiment, "event", event)
+    monkeypatch.setattr(builtins, "print", print_receipt)
+    monkeypatch.setattr(Path, "open", open_receipt)
+    assert experiment.run() == 1
+    stdout = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    persisted = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert not any(row.get("acceptance") is True for row in stdout + persisted)
+
+
+def test_final_receipt_replace_failure_removes_staged_acceptance(
+    offline, monkeypatch, capsys
+):
+    """A failed atomic replacement must leave no successful receipt or staged file."""
+    experiment, _, _, _, _ = offline
+    pending = experiment.receipt_dir / ".cloud-receipt.finalizing"
+    receipt = experiment.receipt_dir / "cloud-receipt.jsonl"
+    original_replace = Path.replace
+
+    def replace(path, target):
+        """Fail only the final replacement after successful staging."""
+        if path == pending:
+            assert target == receipt
+            assert json.loads(path.read_text().splitlines()[-1])["acceptance"] is True
+            raise OSError("mocked final replacement failure")
+        return original_replace(path, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    assert experiment.run() == 1
+    stdout = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    persisted = [json.loads(line) for line in receipt.read_text().splitlines()]
+    assert not any(row.get("acceptance") is True for row in stdout + persisted)
+    assert not pending.exists()
+
+
+def test_success_acceptance_is_only_in_authoritative_file(offline, capsys):
+    """Stdout points at the receipt without independently claiming acceptance."""
+    experiment, _, _, _, _ = offline
+    assert experiment.run() == 0
+    stdout = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    persisted = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert stdout[-1]["acceptance_source"] == "cloud-receipt.jsonl"
+    assert "acceptance" not in stdout[-1]
+    assert (
+        persisted[-1]["stage"] == "experiment_end"
+        and persisted[-1]["acceptance"] is True
+    )

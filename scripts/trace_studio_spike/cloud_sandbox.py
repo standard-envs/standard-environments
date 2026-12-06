@@ -99,6 +99,24 @@ REFUSAL_STAGES = frozenset(
 REFUSAL_ERRNO_NAMES = frozenset(errno.errorcode.values())
 
 
+def sanitized_identity(raw: object) -> dict[str, object] | None:
+    """Accept only complete numeric UID/GID observations from a refused identity."""
+    if not isinstance(raw, dict) or set(raw) != {"uid", "gid", "groups", "sandbox_id"}:
+        return None
+    expected = raw["sandbox_id"]
+    if type(expected) is not int or expected != SANDBOX_ID:
+        return None
+    clean: dict[str, object] = {"sandbox_id": expected}
+    for key in ("uid", "gid", "groups"):
+        values = raw[key]
+        if type(values) is not list or (key != "groups" and len(values) != 3):
+            return None
+        if any(type(value) is not int or not 0 <= value < 2**32 for value in values):
+            return None
+        clean[key] = list(values)
+    return clean
+
+
 class SandboxUnavailable(RuntimeError):
     """Report a failed boundary without exposing provider output or credentials."""
 
@@ -113,6 +131,7 @@ class SandboxIsolationRefused(SandboxUnavailable):
         *,
         stage: str | None = None,
         errno_name: str | None = None,
+        identity: object = None,
     ) -> None:
         """Keep provider output and unknown fields out of structured diagnostics."""
         super().__init__("Sandbox isolation proof failed.")
@@ -127,6 +146,11 @@ class SandboxIsolationRefused(SandboxUnavailable):
         self.errno_name = (
             errno_name
             if type(errno_name) is str and errno_name in REFUSAL_ERRNO_NAMES
+            else None
+        )
+        self.identity = (
+            sanitized_identity(identity)
+            if self.stage == "identity_assert" and reason == "command_failed"
             else None
         )
         self.checks = {
@@ -170,7 +194,11 @@ def _child_refusal(output: bytes) -> SandboxIsolationRefused:
         receipt = json.loads(output, object_pairs_hook=_unique_receipt_fields)
         if (
             isinstance(receipt, dict)
-            and set(receipt) == {"refusal", "stage", "errno"}
+            and set(receipt)
+            in (
+                {"refusal", "stage", "errno"},
+                {"refusal", "stage", "errno", "identity"},
+            )
             and receipt["refusal"] == "isolation_refused"
             and type(receipt["stage"]) is str
             and receipt["stage"] in REFUSAL_STAGES
@@ -182,8 +210,16 @@ def _child_refusal(output: bytes) -> SandboxIsolationRefused:
                 )
             )
         ):
+            identity = sanitized_identity(receipt.get("identity"))
+            if "identity" in receipt and (
+                receipt["stage"] != "identity_assert" or identity is None
+            ):
+                return SandboxIsolationRefused("command_failed")
             return SandboxIsolationRefused(
-                "command_failed", stage=receipt["stage"], errno_name=receipt["errno"]
+                "command_failed",
+                stage=receipt["stage"],
+                errno_name=receipt["errno"],
+                identity=identity,
             )
     except (ValueError, UnicodeDecodeError, RecursionError):
         pass
@@ -485,16 +521,26 @@ def _environment_is_fixed() -> bool:
 def _assert_non_root() -> None:
     """Require fixed real/effective/saved IDs, only the primary group, and child env."""
     with _refusal_stage("identity_assert"):
+        uid, gid, groups = os.getresuid(), os.getresgid(), os.getgroups()
         if (
-            os.getresuid() != (SANDBOX_ID,) * 3
-            or os.getresgid() != (SANDBOX_ID,) * 3
+            uid != (SANDBOX_ID,) * 3
+            or gid != (SANDBOX_ID,) * 3
             or any(
                 identity != SANDBOX_ID
                 for identity in (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
             )
-            or set(os.getgroups()) - {SANDBOX_ID}
+            or set(groups) - {SANDBOX_ID}
         ):
-            raise SandboxUnavailable("Sandbox isolation proof failed.")
+            raise SandboxIsolationRefused(
+                "command_failed",
+                stage="identity_assert",
+                identity={
+                    "uid": list(uid),
+                    "gid": list(gid),
+                    "groups": groups,
+                    "sandbox_id": SANDBOX_ID,
+                },
+            )
     with _refusal_stage("env"):
         if not _environment_is_fixed():
             raise SandboxUnavailable("Sandbox isolation proof failed.")
@@ -801,16 +847,14 @@ def _main() -> None:
         with _refusal_stage("probe"):
             _dispatch()
     except SandboxIsolationRefused as error:
-        print(
-            json.dumps(
-                {
-                    "refusal": "isolation_refused",
-                    "stage": error.stage,
-                    "errno": error.errno_name,
-                }
-            ),
-            flush=True,
-        )
+        receipt: dict[str, object] = {
+            "refusal": "isolation_refused",
+            "stage": error.stage,
+            "errno": error.errno_name,
+        }
+        if error.identity is not None:
+            receipt["identity"] = error.identity
+        print(json.dumps(receipt), flush=True)
         raise SystemExit(1) from None
 
 

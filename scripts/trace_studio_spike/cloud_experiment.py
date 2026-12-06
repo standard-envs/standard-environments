@@ -20,7 +20,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.trace_studio_spike.cloud_sandbox import REFUSAL_ERRNO_NAMES, REFUSAL_STAGES
+from scripts.trace_studio_spike.cloud_sandbox import (
+    REFUSAL_ERRNO_NAMES,
+    REFUSAL_STAGES,
+    sanitized_identity,
+)
 from scripts.trace_studio_spike.prepare_image import SOURCE_FILES, SPIKE, checked_bytes
 
 PROJECT = "general-envs-poc-20260824"
@@ -113,6 +117,30 @@ class Experiment:
                 stream.write(line + "\n")
         except (OSError, ValueError):
             self.receipt_failed = True
+
+    def finish_receipt(self) -> None:
+        """Publish acceptance atomically to the authoritative file after stdout."""
+        stamp = {"utc": datetime.now(UTC).isoformat(), "stage": "experiment_end"}
+        try:
+            print(
+                json.dumps({**stamp, "acceptance_source": "cloud-receipt.jsonl"}),
+                flush=True,
+            )
+        except (OSError, ValueError):
+            self.receipt_failed = True
+        line = json.dumps(
+            {**stamp, "acceptance": self.success and not self.receipt_failed},
+            sort_keys=True,
+        )
+        receipt = self.receipt_dir / "cloud-receipt.jsonl"
+        pending = self.receipt_dir / ".cloud-receipt.finalizing"
+        try:
+            pending.write_bytes(receipt.read_bytes() + line.encode() + b"\n")
+            pending.replace(receipt)
+        except (OSError, ValueError):
+            self.receipt_failed = True
+            with contextlib.suppress(OSError):
+                pending.unlink(missing_ok=True)
 
     def cmd(self, args: list[str], *, stage: str, check=True, timeout=240):
         """Capture fixed argv without exposing provider output or inherited stdin."""
@@ -773,7 +801,7 @@ class Experiment:
             "--limit",
             "20",
             "--format",
-            "json(jsonPayload.fixture,jsonPayload.reason,jsonPayload.checks,jsonPayload.stage,jsonPayload.errno)",
+            "json(jsonPayload.fixture,jsonPayload.reason,jsonPayload.checks,jsonPayload.stage,jsonPayload.errno,jsonPayload.identity)",
             stage="sanitized_fixture_receipts",
             check=False,
         )
@@ -807,6 +835,13 @@ class Experiment:
                                 and errno_name in REFUSAL_ERRNO_NAMES
                             ):
                                 sanitized["errno"] = errno_name
+                            if (
+                                stage == "identity_assert"
+                                and payload["reason"] == "command_failed"
+                            ):
+                                identity = sanitized_identity(payload.get("identity"))
+                                if identity is not None:
+                                    sanitized["identity"] = identity
                     records.append(sanitized)
                 elif fixture in {"sandbox_cleanup_completed", "sandbox_cleanup_failed"}:
                     records.append({"fixture": fixture})
@@ -1073,7 +1108,7 @@ class Experiment:
             else 0,
             billing_export_not_measured=True,
         )
-        self.event("experiment_end", acceptance=self.success)
+        self.finish_receipt()
 
     def run(self) -> int:
         """Always attempt teardown, and report failed receipts as failed acceptance."""
