@@ -446,9 +446,10 @@ build does not constitute a cloud rollout.
 
 ## Harbor 0.28 pin (2026-12-05)
 
-GE pins Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
-STA-377; GE's port is STA-378). [Harbor fork pin history](harbor-fork-pin-history.md) holds
-the error-policy and environment changes. For harnesses:
+GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
+STA-377; GE's port is STA-378), now updated to `463b2365` (`patched/v0.28.0`,
+harbor-patches#127, `F-agent-install-drift`). [Harbor fork pin history](harbor-fork-pin-history.md)
+holds the error-policy, environment, and agent install-drift changes. For harnesses:
 
 - **Two new agents, unproven.** `opencode-v2` (`harbor.agents.installed.opencode_v2`, a
   subclass of opencode that installs the official `@opencode/cli`) and `kiro-cli`
