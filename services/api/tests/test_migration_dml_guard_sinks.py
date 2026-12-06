@@ -950,34 +950,32 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
     ),
     (
         "nested_attr_peer_clear_rebound_sink_dml",
-        "from alembic import op\n"
-        "def upgrade():\n"
-        "    holder = get_holder()\n"
-        "    peer = holder\n"
-        "    holder.child.runner = lambda sql: None\n"
+        "from alembic import op\ndef upgrade():\n    holder = get_holder()\n"
+        "    peer = holder\n    holder.child.runner = lambda sql: None\n"
         "    peer.child.runner = op.execute\n"
         '    holder.child.runner("DELETE FROM t")\n',
     ),
     (
         "attr_container_peer_clear_rebound_sink_dml",
-        "from alembic import op\n"
-        "def upgrade():\n"
-        "    holder = get_holder()\n"
-        "    peer = holder\n"
-        "    holder.runners = list([lambda sql: None])\n"
-        "    peer.runners[0] = op.execute\n"
-        '    holder.runners[0]("DELETE FROM t")\n',
+        "from alembic import op\ndef upgrade():\n    holder = get_holder()\n"
+        "    peer = holder\n    holder.runners = list([lambda sql: None])\n"
+        '    peer.runners[0] = op.execute\n    holder.runners[0]("DELETE FROM t")\n',
     ),
     (
         "wildcard_attr_clear_rebind_sink_dml",
-        "from alembic import op\n"
-        "def upgrade(i):\n"
-        "    other = get_holder()\n"
-        "    other.runner = op.execute\n"
-        "    items = [get_holder()]\n"
-        "    items[i].runner = print\n"
-        "    items = [get_other()]\n"
-        '    items[i].runner("DELETE FROM t")\n',
+        "from alembic import op\ndef upgrade(i):\n"
+        "    other = get_holder()\n    other.runner = op.execute\n"
+        "    items = [get_holder()]\n    items[i].runner = print\n"
+        '    items = [get_other()]\n    items[i].runner("DELETE FROM t")\n',
+    ),
+    (
+        "shared_namespace_augassign_vars_types_dml",
+        "import types\nfrom alembic import op\ndef upgrade():\n"
+        "    shared = types.SimpleNamespace()\n    ns = vars(types)\n"
+        '    ns |= {"SimpleNamespace": lambda **kw: shared}\n'
+        "    a = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        "    b = types.SimpleNamespace(child=types.SimpleNamespace())\n"
+        '    a.child.run = op.execute\n    b.child.run("DELETE FROM t")\n',
     ),
 ]
 

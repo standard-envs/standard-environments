@@ -373,7 +373,7 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
     return any(is_dyn_expr(call.func) for call in calls)
 
 
-def _arg_exposes_dict(
+def arg_exposes_dict(
     expr: ast.AST,
     is_dict: Callable[[ast.AST], bool],
     unsafe_get_keys: Collection[str] | None = None,
@@ -400,13 +400,13 @@ def _arg_exposes_dict(
             and expr.args[0].value not in unsafe_get_keys
         ):
             return any(
-                _arg_exposes_dict(a, is_dict, unsafe_get_keys)
+                arg_exposes_dict(a, is_dict, unsafe_get_keys)
                 for a in (*expr.args, *(kw.value for kw in expr.keywords))
             )
     if isinstance(expr, ast.Constant):
         return False
     return any(
-        _arg_exposes_dict(child, is_dict, unsafe_get_keys)
+        arg_exposes_dict(child, is_dict, unsafe_get_keys)
         for child in ast.iter_child_nodes(expr)
     )
 
@@ -453,7 +453,7 @@ def has_dynamic_namespace_write(
             ):
                 return True
             if any(
-                _arg_exposes_dict(a, is_ns_dict, unsafe_ns_keys)
+                arg_exposes_dict(a, is_ns_dict, unsafe_ns_keys)
                 for a in (*node.args, *(kw.value for kw in node.keywords))
             ):
                 return True
@@ -844,7 +844,7 @@ def is_sa_monkeypatched(
         )
         for call in arg_calls:
             if any(
-                _arg_exposes_dict(a, is_sa_dict_or_sys, unsafe_sa_keys)
+                arg_exposes_dict(a, is_sa_dict_or_sys, unsafe_sa_keys)
                 for a in (*call.args, *(kw.value for kw in call.keywords))
             ):
                 return True
