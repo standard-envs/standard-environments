@@ -63,9 +63,8 @@ _NODE_SETUP_HOSTS = (
 REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
     {
         "claude-code": HarnessHosts(
-            # Harbor 0.28 runs the native bootstrap on every image, Alpine
-            # included; 0.25 already ran it on every other image. A review asked
-            # for a digest check before it, which CLAUDE.md Code rule 14 rules out.
+            # Harbor 0.28 runs the native bootstrap on every image, Alpine included, as
+            # 0.25 did on all others; STA-378 ruled out a digest check before it.
             setup=(*_NODE_SETUP_HOSTS, "downloads.claude.ai"),
             installers=("claude.ai",),
             inference=(
