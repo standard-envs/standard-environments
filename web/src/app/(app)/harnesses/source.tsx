@@ -16,7 +16,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
-import { SourceBrowser } from "@/components/source-browser";
+import { selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
 
 /** Describe each source view without implying that an adapter is the original. */
@@ -92,11 +92,7 @@ export function HarnessSource({
     refetchOnWindowFocus: false,
   });
   const path = useMemo(/** Prefer the selected file, then an entrypoint, README, or first path. */ () =>
-    selected && tree.data?.paths.includes(selected)
-      ? selected
-      : (tree.data?.entrypoints[0] ??
-        tree.data?.paths.find(/** Find a README as the default source preview. */ (path) => /(^|\/)README\.md$/i.test(path)) ??
-        tree.data?.paths[0]), [selected, tree.data]);
+    selectSourcePath(tree.data, selected), [selected, tree.data]);
   const file = useQuery({
     queryKey: [
       "harness-file",

@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { SourceBrowser } from "@/components/source-browser";
+import { selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import {
   fetchMcpFile,
   fetchMcpServer,
@@ -26,9 +26,16 @@ function safeUpstreamUrl(url: string | null | undefined): string | null {
   }
 }
 
-/** Build the Harbor `[[environment.mcp_servers]]` TOML template for a server. */
-function taskTomlSnippet(server: McpServer): string {
+/** Build a Harbor `[[environment.mcp_servers]]` template for supported transports. */
+function taskTomlSnippet(server: McpServer): string | null {
   const normalizedTransport = server.transport === "http" ? "streamable-http" : server.transport;
+  if (
+    normalizedTransport !== "stdio" &&
+    normalizedTransport !== "sse" &&
+    normalizedTransport !== "streamable-http"
+  ) {
+    return null;
+  }
   const lines = [
     "# Set command/args or url to match how this server runs in your task container (see README)",
     "[[environment.mcp_servers]]",
@@ -73,23 +80,22 @@ export function McpSource({
   });
 
   const tree = useQuery({
-    queryKey: ["mcp-tree", identity.userId, slug],
+    queryKey: ["mcp-tree", identity.userId, slug, server.data?.digest],
+    enabled: !!server.data,
     queryFn: /** Load the stored CAS source tree with request cancellation. */ ({ signal }) => fetchMcpTree(slug, signal),
     retry: false,
-    staleTime: Infinity,
     refetchOnWindowFocus: false,
   });
 
   const path = useMemo(
     /** Prefer the selected path, then server entrypoints, README, or the first path. */
-    () =>
-      selected && tree.data?.paths.includes(selected)
-        ? selected
-        : (tree.data?.entrypoints[0] ??
-          tree.data?.paths.find(/** Match README as default preview file. */ (entry) => /(^|\/)README\.md$/i.test(entry)) ??
-          tree.data?.paths[0]),
+    () => selectSourcePath(tree.data, selected),
     [selected, tree.data],
   );
+
+  useEffect(/** Invalidate in-flight clipboard writes when the previewed or query path changes. */ () => {
+    copyTokenRef.current += 1;
+  }, [path, initialPath]);
 
   const file = useQuery({
     queryKey: ["mcp-file", identity.userId, slug, tree.data?.revision, path],
@@ -196,21 +202,29 @@ export function McpSource({
           </p>
         )}
 
-        {snippet && (
+        {server.data && (
           <section aria-labelledby="mcp-use-in-task" className="space-y-2 rounded-lg border border-border bg-panel p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 id="mcp-use-in-task" className="text-sm font-medium">Use in a task</h2>
-              <button
-                type="button"
-                onClick={/** Copy the task.toml MCP server block. */ () => void copyText(snippet, "snippet")}
-                className="rounded-md border border-border bg-bg px-3 py-1 text-xs font-medium text-accent"
-              >
-                {copiedSnippet ? "Copied snippet" : "Copy snippet"}
-              </button>
+              {snippet && (
+                <button
+                  type="button"
+                  onClick={/** Copy the task.toml MCP server block. */ () => void copyText(snippet, "snippet")}
+                  className="rounded-md border border-border bg-bg px-3 py-1 text-xs font-medium text-accent"
+                >
+                  {copiedSnippet ? "Copied snippet" : "Copy snippet"}
+                </button>
+              )}
             </div>
-            <pre className="overflow-x-auto rounded border border-border bg-bg p-3 font-mono text-xs">
-              <code>{snippet}</code>
-            </pre>
+            {snippet ? (
+              <pre className="overflow-x-auto rounded border border-border bg-bg p-3 font-mono text-xs">
+                <code>{snippet}</code>
+              </pre>
+            ) : (
+              <p className="text-sm text-muted">
+                Transport <code>{server.data.transport}</code> requires manual <code>[[environment.mcp_servers]]</code> configuration — check the README.
+              </p>
+            )}
           </section>
         )}
 

@@ -78,6 +78,20 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
 const actionButtonClass =
   "inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60 disabled:opacity-50";
 
+/** Choose the explicit path when available, otherwise entrypoint, README, or first path. */
+export function selectSourcePath(
+  tree: { paths: readonly string[]; entrypoints?: readonly string[] } | undefined,
+  selected: string | null,
+): string | undefined {
+  if (!tree) return undefined;
+  if (selected && tree.paths.includes(selected)) return selected;
+  return (
+    tree.entrypoints?.[0] ??
+    tree.paths.find(/** Match README as default preview file. */ (entry) => /(^|\/)README\.md$/i.test(entry)) ??
+    tree.paths[0]
+  );
+}
+
 /** Keep source selection, preview and raw download together without expanding the full repository. */
 export function SourceBrowser({ tree, path, details, onSelect, content, loading, error, rawUrl, onDownload, copied, onCopy }: {
   tree: SourceTree;

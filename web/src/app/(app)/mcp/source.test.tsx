@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
+import { mcpSourceTreeSchema } from "@/data/mcp-catalog-client";
 import { McpSource } from "./source";
 
 vi.mock("@/lib/identity", /** Provide the authenticated viewer identity. */ () => ({
@@ -71,7 +72,7 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
   expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Harbor adapter" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "← MCP" })).toHaveAttribute("href", "/mcp");
-  expect(screen.getByRole("link", { name: "Download source" })).toHaveAttribute(
+  expect(await screen.findByRole("link", { name: "Download source" })).toHaveAttribute(
     "href",
     "/api/ge/mcp-catalog/github-mcp/archive",
   );
@@ -98,6 +99,12 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
 
   await user.click(screen.getByRole("button", { name: "Copy" }));
   expect(writeText).toHaveBeenCalledWith("# GitHub MCP\n");
+
+  await user.click(screen.getByRole("button", { name: "Copy snippet" }));
+  expect(writeText).toHaveBeenCalledWith(
+    '# Set command/args or url to match how this server runs in your task container (see README)\n[[environment.mcp_servers]]\nname = "github-mcp"\ntransport = "stdio"\ncommand = "<command>"\nargs = ["<entrypoint>"]',
+  );
+  expect(screen.getByRole("button", { name: "Copied snippet" })).toBeVisible();
 });
 
 it("hides unsafe upstream links and emits url for HTTP and SSE transports", /** Verify unsafe URL rejection plus streamable-http and sse TOML fields. */ async () => {
@@ -108,9 +115,14 @@ it("hides unsafe upstream links and emits url for HTTP and SSE transports", /** 
   expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();
 
   unmount();
-  renderSource({ transport: "sse" });
+  const sseView = renderSource({ transport: "sse" });
   expect(await screen.findByText(/transport = "sse"/)).toBeVisible();
   expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();
+
+  sseView.unmount();
+  renderSource({ transport: "custom-rpc" });
+  expect(await screen.findByText(/requires manual/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copy snippet" })).not.toBeInTheDocument();
 });
 
 it("prefers recorded entrypoints over README.md, and falls back to README.md when entrypoints is empty", /** Verify default file selection precedence between entrypoints and README fallback. */ async () => {
@@ -284,16 +296,70 @@ it("ignores late clipboard completion after switching files", /** Verify an in-f
 it("surfaces HTTP error details when metadata or source tree requests fail", /** Verify explicit error alerts for server and tree load failures. */ async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(/** Fail tree and server requests with explicit error messages. */ async (url: string) =>
-      Response.json({ detail: url.endsWith("/tree") ? "Tree missing" : "Server missing" }, { status: 404 }),
+    vi.fn(/** Fail server request with an explicit HTTP 404 detail. */ async () =>
+      Response.json({ detail: "Server missing" }, { status: 404 }),
     ),
   );
-  render(
+  const { unmount } = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <McpSource slug="missing-mcp" />
     </QueryClientProvider>,
   );
-
   expect(await screen.findByText("Server missing")).toBeVisible();
+  unmount();
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Return server metadata then fail tree request with HTTP 404 detail. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") {
+        return Response.json({ detail: "Tree missing" }, { status: 404 });
+      }
+      return Response.json(sampleServer);
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
   expect(await screen.findByText("Tree missing")).toBeVisible();
+});
+
+it("keeps Download source and pinned Raw / download visible when file preview fails", /** Verify 422 file preview failures surface an alert while preserving download links. */ async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Succeed on server/tree but reject file preview with HTTP 422. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
+      if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(sampleServer);
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+        return Response.json({ detail: "Binary file" }, { status: 422 });
+      }
+      return Response.json({ detail: "Not found" }, { status: 404 });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Binary file");
+  expect(await screen.findByRole("link", { name: "Download source" })).toHaveAttribute(
+    "href",
+    "/api/ge/mcp-catalog/github-mcp/archive",
+  );
+  expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
+    "href",
+    `/api/ge/mcp-catalog/github-mcp/file?${new URLSearchParams({
+      path: "README.md",
+      revision: sampleServer.digest,
+      raw: "true",
+    })}`,
+  );
+});
+
+it("enforces literal kind='mcp' and view='original' in mcpSourceTreeSchema", /** Verify MCP source tree schema rejects non-MCP kinds and non-original views. */ () => {
+  expect(mcpSourceTreeSchema.safeParse(sampleTree).success).toBe(true);
+  expect(mcpSourceTreeSchema.safeParse({ ...sampleTree, kind: "github" }).success).toBe(false);
+  expect(mcpSourceTreeSchema.safeParse({ ...sampleTree, view: "adapter" }).success).toBe(false);
 });

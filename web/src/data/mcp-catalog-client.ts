@@ -25,15 +25,15 @@ export const mcpServerSchema = z.object({
 /** Bare list envelope for `GET /mcp-catalog`. */
 export const mcpServerListSchema = z.array(mcpServerSchema);
 
-/** Source tree schema matching M1's `/{slug}/tree` (`kind: "mcp"`). */
+/** Source tree schema matching M1's `/{slug}/tree` (`kind: "mcp"`, `view: "original"`). */
 export const mcpSourceTreeSchema = z.object({
-  kind: z.enum(["mcp", "github", "harbor", "ge", "private"]),
+  kind: z.literal("mcp"),
   repository: z.string(),
   revision: z.string(),
   paths: z.array(z.string()),
   sizes: z.record(z.string(), z.number().int()),
   entrypoints: z.array(z.string()),
-  view: z.string(),
+  view: z.literal("original"),
 });
 
 export type McpServer = z.infer<typeof mcpServerSchema>;

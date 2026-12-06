@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read okf/architectures/rest-inventory.md lines 1-45; ran pnpm rest-inventory and rest-inventory:check confirming only mcp-catalog-client.ts unresolved entry was added to web/rest-inventory.json."
+- note: "okf/architectures/harness-library.md"
+  by: "antigravity/sta-475-mcp-catalogue-m3"
+  at: "2026-12-06T08:20:52.206111Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/harness-library.md line 37 and harnesses/source.tsx lines 70-120; extracted shared selectSourcePath into web/src/components/source-browser.tsx with unchanged selection precedence (verified harnesses/source.test.tsx)."
