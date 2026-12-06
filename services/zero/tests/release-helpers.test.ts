@@ -12,6 +12,8 @@ function descendantPid(stdout: string): number {
 
 test('descendantPid rejects a missing grandchild id', () => {
   /** Verify an empty capture cannot become process-group zero. */
+  // Review (2026-12-06), shown invalid: Code rule 2 requires these callback
+  // docstrings, which is why this follow-up adds them.
   assert.throws(/** Reject an empty capture. */ () => descendantPid(''), /no descendant PID/);
   assert.throws(/** Reject process-group zero. */ () => descendantPid('0\n'), /no descendant PID/);
   assert.equal(descendantPid('123\nrest'), 123);

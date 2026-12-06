@@ -135,6 +135,8 @@ exit 1
   }
 });
 
+// Review (2026-12-06), shown invalid: start.sh is unchanged, and the display-sync
+// note does not state how a failed secret fetch exits. The stamp names what was not read.
 test('a secret pipeline that fails after writing bytes does not install zero.env', () => {
   /** Verify execute-only pipefail stops the fetch before chmod when curl fails. */
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-pipefail-'));

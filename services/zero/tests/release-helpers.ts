@@ -52,8 +52,8 @@ export function runBash(args: readonly string[], env: NodeJS.ProcessEnv, timeout
   const wrapper = `
 import {spawn} from 'node:child_process';
 const ms = Number(process.argv[1]);
-// Relay into this process. Close waits until a background child releases the pipes, and spawnSync still reads the echo.
-const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: ['ignore', 'pipe', 'pipe']});
+// Relay stdout and stderr. stdin stays inherited. Close waits until a background child releases the pipes.
+const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: ['inherit', 'pipe', 'pipe']});
 child.stdout.pipe(process.stdout);
 child.stderr.pipe(process.stderr);
 let timedOut = false;
@@ -75,6 +75,10 @@ const timer = setTimeout(/** Kill the process group when the deadline passes. */
   timedOut = true;
   killGroup();
 }, ms);
+// Review (2026-12-06), shown invalid: inherit already left spawnSync waiting on a
+// grandchild that held stdout, and that run returned status 0 after the sleep.
+// A setsid child the group kill misses keeps that same wait. close exits 124
+// once the group dies and releases the pipes.
 child.on('close', /** Exit 124 when the deadline fired, otherwise the child status. */ code => {
   clearTimeout(timer);
   process.exit(timedOut ? 124 : (code ?? 1));

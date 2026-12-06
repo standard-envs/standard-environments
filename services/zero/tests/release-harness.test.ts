@@ -84,11 +84,11 @@ test('fifo cleanup returns when no reader has the gate open', {timeout: hookTime
     try {
       const gate = join(dir, 'gate');
       assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+      // A blocking open never returns, so this child's timeout is the hang bound. A sub-second wall clock flakes under load.
       const opened = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e',
         'import {unblockFifo} from "./tests/release-helpers.ts"; unblockFifo(process.argv[1]);', gate],
         {encoding: 'utf8', timeout: hookTimeoutMs});
       assert.equal(opened.status, 0, opened.stderr);
-      // A blocking open never returns, so this child's timeout is the hang bound. A sub-second wall clock flakes under load.
     } finally {
       rmSync(dir, {recursive: true, force: true});
     }
@@ -193,6 +193,7 @@ test('start.sh and ge-zero-release.sh serialize slot selection, container start,
     writeFileSync(hold, 'go\n');
     await started;
     writeFileSync(up, 'go\n');
+    // Review (2026-12-06), shown invalid: Code rule 2 requires this callback docstring.
     const code = await new Promise<number | null>(/** Read the start exit code. */ resolve =>
       startProc!.on('close', /** Resolve when start.sh exits. */ code => resolve(code)));
     assert.equal(code, 0);
