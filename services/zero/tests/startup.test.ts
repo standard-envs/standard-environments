@@ -199,7 +199,7 @@ test('a reboot whose legacy container cannot be retired keeps it serving with it
   () => {
     const {res, calls} = bootLegacy(`case "$1 $2" in
   "stop ge-zero-zero-1"|"rm -f") exit 1 ;;
-  "ps -q") echo legacy-id ;;
+  "ps --filter") echo running ;;
 esac
 `);
     assert.notEqual(res.status, 0);

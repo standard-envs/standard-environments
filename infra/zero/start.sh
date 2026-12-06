@@ -72,7 +72,9 @@ fi
 
 if [ -z "$(cat "$config_dir/active-slot" 2>/dev/null || true)" ]; then
   if ! "$release_bin" --retire-legacy; then
-    if [ -n "$(docker ps -q --filter name='^/ge-zero-zero-1$' --filter status=running 2>/dev/null || true)" ]; then
+    # 0 means ge-zero-zero-1 is running or restarting; 2 (Docker cannot say) keeps blue serving.
+    legacy_rc=0; "$release_bin" --slot-up legacy >/dev/null || legacy_rc=$?
+    if [ "$legacy_rc" -eq 0 ]; then
       "$release_bin" --clear-redirect \
         && { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
           docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1 || true; } \

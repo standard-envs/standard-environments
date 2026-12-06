@@ -148,6 +148,7 @@ case "$verb" in
       health="healthy"; [ -f "$TEST_STATE/unhealthy-$service" ] && health="unhealthy"
       case " $* " in
         *"Health"*) printf '%s|%s\\n' "$img" "$health" ;;
+        *"{{.State}}"*) [ -f "$TEST_STATE/restarting-$service" ] && echo restarting || echo running ;;
         *) printf '%s\\n' "$img" ;;
       esac
     fi
@@ -160,6 +161,7 @@ case "$verb" in
     echo "$verb:$service" >>"$TEST_STATE/order"
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/stop-fails-$service" ]; then exit 1; fi
     if [ "$verb" = rm ] && { [ -f "$TEST_STATE/stop-fails-$service" ] || [ -f "$TEST_STATE/rm-fails-$service" ]; }; then exit 1; fi
+    rm -f "$TEST_STATE/restarting-$service"
     if [ -f "$TEST_STATE/stay-running-$service" ]; then exit 0; fi
     if [ "$verb" = stop ] && [ -f "$TEST_STATE/symlink-litestream-on-stop" ]; then rm -rf "$GE_ZERO_DATA_DIR/litestream"; ln -s "$(cat "$TEST_STATE/symlink-litestream-on-stop")" "$GE_ZERO_DATA_DIR/litestream"; fi
     if [ "$verb" = stop ]; then
@@ -197,6 +199,8 @@ case "$verb" in
     # Zero hands the change log to the slot that just started; the old one exits 14 and Docker restarts it unless its policy is no.
     for other in zero-blue zero-green ge-zero-zero-1; do
       [ "$other" != "$service" ] && [ -f "$containers/$other" ] && [ ! -f "$TEST_STATE/keeps-running-$other" ] || continue
+      # A restart Docker already scheduled still fires; docker update does not cancel it, only stop does.
+      if [ -f "$TEST_STATE/restarting-$other" ]; then echo "restart:$other" >>"$TEST_STATE/order"; continue; fi
       if [ "$(cat "$TEST_STATE/policy-$other" 2>/dev/null)" = no ]; then mv "$containers/$other" "$containers/$other.stopped"
       else echo "restart:$other" >>"$TEST_STATE/order"; fi
     done
@@ -467,7 +471,7 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     failPsAfterHold: (service: string) => writeFileSync(join(directory, `ps-fails-after-hold-${service}`), ''),
     /** Fail the next docker start of the named service. */
     failStartOnce: (service: string) => writeFileSync(join(directory, `start-fails-once-${service}`), ''),
-    /** List the container as restarting, so a status=running-only probe misses it. */
+    /** List the container as restarting: a status=running-only probe misses it, and its pending restart fires unless it is stopped. */
     restarting: (service: string) => writeFileSync(join(directory, `restarting-${service}`), ''),
     /** Leave the container listed running after stop and rm both return 0. */
     stayRunning: (service: string) => writeFileSync(join(directory, `stay-running-${service}`), ''),

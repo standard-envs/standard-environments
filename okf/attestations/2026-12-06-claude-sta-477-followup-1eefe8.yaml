@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only because zero-display-sync.md changed; searched for restart, swap, hold, stale and ge-zero-release and found no text about the Zero release swap; the note was not otherwise read"
   details: "No Zero release-swap text to update"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T02:29:21.658298Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the Zero release poller paragraph against slot_state, hold_running_slot (stops a restarting slot) and cleanup_stale_standby (keeps the marker until teardown succeeds) in infra/zero/ge-zero-release.sh and the start.sh legacy probe; added the restarting-slot stop to the boot hold text."

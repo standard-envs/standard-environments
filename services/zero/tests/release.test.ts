@@ -209,8 +209,8 @@ test('a serving slot that fails to start again after a failed standby is started
     assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
   });
 
-test('a stale standby that cannot be recorded is reported instead of promising a retry',
-  /** Verify a failed marker write after a failed cleanup is logged, not claimed as armed. */
+test('a failed stale-standby cleanup keeps its marker even when it could not be written again',
+  /** Verify cleanup removes the marker only after the standby is gone, so no rewrite can lose the retry. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
     t.after(zero.clean);
@@ -219,8 +219,46 @@ test('a stale standby that cannot be recorded is reported instead of promising a
     assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), true);
     zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
     const res = zero.run();
+    assert.equal(readFileSync(join(zero.directory, 'ge-zero-stale-standby'), 'utf8').trim(), 'green');
+    assert.match(res.stderr, /retrying next poll/);
+  });
+
+test('a stale standby that cannot be recorded is reported instead of promising a retry',
+  /** Verify reconcile logs a failed marker write after a failed restore rather than claiming it is armed. */
+  t => {
+    const zero = rolledBackWhileGreenServes('zero-blue');
+    t.after(zero.clean);
+    rmSync(join(zero.directory, 'restore-fails-once'));
+    zero.breakTeardown('zero-green');
+    zero.failMv(join(zero.directory, 'ge-zero-stale-standby'));
+    const res = zero.locked();
     assert.match(res.stderr, /could not record stale standby zero-green/);
-    assert.doesNotMatch(res.stderr, /retrying next poll/);
+    assert.equal(existsSync(join(zero.directory, 'ge-zero-stale-standby')), false);
+  });
+
+test('retiring a legacy container that is restarting and cannot be stopped keeps its replica files',
+  /** Verify --retire-legacy counts a restarting ge-zero-zero-1 as up, so it never deletes files under it. */
+  t => {
+    const zero = vm(undefined, undefined, 'legacy');
+    t.after(zero.clean);
+    zero.restarting('ge-zero-zero-1');
+    zero.breakTeardown('ge-zero-zero-1');
+    const res = spawnSync('bash', [script, '--retire-legacy'], {encoding: 'utf8', env: zero.spawnEnv()});
+    assert.notEqual(res.status, 0);
+    assert.equal(zero.dataExists('replica.db'), true);
+  });
+
+test('--slot-up reports a restarting slot as up, a missing one as down, and a failed probe as unknown',
+  /** Verify the one container probe start.sh shares: 0 up (running or restarting), 1 down, 2 when docker ps fails. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    const slotUp = (slot: string) => spawnSync('bash', [script, '--slot-up', slot], {encoding: 'utf8', env: zero.spawnEnv()}).status;
+    zero.restarting('zero-blue');
+    assert.equal(slotUp('blue'), 0);
+    assert.equal(slotUp('green'), 1);
+    zero.failPs('zero-blue');
+    assert.equal(slotUp('blue'), 2);
   });
 
 test('restoring a restart policy from the command line takes the swap lock',

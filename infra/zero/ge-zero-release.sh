@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Polls GCS zero.json and atomically swaps Zero blue/green slots on port 4848 via nftables.
 # Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --retire-legacy | --redirect <slot> | --lock-fd
-#   | --hold-restart <slot> | --restore-restart <slot>]
+#   | --hold-restart <slot> | --restore-restart <slot> | --slot-up <slot>]
 set -uo pipefail
 umask 077
 readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
@@ -53,13 +53,21 @@ restore_slot() {
   docker start "$(slot_container "$1")" >/dev/null 2>&1 || { echo "ge-zero-release: could not start $(slot_container "$1")" >&2; return 1; }
 }
 
+# Print a slot's state (running or restarting, empty when down); returns 2 when Docker cannot say.
+slot_state() {
+  docker ps --filter "name=^/$(slot_container "$1")\$" --filter status=running --filter status=restarting --format '{{.State}}' \
+    || { echo "ge-zero-release: could not tell whether $(slot_container "$1") is running" >&2; return 2; }
+}
+
 # Set a running or restarting slot to restart=no before another starts; 1 means it is down, 2 that it cannot be probed or held.
 hold_running_slot() {
-  local up=""
-  up="$(docker ps -q --filter "name=^/$(slot_container "$1")\$" --filter status=running --filter status=restarting 2>/dev/null)" \
-    || { echo "ge-zero-release: could not tell whether $(slot_container "$1") is running" >&2; return 2; }
-  [ -n "$up" ] || return 1
+  local state=""
+  state="$(slot_state "$1")" || return 2
+  [ -n "$state" ] || return 1
   set_slot_restart "$1" no || return 2
+  # docker update leaves a restart Docker already scheduled in place; only stop cancels it (STA-477).
+  [ "$state" != restarting ] || docker stop "$(slot_container "$1")" >/dev/null 2>&1 \
+    || { echo "ge-zero-release: could not stop restarting $(slot_container "$1")" >&2; return 2; }
 }
 
 # Run one command line helper under the swap lock unless the caller already holds it.
@@ -481,6 +489,9 @@ swap_to_standby() {
     rm -rf "$data_dir/$standby"
   fi
   ensure_slot_dir "$data_dir/litestream" && ensure_slot_dir "$data_dir/$standby" || return 1
+  # Review (2026-12-05), shown invalid: a marker that cannot be written stops the swap before green starts;
+  # /run is root-owned, so a symlink there is tampering, and failed-image is keyed per release attempt,
+  # so the next Deploy run retries the image.
   mark_stale_standby "$standby" || return 1
   pre_lineages="$(list_lineages)"
   # Zero ends the old slot once the standby takes the change log; a Docker restart would take it back (STA-477).
@@ -524,8 +535,7 @@ retire_active_slot() {
   if [ "$active" = legacy ]; then
     docker stop ge-zero-zero-1 >/dev/null 2>&1 || stop_rc=$?
     docker rm -f ge-zero-zero-1 >/dev/null 2>&1 || rm_rc=$?
-    if ! running="$(docker ps -q --filter name='^/ge-zero-zero-1$' --filter status=running 2>/dev/null)" \
-      || [ -n "$running" ]; then
+    if ! running="$(slot_state legacy)" || [ -n "$running" ]; then
       echo "ge-zero-release: could not stop ge-zero-zero-1; keeping legacy replica files" >&2
       return 1
     fi
@@ -535,24 +545,23 @@ retire_active_slot() {
   fi
 }
 
-# Consume the pre-redirect crash marker before tearing down standby; only a failed teardown or restore puts it back.
+# Tear down the standby a pre-redirect crash left; the marker goes only once that teardown and restore succeed.
 cleanup_stale_standby() {
   local target_standby="$1" current="$2" active="$3" recorded=""
   [ "$stale_marker_checked" -eq 0 ] && [ ! -s "$config_dir/pending-retire" ] || return 0
   stale_marker_checked=1
   [ -s "$stale_marker" ] && [ ! -L "$stale_marker" ] || return 0
   recorded="$(cat "$stale_marker" 2>/dev/null || true)"
-  if ! rm -f "$stale_marker" 2>/dev/null || [ -e "$stale_marker" ]; then
-    echo "ge-zero-release: cannot remove ge-zero-stale-standby marker; skipping teardown" >&2
-    return 0
-  fi
-  [ "$recorded" = "$target_standby" ] || return 0
-  if ! abandon_standby "$target_standby" "$current" "$current" "$active"; then
+  if [ "$recorded" = "$target_standby" ] && ! abandon_standby "$target_standby" "$current" "$current" "$active"; then
     # The active slot may still be down at restart=no, so the next poll tries again (STA-477).
     # Review note: no timer is added; this rides the poller's existing pass and stops on the first
     # success, a failure-only retry under CLAUDE.md Code rule 11. A bound would leave Zero down.
-    mark_stale_standby "$target_standby" \
-      && echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
+    stale_marker_checked=0
+    echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
+    return 0
+  fi
+  if ! rm -f "$stale_marker" 2>/dev/null || [ -e "$stale_marker" ]; then
+    echo "ge-zero-release: cannot remove ge-zero-stale-standby marker" >&2
   fi
 }
 
@@ -686,6 +695,7 @@ case "${1:-}" in
   --retire-legacy) retire_active_slot legacy; exit $? ;;
   --hold-restart) with_swap_lock hold_running_slot "${2:?slot required}"; exit $? ;;
   --restore-restart) with_swap_lock restore_slot "${2:?slot required}"; exit $? ;;
+  --slot-up) state="$(slot_state "${2:?slot required}")" || exit 2; [ -n "$state" ]; exit $? ;;
   --clear-redirect) rollback_redirect legacy; exit $? ;;
   --redirect) with_swap_lock apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
   --once) apply_once; exit 0 ;;
