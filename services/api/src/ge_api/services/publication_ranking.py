@@ -256,10 +256,12 @@ async def returned_fork_families(
     return {(org, name) for org, name in rows.all()}
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 3.284 s, warm 2.479 s).
 @start_scan(
-    "publication_counts", cost=2_756_577.34, seconds=3.284, measured="2026-12-06"
+    "publication_counts",
+    cost=2_756_577.34,
+    cold=3.284,
+    warm=2.479,
+    measured="2026-12-06",
 )
 def _drifted_publication_counts() -> sa.Select[tuple[UUID]]:
     """Each publication whose stored scored-run counts differ from a recount."""
@@ -360,9 +362,9 @@ async def reconcile_publication_current_for_name(
     )
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 0.042 s, warm 0.018 s).
-@start_scan("publication_current", cost=225.14, seconds=0.042, measured="2026-12-06")
+@start_scan(
+    "publication_current", cost=225.14, cold=0.042, warm=0.018, measured="2026-12-06"
+)
 def _drifted_current_flags() -> sa.Select[tuple[str]]:
     """Each suite name whose `is_current` marker is not on its newest publication."""
     pub = CanonicalDatasetPublication

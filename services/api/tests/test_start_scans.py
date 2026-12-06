@@ -104,9 +104,9 @@ class _Savepoint:
 
 @pytest.fixture
 def registered() -> Iterator[str]:
-    """Register a one-column scan with baselines of cost 225 and 2 s, then remove it."""
+    """Register a one-column scan with a 225 cost and 2 s run baseline, then drop it."""
     name = "test_rows"
-    start_scans.start_scan(name, cost=225.0, seconds=2.0, measured="2026-12-06")(
+    start_scans.start_scan(name, cost=225.0, cold=2.0, warm=0.5, measured="2026-12-06")(
         lambda: sa.select(TABLE.c.item_id)
     )
     yield name
@@ -244,7 +244,7 @@ def test_a_name_registered_twice_is_refused(registered: str) -> None:
     """Two builders cannot share one start-scan name."""
     with pytest.raises(ValueError, match="test_rows"):
         start_scans.start_scan(
-            registered, cost=1.0, seconds=1.0, measured="2026-12-06"
+            registered, cost=1.0, cold=1.0, warm=1.0, measured="2026-12-06"
         )(lambda: sa.select(TABLE.c.item_id))
 
 
@@ -268,7 +268,8 @@ def test_every_start_scan_builds_an_explainable_statement(name: str) -> None:
     assert re.match(r"EXPLAIN \(FORMAT JSON\) (SELECT|WITH) ", sql)
     assert "ANALYZE" not in sql
     assert scan.cost > 0
-    assert scan.seconds > 0
+    assert scan.cold > 0
+    assert scan.warm > 0
     assert scan.measured.startswith("2026-")
 
 
@@ -364,3 +365,30 @@ async def test_a_queue_pass_explains_its_scan_then_queues_each_family() -> None:
         "EXPLAIN (FORMAT JSON) SELECT DISTINCT trial_outcomes"
     )
     assert conn.sql[1] == conn.sql[0].removeprefix("EXPLAIN (FORMAT JSON) ")
+
+
+@pytest.mark.parametrize(("cold", "warm"), [(2.0, 0.5), (0.5, 2.0)])
+@pytest.mark.parametrize(("ran", "level"), [(6.0, logging.INFO), (21.0, logging.ERROR)])
+async def test_a_scan_is_timed_against_the_slower_of_its_cold_and_warm_runs(
+    cold: float,
+    warm: float,
+    ran: float,
+    level: int,
+    clock: Callable[[float], None],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """STA-446 review: a row keeps both runs and its time line reads the slower one;
+    6 s is 3x a 2 s baseline whichever run was slower, and 21 s is past ten times."""
+    start_scans.start_scan(
+        "timed_rows", cost=225.0, cold=cold, warm=warm, measured="2026-12-06"
+    )(lambda: sa.select(TABLE.c.item_id))
+    clock(ran)
+    conn = _Conn(_plan(225.0), [(1,)])
+    try:
+        with caplog.at_level(logging.INFO, logger=start_scans.__name__):
+            await start_scans.read_start_scan(conn, "timed_rows")  # type: ignore[arg-type]
+    finally:
+        del start_scans.START_SCANS["timed_rows"]
+    [timed] = [r for r in caplog.records if " ran " in r.getMessage()]
+    assert timed.levelno == level
+    assert "its 2.00 s measured 2026-12-06" in timed.getMessage()

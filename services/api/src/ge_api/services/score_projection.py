@@ -1713,9 +1713,9 @@ async def _queue_families(sessions: async_sessionmaker[AsyncSession], scan: str)
     return len(families)
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 0.033 s, warm 0.017 s).
-@start_scan("stale_sentinels", cost=145.45, seconds=0.033, measured="2026-12-06")
+@start_scan(
+    "stale_sentinels", cost=145.45, cold=0.033, warm=0.017, measured="2026-12-06"
+)
 def _stale_sentinel_families() -> sa.Select[tuple[str, str]]:
     """Families with a counted, worked trial graded with a reward map sentinel but
     still stored ungraded."""
@@ -1747,9 +1747,9 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
     return await _queue_families(sessions, "stale_sentinels")
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 0.569 s, warm 0.521 s).
-@start_scan("refusal_labels", cost=4084.51, seconds=0.569, measured="2026-12-06")
+@start_scan(
+    "refusal_labels", cost=4084.51, cold=0.569, warm=0.521, measured="2026-12-06"
+)
 def _refusal_label_families() -> sa.Select[tuple[str, str]]:
     """Families with a stored refusal trial whose outcome still has a false refusal
     bit."""
@@ -1772,9 +1772,9 @@ async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> in
     return await _queue_families(sessions, "refusal_labels")
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 0.156 s, warm 0.134 s).
-@start_scan("unstarted_receipts", cost=29_911.42, seconds=0.156, measured="2026-12-06")
+@start_scan(
+    "unstarted_receipts", cost=29_911.42, cold=0.156, warm=0.134, measured="2026-12-06"
+)
 def _unstarted_receipt_families() -> sa.Select[tuple[str, str]]:
     """Families whose stored usage lists an earlier execution that never started its
     agent."""
@@ -1838,9 +1838,9 @@ def counted_retained() -> Any:
     )
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 2.793 s, warm 4.309 s).
-@start_scan("lineage_retained", cost=7621.7, seconds=4.309, measured="2026-12-06")
+@start_scan(
+    "lineage_retained", cost=7621.7, cold=2.793, warm=4.309, measured="2026-12-06"
+)
 def _lineage_retained_stale() -> sa.Select[tuple[str, str]]:
     """Families with an outcome whose run has any other receipt (an earlier attempt, or
     a started launch with no trial) and whose stored retained columns differ."""

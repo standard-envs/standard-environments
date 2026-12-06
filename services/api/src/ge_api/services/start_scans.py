@@ -30,13 +30,19 @@ type ScanBuilder = Callable[[], sa.Select[Any]]
 
 @dataclass(frozen=True)
 class StartScan:
-    """A start-pass statement's builder, with its plan's total cost and the slower of a
-    cold and a warm run in seconds on production, and the date they were measured."""
+    """A start-pass statement's builder with its plan's total cost, its cold and warm
+    run times in seconds read-only on production, and the date they were measured."""
 
     build: ScanBuilder
     cost: float
-    seconds: float
+    cold: float
+    warm: float
     measured: str
+
+    @property
+    def seconds(self) -> float:
+        """The time baseline: the slower run, since a start pass usually reads cold."""
+        return max(self.cold, self.warm)
 
 
 #: Every statement a start pass reads, by name; `read_start_scan` runs nothing else.
@@ -44,16 +50,16 @@ START_SCANS: dict[str, StartScan] = {}
 
 
 def start_scan(
-    name: str, *, cost: float, seconds: float, measured: str
+    name: str, *, cost: float, cold: float, warm: float, measured: str
 ) -> Callable[[ScanBuilder], ScanBuilder]:
-    """Register the decorated builder as start scan *name*, with its EXPLAIN total cost
-    and slower cold or warm run time on production and the date they were measured."""
+    """Register the decorated builder as start scan *name*, with its EXPLAIN total cost,
+    cold and warm run times on production, and the date they were measured."""
 
     def register(build: ScanBuilder) -> ScanBuilder:
         """Add *build* to `START_SCANS` and return it unchanged."""
         if name in START_SCANS:
             raise ValueError(f"start scan {name} is registered twice")
-        START_SCANS[name] = StartScan(build, cost, seconds, measured)
+        START_SCANS[name] = StartScan(build, cost, cold, warm, measured)
         return build
 
     return register
@@ -117,6 +123,9 @@ async def read_start_scan(
     started = monotonic()
     result = await conn.execute(statement)
     seconds = monotonic() - started
+    # Review (PR B): no floor in seconds. The baseline is already the slower, usually
+    # cold, run, and a floor would be a constant with no incident behind it (Code 12);
+    # a deploy that leaves rows pending logs this line for the start that drains them.
     logger.log(
         logging.ERROR if seconds > scan.seconds * TIME_OVER_BASELINE else logging.INFO,
         "start scan %s ran %.2f s, %.1fx its %.2f s measured %s",

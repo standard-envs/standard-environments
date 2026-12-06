@@ -1089,9 +1089,9 @@ async def refresh_user_canonical_task_counts(
     )
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 0.124 s, warm 0.014 s).
-@start_scan("canonical_members", cost=8.14, seconds=0.124, measured="2026-12-06")
+@start_scan(
+    "canonical_members", cost=8.14, cold=0.124, warm=0.014, measured="2026-12-06"
+)
 def _pending_member_datasets() -> sa.Select[tuple[UUID]]:
     """Each dataset with a member row whose readiness is still pending."""
     member = CanonicalDatasetTaskMember
@@ -1103,9 +1103,7 @@ def _pending_member_datasets() -> sa.Select[tuple[UUID]]:
     )
 
 
-# Baselines on production, read-only: EXPLAIN (FORMAT JSON) total cost, and the slower
-# of a cold and a warm run (cold 0.035 s, warm 0.016 s).
-@start_scan("custom_members", cost=6.18, seconds=0.035, measured="2026-12-06")
+@start_scan("custom_members", cost=6.18, cold=0.035, warm=0.016, measured="2026-12-06")
 def _pending_custom_chunks() -> sa.Select[tuple[Any]]:
     """Pending custom families, as JSON arrays of `CUSTOM_REPAIR_FAMILIES` (org, name)
     pairs."""
