@@ -1982,6 +1982,7 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
 
         returncode: int | None = None
         killed = False
+        waited = False
         stdout = io.StringIO("")
 
         def kill(self) -> None:
@@ -1990,7 +1991,8 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
             self.returncode = -signal.SIGKILL
 
         def wait(self) -> int | None:
-            """Wait for the killed process, as Popen does."""
+            """Record the reap, as Popen.wait does, and answer its status."""
+            self.waited = True
             return self.returncode
 
     stalled = Stalled()
@@ -2004,6 +2006,7 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
         _signalled_task(tmp_path, monkeypatch, own_group=False, start_seconds=1)
 
     assert stalled.killed
+    assert stalled.waited
     assert stalled.returncode == -signal.SIGKILL
 
 
@@ -2059,11 +2062,9 @@ def test_the_task_takes_its_interpreter_from_uv_not_the_shell_python(
     # The task's interpreter lookup is the only uv call it makes.
     _fast_command(tmp_path, "uv", f"echo {sentinel}")
     port = tmp_path / "gate-env"
-    hook = tmp_path / "hook"
-    hook.write_text(
-        f'#!/bin/sh\nprintf "%s|%s" "$GE_PRE_PUSH_PYTHON" "$PWD" > {port}\n'
+    hook = _fast_command(
+        tmp_path, "hook", f'printf "%s|%s" "$GE_PRE_PUSH_PYTHON" "$PWD" > {port}'
     )
-    hook.chmod(0o755)
 
     result = subprocess.run(
         ["sh", "-c", _task_script(), "task", str(hook)],
