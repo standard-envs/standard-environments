@@ -243,6 +243,17 @@ def test_the_relay_listens_on_the_given_port_with_the_hosts_key_and_gateway():
         relay.server_close()
 
 
+def test_the_relay_listens_on_every_interface_so_main_reaches_it_by_the_world_name():
+    """`main` calls `http://world:8098` over the Compose network, so a loopback-only relay would refuse its calls."""
+    env = {"GE_SUBAGENT_REVIEWER_KEY": "sentinel-key", "GE_SUBAGENT_REVIEWER_BASE_URL": "https://gw.example"}
+    (relay,) = sidecar_module.reviewer_relay_servers(0, env)
+    try:
+        assert relay.server_address[0] == "0.0.0.0"
+    finally:
+        relay.shutdown()
+        relay.server_close()
+
+
 def test_the_reviewer_placeholder_is_published_before_the_job_key_start_sh_waits_for(tmp_path, monkeypatch):
     """`start.sh` waits for the job key and then reads the reviewer file, so the reviewer file is published first."""
     order = []
