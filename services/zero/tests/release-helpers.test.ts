@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import test from 'node:test';
-import {hookTimeoutMs, isRunning, spawnScript, waitStdoutHook} from './release-helpers.ts';
+import {hookTimeoutMs, isRunning, runBash, spawnScript, waitStdoutHook} from './release-helpers.ts';
 
 test('waitStdoutHook rejects when the child exits before the marker', {timeout: hookTimeoutMs},
   /** Verify the hook follows child close and does not wait on a clock. */
@@ -46,4 +46,16 @@ test('spawnScript keeps its deadline after bash exits while a child still holds 
     assert.ok(performance.now() - started < 1000, 'returns at the deadline, not when the child closes the pipe');
     assert.equal(res.signal, 'SIGKILL');
     assert.equal(isRunning(Number(res.stdout.trim())), false, 'the child holding the pipe is killed');
+  });
+
+test('runBash kills the process group when the deadline passes', {timeout: hookTimeoutMs},
+  /** Verify the one-shot deadline kills bash and a grandchild still in sleep. */
+  t => {
+    const started = Date.now();
+    const res = runBash(['-c', 'sleep 30 & echo $!; wait'], process.env, 200);
+    const pid = Number(String(res.stdout).trim());
+    t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } });
+    assert.equal(res.status, 124);
+    assert.ok(Date.now() - started < 2000, String(Date.now() - started));
+    assert.throws(() => process.kill(pid, 0));
   });

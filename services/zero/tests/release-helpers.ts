@@ -1,5 +1,5 @@
 import {accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
-import {spawn, spawnSync} from 'node:child_process';
+import {spawn, spawnSync, type SpawnSyncReturns} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -12,7 +12,7 @@ export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '179
   green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
 export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
-/** One-shot hang bound for a hook wait. */
+/** One-shot hang bound for a hook wait (2026-12-05) and a script spawn (2026-12-06). */
 export const hookTimeoutMs = 5000;
 /** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06).
  * The dated incident stays: CLAUDE.md Code rule 12 requires one beside every cap. */
@@ -43,6 +43,29 @@ export function isRunning(pid: number): boolean {
   }
   const state = spawnSync('ps', ['-o', 'state=', '-p', String(pid)], {encoding: 'utf8'}).stdout.trim();
   return state !== '' && !state.startsWith('Z');
+}
+
+/** Run bash in its own process group and kill that group at the deadline.
+ * 2026-12-06: 14 hold-restart spawns otherwise ran for about 70 min. */
+export function runBash(args: readonly string[], env: NodeJS.ProcessEnv, timeoutMs = hookTimeoutMs): SpawnSyncReturns<string> {
+  const wrapper = `
+import {spawn} from 'node:child_process';
+const ms = Number(process.argv[1]);
+const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: 'inherit'});
+let timedOut = false;
+const timer = setTimeout(() => {
+  timedOut = true;
+  if (child.pid !== undefined) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group is already gone */ }
+  }
+}, ms);
+child.on('close', code => {
+  clearTimeout(timer);
+  process.exit(timedOut ? 124 : (code ?? 1));
+});
+`;
+  return spawnSync(process.execPath, ['--input-type=module', '-e', wrapper, String(timeoutMs), 'bash', ...args],
+    {encoding: 'utf8', env});
 }
 
 /** Unblock a waiting reader. A fifo with no reader returns without blocking. */
