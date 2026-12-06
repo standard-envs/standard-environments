@@ -853,7 +853,7 @@ test("the terms page is built at /terms/ with its title and the sections it cove
   }
 });
 
-/** Checks the built terms page carries the protections of the t3.codes terms and leaves hosted-run pricing without a number. */
+/** Checks the built terms page carries the protections of the t3.codes terms, including the limited User Content license, and leaves hosted-run pricing without a number. */
 test("the terms page carries the t3.codes terms' protections and states no hosted-run price", () => {
   const html = readBuilt(site.out, "terms/index.html");
   assert.match(html, /href="\/privacy\/"/, "the privacy policy is not linked");
@@ -861,6 +861,9 @@ test("the terms page carries the t3.codes terms' protections and states no hoste
   assert.match(html, /<h2[^>]*>Limitation of liability<\/h2>/, "limitation of liability is not its own section");
   const liability = html.split("<h2>Limitation of liability</h2>")[1]?.split("<h2")[0] ?? "";
   assert.match(liability, /aggregate liability[^.]* will not exceed the greater of \$100 or the amount you paid[^.]* during the 12 months/, "the liability cap is not the greater of $100 or 12 months of fees paid");
+  const license = html.split("<h2>Your content and model providers</h2>")[1]?.split("<h2")[0] ?? "";
+  assert.match(license, /limited, non-exclusive license to host, transmit, reproduce, and process that User Content only as reasonably necessary to provide, secure, and troubleshoot the run/, "the User Content license is not limited to providing, securing and troubleshooting the run");
+  assert.match(license, /The license ends when the content is no longer needed for those purposes/, "the User Content license has no end condition");
   const arbitration = html.split("<h3>Binding arbitration</h3>")[1]?.split("<h3>")[0] ?? "";
   assert.match(arbitration, /unresolved dispute will be resolved by binding individual arbitration administered by JAMS/, "disputes are not sent to binding individual arbitration by JAMS");
   const classActions = html.split("<h3>No class actions</h3>")[1]?.split("<h3>")[0] ?? "";
@@ -876,7 +879,7 @@ test("the terms page carries the t3.codes terms' protections and states no hoste
   assert.doesNotMatch(html, /Review note/, "a review note was built into the terms page");
   const fees = html.split("<h2>Fees</h2>")[1]?.split("<h2>")[0] ?? "";
   assert.match(fees, /cost plus a margin/, "hosted runs are not billed at cost plus a margin");
-  assert.doesNotMatch(fees, /\$\d/, "hosted-run pricing names a number");
+  assert.doesNotMatch(fees, /\d/, "hosted-run pricing names a number");
 });
 
 /** Checks the built terms page has no placeholder and names the Worker's contact address. */
