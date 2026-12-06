@@ -1,0 +1,249 @@
+import assert from 'node:assert/strict';
+import {spawn, spawnSync} from 'node:child_process';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {homedir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {NEW, hookTimeoutMs, script, startScript, trySwapLock, unblockFifo, vm, waitStdoutHook} from './release-helpers.ts';
+
+/** A FIFO directory under the cache root. System temp is not the test scratch location. */
+function fifoDir(): string {
+  const root = join(homedir(), '.cache', 'ge-zero-release-tests');
+  mkdirSync(root, {recursive: true});
+  return mkdtempSync(join(root, 'fifo-'));
+}
+
+/** True when pid is still scheduled. A zombie has exited and is not running. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const state = spawnSync('ps', ['-o', 'state=', '-p', String(pid)], {encoding: 'utf8'}).stdout.trim();
+  return state !== '' && !state.startsWith('Z');
+}
+
+/** Kill a detached script and the stub subshell in its process group. */
+function stopTree(proc: ReturnType<typeof spawn> | undefined): void {
+  if (proc?.pid === undefined) return;
+  try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* the child already exited */ }
+}
+
+test('sourcing the release scripts leaves the caller shell options and umask',
+  /** Verify source defines functions without changing the caller set options or umask. */
+  () => {
+    const probe = [
+      'set +e +u +o pipefail',
+      'umask 022',
+      'before=$(set +o)',
+      'source "$1"',
+      'after=$(set +o)',
+      'test "$before" = "$after"',
+      'options=$?',
+      'test "$(umask)" = 0022',
+      'mask=$?',
+      'test "$options" = 0 && test "$mask" = 0',
+    ].join('\n');
+    for (const file of [script, startScript]) {
+      const res = spawnSync('bash', ['-c', probe, 'call', file], {encoding: 'utf8'});
+      assert.equal(res.status, 0, `${file}\n${res.stderr}`);
+    }
+  });
+
+test('fifo cleanup reaps the stub subshell before the directory is removed', {timeout: hookTimeoutMs},
+  /** Verify a process-group kill ends the subshell that read is blocked in. */
+  async () => {
+    const dir = fifoDir();
+    assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
+    const gate = join(dir, 'gate');
+    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+    // macOS /bin/bash 3.2 has no $BASHPID; an exec'd sh in a command substitution reports the subshell as its parent.
+    const proc = spawn('bash', ['-c', '( echo "$(exec sh -c \'echo $PPID\')"; echo ready; read -r _ <"$1" )', 'call', gate], {detached: true});
+    let child = '';
+    proc.stdout?.on('data', chunk => { child += chunk.toString(); });
+    try {
+      await waitStdoutHook(proc, 'ready');
+      const childPid = Number(child.split('\n')[0]);
+      assert.ok(childPid > 0);
+      stopTree(proc);
+      await new Promise<void>(resolve => proc.on('close', () => resolve()));
+      assert.equal(isRunning(childPid), false);
+    } finally {
+      stopTree(proc);
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+test('fifo cleanup returns when no reader has the gate open', {timeout: hookTimeoutMs},
+  /** Verify a gate with no reader returns. A blocking open hits the hang bound. */
+  () => {
+    const dir = fifoDir();
+    assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
+    try {
+      const gate = join(dir, 'gate');
+      assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+      const opened = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '-e',
+        'import {unblockFifo} from "./tests/release-helpers.ts"; unblockFifo(process.argv[1]);', gate],
+        {encoding: 'utf8', timeout: hookTimeoutMs});
+      assert.equal(opened.status, 0, opened.stderr);
+    } finally {
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+test('acquire_lock holds the swap lock through python when flock is off PATH', {timeout: hookTimeoutMs},
+  /** Verify the python fallback keeps the lock while the holder is blocked. */
+  async t => {
+    const zero = vm(undefined);
+    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
+    const hold = join(zero.directory, 'hold-gate');
+    assert.equal(spawnSync('mkfifo', [hold]).status, 0);
+    let holder: ReturnType<typeof spawn> | undefined;
+    t.after(() => {
+      stopTree(holder);
+      unblockFifo(hold);
+    });
+    t.after(zero.clean);
+    zero.dropFlock();
+    const env = zero.spawnEnv();
+    holder = spawn('bash', ['-c', [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'set -uo pipefail',
+      'umask 077',
+      'exec 9>"$lock_file"',
+      'acquire_lock',
+      'echo HELD',
+      'read -r _ <"$1"',
+    ].join('\n'), 'call', hold], {env, detached: true});
+    await waitStdoutHook(holder, 'HELD');
+    assert.notEqual(trySwapLock(lockFile), 0, 'python fallback holds the swap lock');
+    writeFileSync(hold, 'go\n');
+  });
+
+test('start.sh holds the shared swap lock across slot selection through redirect', {timeout: hookTimeoutMs},
+  /** Verify start.sh holds the shared lock while starting the active slot before redirect. */
+  async t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    let startProc: ReturnType<typeof spawn> | undefined;
+    const gate = join(zero.directory, 'up-gate-zero-blue');
+    t.after(/** Stop start.sh before the directory goes, so a blocked subshell cannot hold the gate. */ () => {
+      stopTree(startProc);
+      unblockFifo(gate);
+    });
+    t.after(zero.clean);
+    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
+    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
+    const env = zero.spawnEnv();
+    startProc = spawn('bash', ['-c', 'source "$1"; set -euo pipefail; umask 077; main', 'call', startScript], {env, detached: true});
+    await waitStdoutHook(startProc, 'HOOK_UP_zero-blue');
+    assert.notEqual(trySwapLock(lockFile), 0, 'start.sh must hold shared swap lock during slot start and redirect');
+    writeFileSync(gate, 'go\n');
+    const code = await new Promise<number | null>(resolve => startProc.on('close', c => resolve(c)));
+    assert.equal(code, 0);
+    assert.equal(trySwapLock(lockFile), 0, 'start.sh must release lock after exit');
+  });
+
+
+test('start.sh and ge-zero-release.sh serialize slot selection, container start, and redirect', {timeout: hookTimeoutMs},
+  /** Verify start.sh is blocked in flock before the holder lets go. */
+  async t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    zero.installFlockSeam();
+    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
+    const hold = join(zero.directory, 'hold-gate');
+    const up = join(zero.directory, 'up-gate-zero-blue');
+    const flockWait = join(zero.directory, 'flock-wait');
+    assert.equal(spawnSync('mkfifo', [hold]).status, 0);
+    assert.equal(spawnSync('mkfifo', [up]).status, 0);
+    assert.equal(spawnSync('mkfifo', [flockWait]).status, 0);
+    writeFileSync(join(zero.directory, 'signal-login'), '');
+    let holder: ReturnType<typeof spawn> | undefined;
+    let startProc: ReturnType<typeof spawn> | undefined;
+    let lockReached: ReturnType<typeof spawn> | undefined;
+    t.after(() => {
+      stopTree(holder);
+      stopTree(startProc);
+      stopTree(lockReached);
+      unblockFifo(hold);
+      unblockFifo(up);
+      unblockFifo(flockWait);
+    });
+    t.after(zero.clean);
+    const env = zero.spawnEnv();
+    holder = spawn('bash', ['-c', [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'set -uo pipefail',
+      'umask 077',
+      'exec 9>"$lock_file"',
+      'acquire_lock',
+      'echo HELD',
+      'read -r _ <"$1"',
+    ].join('\n'), 'call', hold], {env, detached: true});
+    await waitStdoutHook(holder, 'HELD');
+    assert.notEqual(trySwapLock(lockFile), 0, 'release holds the swap lock');
+    lockReached = spawn('bash', ['-c', 'read -r _ <"$1"; echo LOCKED', 'call', flockWait], {env, detached: true});
+    startProc = spawn('bash', ['-c', 'source "$1"; set -euo pipefail; umask 077; main', 'call', startScript], {env, detached: true});
+    await waitStdoutHook(lockReached, 'LOCKED');
+    assert.equal(existsSync(join(zero.directory, 'up-entered-zero-blue')), false);
+    assert.notEqual(trySwapLock(lockFile), 0, 'a held lock stays held');
+    const started = waitStdoutHook(startProc, 'HOOK_UP_zero-blue');
+    writeFileSync(hold, 'go\n');
+    await started;
+    writeFileSync(up, 'go\n');
+    const code = await new Promise<number | null>(resolve => startProc!.on('close', code => resolve(code)));
+    assert.equal(code, 0);
+    assert.equal(trySwapLock(lockFile), 0);
+  });
+
+test('ensure_slot_dir creates a slot directory at mode 0755',
+  /** Verify the O_NOFOLLOW path forces mode 0755 under a tight umask. */
+  () => {
+    const root = join(homedir(), '.cache', 'ge-zero-release-tests');
+    mkdirSync(root, {recursive: true});
+    const dir = mkdtempSync(join(root, 'slot-'));
+    const dataDir = join(dir, 'data');
+    const config = join(dir, 'config');
+    mkdirSync(dataDir);
+    mkdirSync(config);
+    const tools = vm(undefined);
+    try {
+      const target = join(dataDir, 'green');
+      const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; set -uo pipefail; umask 077; ensure_slot_dir "$1"', 'call', target], {
+        encoding: 'utf8',
+        env: {...tools.spawnEnv(), GE_ZERO_MOCK_SLOT_DIR: '', GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir},
+      });
+      assert.equal(res.status, 0, res.stderr);
+      assert.equal(statSync(target).mode & 0o777, 0o755);
+    } finally {
+      tools.clean();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
+
+test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
+  /** Verify container-controlled symlinks cannot redirect root chmod/chown. */
+  () => {
+    const root = join(homedir(), '.cache', 'ge-zero-release-tests');
+    mkdirSync(root, {recursive: true});
+    const dir = mkdtempSync(join(root, 'symlink-'));
+    assert.ok(dir.startsWith(`${root}/`), dir);
+    const dataDir = join(dir, 'data');
+    const outside = join(dir, 'outside');
+    mkdirSync(dataDir);
+    mkdirSync(outside);
+    chmodSync(outside, 0o700);
+    assert.equal(spawnSync('ln', ['-s', outside, join(dataDir, 'litestream')]).status, 0);
+    const tools = vm(undefined);
+    try {
+      const res = spawnSync('bash', ['-c', 'source "$GE_ZERO_RELEASE_BIN"; set -uo pipefail; umask 077; ensure_slot_dir "$1"', 'call', join(dataDir, 'litestream')], {
+        encoding: 'utf8',
+        env: {...tools.spawnEnv(), GE_ZERO_MOCK_SLOT_DIR: '', GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir},
+      });
+      assert.notEqual(res.status, 0, 'symlink target must be rejected');
+      assert.match(res.stderr, /symlink|outside/);
+    } finally {
+      tools.clean();
+      rmSync(dir, {recursive: true, force: true});
+    }
+  });
