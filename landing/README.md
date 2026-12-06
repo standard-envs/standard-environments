@@ -48,7 +48,9 @@ of the sitemap files, since only `astro build` writes them.
 
 `public/_headers` gives every file under `/_astro/` `Cache-Control: public, max-age=31536000, immutable`.
 Astro puts a content hash in each of those file names, so a changed file is a new URL, and `/_astro` is not
-in `run_worker_first`, so the assets layer applies the rule. Pages keep the headers they had.
+in `run_worker_first`, so the assets layer applies the rule. Pages keep the headers they had. A path under
+`/_astro/` that does not exist gets the 404 page with the same header, since `_headers` cannot match on status
+(checked under `wrangler dev`, not yet on the deployed site).
 
 ## Preview
 

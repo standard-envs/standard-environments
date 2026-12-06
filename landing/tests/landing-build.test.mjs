@@ -576,6 +576,8 @@ test("the sitemap robots.txt names is built, and is the index of the page sitema
 test("the built _headers makes only the content-hashed _astro files immutable", () => {
   const lines = (readBuilt(site.out, "_headers") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
   assert.deepEqual(lines, ["/_astro/*", "Cache-Control: public, max-age=31536000, immutable"], "_headers is missing or sets a rule beyond /_astro/*");
+  // Review finding shown invalid: a nested unhashed file still fails, because readdirSync lists its directory,
+  // which has no hash shape (probed with public/_astro/sub/logo.png); the check pins Astro's emitted name shape.
   const unhashed = readdirSync(join(site.out, "_astro")).filter((file) => !/\.[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(file));
   assert.deepEqual(unhashed, [], "an _astro file has no content hash in its name, so a year-long cache would pin a stale copy");
 });
