@@ -1,4 +1,4 @@
-"""An image that installs `mcp` pins pydantic in that RUN, no older than main's."""
+"""A `mcp` image pins pydantic in that RUN, and no pin is older than main's."""
 
 import re
 import subprocess
@@ -14,15 +14,16 @@ MCP_INSTALL = re.compile(
     r"\b(?:pip3?|uv pip)\s+install\b[^&;|\n]*(?<![\w./-])(?:fast)?mcp(?=[\s=<>~!\[]|$)"
 )
 PYDANTIC_PIN = re.compile(r"\bpydantic==(\d[\w.]*)")
+FLOOR_PACKAGES = ("pydantic", "mcp", "fastmcp")
 # CVE-2026-133424 and CVE-2026-133429 (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25) hit
 # pydantic 2.14.0 and 2.14.1; 2.14.2 fixes both.
-PYDANTIC_ADVISORY_FLOOR = Version("2.14.2")
+ADVISORY_FLOORS = {"pydantic": Version("2.14.2")}
 WORLD = re.compile(
     r"packages/plugins/benchmark-builder/evals/tasks/[^/]+/environment/world/Dockerfile"
 )
 FROZEN_WORLD = pytest.mark.xfail(
     strict=True,
-    reason="F-bb-evals-pydantic-floor: bundle.toml's sidecar set is frozen at 2.13.4",
+    reason="F-bb-evals-pydantic-floor: bundle.toml's sidecar set is frozen below main",
 )
 
 
@@ -38,12 +39,22 @@ def _installs_mcp_unpinned(dockerfile_text: str) -> bool:
     return any(not PYDANTIC_PIN.search(run) for run in _mcp_runs(dockerfile_text))
 
 
-def _pins_below(dockerfile_text: str, floor: Version) -> list[str]:
-    """The `pydantic==` pins in `mcp`-installing RUNs that are older than `floor`."""
+def _pins_below(dockerfile_text: str, floors: dict[str, Version]) -> list[str]:
+    """The `package==version` pins in `mcp`-installing RUNs older than their floor."""
+    runs = _mcp_runs(dockerfile_text)
     pins = [
-        pin for run in _mcp_runs(dockerfile_text) for pin in PYDANTIC_PIN.findall(run)
+        (package, version)
+        for package in floors
+        for run in runs
+        for version in re.findall(
+            rf"\b{re.escape(package)}(?:\[[^\]]*\])?==(\d[\w.]*)", run
+        )
     ]
-    return [pin for pin in pins if Version(pin) < floor]
+    return [
+        f"{package}=={version}"
+        for package, version in pins
+        if Version(version) < floors[package]
+    ]
 
 
 def _locked_version(lock_text: str, name: str) -> Version:
@@ -52,6 +63,17 @@ def _locked_version(lock_text: str, name: str) -> Version:
     return Version(
         next(entry["version"] for entry in packages if entry["name"] == name)
     )
+
+
+def _floors(lock_text: str) -> dict[str, Version]:
+    """Each package's floor: its `uv.lock` version, or its advisory fix when higher."""
+    return {
+        package: max(
+            _locked_version(lock_text, package),
+            ADVISORY_FLOORS.get(package, Version("0")),
+        )
+        for package in FLOOR_PACKAGES
+    }
 
 
 def _mcp_dockerfiles() -> list[str]:
@@ -88,11 +110,10 @@ def test_every_image_that_installs_mcp_pins_pydantic() -> None:
         for name in _mcp_dockerfiles()
     ],
 )
-def test_the_pydantic_pin_is_no_older_than_the_floor(dockerfile: str) -> None:
-    """An image's pydantic is no older than `uv.lock`'s (rule 4) or the advisory fix."""
-    main = _locked_version((ROOT / "uv.lock").read_text(), "pydantic")
-    floor = max(main, PYDANTIC_ADVISORY_FLOOR)
-    assert _pins_below((ROOT / dockerfile).read_text(), floor) == []
+def test_no_pin_is_older_than_the_floor(dockerfile: str) -> None:
+    """An image's pydantic, mcp and fastmcp pins are no older than main's (rule 4)."""
+    floors = _floors((ROOT / "uv.lock").read_text())
+    assert _pins_below((ROOT / dockerfile).read_text(), floors) == []
 
 
 def test_the_matcher_flags_an_mcp_install_with_no_pydantic_pin() -> None:
@@ -142,12 +163,35 @@ def test_a_pin_in_another_run_does_not_cover_the_mcp_install() -> None:
 def test_a_pin_older_than_the_floor_is_named(pin: str, below: bool) -> None:
     """Versions compare as versions, so 2.9.0 is older than 2.14.0."""
     run = f"RUN pip install mcp==1.30.0 pydantic=={pin}\n"
-    assert _pins_below(run, Version("2.14.0")) == ([pin] if below else [])
+    floors = {"pydantic": Version("2.14.0")}
+    assert _pins_below(run, floors) == ([f"pydantic=={pin}"] if below else [])
 
 
 def test_a_pin_outside_the_mcp_run_is_not_compared() -> None:
     """The floor is read where `mcp` is installed, not on another RUN's pydantic."""
-    assert _pins_below("RUN pip install pydantic==2.13.5\n", Version("2.14.0")) == []
+    run = "RUN pip install pydantic==2.13.5\n"
+    assert _pins_below(run, {"pydantic": Version("2.14.0")}) == []
+
+
+@pytest.mark.parametrize(
+    ("run", "named"),
+    [
+        ("RUN pip install mcp==1.30.0 pydantic==2.14.2", ["mcp==1.30.0"]),
+        ("RUN pip install 'mcp[cli]==1.30.0' pydantic==2.14.2", ["mcp==1.30.0"]),
+        ("RUN pip install fastmcp==2.14.5 mcp==2.3.0", ["fastmcp==2.14.5"]),
+        ("RUN pip install mcp==2.3.0 pydantic==2.14.2", []),
+    ],
+)
+def test_mcp_and_fastmcp_pins_are_held_to_their_own_floor(
+    run: str, named: list[str]
+) -> None:
+    """Each package is compared to its own floor; `fastmcp==` never reads as `mcp==`."""
+    floors = {
+        "mcp": Version("2.3.0"),
+        "fastmcp": Version("4.1.6"),
+        "pydantic": Version("2.14.0"),
+    }
+    assert _pins_below(run + "\n", floors) == named
 
 
 def test_the_locked_version_is_read_by_exact_package_name() -> None:

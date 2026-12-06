@@ -3,6 +3,6 @@ FROM ubuntu:24.04
 RUN apt-get update && apt-get install --no-install-recommends -y python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/mcp \
-    && /opt/mcp/bin/pip install --no-cache-dir mcp==1.30.0 pydantic==2.14.2
+    && /opt/mcp/bin/pip install --no-cache-dir mcp==2.3.0 pydantic==2.14.2
 COPY server.py /opt/task-tools/server.py
 WORKDIR /app
