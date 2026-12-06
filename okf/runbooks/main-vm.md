@@ -407,11 +407,12 @@ Before this job no workflow applied these two roots. On 2026-11-30 a plan of `ma
 alert filter, #2620's and #2623's Error Reporting grants and #2639's deployer grant never
 applied, and #2977's `kernel_boot_images` output missing from state.
 
-Deploy writes this VM nothing but the release bucket, so a change the VM reads only at boot
-(`infra/main-vm/`, and the compose file and env secrets in its metadata) still reaches it only
-through step 2 below. Until it runs, the VM keeps its old copy and nothing reports the
-difference. On 2026-11-03 the API had the landing KV token but not the account and namespace IDs
-that #1415 added to `compose.yaml`, so it skipped every push and logged nothing.
+Deploy writes the release bucket and, before releasing, installs `ge-compose` and
+`ge-release-script` from the applied metadata. Changes to the env secrets, the tunnel or the
+startup script still reach the VM only through step 2 below; until then the VM keeps its old
+copy and nothing reports the difference. On 2026-11-03 the API had the landing KV token but not
+the account and namespace IDs that #1415 added to `compose.yaml`, so it skipped every push and
+logged nothing.
 
 1. Deploy's `terraform` job applies `infra/control-plane/dev`; never apply it by hand. To see
    what the next Deploy will apply, plan from the fast-forwarded root `main` with the Terraform
@@ -429,7 +430,7 @@ that #1415 added to `compose.yaml`, so it skipped every push and logged nothing.
    | `compose.yaml` only | Copy the compose file into place (below) | The containers whose compose entry changed |
    | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
-   | `startup.sh`, `ge-release.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
+   | `startup.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
 
    The API and worker read Temporal client pairs only when they start, so rotating the pairs
    ends in a VM restart (temporal-server runbook), not in either step here.

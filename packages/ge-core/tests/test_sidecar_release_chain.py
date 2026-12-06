@@ -62,6 +62,9 @@ def test_deploy_installs_the_main_vm_release_watcher_before_releasing() -> None:
     assert names.index("Install the main VM's runtime files") < names.index(
         "Release to the main VM and wait for its report"
     )
+    assert (
+        step["if"] == "env.SUPERSEDED != 'true' && github.event_name == 'workflow_run'"
+    )
     assert "scripts/install_main_vm_runtime.py" in step["run"]
     assert '"$MAIN_VM_INSTANCE"' in step["run"]
     assert '"$MAIN_VM_ZONE"' in step["run"]

@@ -1,10 +1,7 @@
 """Install the main VM's release watcher and compose from the applied metadata.
 
-The VM's startup installs `/usr/local/bin/ge-release` and `/opt/ge/compose.yaml`
-from Terraform metadata only at boot; a normal release updates the metadata but
-not the running files. This one install path verifies the new files, keeps the
-old pair, swaps atomically, restarts the watcher, and restores both on failure.
-"""
+The startup files are boot-only; this verifies both, swaps the pair, and restores
+them if the watcher fails to restart."""
 
 from __future__ import annotations
 
@@ -70,18 +67,23 @@ def _remote_command() -> str:
         "sudo bash -n /usr/local/bin/ge-release.new; "
         "if sudo cmp -s /opt/ge/compose.yaml /opt/ge/compose.yaml.new && "
         "sudo cmp -s /usr/local/bin/ge-release /usr/local/bin/ge-release.new; then "
+        "if ! sudo systemctl is-active --quiet ge-release; then "
+        "sudo systemctl restart ge-release && "
+        "sudo systemctl is-active --quiet ge-release || exit 1; fi; "
         "echo 'main-vm runtime already current'; exit 0; fi; "
+        "restore() { sudo mv /opt/ge/compose.yaml.previous /opt/ge/compose.yaml; "
+        "sudo mv /usr/local/bin/ge-release.previous /usr/local/bin/ge-release; "
+        "sudo systemctl restart ge-release || true; }; "
         "sudo cp -p /opt/ge/compose.yaml /opt/ge/compose.yaml.previous; "
         "sudo cp -p /usr/local/bin/ge-release /usr/local/bin/ge-release.previous; "
-        "sudo mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml; "
-        "sudo mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release; "
+        "if ! sudo mv /opt/ge/compose.yaml.new /opt/ge/compose.yaml || "
+        "! sudo mv /usr/local/bin/ge-release.new /usr/local/bin/ge-release; "
+        "then restore; exit 1; fi; "
         "if sudo systemctl restart ge-release && "
         "sudo systemctl is-active --quiet ge-release; "
         "then echo 'main-vm runtime installed'; exit 0; fi; "
         "echo 'restart failed; restoring previous runtime' >&2; "
-        "sudo mv /opt/ge/compose.yaml.previous /opt/ge/compose.yaml; "
-        "sudo mv /usr/local/bin/ge-release.previous /usr/local/bin/ge-release; "
-        "sudo systemctl restart ge-release || true; exit 1"
+        "restore; exit 1"
     )
 
 
@@ -95,7 +97,17 @@ def install(instance: str, zone: str) -> int:
             (work / "ge-release", "/tmp/ge-release.new"),
         ):
             done = _run(
-                ["gcloud", "compute", "scp", str(local), f"{instance}:{remote}"]
+                [
+                    "gcloud",
+                    "compute",
+                    "scp",
+                    "--zone",
+                    zone,
+                    "--tunnel-through-iap",
+                    "--quiet",
+                    str(local),
+                    f"{instance}:{remote}",
+                ]
             )
             if done.returncode != 0:
                 raise SystemExit(f"cannot upload {local.name}: {done.stderr.strip()}")
