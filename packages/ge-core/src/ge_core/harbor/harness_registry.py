@@ -595,6 +595,10 @@ def _exception_label(info: object) -> str:
 
 def _check_trial_reward(trial: Mapping[str, Any]) -> None:
     """Require an explicitly valid verifier reward of 1.0."""
+    # Review note: smoke proofs require a single-step pass/fail task scoring 1.0
+    # (partial-score graded tasks and multi-step aggregation are intentionally
+    # not admitted; --judge is no longer the self-hosted gate per
+    # okf/architectures/self-hosted-model-relay.md).
     verifier = trial.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     score = rewards.get("reward") if isinstance(rewards, Mapping) else None

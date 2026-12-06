@@ -653,6 +653,10 @@ so the verifier grades through the same gateway alias.
 | two more runs, same task and model | `c8d13f4e…` reward 0.625 and `e1230fb4…` reward 0.875 (7 of 8); the spread is the model's, the pipeline held |
 | `--record-dir jobs/ace-diy --record-tag real-goose-lmstudio-qwen-relay` | all three jobs recorded under `jobs/ace-diy/2026-09-02__real-goose-lmstudio-qwen-relay/<start>` with `PROVENANCE.md`; the harbor-datasets repo's `bin/jobs-index` regenerates `jobs/INDEX.md` and lists them as `real` goose rows |
 
+(Historical 2026-09-02 canary above ran before `smoke-gateway` required
+`reward == 1.0` and positive agent tokens; `--judge` is no longer the
+self-hosted proof gate.)
+
 Two operating facts from the canary: LiteLLM must listen on an address the
 task containers can route to (the LAN address, not loopback), and the judge
 lane needs no credential because the verifier reaches the alias through

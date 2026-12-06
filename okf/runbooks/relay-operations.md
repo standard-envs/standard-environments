@@ -206,6 +206,10 @@ with `frpc` against that frps is the reference setup used on 2026-09-02.
 Run one real Harbor task through the gateway alias and keep the job in the
 benchmark's dated jobs folder. The runner's evidence GC removes the smoke
 run directory after cleanup, so `--record-dir` is the durable record.
+`smoke-gateway` retains a proof and copies into `--record-dir` only when
+`exception_info` is null, verifier `reward == 1.0`, and token usage is positive
+(when `--judge` is passed, `agent_result` tokens must be positive because the
+shared judge key cannot attribute gateway `key_usage` to the agent alone).
 
 ```bash
 se registry smoke-gateway \

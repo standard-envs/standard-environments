@@ -969,6 +969,7 @@ async def test_smoke_gateway_accepts_zero_agent_tokens_with_gateway_usage(
     order: list[str] = []
 
     async def read_usage(token_id: str) -> GatewayUsage:
+        """Record a pre-revocation key_usage read returning positive tokens."""
         order.append(f"key_usage:{token_id}")
         return GatewayUsage(
             requests=1,
@@ -979,6 +980,7 @@ async def test_smoke_gateway_accepts_zero_agent_tokens_with_gateway_usage(
         )
 
     async def revoke_key(token_id: str) -> None:
+        """Record key revocation ordering relative to key_usage."""
         order.append(f"revoke:{token_id}")
 
     scoped_gateway_key.key_usage.side_effect = read_usage
@@ -1083,3 +1085,55 @@ async def test_smoke_gateway_refuses_zero_agent_and_zero_gateway_tokens(
     assert not record_dir.exists()
     assert runner.cleaned is True
     scoped_gateway_key.key_usage.assert_awaited_once_with("test-scoped-token-id")
+
+
+@pytest.mark.asyncio
+async def test_smoke_gateway_skips_gateway_token_fallback_when_judge_shares_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key, warm_registry
+) -> None:
+    """When --judge shares the scoped key, judge tokens cannot satisfy agent usage."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    payload = _trial_result()
+    payload["agent_result"] = {"n_input_tokens": 0, "n_output_tokens": 0}
+    (trial / "result.json").write_text(json.dumps(payload))
+    runner = _Runner(output)
+    scoped_gateway_key.key_usage.return_value = GatewayUsage(
+        requests=1,
+        prompt_tokens=400,
+        completion_tokens=100,
+        spend_usd=0.01,
+        failed_requests=0,
+    )
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    proof_path = tmp_path / "gateway-smokes.json"
+
+    with pytest.raises(ValueError) as exc_info:
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=proof_path,
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+            judge="sh-0123abcd-qwen",
+        )
+
+    message = str(exc_info.value)
+    assert "tokens=0" in message
+    assert "shared judge key" in message
+    assert "sk-test-gateway-secret" not in message
+    assert "sk-test-scoped-smoke" not in message
+    assert "test-scoped-token-id" not in message
+    assert not proof_path.exists()
+    assert runner.cleaned is True
+    scoped_gateway_key.key_usage.assert_not_awaited()

@@ -277,9 +277,12 @@ move adds three steps before this repo's pin pull request opens.
    computer-1 drives a desktop, which this task's image does not have; its trial
    uses `cli/example/demo-computer`. It was not run at the 0.25.0 move.
 
-   `proven` means the trial ended with no exception. Read the reward and the token
-   counts in the recorded `result.json`: a harness whose model call failed can still
-   print `proven`. Run a failing harness on the old pin before blaming the update.
+   `proven` requires `exception_info: null`, a valid verifier `reward == 1.0`, and
+   positive token usage from `agent_result` or a single pre-revocation LiteLLM
+   `key_usage` read; a failed or zero-token trial exits non-zero without recording
+   a proof or copying into `--record-dir`, and names the failing check (`exception`,
+   `reward`, or `tokens`) on stderr. Run a failing harness on the old pin before
+   blaming the update.
    The old-pin trial uses the baseline worktree's own `se` and Harbor, so one release
    chooses the model name, runs the trial and checks the result. Run it from the root
    checkout, which holds `.env`, with its proofs kept out of the main ledger:
