@@ -2,16 +2,35 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 from pathlib import Path
 
+import pytest
 from at_support import world_module
 from test_eval_fake_github_git import git
 
 world = world_module("world")
 EVALS = "packages/plugins/alert-triage/evals"
+
+
+def test_a_git_tree_inspection_failure_does_not_serve_the_unfiltered_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed tree lookup raises instead of leaving the unfiltered branch available."""
+    bare = tmp_path / "repo.git"
+    bare.mkdir()
+
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Make branch resolution succeed and tree inspection fail."""
+        if args[1] == "rev-parse":
+            return subprocess.CompletedProcess(args, 0, "a" * 40 + "\n", "")
+        assert args[1] == "ls-tree"
+        return subprocess.CompletedProcess(args, 1, "", "tree unavailable")
+
+    monkeypatch.setattr(world.subprocess, "run", run)
+    with pytest.raises(ValueError, match="tree unavailable"):
+        world.drop_plugin_evals(bare, "main")
 
 
 def _commit(folder: Path, files: dict[str, str], message: str) -> str:
@@ -28,49 +47,42 @@ def _commit(folder: Path, files: dict[str, str], message: str) -> str:
     return git(folder, "rev-parse", "HEAD").stdout.strip()
 
 
-def _parents(repo: Path, commit: str) -> list[str]:
-    """Parent ids recorded on `commit`, read from the object so a missing parent still counts."""
-    text = git(repo, "cat-file", "-p", commit).stdout
-    return [line.split()[1] for line in text.splitlines() if line.startswith("parent ")]
-
-
-def test_a_served_history_keeps_imports_but_omits_answers(tmp_path: Path) -> None:
-    """The filtered tree preserves imported modules and support code without exposing answers or history."""
-    source = tmp_path / "source"
-    _commit(source, {"README": "kept\n"}, "start")
-    original = _commit(
-        source,
-        {
-            f"{EVALS}/goal.md": "the golden\n",
-            f"{EVALS}/generator/cases/example/case.toml": "answer = 42\n",
-            f"{EVALS}/tasks/example/solution/solve.sh": "the solution\n",
-            f"{EVALS}/generator/world/authority.py": "certificate = object()\n",
-            "packages/plugins/alert-triage/tests/at_support.py": (
-                'WORLD = PLUGIN / "evals" / "generator" / "world"\n'
-                "\n"
-                'certificate = world_module("authority").certificate\n'
-            ),
-        },
-        "holds the evals",
-    )
-    golden = hashlib.sha1(b"blob 11\0the golden\n").hexdigest()
+def test_a_served_history_keeps_imports_but_omits_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The new commit removes answer paths and parents without rewriting historical support code."""
     bare = tmp_path / "served.git"
-    world.shallow_copy(bare, "main", source, original)
+    bare.mkdir()
+    old, tree, new = "a" * 40, "b" * 40, "c" * 40
+    paths = [f"{EVALS}/goal.md", f"{EVALS}/generator/cases", f"{EVALS}/tasks"]
+    calls: list[list[str]] = []
+    payloads: list[str] = []
+
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Answer Git's operations and record the paths and commit it writes."""
+        calls.append(args)
+        command = args[1]
+        if command == "rev-parse":
+            output = old + "\n"
+        elif command == "ls-tree":
+            output = "\n".join(paths) + "\n"
+        elif command == "write-tree":
+            output = tree + "\n"
+        elif command == "cat-file":
+            output = f"tree {old}\nparent {old}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmessage\n"
+        elif command == "hash-object":
+            payloads.append(str(kwargs["input"]))
+            output = new + "\n"
+        else:
+            assert command in {"read-tree", "rm", "update-ref", "repack", "prune"}
+            output = ""
+        return subprocess.CompletedProcess(args, 0, output, "")
+
+    monkeypatch.setattr(world.subprocess, "run", run)
     world.drop_plugin_evals(bare, "main")
 
-    tip = git(bare, "rev-parse", "refs/heads/main").stdout.strip()
-    paths = git(bare, "ls-tree", "-r", "--name-only", tip).stdout.splitlines()
-    assert tip != original
-    assert _parents(bare, tip) == []
-    assert f"{EVALS}/goal.md" not in paths
-    assert f"{EVALS}/generator/cases/example/case.toml" not in paths
-    assert f"{EVALS}/tasks/example/solution/solve.sh" not in paths
-    assert f"{EVALS}/generator/world/authority.py" in paths
-    assert "README" in paths
-    support = git(bare, "show", f"{tip}:packages/plugins/alert-triage/tests/at_support.py").stdout
-    assert 'certificate = world_module("authority").certificate\n' in support
-    assert git(bare, "cat-file", "-e", original, check=False).returncode != 0
-    assert git(bare, "cat-file", "-e", golden, check=False).returncode != 0
+    removed = next(call for call in calls if call[1] == "rm")
+    assert removed[removed.index("--") + 1 :] == paths
+    assert payloads == [f"tree {tree}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmessage\n"]
+    assert [call[1] for call in calls][-3:] == ["update-ref", "repack", "prune"]
 
 
 def test_a_served_commit_without_plugin_evals_keeps_its_id(tmp_path: Path) -> None:

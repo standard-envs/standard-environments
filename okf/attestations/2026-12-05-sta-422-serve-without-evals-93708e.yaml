@@ -42,3 +42,10 @@
   kind: reread
   status: pass
   method: "Reread the served-commit and shallow_copy sentences after rebasing onto 82c3f8d0e9. Kept main's STA-428 text. The served commit still omits evals, deletes the original object, guards at_support, and drops gpgsig. Did not reread the rest of the note."
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/sta-422-serve-without-evals"
+  at: "2026-12-06T09:07:15.846900Z"
+  kind: reread
+  status: pass
+  method: "Reread the eval section against bundle.toml, generate.py, world.build, shallow_copy and drop_plugin_evals; the rest of the note was not reread."
+  details: "Four generated tasks remain after holding out aikido; the served tree removes answer paths, preserves imported modules, drops parent history, and reports tree inspection errors."

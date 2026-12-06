@@ -464,13 +464,15 @@ def drop_plugin_evals(bare: Path, branch: str) -> None:
         """One git command on the bare repository."""
         return subprocess.run(["git", *args], cwd=bare, env=env, capture_output=True, text=True, input=data)
 
-    # Review (STA-422): refusing the run on an inspection error would add a run check, barred by Code rule 14.
     found = git("rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
     if found.returncode:
         return
     base = found.stdout.strip()
     held = git("ls-tree", "--name-only", base, "--", *SERVED_EXCLUSIONS)
-    if held.returncode or not held.stdout.strip():
+    # A failed lookup is not an empty list: returning would serve the unfiltered tree.
+    if held.returncode:
+        raise ValueError(f"{branch}: the served tree could not be inspected: {held.stderr.strip()}")
+    if not held.stdout.strip():
         return
     env["GIT_INDEX_FILE"] = str(index)
     try:
