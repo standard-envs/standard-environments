@@ -68,6 +68,17 @@ child.on('close', code => {
     {encoding: 'utf8', env});
 }
 
+/** True when pid is still scheduled. A zombie has exited and is not running. */
+export function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const state = spawnSync('ps', ['-o', 'state=', '-p', String(pid)], {encoding: 'utf8'}).stdout.trim();
+  return state !== '' && !state.startsWith('Z');
+}
+
 /** Unblock a waiting reader. A fifo with no reader returns without blocking. */
 export function unblockFifo(gate: string): void {
   try {

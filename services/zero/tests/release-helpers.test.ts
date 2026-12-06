@@ -57,5 +57,5 @@ test('runBash kills the process group when the deadline passes', {timeout: hookT
     t.after(() => { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } });
     assert.equal(res.status, 124);
     assert.ok(Date.now() - started < 2000, String(Date.now() - started));
-    assert.throws(() => process.kill(pid, 0));
+    assert.equal(isRunning(pid), false);
   });
