@@ -40,3 +40,24 @@
   status: pass
   method: "Wrote it from the lock, the four pyprojects, the verifier Dockerfile, the floors test and the apex test, then re-read each repo-facing claim against those files (uv.lock and infra/litellm/uv.lock versions, the frozen-set comment, the Dockerfile pin, DEFAULT_VERIFIER_IMAGE, the floors row, pydantic's exact pydantic-core requirement in installed metadata) and the 0.4.6 pin in git history. Advisory ranges, release dates and the jiter versions come from pydantic's advisory list, its release notes and PyPI as read earlier; not re-fetched. The published verifier image was not inspected."
   details: "New note for F-pydantic-2142-cves: advisories, before and after per place, release ages, deployment boundary, what was verified."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:57:21.847691Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched both bodies for the old and new image digests, the old and new facade source shas, pydantic, runtime_proxy_image, gateway-runtime@ and the build script and pin test names; the only digest-like value is a historical LiteLLM image digest. Read platform-gateway.md lines 1508 to 1522, which say the facade runs the image pinned in variables.tf and that the pin test fails when the source differs; both stay true. The rest of platform-gateway.md (1803 lines) and the route inventory were not read."
+  details: "F-pydantic-2142-cves: infra/litellm/gcp/variables.tf records the rebuilt gateway runtime image digest (sha256:90ace3e8... to sha256:187925f7...) and facade source sha (ab1d150f... to 767ab233...); attestation only, no text change."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:57:21.847691Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched both bodies for the old and new image digests, the old and new facade source shas, pydantic, runtime_proxy_image, gateway-runtime@ and the build script and pin test names; the only digest-like value is a historical LiteLLM image digest. Read platform-gateway.md lines 1508 to 1522, which say the facade runs the image pinned in variables.tf and that the pin test fails when the source differs; both stay true. The rest of platform-gateway.md (1803 lines) and the route inventory were not read."
+  details: "F-pydantic-2142-cves: infra/litellm/gcp/variables.tf records the rebuilt gateway runtime image digest (sha256:90ace3e8... to sha256:187925f7...) and facade source sha (ab1d150f... to 767ab233...); attestation only, no text change."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:57:23.121163Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note after adding the facade row against variables.tf (the recorded image digest and facade source sha), the build log's pushed digest and sha, the gcloud describe result and the passing pin test; the earlier claims were checked at the first stamp and are unchanged. The Cloud Run revision on the new image was not checked."
+  details: "Added the gateway runtime facade row, the rebuild and rollout bullet, and the registry check to the note."
