@@ -115,6 +115,7 @@ from ge_core.run_plugins import (
 from ge_core.scrubber import scrub
 from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
+from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -169,6 +170,10 @@ class _Jobs(ExecutionListing, Protocol):
 
     async def cancel(self, name: str) -> None:
         """Stop one execution."""
+        ...
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """The execution launched under *attempt_key* at or after *since*."""
         ...
 
 
@@ -562,10 +567,8 @@ class PluginRunActivities:
                 for index, item in enumerate(later, start=1)
             ),
         )
-        # Review (PR 827), edge case: a lost `:run` response leaves an execution nothing
-        # records. Launch is tried once and the failure path deletes the run's secret,
-        # so one that has not read it yet exits with no sign-in; matching executions by
-        # label would add a reconcile path for that rare case.
+        # A lost `:run` response leaves no handle; finish finds that execution by the
+        # attempt key its env carries (`launched_execution`, STA-456) and stops it.
         execution = await deps.jobs.run(
             # A direct run omits the gateway field and a one-role run the roles, so an
             # image older than either (which forbids unknown fields) reads the order.
@@ -703,7 +706,7 @@ class PluginRunActivities:
         try:
             execution = launched.execution if launched is not None else ""
             if not execution:
-                # A launch that died before returning still recorded its execution.
+                # A launch that died after the handle write left it on the row.
                 async with deps.sessions() as session:
                     execution = (
                         await session.scalar(
@@ -717,6 +720,14 @@ class PluginRunActivities:
                         )
                         or ""
                     )
+            if not execution:
+                # One that died before that write is found by its attempt key.
+                execution = await launched_execution(
+                    deps.sessions,
+                    deps.jobs,
+                    subject_kind="analysis",
+                    subject_id=analysis_id,
+                )
             if execution and seen.state is not ExecutionState.SUCCEEDED:
                 # Stop it before its secret goes, with no look first (looking may be
                 # what failed); cancelling an execution that already ended is a no-op.

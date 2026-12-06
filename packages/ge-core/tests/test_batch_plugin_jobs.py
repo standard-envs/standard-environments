@@ -4,6 +4,7 @@ with the image read from the recorded Cloud Run job template (2026-10-11)."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -220,6 +221,7 @@ class _CloudRun:
         self.read: list[str] = []
         self.cancelled: list[str] = []
         self.listed: list[set[str]] = []
+        self.asked: list[str] = []
 
     async def run(self, env, *, timeout_seconds, record):  # noqa: ANN001, ANN201
         """One Cloud Run execution's name."""
@@ -238,6 +240,10 @@ class _CloudRun:
         """Nothing listed."""
         self.listed.append(set(wanted))
         return {}
+
+    async def launched(self, attempt_key, since):  # noqa: ANN001, ANN201
+        """Nothing marked with *attempt_key*."""
+        self.asked.append(attempt_key)
 
 
 async def test_lane_jobs_runs_each_plugin_on_its_lane_and_routes_names_back() -> None:
@@ -260,6 +266,25 @@ async def test_lane_jobs_runs_each_plugin_on_its_lane_and_routes_names_back() ->
     assert list(found) == [on_batch] and cloud_run.listed == [{on_run}]
     # Production's Cloud Run job is `ge-plugin-run`: its executions stay on Cloud Run.
     assert on_run.split("/jobs/")[1].startswith("ge-plugin-run/")
+
+
+async def test_launched_finds_a_batch_job_by_the_key_it_was_recorded_under() -> None:
+    """STA-456: a Batch attempt key is the job id made before the create, so a lost
+    launch is that job while Batch has it; any other key goes to Cloud Run."""
+    cloud_run, batch, shapes = _CloudRun(), FakeBatch(), []
+
+    async def record(shape: JobShape) -> None:
+        """Keep the shape the launch was filed with."""
+        shapes.append(shape)
+
+    lanes = LaneJobs(cloud_run, _jobs(batch))
+    name = await lanes.run({}, timeout_seconds=60, record=record, lane="gcpbatch")
+    since = datetime(2026, 12, 5, 16, 0, tzinfo=UTC)
+
+    assert await lanes.launched(shapes[0].job, since) == name
+    assert await lanes.launched(f"{JOB_PREFIX}0f0f0f", since) is None
+    assert await lanes.launched("plugin_run:a1", since) is None
+    assert cloud_run.asked == ["plugin_run:a1"]
 
 
 async def test_a_batch_run_without_a_batch_lane_is_refused() -> None:

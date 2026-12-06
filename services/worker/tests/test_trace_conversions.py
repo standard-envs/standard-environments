@@ -18,8 +18,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio import workflow
+from test_plugin_run_activities import LeakedJobs
 
 from ge_api.db.tables import (
+    ComputeUsageAttempt,
     TraceFolder,
     TraceGroup,
     TraceGroupStatus,
@@ -40,6 +42,7 @@ from ge_core.trace_convert import (
 )
 from ge_worker.activities import TRACE_CONVERSIONS, WAKE_TABLES
 from ge_worker.batch_events import RUN_EVENTS
+from ge_worker.metering import trace_conversion_attempt_key
 from ge_worker.plugin_runs import Seen
 from ge_worker.trace_conversions import TraceConversionActivities
 from ge_worker.workflows.dispatcher import PASS_ACTIVITIES
@@ -645,6 +648,50 @@ async def test_finish_failure_marks_group_failed_retires_manifest_and_notifies()
     assert f"trace_folder:{FOLDER_ID}" in notifies[0]
 
 
+async def test_finish_without_a_handle_stops_the_launch_its_attempt_marks() -> None:
+    """STA-456: a worker that died after `:run` left no handle on the group; finish
+    finds the execution by the group's open attempt, stops it, and closes it."""
+    key = trace_conversion_attempt_key(str(GROUP_ID))
+    attempt = ComputeUsageAttempt(
+        attempt_key=key,
+        subject_kind="trace_group",
+        subject_id=str(GROUP_ID),
+        started_at=NOW,
+    )
+    jobs = LeakedJobs(key, EXECUTION)
+    group = _group(status=TraceGroupStatus.CONVERTING.value)
+    session = AsyncMock(spec=AsyncSession)
+    session.begin = MagicMock(side_effect=lambda: _session_factory(session)())
+    session.get.return_value = group
+    session.scalar.return_value = None
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+    deps = SimpleNamespace(
+        sessions=_session_factory(session),
+        jobs=jobs,
+        named=_FakeNamed(),
+        cas_bucket="test-bucket",
+        cas_project="test-project",
+    )
+    activities = TraceConversionActivities(
+        deps, AsyncMock(), "ge-control", "dev", _session_factory(session)
+    )
+    with (
+        patch(
+            "ge_worker.trace_conversions.remember_deleted_cas_roots", new=AsyncMock()
+        ),
+        patch("ge_worker.trace_conversions.close_cloud_run", new=AsyncMock()) as close,
+    ):
+        await activities.finish(
+            str(GROUP_ID), Seen(state=ExecutionState.FAILED, message="lost"), ""
+        )
+
+    assert jobs.cancelled == [EXECUTION]
+    close.assert_awaited_once()
+    assert close.await_args.args[2:] == (key, EXECUTION)
+    assert jobs.asked == [(key, NOW)]
+    assert group.status == TraceGroupStatus.FAILED.value
+
+
 def test_trace_group_ddl_and_conversion_migration_on_sta_281() -> None:
     """`TraceGroup` table and migration add nullable deployment, execution, look_at."""
     cols = TraceGroup.__table__.columns
@@ -693,6 +740,7 @@ async def test_finish_ignores_already_ready_row_and_retires_partial_digests() ->
     session = AsyncMock(spec=AsyncSession)
     session.begin = MagicMock(return_value=_session_factory(session)())
     session.scalar.return_value = None
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[]))
     session.get.return_value = ready_group
     named = _FakeNamed()
     jobs = AsyncMock()

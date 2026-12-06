@@ -793,19 +793,22 @@ def cloud_run_recorder(
     """The recorder a plugin or Task QA launch calls first, committing on its own; a
     shape naming a VM lane (Batch) is recorded there with its machine and disk."""
 
-    async def record(shape: JobShape) -> None:
-        """Write the attempt with the job template's shape."""
+    async def record(shape: JobShape) -> str:
+        """Write the attempt with the template's shape; the key it is filed under."""
+        # A Batch VM goes under its job id (`plugin_run_attempt_key`).
+        # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
+        # rpartition keeps a name with no `/jobs/` whole, so both forms give
+        # one key (test_usage_backfill's keyed-by-its-batch-job params).
+        key = (
+            plugin_run_attempt_key("", shape.job)
+            if shape.lane and shape.lane != CLOUD_RUN_LANE
+            else attempt_key
+        )
         async with sessions() as session:
             await record_launch(
                 session,
                 Launch(
-                    # A Batch VM goes under its job id (`plugin_run_attempt_key`).
-                    # Reviewed 2026-11-11 (PR 1773): `shape.job` is the bare id, and
-                    # rpartition keeps a name with no `/jobs/` whole, so both forms give
-                    # one key (test_usage_backfill's keyed-by-its-batch-job params).
-                    attempt_key=plugin_run_attempt_key("", shape.job)
-                    if shape.lane and shape.lane != CLOUD_RUN_LANE
-                    else attempt_key,
+                    attempt_key=key,
                     user_id=user_id,
                     organization_id=organization_id,
                     feature=feature,
@@ -822,6 +825,7 @@ def cloud_run_recorder(
                 ),
             )
             await session.commit()
+        return key
 
     return record
 

@@ -42,6 +42,7 @@ from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE
 from ge_core.task_qa import task_qa_workflow_id
+from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -380,6 +381,15 @@ class TaskQaActivities:
                     return
                 if row.generation == generation:
                     execution = execution or row.execution or ""
+        if not execution:
+            # A launch that died before the handle write is found by its attempt key.
+            execution = await launched_execution(
+                self.deps.sessions,
+                self.deps.jobs,
+                subject_kind="task_qa_session",
+                subject_id=session_id,
+                attempt_key=task_qa_attempt_key(session_id, generation),
+            )
         if execution and error:
             await self.deps.jobs.cancel(execution)
             # As plugin-run finish: the secret and usage close wait until it stopped.

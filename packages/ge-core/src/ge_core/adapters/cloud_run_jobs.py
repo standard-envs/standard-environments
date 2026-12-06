@@ -58,8 +58,11 @@ class JobShape:
     boot_disk_gib: int | None = None
 
 
-#: Writes the usage record for an execution about to start; it checks nothing.
-LaunchRecorder = Callable[[JobShape], Awaitable[None]]
+#: Writes the usage record for an execution about to start and returns the attempt key
+#: it used; it checks nothing.
+LaunchRecorder = Callable[[JobShape], Awaitable[str | None]]
+#: The env var an execution carries its usage attempt key in, for `launched` (STA-456).
+ATTEMPT_ENV = "GE_USAGE_ATTEMPT"
 
 
 class CloudRunJobError(RuntimeError):
@@ -141,20 +144,26 @@ class CloudRunJobs:
         timeout_seconds: int,
         record: LaunchRecorder,
     ) -> str:
-        """Record the launch, then start one execution with *env* added; its name.
-        A failed record is logged, never a refused launch (`LaunchMeter`)."""
+        """Record the launch, then start one execution with *env* and its attempt key
+        added; its name. A failed record is logged, never a refused launch."""
         try:
             shape = await self.shape()
         except Exception:  # noqa: BLE001 -- an unknown shape is recorded unpriced
             logger.warning("template unreadable for %s", self._job, exc_info=True)
             shape = JobShape(self._job_id, self._region, None, None)
+        attempt_key = None
         try:
-            await record(shape)
+            attempt_key = await record(shape)
         except Exception:  # noqa: BLE001 -- the usage books never refuse a launch
             logger.warning("usage record failed for %s", self._job, exc_info=True)
+        marked = {**env, ATTEMPT_ENV: attempt_key} if attempt_key else dict(env)
         overrides = {
             "containerOverrides": [
-                {"env": [{"name": key, "value": value} for key, value in env.items()]}
+                {
+                    "env": [
+                        {"name": key, "value": value} for key, value in marked.items()
+                    ]
+                }
             ],
             "taskCount": 1,
             "timeout": f"{timeout_seconds}s",
@@ -189,20 +198,43 @@ class CloudRunJobs:
         found: dict[str, ExecutionView] = {}
         token = ""
         while len(found) < len(set(wanted)):
-            query = "?pageSize=100" + (
-                f"&pageToken={quote(token, safe='')}" if token else ""
-            )
-            status, body = await self._call(
-                "GET", f"{API}/{self._job}/executions{query}"
-            )
-            if status != 200:
-                raise _error(status, body)
+            body = await self._page(token)
             for item in body.get("executions") or []:
                 if item.get("name") in wanted:
                     found[item["name"]] = _view(item["name"], item)
             if not (token := body.get("nextPageToken") or ""):
                 break
         return found
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """The execution whose env carries *attempt_key*; the listing is newest first,
+        so the page reaching back before *since* is the last one read."""
+        token = ""
+        while True:
+            body = await self._page(token)
+            items = body.get("executions") or []
+            for item in items:
+                if _marked(item, attempt_key):
+                    return str(item["name"])
+            # Review (STA-456) on clock skew: `since` is stamped before the usage
+            # commit and the `:run` POST, so `createTime` trails it by both round
+            # trips, and the worker runs on GCE on Google's clock, as Cloud Run does;
+            # no margin is added without a skew incident behind it (Code 12).
+            older = any(
+                (_timestamp(item.get("createTime")) or since) < since for item in items
+            )
+            if older or not (token := body.get("nextPageToken") or ""):
+                return None
+
+    async def _page(self, token: str) -> dict[str, Any]:
+        """One page of the job's executions, newest first, starting at *token*."""
+        query = "?pageSize=100" + (
+            f"&pageToken={quote(token, safe='')}" if token else ""
+        )
+        status, body = await self._call("GET", f"{API}/{self._job}/executions{query}")
+        if status != 200:
+            raise _error(status, body)
+        return dict(body)
 
     async def cancel(self, name: str) -> None:
         """Stop execution *name*; one that already ended counts as stopped."""
@@ -236,6 +268,16 @@ def _view(name: str, body: dict[str, Any]) -> ExecutionView:
     )
     return ExecutionView(
         name, ExecutionState.FAILED, completed.get("message"), start, end
+    )
+
+
+def _marked(body: dict[str, Any], attempt_key: str) -> bool:
+    """Whether the execution's `:run` env carries *attempt_key* as its marker."""
+    containers = (body.get("template") or {}).get("containers") or []
+    return any(
+        var.get("name") == ATTEMPT_ENV and var.get("value") == attempt_key
+        for container in containers
+        for var in container.get("env") or []
     )
 
 

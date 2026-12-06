@@ -268,11 +268,19 @@ async def test_an_unreadable_template_still_records_the_execution_unpriced() -> 
 def _page(*names: str, token: str = "") -> _Response:
     """A listing page whose items are recorded execution bodies (the listing returns the
     same resource as a get), with the next page's token when *token* is set."""
+    return _listing(
+        *(
+            json.loads((RECORDED / f"{name}.json").read_text())["body"]
+            for name in names
+        ),
+        token=token,
+    )
+
+
+def _listing(*items: dict[str, Any], token: str = "") -> _Response:
+    """A listing page of *items*, with the next page's token when *token* is set."""
     response = _Response("get-fail-final")
-    items = [
-        json.loads((RECORDED / f"{name}.json").read_text())["body"] for name in names
-    ]
-    body: dict[str, Any] = {"executions": items}
+    body: dict[str, Any] = {"executions": list(items)}
     if token:
         body["nextPageToken"] = token
     response._body, response.content = body, json.dumps(body).encode()
@@ -316,3 +324,95 @@ async def test_an_unlisted_execution_is_absent_and_wanting_none_calls_nothing() 
     assert await _jobs(session).executions({EXECUTION}) == {}
     assert len(session.calls) == 1
     assert await _jobs(_Session()).executions(set()) == {}
+
+
+#: The attempt a lost launch was filed under, and when its record was written.
+KEY, SINCE = "task_qa:s1:2", datetime(2026, 10, 11, 23, 33, tzinfo=UTC)
+JOB = EXECUTION.split("/executions/")[0]
+
+
+def _listed(execution_id: str, created: str, key: str = "") -> dict[str, Any]:
+    """A recorded execution renamed and dated *created*; its `:run` env carries the
+    attempt marker when *key* is set, as listed ones do (checked live 2026-12-05)."""
+    body = json.loads((RECORDED / "get-short-final.json").read_text())["body"]
+    body["name"], body["createTime"] = f"{JOB}/executions/{execution_id}", created
+    if key:
+        env = body["template"]["containers"][0]["env"]
+        env.append({"name": "GE_USAGE_ATTEMPT", "value": key})
+    return body
+
+
+async def test_run_marks_the_execution_with_only_its_attempt_key() -> None:
+    """STA-456: the `:run` env adds one marker, the key the recorder filed the attempt
+    under, so a launch whose response is lost can still be found."""
+    session = _Session("job-get", "run-short")
+
+    async def record(shape: JobShape) -> str:
+        """File the attempt under one key."""
+        return KEY
+
+    await _jobs(session).run({"PLUGIN_RUN": "abc"}, timeout_seconds=60, record=record)
+
+    env = session.calls[1][2]["overrides"]["containerOverrides"][0]["env"]
+    assert env == [
+        {"name": "PLUGIN_RUN", "value": "abc"},
+        {"name": "GE_USAGE_ATTEMPT", "value": KEY},
+    ]
+
+
+async def test_launched_finds_the_execution_marked_with_its_attempt_key() -> None:
+    """A lost launch is the newest execution carrying its own key; one marked for
+    another attempt is passed over."""
+    session = _Session()
+    session.responses = [
+        _listing(
+            _listed("ge-probe-plugin-run-new01", "2026-10-11T23:40:00Z"),
+            _listed(
+                "ge-probe-plugin-run-oth01", "2026-10-11T23:39:00Z", "task_qa:s9:1"
+            ),
+            token="p2",
+        ),
+        _listing(_listed("ge-probe-plugin-run-our01", "2026-10-11T23:34:00Z", KEY)),
+    ]
+
+    found = await _jobs(session).launched(KEY, SINCE)
+
+    assert found == f"{JOB}/executions/ge-probe-plugin-run-our01"
+    assert len(session.calls) == 2
+
+
+async def test_launched_reads_no_page_older_than_the_attempt() -> None:
+    """The listing is newest first, so the page reaching back past the attempt's start
+    is the last one read; an older page is never fetched, even one holding the key."""
+    session = _Session()
+    session.responses = [
+        _listing(
+            _listed("ge-probe-plugin-run-new01", "2026-10-11T23:40:00Z"), token="p2"
+        ),
+        _listing(
+            _listed("ge-probe-plugin-run-new02", "2026-10-11T23:36:00Z"),
+            _listed("ge-probe-plugin-run-old01", "2026-10-11T23:30:00Z"),
+            token="p3",
+        ),
+        _listing(_listed("ge-probe-plugin-run-old02", "2026-10-11T23:20:00Z", KEY)),
+    ]
+
+    assert await _jobs(session).launched(KEY, SINCE) is None
+    assert [url for _, url, _ in session.calls] == [
+        f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100",
+        f"https://run.googleapis.com/v2/{JOB}/executions?pageSize=100&pageToken=p2",
+    ]
+
+
+async def test_launched_stops_at_the_last_page_when_no_execution_carries_the_key() -> (
+    None
+):
+    """A last page with no next token ends the search, even when every execution on it
+    is newer than the attempt and none carries its key."""
+    session = _Session()
+    session.responses = [
+        _listing(_listed("ge-probe-plugin-run-new01", "2026-10-11T23:40:00Z")),
+    ]
+
+    assert await _jobs(session).launched(KEY, SINCE) is None
+    assert len(session.calls) == 1

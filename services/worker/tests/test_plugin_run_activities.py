@@ -5,23 +5,26 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from gateway_route_stubs import GatewayRouteLifecycleStubs
+from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.exceptions import ApplicationError
 from test_cli_model_listing import SALT, _access_expiry
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
+    ComputeUsageAttempt,
     PluginRunGatewayRoute,
     PluginSettings,
     User,
@@ -31,6 +34,7 @@ from ge_api.services.credentials import (
     register_credential,
 )
 from ge_core.adapters.cloud_run_jobs import (
+    CloudRunJobError,
     ExecutionState,
     ExecutionView,
     JobShape,
@@ -50,11 +54,14 @@ from ge_core.ports.gateway_route import (
 )
 from ge_core.run_plugins import DEFAULT_ROLE, plugin, role_route_id
 from ge_core.storage_stream import CorruptObject
+from ge_worker import plugin_runs
+from ge_worker.metering import plugin_run_attempt_key
 from ge_worker.plugin_runs import (
     Launched,
     PluginRunActivities,
     PluginRunDeps,
     PluginRunUnavailable,
+    Seen,
 )
 
 ADMIN = "plugin-admin"
@@ -114,6 +121,54 @@ class FakeJobs:
         """Stop the execution."""
         self.cancelled.append(name)
         self.state = ExecutionState.CANCELLED
+
+
+class LeakedJobs:
+    """A lane holding one execution whose launch response was lost (STA-456): only
+    its own attempt key finds it, and it runs until cancelled."""
+
+    def __init__(self, key: str, name: str) -> None:
+        """Execution *name*, launched under attempt *key*, still running."""
+        self.key, self.name = key, name
+        self.asked: list[tuple[str, datetime]] = []
+        self.cancelled: list[str] = []
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """The execution for its own key; nothing for any other."""
+        self.asked.append((attempt_key, since))
+        return self.name if attempt_key == self.key else None
+
+    async def cancel(self, name: str) -> None:
+        """Record the cancel."""
+        self.cancelled.append(name)
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """Cancelled once cancelled, running until then."""
+        stopped = name in self.cancelled
+        state = ExecutionState.CANCELLED if stopped else ExecutionState.RUNNING
+        return ExecutionView(name, state)
+
+
+class RefusingJobs:
+    """A lane that refuses the lost-launch lookup, as a 403 on its listing would."""
+
+    def __init__(self) -> None:
+        """No lookup asked and nothing cancelled yet."""
+        self.asked: list[str] = []
+        self.cancelled: list[str] = []
+
+    async def launched(self, attempt_key: str, since: datetime) -> str | None:
+        """Refuse the lookup for any key."""
+        self.asked.append(attempt_key)
+        raise CloudRunJobError("Cloud Run 403: permission denied")
+
+    async def cancel(self, name: str) -> None:
+        """Record the cancel."""
+        self.cancelled.append(name)
+
+    async def get(self, name: str) -> ExecutionView | None:
+        """No execution to read."""
+        return None
 
 
 class FakeSecrets:
@@ -512,3 +567,107 @@ async def _route(  # noqa: ANN001
         analysis = await session.get(Analysis, analysis_id)
         credential = await session.get(UserCredential, analysis.credential_id)
         await session.merge(_route_row(run_id, credential, gateway))
+
+
+ANALYSIS_ID = "00000000-0000-0000-0000-0000000004a6"
+BATCH_JOB = "ge-plugin-batch-0a6c3d2e"
+
+
+@pytest.mark.parametrize(
+    ("key", "execution"),
+    [
+        (plugin_run_attempt_key(ANALYSIS_ID), EXECUTION),
+        (BATCH_JOB, f"projects/p/locations/us-east1/jobs/{BATCH_JOB}"),
+    ],
+    ids=["cloud-run", "batch"],
+)
+async def test_finish_without_a_handle_stops_the_launch_its_attempt_marks(
+    key: str, execution: str
+) -> None:
+    """STA-456: a worker that died after the launch left no handle on the run; finish
+    finds the execution by its open attempt on either lane, stops it, and closes it."""
+    started = datetime(2026, 12, 5, 16, 0, tzinfo=UTC)
+    attempt = ComputeUsageAttempt(
+        attempt_key=key,
+        subject_kind="analysis",
+        subject_id=ANALYSIS_ID,
+        started_at=started,
+    )
+    jobs = LeakedJobs(key, execution)
+    session = AsyncMock(spec=AsyncSession)
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session: the run row has no handle and is gone."""
+        yield session
+
+    session.begin = MagicMock(side_effect=lambda: sessions())
+    session.scalar.return_value = None
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+    deps = SimpleNamespace(
+        sessions=sessions,
+        jobs=jobs,
+        named=SimpleNamespace(delete_prefix=AsyncMock()),
+        secrets=AsyncMock(),
+    )
+    with (
+        patch.object(plugin_runs, "release_gateway", AsyncMock()),
+        patch.object(plugin_runs, "read_plugin_result", AsyncMock(return_value=None)),
+        patch.object(plugin_runs, "close_cloud_run", AsyncMock()) as close,
+    ):
+        await PluginRunActivities(deps, deployment="dev").finish(  # type: ignore[arg-type]
+            ANALYSIS_ID, Seen(state=ExecutionState.FAILED, message="launch lost")
+        )
+
+    assert jobs.cancelled == [execution]
+    close.assert_awaited_once()
+    assert close.await_args.args[2:] == (key, execution)
+    assert jobs.asked[:1] == [(key, started)]
+
+
+async def test_a_refused_lookup_still_closes_the_attempt_and_deletes_the_secret() -> (
+    None
+):
+    """STA-456 review: a lane refusing the lost-launch lookup leaves nothing to stop;
+    finish still closes the attempt with no handle, deletes the run's files and key."""
+    key = plugin_run_attempt_key(ANALYSIS_ID)
+    attempt = ComputeUsageAttempt(
+        attempt_key=key,
+        subject_kind="analysis",
+        subject_id=ANALYSIS_ID,
+        started_at=datetime(2026, 12, 5, 16, 0, tzinfo=UTC),
+    )
+    jobs = RefusingJobs()
+    session = AsyncMock(spec=AsyncSession)
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session: the run row has no handle and is gone."""
+        yield session
+
+    session.begin = MagicMock(side_effect=lambda: sessions())
+    session.scalar.return_value = None
+    session.scalars.return_value = MagicMock(all=MagicMock(return_value=[attempt]))
+    deps = SimpleNamespace(
+        sessions=sessions,
+        jobs=jobs,
+        named=SimpleNamespace(delete_prefix=AsyncMock()),
+        secrets=AsyncMock(),
+    )
+    with (
+        patch.object(plugin_runs, "release_gateway", AsyncMock()),
+        patch.object(plugin_runs, "read_plugin_result", AsyncMock(return_value=None)),
+        patch.object(plugin_runs, "close_cloud_run", AsyncMock()) as close,
+    ):
+        await PluginRunActivities(deps, deployment="dev").finish(  # type: ignore[arg-type]
+            ANALYSIS_ID, Seen(state=ExecutionState.FAILED, message="launch lost")
+        )
+
+    assert jobs.asked == [key]
+    assert jobs.cancelled == []
+    close.assert_awaited_once()
+    assert close.await_args.args[3] == ""
+    deps.named.delete_prefix.assert_awaited_once()
+    deps.secrets.delete_secret.assert_awaited_once_with(
+        f"{plugin_runs.SECRET_PREFIX}{ANALYSIS_ID}"
+    )

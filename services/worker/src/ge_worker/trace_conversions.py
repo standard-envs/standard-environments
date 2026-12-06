@@ -37,6 +37,7 @@ from ge_core.trace_convert import (
     trace_conversion_workflow_id,
     tree_depths,
 )
+from ge_worker.lost_launches import launched_execution
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -242,9 +243,8 @@ class TraceConversionActivities:
                 cas_bucket=deps.cas_bucket,
                 cas_project=deps.cas_project,
             )
-        # Review (PR 3497), edge case (matches plugin_runs.py PR 827): a lost `:run`
-        # response leaves an execution nothing records; launch is ONE_ATTEMPT and
-        # label-matching reconcile is omitted for that rare HTTP-drop window.
+        # A lost `:run` response leaves no handle; finish finds that execution by the
+        # attempt key its env carries (`launched_execution`, STA-456) and stops it.
         execution = await deps.jobs.run(
             {TRACE_CONVERT_ORDER_ENV: order.model_dump_json(exclude_defaults=True)},
             timeout_seconds=_CONVERSION_TIMEOUT_SECONDS,
@@ -318,6 +318,15 @@ class TraceConversionActivities:
                     )
                     or ""
                 )
+        if not exec_name:
+            # A launch that died before the handle write is found by its attempt key.
+            exec_name = await launched_execution(
+                deps.sessions,
+                deps.jobs,
+                subject_kind="trace_group",
+                subject_id=group_id,
+                attempt_key=trace_conversion_attempt_key(group_id),
+            )
         if exec_name and seen.state is not ExecutionState.SUCCEEDED:
             # Stop the execution before reading result.json so no late write slips past.
             await deps.jobs.cancel(exec_name)

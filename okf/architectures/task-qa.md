@@ -945,7 +945,7 @@ its expiry passes, however that expiry was set. A sign-in that each launch refre
 lapse up to about 50 minutes before the generation ends. If it lapses and cannot be refreshed, the
 generation's provider calls fail until it ends at idle or lifetime. The next launch's refresh is then
 refused and starts nothing, and revoking the credential in Settings still stops the generation at
-once. Grok's 5 h lead outlasts a generation. It deletes the generation secret on completion. Lost launch responses recover the saved execution handle. Each turn
+once. Grok's 5 h lead outlasts a generation. It deletes the generation secret on completion. A lost launch response is recovered from the handle the row saved, or, when the worker died before saving it, from the execution carrying the generation's attempt key (`launched_execution`, [compute usage metering](compute-usage-metering.md)), which finish then cancels and closes. Each turn
 has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
 for the native interrupt before failing the stalled turn. Stop during startup
 invalidates its capability; a racing launch or subsequent poll cancels that execution. Evidence reads release
