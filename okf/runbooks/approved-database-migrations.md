@@ -30,6 +30,7 @@ covers:
   - "services/api/tests/migration_dml_guard_sa.py"
   - "services/api/tests/migration_dml_guard_sql.py"
   - "services/api/tests/migration_dml_guard_support.py"
+  - "services/api/tests/migration_dml_guard_walk.py"
   - "services/api/tests/test_migration_dml_guard.py"
   - "services/api/tests/test_migration_dml_guard_sa.py"
   - "services/api/tests/test_migration_dml_guard_scopes.py"
@@ -287,7 +288,8 @@ ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/migration_dml_guard_ast.py`,
 `services/api/tests/migration_dml_guard_patch.py`,
 `services/api/tests/migration_dml_guard_sa.py`,
-`services/api/tests/migration_dml_guard_sql.py`, and
+`services/api/tests/migration_dml_guard_sql.py`,
+`services/api/tests/migration_dml_guard_walk.py`, and
 `services/api/tests/migration_dml_guard_allowlist.py`, with
 `test_migrations_require_bounded_dml` and `test_migration_dml_allowlist_is_dated`)
 enforces this statically on every file

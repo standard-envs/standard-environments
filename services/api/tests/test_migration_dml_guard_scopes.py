@@ -929,6 +929,23 @@ _SCOPE_AND_FLOW_CASES: list[tuple[str, str]] = [
         '    patch(builtins, "type", lambda cb: cb("DELETE FROM t"))\n'
         "    type(op.execute)\n",
     ),
+    (
+        "lambda_body_walrus_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    (lambda: ((run := op.execute), run("DELETE FROM t")))()\n',
+    ),
+    (
+        "match_guard_helper_sink_effect",
+        "from alembic import op\n"
+        "def attach(d):\n"
+        '    d["run"] = op.execute\n'
+        "def upgrade():\n"
+        "    d = {}\n"
+        "    match 1:\n"
+        '        case x if (attach(x), x["run"]("DELETE FROM t")):\n'
+        "            pass\n",
+    ),
 ]
 
 

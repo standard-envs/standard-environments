@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass
 
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
@@ -109,7 +108,7 @@ INTROSPECT_CALLS = frozenset(
     }
 )
 
-_LamScope = tuple[str, frozenset[str], tuple[tuple[str, ast.AST], ...]]
+_LamScope = tuple[str, int, frozenset[str], tuple[tuple[str, ast.AST], ...]]
 _CompScope = tuple[str, ast.expr, ast.expr]
 ExprScope = _LamScope | _CompScope
 _ExprScope = ExprScope
@@ -162,7 +161,12 @@ def stmt_nodes_scoped(
                 if d is not None:
                     stack.append((d, shadows, expr_scopes))
             params = frozenset(arg_names(current.args))
-            lam: _LamScope = ("lam", params, tuple(param_default_pairs(current.args)))
+            lam: _LamScope = (
+                "lam",
+                id(current),
+                params,
+                tuple(param_default_pairs(current.args)),
+            )
             stack.append((current.body, shadows | params, (*expr_scopes, lam)))
             continue
         if isinstance(
@@ -293,7 +297,9 @@ def assign_src_root(node: ast.AST) -> str | None:
     return None
 
 
-def stmt_named_exprs(stmt: ast.AST) -> Iterator[tuple[ast.NamedExpr, bool]]:
+def stmt_named_exprs(
+    stmt: ast.AST, *, enter_lambdas: bool = False
+) -> Iterator[tuple[ast.NamedExpr, bool]]:
     """Yield `(named_expr, unconditional)` pairs in Python evaluation order."""
     stack: list[tuple[ast.AST, bool, bool]] = []
     if isinstance(stmt, ast.expr):
@@ -313,6 +319,8 @@ def stmt_named_exprs(stmt: ast.AST) -> Iterator[tuple[ast.NamedExpr, bool]]:
                     stack.append((cur.value, uncond, False))
             continue
         if isinstance(cur, ast.Lambda):
+            if enter_lambdas and not isinstance(cur.body, _SKIP_STMT_EXPR):
+                stack.append((cur.body, uncond, False))
             for d in reversed((*cur.args.defaults, *cur.args.kw_defaults)):
                 if d is not None and not isinstance(d, _SKIP_STMT_EXPR):
                     stack.append((d, uncond, False))
@@ -616,10 +624,19 @@ def _iter_eval_children(node: ast.AST) -> Iterator[ast.AST]:
         for kw in node.keywords:
             yield kw.value
     elif isinstance(node, ast.Call):
-        yield node.func
-        yield from node.args
-        for kw in node.keywords:
-            yield kw.value
+        if isinstance(node.func, ast.Lambda):
+            for d in (*node.func.args.defaults, *node.func.args.kw_defaults):
+                if d is not None:
+                    yield d
+            yield from node.args
+            for kw in node.keywords:
+                yield kw.value
+            yield node.func.body
+        else:
+            yield node.func
+            yield from node.args
+            for kw in node.keywords:
+                yield kw.value
     else:
         for field in node._fields:
             val = getattr(node, field)
@@ -640,13 +657,25 @@ def expr_eval_ranks(root: ast.AST) -> dict[int | tuple[str, int], int]:
         """Assign monotonic evaluation ranks to descendants of `node`."""
         nonlocal seq
         if isinstance(node, ast.Call):
-            visit(node.func)
-            ranks[("func", id(node))] = seq
-            seq += 1
-            for arg in node.args:
-                visit(arg)
-            for kw in node.keywords:
-                visit(kw.value)
+            if isinstance(node.func, ast.Lambda):
+                for d in (*node.func.args.defaults, *node.func.args.kw_defaults):
+                    if d is not None:
+                        visit(d)
+                for arg in node.args:
+                    visit(arg)
+                for kw in node.keywords:
+                    visit(kw.value)
+                ranks[("func", id(node))] = seq
+                seq += 1
+                visit(node.func.body)
+            else:
+                visit(node.func)
+                ranks[("func", id(node))] = seq
+                seq += 1
+                for arg in node.args:
+                    visit(arg)
+                for kw in node.keywords:
+                    visit(kw.value)
             ranks[id(node)] = seq
             seq += 1
             return
@@ -674,7 +703,7 @@ def scoped_call_plan(
     )
     scoped = list(stmt_nodes_scoped(root, target_types))
     walrus_uncond = (
-        {id(w): u for w, u in stmt_named_exprs(root)}
+        {id(w): u for w, u in stmt_named_exprs(root, enter_lambdas=True)}
         if has_walrus and any(isinstance(c, ast.NamedExpr) for c, _, _ in scoped)
         else {}
     )
@@ -964,32 +993,3 @@ def invalidate_fresh_loads(
     for root_expr in exprs:
         for name in escaped_load_roots(root_expr, discard_call, obj_dict_target):
             aliases.pop(f"{FRESH_PREFIX}{name}", None)
-
-
-@dataclass(frozen=True, slots=True)
-class WalkCtx:
-    """Inherited scope configuration passed across `walk_stmts` blocks."""
-
-    enclosing_env: SqlEnv | None = None
-    dict_vars: set[str] | None = None
-    enclosing_dicts: set[str] | None = None
-    enclosing_aliases: dict[str, str] | None = None
-    enclosing_trailing: Sequence[ast.stmt] = ()
-    check_def_calls: bool = True
-    scope_shadows: frozenset[str] = frozenset()
-    closure_shadows: frozenset[str] = frozenset()
-    enclosing_vars: Iterable[str] = ()
-    scope_effects: dict[str, dict[str, str]] | None = None
-
-
-@dataclass(slots=True)
-class BlockState:
-    """Mutable statement-block state shared by compound branch handlers."""
-
-    env: SqlEnv
-    aliases: dict[str, str]
-    seen: dict[str, str]
-    dicts: set[str]
-    effects: dict[str, dict[str, str]]
-    vars: set[str]
-    ctx: WalkCtx

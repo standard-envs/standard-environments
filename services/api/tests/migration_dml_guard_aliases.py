@@ -412,6 +412,8 @@ def bind_for_aliases(
         return
     combined: str | None = None
     for elt in iter_node.elts:
+        if isinstance(target, ast.Name) and isinstance(elt, ast.Name):
+            _sa.reroot_attr_aliases(aliases, elt.id, target.id, src)
         combined = combine_sink_methods(combined, exec_alias_method(elt, src))
     merge_target_method(aliases, target, combined)
 
@@ -945,7 +947,7 @@ def scope_call_aliases(
     scoped = dict(base)
     for scope_item in expr_scopes:
         if scope_item[0] == "lam":
-            _, param_names, defs = scope_item
+            _, _, param_names, defs = scope_item
             bound = {
                 name: m
                 for name, d in defs

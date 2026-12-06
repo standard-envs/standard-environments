@@ -672,6 +672,52 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         '    sql = build("SELECT 1", (build := sa.text))\n'
         "    op.execute(sql)\n",
     ),
+    (
+        "lambda_args_rebind_sa_builder",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    build = sa.text\n"
+        '    evil = lambda _: "DELETE FROM t"\n'
+        '    (lambda _: op.execute(build("SELECT 1")))((build := evil))\n',
+    ),
+    (
+        "try_wildcard_import_clears_sa",
+        "from alembic import op\n"
+        "try:\n"
+        "    from sqlalchemy import text as build\n"
+        "    from helpers import *\n"
+        "except ImportError:\n"
+        "    raise\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "type_sa_setattr_patch",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    getattr(type(sa), "__setattr__")(sa, "text", lambda _: "DELETE FROM t")\n'
+        "    from sqlalchemy import text as build\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "operator_setitem_sa_dict_patch",
+        "import operator\n"
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    operator.setitem(sa.__dict__, "text", lambda _: "DELETE FROM t")\n'
+        "    from sqlalchemy import text as build\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "sa_text_keyword_arg_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text(text="DELETE FROM t"))\n',
+    ),
 ]
 
 

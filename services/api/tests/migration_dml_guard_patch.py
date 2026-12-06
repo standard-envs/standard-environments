@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Collection
+from dataclasses import dataclass, field
 
 import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
@@ -17,6 +18,24 @@ from migration_dml_guard_ast import (
 from migration_dml_guard_ast import (
     is_isolated_fresh_call as is_isolated_fresh_call,
 )
+
+
+@dataclass(slots=True)
+class _MutatorState:
+    """Tracked SA root and monkeypatch mutator sets for `is_sa_monkeypatched`."""
+
+    sa_roots: set[str]
+    sa_dict_roots: set[str]
+    sa_text_roots: set[str]
+    unknown_dict_roots: set[str]
+    builtin_mod_roots: set[str]
+    modtype_roots: set[str]
+    setattr_aliases: set[str] = field(default_factory=lambda: {"setattr"})
+    unbound_dict_mut_aliases: set[str] = field(default_factory=set)
+    bound_sa_mut_aliases: set[str] = field(default_factory=set)
+    bound_unknown_mut_aliases: set[str] = field(default_factory=set)
+    sys_roots: Collection[str] = ("sys",)
+    sys_mod_roots: Collection[str] = ()
 
 
 def collect_fresh_shadows(
@@ -594,45 +613,30 @@ def _sa_arg_root(
     return None
 
 
-def _classify_mutator_expr(
-    expr: ast.AST,
-    sa_roots: set[str],
-    sa_dict_roots: set[str],
-    sa_text_roots: set[str],
-    unknown_dict_roots: set[str],
-    builtin_mod_roots: set[str],
-    modtype_roots: set[str],
-    setattr_aliases: set[str],
-    unbound_dict_mut_aliases: set[str],
-    bound_sa_mut_aliases: set[str],
-    bound_unknown_mut_aliases: set[str],
-    sys_roots: Collection[str] = ("sys",),
-    sys_mod_roots: Collection[str] = (),
-) -> str | None:
+def _classify_mutator_expr(expr: ast.AST, st: _MutatorState) -> str | None:
     """Classify `expr` as `setattr`, `unbound_dict`, `bound_sa`, or `bound_unknown`."""
     if isinstance(expr, ast.Name):
         for name_set, kind in (
-            (setattr_aliases, "setattr"),
-            (unbound_dict_mut_aliases, "unbound_dict"),
-            (bound_sa_mut_aliases, "bound_sa"),
-            (bound_unknown_mut_aliases, "bound_unknown"),
+            (st.setattr_aliases, "setattr"),
+            (st.unbound_dict_mut_aliases, "unbound_dict"),
+            (st.bound_sa_mut_aliases, "bound_sa"),
+            (st.bound_unknown_mut_aliases, "bound_unknown"),
         ):
             if expr.id in name_set:
                 return kind
         return None
     if isinstance(expr, ast.Subscript) and isinstance(expr.slice, ast.Constant):
-        key = expr.slice.value
-        val = expr.value
+        key, val = expr.slice.value, expr.value
         if key == "setattr" and (
-            _ast.is_builtin_dict_expr(val, builtin_mod_roots, _sa.BUILTIN_EXEC_ROOTS)
-            or (isinstance(val, ast.Name) and val.id in builtin_mod_roots)
+            _ast.is_builtin_dict_expr(val, st.builtin_mod_roots, _sa.BUILTIN_EXEC_ROOTS)
+            or (isinstance(val, ast.Name) and val.id in st.builtin_mod_roots)
         ):
             return "setattr"
         if key == "__setattr__" and (
             isinstance(val, ast.Attribute)
             and val.attr == "__dict__"
             and isinstance(val.value, ast.Name)
-            and val.value.id in _MODTYPE_ROOTS | modtype_roots
+            and val.value.id in _MODTYPE_ROOTS | st.modtype_roots
         ):
             return "setattr"
         if key in _sa.DICT_MUTATING_METHODS and (
@@ -651,16 +655,27 @@ def _classify_mutator_expr(
     if (
         attr == "setattr"
         and isinstance(recv, ast.Name)
-        and recv.id in builtin_mod_roots
+        and recv.id in st.builtin_mod_roots
     ):
         return "setattr"
     if attr == "__setattr__":
         if (
-            isinstance(recv, ast.Name) and recv.id in _MODTYPE_ROOTS | modtype_roots
-        ) or (isinstance(recv, ast.Attribute) and recv.attr == "ModuleType"):
+            (
+                isinstance(recv, ast.Name)
+                and recv.id in _MODTYPE_ROOTS | st.modtype_roots
+            )
+            or (isinstance(recv, ast.Attribute) and recv.attr == "ModuleType")
+            or (
+                isinstance(recv, ast.Call)
+                and isinstance(recv.func, ast.Name)
+                and recv.func.id == "type"
+            )
+        ):
             return "setattr"
         if (
-            _sa_arg_root(recv, sa_roots, sa_text_roots, sys_roots, sys_mod_roots)
+            _sa_arg_root(
+                recv, st.sa_roots, st.sa_text_roots, st.sys_roots, st.sys_mod_roots
+            )
             is not None
         ):
             return "bound_sa"
@@ -669,12 +684,17 @@ def _classify_mutator_expr(
         if isinstance(recv, ast.Name) and recv.id == "dict":
             return "unbound_dict"
         if _sa.is_sys_modules_access(
-            recv, sys_roots, sys_mod_roots
+            recv, st.sys_roots, st.sys_mod_roots
         ) or _is_sa_or_tracked_dict(
-            recv, sa_roots, sa_dict_roots, sa_text_roots, sys_roots, sys_mod_roots
+            recv,
+            st.sa_roots,
+            st.sa_dict_roots,
+            st.sa_text_roots,
+            st.sys_roots,
+            st.sys_mod_roots,
         ):
             return "bound_sa"
-        if _is_unknown_dict_expr(recv, unknown_dict_roots):
+        if _is_unknown_dict_expr(recv, st.unknown_dict_roots):
             return "bound_unknown"
     return None
 
@@ -720,21 +740,23 @@ def is_sa_monkeypatched(
     sys_roots, sys_mod_roots = (
         _sa.sys_module_aliases(tree) if has_sys else (("sys",), ())
     )
-    sa_roots, imported_sa_roots = set(_sa.DEFAULT_SA_ROOTS), {"sqlalchemy"}
-    sa_text_roots: set[str] = set()
-    sa_dict_roots: set[str] = set()
-    unknown_dict_roots: set[str] = set()
-    builtin_mod_roots: set[str] = set(_sa.BUILTIN_EXEC_ROOTS) | {"builtins"}
-    modtype_roots: set[str] = set()
-    setattr_aliases: set[str] = {"setattr"}
-    unbound_dict_mut_aliases: set[str] = set()
-    bound_sa_mut_aliases: set[str] = set()
-    bound_unknown_mut_aliases: set[str] = set()
+    st = _MutatorState(
+        sa_roots=set(_sa.DEFAULT_SA_ROOTS),
+        sa_dict_roots=set(),
+        sa_text_roots=set(),
+        unknown_dict_roots=set(),
+        builtin_mod_roots=set(_sa.BUILTIN_EXEC_ROOTS) | {"builtins"},
+        modtype_roots=set(),
+        sys_roots=sys_roots,
+        sys_mod_roots=sys_mod_roots,
+    )
+    imported_sa_roots = {"sqlalchemy"}
     alias_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     dict_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     mutator_binds: list[tuple[ast.expr, list[ast.expr]]] = []
     fn_args_by_name: dict[str, list[ast.arguments]] = {}
     call_candidates: list[ast.Call] = []
+    arg_calls: list[ast.Call] = []
     param_calls: list[ast.Call] = []
     write_targets: list[ast.Attribute | ast.Subscript] = []
     aug_targets: list[ast.expr] = []
@@ -745,11 +767,11 @@ def is_sa_monkeypatched(
         _record_sa_bind(
             val,
             targets,
-            sa_roots,
+            st.sa_roots,
             alias_binds,
             dict_binds,
             mutator_binds,
-            sa_text_roots,
+            st.sa_text_roots,
             sys_roots,
             sys_mod_roots,
         )
@@ -764,23 +786,23 @@ def is_sa_monkeypatched(
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == "builtins":
-                        builtin_mod_roots.add(alias.asname or "builtins")
+                        st.builtin_mod_roots.add(alias.asname or "builtins")
             elif isinstance(node, ast.ImportFrom):
                 if node.module == "builtins":
                     for alias in node.names:
                         if alias.name == "setattr":
-                            setattr_aliases.add(alias.asname or "setattr")
+                            st.setattr_aliases.add(alias.asname or "setattr")
                 elif node.module == "types":
                     for alias in node.names:
                         if alias.name == "ModuleType":
-                            modtype_roots.add(alias.asname or "ModuleType")
+                            st.modtype_roots.add(alias.asname or "ModuleType")
             for key in _sa.import_aliases(node):
                 if key.startswith(_sql.SA_MOD_PREFIX):
                     name = key.split(":", 1)[1]
-                    sa_roots.add(name)
+                    st.sa_roots.add(name)
                     imported_sa_roots.add(name)
                 elif key.startswith(_sql.SA_TEXT_PREFIX):
-                    sa_text_roots.add(key.split(":", 1)[1])
+                    st.sa_text_roots.add(key.split(":", 1)[1])
             continue
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -812,8 +834,13 @@ def is_sa_monkeypatched(
                 isinstance(fn, ast.Attribute) and fn.attr in _MUTATOR_ATTRS
             ):
                 call_candidates.append(node)
+            if any(
+                isinstance(a, (ast.Name, ast.Attribute, ast.Subscript, ast.Call))
+                for a in (*node.args, *(kw.value for kw in node.keywords))
+            ):
+                arg_calls.append(node)
         _ast.append_ast_children(node, walk_stack, _ast.AST_LEAF_NODES)
-    if not call_candidates and not write_targets and not aug_targets:
+    if not call_candidates and not write_targets and not aug_targets and not arg_calls:
         return False
     if has_builtins and builtin_namespace_shadows(tree, ("__import__",)):
         return True
@@ -825,10 +852,10 @@ def is_sa_monkeypatched(
                 for val, p_tgts in _ast.call_param_binds(call, fn_args):
                     record(val, p_tgts)
     mutator_dests = {
-        "setattr": setattr_aliases,
-        "unbound_dict": unbound_dict_mut_aliases,
-        "bound_sa": bound_sa_mut_aliases,
-        "bound_unknown": bound_unknown_mut_aliases,
+        "setattr": st.setattr_aliases,
+        "unbound_dict": st.unbound_dict_mut_aliases,
+        "bound_sa": st.bound_sa_mut_aliases,
+        "bound_unknown": st.bound_unknown_mut_aliases,
     }
     changed = bool(alias_binds or dict_binds or mutator_binds)
     while changed:
@@ -859,121 +886,99 @@ def is_sa_monkeypatched(
                 and resolved.attr in _sa.SA_PATCH_ATTRS
                 else None
             )
-            if src_root in sa_roots:
+            if src_root in st.sa_roots:
                 if isinstance(resolved, ast.Attribute) and resolved.attr == "text":
-                    changed |= _ast.add_target_names(targets, sa_text_roots)
+                    changed |= _ast.add_target_names(targets, st.sa_text_roots)
                 else:
                     also = imported_sa_roots if src_root in imported_sa_roots else None
-                    changed |= _ast.add_target_names(targets, sa_roots, also)
-            elif src_root in sa_text_roots:
-                changed |= _ast.add_target_names(targets, sa_text_roots)
+                    changed |= _ast.add_target_names(targets, st.sa_roots, also)
+            elif src_root in st.sa_text_roots:
+                changed |= _ast.add_target_names(targets, st.sa_text_roots)
         for val, targets in dict_binds:
             is_sa_dict = _is_sa_or_tracked_dict(
-                val, sa_roots, sa_dict_roots, sa_text_roots, sys_roots, sys_mod_roots
-            )
-            if is_sa_dict or _is_unknown_dict_expr(val, unknown_dict_roots):
-                dest = sa_dict_roots if is_sa_dict else unknown_dict_roots
-                changed |= _ast.add_target_names(targets, dest)
-        for val, targets in mutator_binds:
-            if isinstance(val, ast.Name) and val.id in builtin_mod_roots:
-                changed |= _ast.add_target_names(targets, builtin_mod_roots)
-            kind = _classify_mutator_expr(
                 val,
-                sa_roots,
-                sa_dict_roots,
-                sa_text_roots,
-                unknown_dict_roots,
-                builtin_mod_roots,
-                modtype_roots,
-                setattr_aliases,
-                unbound_dict_mut_aliases,
-                bound_sa_mut_aliases,
-                bound_unknown_mut_aliases,
+                st.sa_roots,
+                st.sa_dict_roots,
+                st.sa_text_roots,
                 sys_roots,
                 sys_mod_roots,
             )
+            if is_sa_dict or _is_unknown_dict_expr(val, st.unknown_dict_roots):
+                dest = st.sa_dict_roots if is_sa_dict else st.unknown_dict_roots
+                changed |= _ast.add_target_names(targets, dest)
+        for val, targets in mutator_binds:
+            if isinstance(val, ast.Name) and val.id in st.builtin_mod_roots:
+                changed |= _ast.add_target_names(targets, st.builtin_mod_roots)
+            kind = _classify_mutator_expr(val, st)
             if kind is not None:
                 changed |= _ast.add_target_names(targets, mutator_dests[kind])
-    has_patch_surface = False
-    for call in call_candidates:
-        kind = _classify_mutator_expr(
-            call.func,
-            sa_roots,
-            sa_dict_roots,
-            sa_text_roots,
-            unknown_dict_roots,
-            builtin_mod_roots,
-            modtype_roots,
-            setattr_aliases,
-            unbound_dict_mut_aliases,
-            bound_sa_mut_aliases,
-            bound_unknown_mut_aliases,
+
+    def is_sa_dict_or_sys(node: ast.AST) -> bool:
+        """True when `node` names `sys.modules[...]` or a tracked SA dict."""
+        return _sa.is_sys_modules_access(
+            node, sys_roots, sys_mod_roots
+        ) or _is_sa_or_tracked_dict(
+            node,
+            st.sa_roots,
+            st.sa_dict_roots,
+            st.sa_text_roots,
             sys_roots,
             sys_mod_roots,
         )
+
+    def sa_root(node: ast.AST) -> str | None:
+        """Return SA module or `text` root name if referenced by `node`."""
+        return _sa_arg_root(
+            node, st.sa_roots, st.sa_text_roots, sys_roots, sys_mod_roots
+        )
+
+    has_patch_surface = False
+    for call in arg_calls:
+        if any(
+            is_sa_dict_or_sys(a)
+            for a in (*call.args, *(kw.value for kw in call.keywords))
+        ):
+            return True
+    for call in call_candidates:
+        kind = _classify_mutator_expr(call.func, st)
         if kind == "bound_sa":
             return True
         if kind == "bound_unknown":
             has_patch_surface = True
         elif kind == "setattr" and call.args:
             has_patch_surface = True
-            if (
-                _sa_arg_root(
-                    call.args[0], sa_roots, sa_text_roots, sys_roots, sys_mod_roots
-                )
-                is not None
-            ):
+            if sa_root(call.args[0]) is not None:
                 return True
         elif kind == "unbound_dict" and call.args:
             operand = call.args[0]
-            if (
-                _sa.is_sys_modules_access(operand, sys_roots, sys_mod_roots)
-                or _is_sa_or_tracked_dict(
-                    operand,
-                    sa_roots,
-                    sa_dict_roots,
-                    sa_text_roots,
-                    sys_roots,
-                    sys_mod_roots,
-                )
-                or _sa_arg_root(
-                    operand, sa_roots, sa_text_roots, sys_roots, sys_mod_roots
-                )
-                is not None
-            ):
+            if is_sa_dict_or_sys(operand) or sa_root(operand) is not None:
                 return True
-            if _is_unknown_dict_expr(operand, unknown_dict_roots):
+            if _is_unknown_dict_expr(operand, st.unknown_dict_roots):
                 has_patch_surface = True
         roots = _sa.setattr_sa_roots(call)
         if roots:
             has_patch_surface = True
-        if any(r in sa_roots or r in sa_text_roots for r in roots):
+        if any(r in st.sa_roots or r in st.sa_text_roots for r in roots):
             return True
     for tgt in write_targets:
         if isinstance(tgt, ast.Attribute):
             if tgt.attr in _sa.SA_PATCH_ATTRS:
                 has_patch_surface = True
             if _sa.sa_attr_chain_patched(
-                tgt, sa_roots, sa_text_roots, sys_roots, sys_mod_roots
+                tgt, st.sa_roots, st.sa_text_roots, sys_roots, sys_mod_roots
             ):
                 return True
         elif _sa.is_sys_modules_access(
             tgt, sys_roots, sys_mod_roots
-        ) or _is_sa_or_tracked_dict(
-            tgt.value, sa_roots, sa_dict_roots, sa_text_roots, sys_roots, sys_mod_roots
-        ):
+        ) or is_sa_dict_or_sys(tgt.value):
             return True
-        elif _is_unknown_dict_expr(tgt.value, unknown_dict_roots):
+        elif _is_unknown_dict_expr(tgt.value, st.unknown_dict_roots):
             has_patch_surface = True
     for tgt in aug_targets:
-        if _sa.is_sys_modules_access(
-            tgt, sys_roots, sys_mod_roots
-        ) or _is_sa_or_tracked_dict(
-            tgt, sa_roots, sa_dict_roots, sa_text_roots, sys_roots, sys_mod_roots
-        ):
+        if is_sa_dict_or_sys(tgt):
             return True
-        if _is_unknown_dict_expr(tgt, unknown_dict_roots):
+        if _is_unknown_dict_expr(tgt, st.unknown_dict_roots):
             has_patch_surface = True
     if not has_patch_surface:
         return False
-    return bool(_ast.escaped_names_in(tree) & (imported_sa_roots | sa_text_roots))
+    return bool(_ast.escaped_names_in(tree) & (imported_sa_roots | st.sa_text_roots))

@@ -831,6 +831,23 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         '    run = next(iter({op.execute: "cleanup"}))\n'
         '    run("DELETE FROM t")\n',
     ),
+    (
+        "comp_target_preserves_receiver_attr",
+        "from types import SimpleNamespace\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runner = SimpleNamespace()\n"
+        "    runner.run = op.execute\n"
+        '    [runner.run("DELETE FROM t") for runner in [runner]]\n',
+    ),
+    (
+        "assign_tuple_walrus_sink_snapshot",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        "    chosen, ignored = run, (run := print)\n"
+        '    chosen("DELETE FROM t")\n',
+    ),
 ]
 
 

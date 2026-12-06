@@ -825,7 +825,14 @@ def guaranteed_try_imports(stmt: ast.Try) -> dict[str, str]:
     imported: dict[str, str] = {}
     for sub in stmt.body:
         if isinstance(sub, (ast.Import, ast.ImportFrom)):
-            clear_sa_aliases(imported, imported_local_names(sub))
+            if (
+                isinstance(sub, ast.ImportFrom)
+                and any(a.name == "*" for a in sub.names)
+                and (sub.module or "") != "alembic.op"
+            ):
+                clear_sa_aliases(imported)
+            else:
+                clear_sa_aliases(imported, imported_local_names(sub))
             imported.update(import_aliases(sub))
         else:
             clear_sa_aliases(imported, mutated_names([sub], include_calls=False))
