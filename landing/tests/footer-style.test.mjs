@@ -338,6 +338,9 @@ test("a counter style named with escapes is matched to its use", () => {
   const harbor = harborValue(styleRules(css));
   const names = ["mark", "tag", "bar", "lead", "plain", "cue", "loud"];
   assert.deepEqual(names.map(/** Checks one use. */ (name) => harbor(name)), [true, true, true, true, false, true, true]);
+  // A name that starts with a digit, or with `-` and a digit, reads as a number unless escaped, so `declarations()` must keep its escape.
+  const digit = harborValue(styleRules('@counter-style \\31 mark { symbols: "Harbor" } @counter-style -\\31 x { symbols: "Harbor" }'));
+  assert.deepEqual(declarations("list-style-type: \\31 mark; content: counter(n, -\\31 x)").map(/** Checks one use. */ ([, value]) => digit(value)), [true, true]);
 });
 
 /** Checks `counter()`, `counters()` and `attr()` read their first argument as a counter or attribute name, and a string as text, so

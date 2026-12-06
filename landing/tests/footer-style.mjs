@@ -1,6 +1,6 @@
 // The footer style scanner: reads built styles as rules and finds any that give a footer link a button's look or show Harbor in the footer.
 import assert from "node:assert/strict";
-import { TokenType, tokenize } from "@csstools/css-tokenizer";
+import { TokenType, mutateIdent, tokenize } from "@csstools/css-tokenizer";
 import { parseHTML } from "linkedom";
 
 /** Reads CSS as the tokens CSS Syntax defines, `[type, text, start, end, data]`: a string, comment or unquoted `url()` is one token,
@@ -51,11 +51,18 @@ function nameOf(token) {
   return token?.[0] === TokenType.Ident ? token[4].value.toLowerCase() : "";
 }
 
+/** Writes a decoded name with only the escapes CSS needs to read it back as that name, as `1mark` writes `\31 mark`. */
+function nameText(value) {
+  const ident = [TokenType.Ident, "", -1, -1, { value }];
+  mutateIdent(ident, value);
+  return ident[1];
+}
+
 /** Writes tokens back as CSS text with each name decoded, as `c\6f ntent` writes `content`; a string or unquoted `url()` keeps its
  * text as written, and a comment becomes a space, which keeps the tokens on each side apart as CSS reads them. */
 function written(list) {
   return list.map(/** Writes one token. */ ([type, text, , , data]) => {
-    if (type === TokenType.Ident) return data.value;
+    if (type === TokenType.Ident) return nameText(data.value);
     if (type === TokenType.Function) return `${data.value}(`;
     if (type === TokenType.AtKeyword) return `@${data.value}`;
     if (type === TokenType.Hash) return `#${data.value}`;
