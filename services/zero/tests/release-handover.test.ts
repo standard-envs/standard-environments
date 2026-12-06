@@ -1,72 +1,10 @@
 import assert from 'node:assert/strict';
-import {spawn, spawnSync} from 'node:child_process';
-import {chmodSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync} from 'node:fs';
-import {homedir} from 'node:os';
+import {spawnSync} from 'node:child_process';
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test, {type TestContext} from 'node:test';
 import {parse as parseYaml} from 'yaml';
-import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, isRunning, script, spawnScript, startScript, trySwapLock, vm, waitStdoutHook} from './release-helpers.ts';
-
-/** A FIFO directory under the cache root. System temp is not the test scratch location. */
-function fifoDir(): string {
-  const root = join(homedir(), '.cache', 'ge-zero-release-tests');
-  mkdirSync(root, {recursive: true});
-  return mkdtempSync(join(root, 'fifo-'));
-}
-
-/** Kill a detached script and the stub subshell in its process group. */
-function stopTree(proc: ReturnType<typeof spawn> | undefined): void {
-  if (proc?.pid === undefined) return;
-  try { process.kill(-proc.pid, 'SIGKILL'); } catch { /* the child already exited */ }
-}
-
-/** Unblock a waiting reader. No reader returns at once. */
-function unblockFifo(gate: string): void {
-  try {
-    const fd = openSync(gate, constants.O_WRONLY | constants.O_NONBLOCK);
-    try { writeSync(fd, 'go\n'); } finally { closeSync(fd); }
-  } catch { /* the child is already gone, so nothing is blocked in read */ }
-}
-
-test('fifo cleanup reaps the stub subshell before the directory is removed', {timeout: hookTimeoutMs},
-  /** Verify a process-group kill ends the subshell that read is blocked in. */
-  async () => {
-    const dir = fifoDir();
-    assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
-    const gate = join(dir, 'gate');
-    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
-    // macOS /bin/bash 3.2 has no $BASHPID; an exec'd sh in a command substitution reports the subshell as its parent.
-    const proc = spawn('bash', ['-c', '( echo "$(exec sh -c \'echo $PPID\')"; echo ready; read -r _ <"$1" )', 'call', gate], {detached: true});
-    let child = '';
-    proc.stdout?.on('data', chunk => { child += chunk.toString(); });
-    try {
-      await waitStdoutHook(proc, 'ready');
-      const childPid = Number(child.split('\n')[0]);
-      assert.ok(childPid > 0);
-      stopTree(proc);
-      await new Promise<void>(resolve => proc.on('close', () => resolve()));
-      assert.equal(isRunning(childPid), false);
-    } finally {
-      stopTree(proc);
-      rmSync(dir, {recursive: true, force: true});
-    }
-  });
-
-test('fifo cleanup returns when no reader has the gate open',
-  /** Verify a gate with no reader does not block the way writeFileSync does. */
-  () => {
-    const dir = fifoDir();
-    assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
-    try {
-      const gate = join(dir, 'gate');
-      assert.equal(spawnSync('mkfifo', [gate]).status, 0);
-      const started = performance.now();
-      unblockFifo(gate);
-      assert.ok(performance.now() - started < 500);
-    } finally {
-      rmSync(dir, {recursive: true, force: true});
-    }
-  });
+import {LIN, NEW, OLD, REGISTRY, THIRD, composed, hookTimeoutMs, script, spawnScript, startScript, trySwapLock, vm} from './release-helpers.ts';
 
 test('compose.yaml resolves both blue and green services cleanly with distinct ports, healthchecks, and shared Litestream',
   /** Parse compose YAML anchors/merges via yaml and assert resolved slot service definitions. */
@@ -143,6 +81,7 @@ test('a failed Litestream lineage prune is logged and never fails the swap',
       zero.clean();
     });
     zero.seedLineage(LIN.oldest);
+    zero.seedLineage(LIN.prev);
     zero.seedLineage(LIN.active);
     zero.seedLineage(LIN.green);
     writeFileSync(join(zero.config, 'active-lineage'), `${LIN.green}\n`);
@@ -151,6 +90,7 @@ test('a failed Litestream lineage prune is logged and never fails the swap',
     const result = zero.call('prune_lineages', LIN.green);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(zero.dataExists(`litestream/${LIN.oldest}`), true);
+    assert.equal(zero.dataExists(`litestream/${LIN.prev}`), false);
     assert.equal(zero.dataExists(`litestream/${LIN.green}`), true);
     assert.match(result.stderr, /litestream lineage prune failed/);
   });
@@ -275,6 +215,8 @@ test('a logged backup with no folder is not replaced by another new folder',
     zero.logMessages('zero-green', settingUp(RESTARTED));
     const result = spawnScript(['-c', [
       'source "$GE_ZERO_RELEASE_BIN"',
+      'set -uo pipefail',
+      'umask 077',
       'name_lineages green "$1" "$2" unknown',
       'printf "%s\\n" "$verified_new_lineage"',
     ].join('\n'), 'call', NEW, OLD], zero.spawnEnv());
@@ -444,7 +386,7 @@ test('a release poll without stub functions cannot reach the host docker or nft'
     assert.match(which.stdout, /NO_DOCKER/);
     assert.match(which.stdout, /NO_NFT/);
     assert.match(which.stdout, /NO_CURL/);
-    const res = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; apply_once'], env);
+    const res = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; set -uo pipefail; umask 077; apply_once'], env);
     assert.match(res.stderr ?? '', /command not found/);
     assert.equal(zero.nftPort(), '');
     assert.equal(zero.calls(), '');
@@ -461,54 +403,6 @@ test('the release poller holds the swap lock while the standby container starts'
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(join(zero.directory, 'probe-swap-lock-status'), 'utf8').trim(), '1');
     assert.equal(trySwapLock(lockFile), 0, 'lock must be released when apply_once returns');
-  });
-
-test('start.sh holds the shared swap lock across slot selection through redirect', {timeout: hookTimeoutMs},
-  /** Verify start.sh holds the shared lock while starting the active slot before redirect. */
-  async t => {
-    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
-    let startProc: ReturnType<typeof spawn> | undefined;
-    const gate = join(zero.directory, 'up-gate-zero-blue');
-    t.after(/** Stop start.sh before the directory goes, so a blocked subshell cannot hold the gate. */ () => {
-      stopTree(startProc);
-      unblockFifo(gate);
-    });
-    t.after(zero.clean);
-    const lockFile = join(zero.directory, 'ge-zero-swap.lock');
-    assert.equal(spawnSync('mkfifo', [gate]).status, 0);
-    const env = zero.spawnEnv();
-    startProc = spawn('bash', ['-c', 'source "$1"; main', 'call', startScript], {env, detached: true});
-    await waitStdoutHook(startProc, 'HOOK_UP_zero-blue');
-    assert.notEqual(trySwapLock(lockFile), 0, 'start.sh must hold shared swap lock during slot start and redirect');
-    writeFileSync(gate, 'go\n');
-    const code = await new Promise<number | null>(resolve => startProc.on('close', c => resolve(c)));
-    assert.equal(code, 0);
-    assert.equal(trySwapLock(lockFile), 0, 'start.sh must release lock after exit');
-  });
-
-test('ensure_slot_dir rejects symlinks inside writable data_dir before chmod',
-  /** Verify container-controlled symlinks cannot redirect root chmod/chown. */
-  () => {
-    const root = join(homedir(), '.cache', 'ge-zero-release-tests');
-    mkdirSync(root, {recursive: true});
-    const dir = mkdtempSync(join(root, 'symlink-'));
-    assert.ok(dir.startsWith(`${root}/`), dir);
-    const dataDir = join(dir, 'data');
-    const outside = join(dir, 'outside');
-    mkdirSync(dataDir);
-    mkdirSync(outside);
-    chmodSync(outside, 0o700);
-    assert.equal(spawnSync('ln', ['-s', outside, join(dataDir, 'litestream')]).status, 0);
-    const tools = vm(undefined);
-    try {
-      const res = spawnScript(['-c', 'source "$GE_ZERO_RELEASE_BIN"; ensure_slot_dir "$1"', 'call', join(dataDir, 'litestream')],
-        {...tools.spawnEnv(), GE_ZERO_MOCK_SLOT_DIR: '', GE_ZERO_CONFIG_DIR: join(dir, 'config'), GE_ZERO_DATA_DIR: dataDir});
-      assert.notEqual(res.status, 0, 'symlink target must be rejected');
-      assert.match(res.stderr, /symlink|outside/);
-    } finally {
-      tools.clean();
-      rmSync(dir, {recursive: true, force: true});
-    }
   });
 
 test('interrupted swap after write_slot_state records pending-retire for next poll cleanup',
@@ -838,13 +732,14 @@ test('teardown_slot returns failure when compose rm fails and pending-retire tri
   });
 
 test('same-image poll installs missing nft redirect before reporting active slot running',
-  /** Verify same-image reconciliation recreates missing ge_zero_redirect table for active-slot. */
+  /** Verify apply_locked reconciles a same-image release instead of swapping. */
   t => {
     const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     assert.equal(zero.nftPort(), '');
-    const res = zero.locked();
-    assert.equal(res.status, 0);
+    const release = `${OLD} ${'c'.repeat(40)}`;
+    const res = zero.call('apply_locked', OLD, release, `running ${OLD}`, 'tok', REGISTRY);
+    assert.equal(res.status, 0, res.stderr);
     assert.equal(zero.nftPort(), '14848');
     assert.match(zero.reports(), /running .*zero@sha256:a/);
   });

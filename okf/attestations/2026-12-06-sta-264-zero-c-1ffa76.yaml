@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/sta-264-zero-c"
+  at: "2026-12-06T00:32:11.008015Z"
+  kind: reread
+  status: pass
+  method: "Read the VM startup paragraph against start.sh main (token fetch, atomic secret install, compose pull and up) and its execute guard. Read the Release swaps paragraph against prune_lineages, including a logged lineage deletion that does not fail the swap, and against the execute guard. Those sentences still describe the executed service. The display-sync, query, and authorization sections were not read."
+  details: "Sourcing no longer changes the caller shell. Prune deletes a numbered lineage older than the active one, keeps the active and previous ones and any later number, and logs a refused deletion."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-264-zero-c"
+  at: "2026-12-06T00:32:14.374385Z"
+  kind: reread
+  status: pass
+  method: "Read the bullet that the Zero release agent reads zero.json every 30s against the executed poll loop and the execute guard. The rest of the note was not read."
+  details: "The executed poll still sleeps the configured interval between passes. Sourcing the script does not start that loop."

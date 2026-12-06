@@ -1,5 +1,5 @@
-import {accessSync, chmodSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
-import {spawn, spawnSync} from 'node:child_process';
+import {accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync} from 'node:fs';
+import {spawn, spawnSync, type SpawnSyncReturns} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
@@ -12,7 +12,8 @@ export const LIN = {oldest: '1796000000001', prev: '1796000000002', active: '179
   green: '1796000000005', blue: '1796000000006'} as const;
 export const script = new URL('../../../infra/zero/ge-zero-release.sh', import.meta.url).pathname;
 export const startScript = new URL('../../../infra/zero/start.sh', import.meta.url).pathname;
-/** One-shot hang bound for a hook wait. A child that never exits used to run with no deadline (2026-12-05). */
+/** One-shot hang bound for a hook wait (2026-12-05) and a script spawn (2026-12-06).
+ * These dates name the incidents for this cap and stay beside it. */
 export const hookTimeoutMs = 5000;
 /** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06).
  * The dated incident stays: CLAUDE.md Code rule 12 requires one beside every cap. */
@@ -45,6 +46,45 @@ export function isRunning(pid: number): boolean {
   return state !== '' && !state.startsWith('Z');
 }
 
+/** Run bash in its own process group and kill that group at the deadline. */
+export function runBash(args: readonly string[], env: NodeJS.ProcessEnv, timeoutMs = hookTimeoutMs): SpawnSyncReturns<string> {
+  const wrapper = `
+import {spawn} from 'node:child_process';
+const ms = Number(process.argv[1]);
+// inherit writes into this wrapper's pipes. spawnSync reads them, so echo returns stdout rather than null.
+const child = spawn(process.argv[2], process.argv.slice(3), {detached: true, stdio: 'inherit'});
+let timedOut = false;
+/** Kill the detached bash group. A full capture buffer otherwise leaves it running. */
+const killGroup = () => {
+  if (child.pid !== undefined) {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch { /* the group is already gone */ }
+  }
+};
+process.on('SIGTERM', /** Kill the group when a full capture buffer ends this process. */ () => {
+  killGroup();
+  process.exit(1);
+});
+const timer = setTimeout(/** Kill the process group when the deadline passes. */ () => {
+  timedOut = true;
+  killGroup();
+}, ms);
+child.on('close', /** Exit 124 when the deadline fired, otherwise the child status. */ code => {
+  clearTimeout(timer);
+  process.exit(timedOut ? 124 : (code ?? 1));
+});
+`;
+  return spawnSync(process.execPath, ['--input-type=module', '-e', wrapper, String(timeoutMs), 'bash', ...args],
+    {encoding: 'utf8', env});
+}
+
+/** Unblock a waiting reader. A fifo with no reader returns without blocking. */
+export function unblockFifo(gate: string): void {
+  try {
+    const fd = openSync(gate, constants.O_WRONLY | constants.O_NONBLOCK);
+    try { writeSync(fd, 'go\n'); } finally { closeSync(fd); }
+  } catch { /* the child is already gone, so nothing is blocked in read */ }
+}
+
 /** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */
 const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
   'find', 'flock', 'grep', 'head', 'id', 'install', 'jq', 'ln', 'ls', 'mkdir', 'mkfifo', 'mktemp', 'mv', 'paste',
@@ -68,21 +108,61 @@ function linkHostTools(bin: string): void {
     const found = dirs.map(dir => join(dir, name)).find(path => isExecutableFile(path));
     if (found !== undefined) symlinkSync(found, join(bin, name));
   }
+  wrapHostTool(bin, 'python3', PYTHON_SEAM);
 }
 
-/** Set the immutable bit when the host allows it. Mode 0555 does not stop root. */
-function setImmutable(path: string): boolean {
-  const result = process.platform === 'darwin'
-    ? spawnSync('chflags', ['uchg', path])
-    : spawnSync('chattr', ['+i', path]);
-  return result.status === 0;
+/** Put the flock signal in one VM bin. The serialize test is the only caller. */
+function installFlockSeam(bin: string): void {
+  const linked = join(bin, 'flock');
+  const real = existsSync(linked) ? readlinkSync(linked) : '';
+  if (existsSync(linked)) rmSync(linked);
+  writeFileSync(linked, FLOCK_SEAM.replaceAll('__REAL__', real), {mode: 0o755});
 }
 
-/** Clear the immutable bit so cleanup can delete the tree. */
-function clearImmutable(path: string): void {
-  if (process.platform === 'darwin') spawnSync('chflags', ['-R', 'nouchg', path]);
-  else spawnSync('chattr', ['-R', '-i', path]);
+/** Replace one linked host tool with a harness script that execs the real binary. */
+function wrapHostTool(bin: string, name: string, body: string): void {
+  const linked = join(bin, name);
+  if (!existsSync(linked)) return;
+  const real = readlinkSync(linked);
+  rmSync(linked);
+  writeFileSync(linked, body.replaceAll('__REAL__', real), {mode: 0o755});
 }
+
+/** python3 seam. A prune-deny file refuses one lineage; the release script never reads it. */
+const PYTHON_SEAM = `#!/bin/bash
+real='__REAL__'
+if [ "\${1:-}" = - ] && [ -f "\${TEST_STATE:-}/prune-deny" ]; then
+  script=$(cat)
+  deny=$(tr -d '[:space:]' < "$TEST_STATE/prune-deny")
+  case "$deny" in
+    ''|*[!0-9]*) ;;
+    *)
+      case "$script" in
+        *'def rmtree_at'*)
+          # The injection sits on the def line. Rewording the docstring must not move it.
+          script=$(printf '%s\\n' "$script" | awk -v deny="$deny" '$0 ~ /def rmtree_at/ { print; print "    if name == \\"" deny "\\":"; print "        raise OSError(13, \\"Permission denied\\")"; next } { print }')
+          ;;
+      esac
+      ;;
+  esac
+  exec "$real" - "\${@:2}" <<<"$script"
+fi
+exec "$real" "$@"
+`;
+
+/** flock seam. The second call signals flock-wait, then takes the real lock. */
+const FLOCK_SEAM = `#!/bin/bash
+real='__REAL__'
+if [ -n "\${TEST_STATE:-}" ]; then
+  printf 'x\\n' >> "$TEST_STATE/flock-entered"
+  if [ -p "$TEST_STATE/flock-wait" ]; then
+    n=$(wc -l < "$TEST_STATE/flock-entered" | tr -d '[:space:]')
+    if [ "$n" = 2 ]; then printf 'go\\n' > "$TEST_STATE/flock-wait"; fi
+  fi
+fi
+if [ -n "$real" ] && [ -x "$real" ]; then exec "$real" "$@"; fi
+exec python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
+`;
 
 /** Export one stub as a bash function. Exit and exec stay in the subshell, and $$ is the script. */
 function stubFunction(name: string, source: string): Record<string, string> {
@@ -222,6 +302,7 @@ case "$verb" in
     probe_lock
     if [ -p "$TEST_STATE/up-gate-$service" ]; then
       echo "HOOK_UP_$service"
+      echo "$service" >"$TEST_STATE/up-entered-$service"
       read -r _ <"$TEST_STATE/up-gate-$service" || true
       rm -f "$TEST_STATE/up-gate-$service"
     fi
@@ -350,7 +431,6 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   linkHostTools(bin);
   const functions = {...stubFunction('curl', curlStub()), ...stubFunction('docker', dockerStub(dockerFailsOn)),
     ...stubFunction('nft', nftStub()), ...stubFunction('mv', mvStub()), ...stubFunction('rm', rmStub())};
-  let heldCwd: string | undefined;
   /** Environment for every script spawn. PATH has no docker, nft, or curl, and GE_NFT_BIN names the function. */
   const spawnEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({...process.env, ...functions, PATH: bin,
     GE_ZERO_CONFIG_DIR: config, GE_ZERO_DATA_DIR: dataDir, GE_NFT_BIN: 'nft', GE_ZERO_RELEASE_BIN: script,
@@ -361,16 +441,17 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
   const run = () => spawnScript([script, '--once'], spawnEnv());
   /** Source the release script and call one function. The poller does not run. */
   const call = (name: string, ...args: string[]) => spawnScript(
-    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; "$1" "${@:2}"', 'call', name, ...args], spawnEnv());
+    ['-c', 'source "$GE_ZERO_RELEASE_BIN"; set -uo pipefail; umask 077; "$1" "${@:2}"', 'call', name, ...args], spawnEnv());
   /** Source start.sh and call main. Sourcing does not run main by itself. */
   const start = (extra: NodeJS.ProcessEnv = {}) => spawnScript(
-    ['-c', 'source "$1"; main', 'call', startScript], spawnEnv(extra));
+    ['-c', 'source "$1"; set -euo pipefail; umask 077; main', 'call', startScript], spawnEnv(extra));
   /** Call swap_to_standby or reconcile_active_slot for the zero.json this VM stored. */
   const locked = () => {
     const body = JSON.parse(readFileSync(join(directory, 'zero.json'), 'utf8')) as {image: string; commit?: string; attempt?: string};
     const slotFile = join(config, 'active-slot');
     const slot = existsSync(slotFile) ? readFileSync(slotFile, 'utf8').trim() : '';
     const envText = existsSync(join(config, '.env')) ? readFileSync(join(config, '.env'), 'utf8') : '';
+    /** Return one .env assignment, or '' when the key is absent. */
     const envValue = (key: string) => envText.match(new RegExp(`^${key}=(.*)$`, 'm'))?.[1] ?? '';
     let active = 'legacy';
     let current = envValue('GE_ZERO_IMAGE') || envValue('GE_ZERO_BLUE_IMAGE');
@@ -385,6 +466,8 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     const mode = body.image === current ? 'reconcile' : 'swap';
     const bash = [
       'source "$GE_ZERO_RELEASE_BIN"',
+      'set -uo pipefail',
+      'umask 077',
       'if [ "$6" = reconcile ]; then reconcile_active_slot "$1" "$2" "$4" "$5" || true',
       'else swap_to_standby "$1" "$2" "$3" "$4" || true',
       'fi',
@@ -399,6 +482,13 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     start,
     locked,
     spawnEnv,
+    /** Install the flock signal. Only the serialize test needs it. */
+    installFlockSeam: () => installFlockSeam(bin),
+    /** Remove flock so acquire_lock uses the python fallback. */
+    dropFlock: () => {
+      const linked = join(bin, 'flock');
+      if (existsSync(linked)) rmSync(linked);
+    },
     /** Return contents of config/.env. */
     env: () => readFileSync(join(config, '.env'), 'utf8'),
     /** Return trimmed active-slot name, or legacy when unset. */
@@ -448,24 +538,14 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     nextLineage: (...names: string[]) => writeFileSync(join(directory, 'next-lineage'), `${names.join('\n')}\n`),
     /** Configure the docker stub to fail ps enumeration on a service container. */
     failPs: (service: string) => writeFileSync(join(directory, `ps-fails-${service}`), ''),
-    /** Freeze one lineage so prune cannot remove it, without dropping the script's uid. */
+    /** Refuse prune of one lineage through the test python seam. */
     lockLineage: (name: string) => {
-      const target = join(dataDir, 'litestream', name);
-      chmodSync(target, 0o555);
-      if (setImmutable(target) || process.getuid?.() !== 0) return;
-      heldCwd = process.cwd();
-      process.chdir(target);
+      writeFileSync(join(directory, 'prune-deny'), `${name}\n`);
     },
-    /** Restore one lineage so cleanup can delete it. */
+    /** Drop the prune refusal so cleanup can delete that lineage. */
     unlockLineage: (name: string) => {
-      if (heldCwd !== undefined) {
-        process.chdir(heldCwd);
-        heldCwd = undefined;
-      }
-      const target = join(dataDir, 'litestream', name);
-      if (!existsSync(target)) return;
-      clearImmutable(target);
-      chmodSync(target, 0o755);
+      const deny = join(directory, 'prune-deny');
+      if (existsSync(deny) && readFileSync(deny, 'utf8').trim() === name) rmSync(deny);
     },
     /** Return recorded docker CLI invocations. */
     calls: () => read('docker-calls'),
@@ -543,11 +623,6 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     breakPrune: () => writeFileSync(join(directory, 'prune-fails'), ''),
     /** Delete this temporary stub VM directory tree. */
     clean: () => {
-      if (heldCwd !== undefined) {
-        process.chdir(heldCwd);
-        heldCwd = undefined;
-      }
-      if (existsSync(directory)) clearImmutable(directory);
       rmSync(directory, {recursive: true, force: true});
     },
   };

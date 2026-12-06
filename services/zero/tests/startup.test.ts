@@ -98,6 +98,43 @@ cat >"$TEST_STATE/nft-rule"
   }
 });
 
+test('the secret temp is created at mode 0600 before chmod', () => {
+  /** Verify executing start.sh applies umask 077 before the secret redirect. */
+  const directory = mkdtempSync(join(tmpdir(), 'ge-zero-umask-'));
+  const bin = join(directory, 'bin');
+  const config = join(directory, 'config');
+  mkdirSync(bin);
+  mkdirSync(config);
+  const curl = `#!/usr/bin/env bash
+set -euo pipefail
+for url in "$@"; do :; done
+case "$url" in
+  */project/project-id) echo test-project ;;
+  */default/token) echo '{"access_token":"tok"}' ;;
+  */attributes/ge-zero-env-secret) echo env ;;
+  */versions/latest:access) echo '{"payload":{"data":"WkVST19BRFBXPTFcbgo="}}' ;;
+  *) exit 99 ;;
+esac
+`;
+  const recordMode = `#!/usr/bin/env bash
+python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$2" >"$TEST_STATE/create-mode"
+exit 1
+`;
+  writeFileSync(join(bin, 'curl'), curl);
+  writeFileSync(join(bin, 'chmod'), recordMode);
+  chmodSync(join(bin, 'curl'), 0o700);
+  chmodSync(join(bin, 'chmod'), 0o700);
+  const helper = new URL('../../../infra/zero/start.sh', import.meta.url);
+  try {
+    const res = spawnSync('bash', ['-c', 'umask 022; exec bash "$1"', 'call', helper.pathname], {encoding: 'utf8',
+      env: {...process.env, PATH: `${bin}:${process.env.PATH}`, GE_ZERO_CONFIG_DIR: config, TEST_STATE: directory}});
+    assert.notEqual(res.status, 0);
+    assert.equal(readFileSync(join(directory, 'create-mode'), 'utf8').trim(), '600');
+  } finally {
+    rmSync(directory, {recursive: true, force: true});
+  }
+});
+
 test('Docker trusts only the pinned signing key before adding its package source', () => {
   const directory = mkdtempSync(join(tmpdir(), 'ge-zero-key-'));
   const bin = join(directory, 'bin');
