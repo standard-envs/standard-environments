@@ -875,8 +875,10 @@ test("the terms page carries the t3.codes terms' protections and states no hoste
   assert.match(optOut, /within 30 days after you first accept these terms/, "the arbitration opt-out does not run 30 days from acceptance");
   const informal = html.split("<h3>Informal resolution</h3>")[1]?.split("<h3>")[0] ?? "";
   assert.match(informal, /at least 30 days/, "the informal-resolution period is not 30 days");
-  // Review finding shown invalid: a pinned date mirrors the page and needs a test edit with every date change.
-  // The effective date is set by hand when the terms ship, so this checks its format and the known-wrong values below.
+  const early = html.split("<h2>Beta and early access</h2>")[1]?.split("<h2")[0] ?? "";
+  assert.match(early, /lose data\. Do not rely on early access as the only copy of important work/, "the early-access section does not warn of data loss or tell users to keep another copy");
+  // The effective date is set by hand when the terms ship, and a pinned date would mirror the page and need a test edit with every change.
+  // So this checks its format and rejects the known-wrong values below.
   assert.match(html, /<p>Effective date: [A-Z][a-z]+ \d{1,2}, \d{4}<\/p>/, "the effective date is not a calendar date");
   assert.doesNotMatch(html, /November 30, 2026/, "the old effective date is still on the page");
   assert.doesNotMatch(html, /this version merges/, "the effective date is still a merge placeholder");
