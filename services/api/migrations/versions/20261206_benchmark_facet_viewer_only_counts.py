@@ -156,6 +156,10 @@ BEGIN
 END;
 $$;
 
+-- Review note (2026-12-06, STA-465): `fk_canonical_dataset_task_exact` is ON DELETE
+-- RESTRICT, so a pinned task cannot be deleted while in `canonical_dataset_tasks`;
+-- membership delete already marks via `benchmark_facets_members_delete`. On ge-dev-pg,
+-- EXPLAIN drives `uq_tasks_task_id_digest` (cost 25.65), filtering benchmark tasks.
 CREATE OR REPLACE FUNCTION mark_task_keys_viewer_only_facets_stale() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE touched uuid[];
@@ -186,9 +190,7 @@ BEGIN
             JOIN canonical_dataset_publications p
               ON p.dataset_id = m.dataset_id AND p.is_current
             WHERE t.task_id = ANY(touched)
-              AND t.visibility IN (
-                  'private', 'shared', 'collaborative', 'rfq_submitted', 'listed'
-              )
+              AND t.visibility <> 'benchmark'
         ));
     END IF;
     RETURN NULL;

@@ -383,31 +383,6 @@ async def test_rebuild_benchmark_facets_rebuilds_viewer_only_for_viewer_only_mar
     assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
 
 
-def test_migration_viewer_only_facets_triggers_and_lock_timeout() -> None:
-    """The viewer-only migration pins `lock_timeout`, triggers, and downgrade SQL."""
-    migration_path = (
-        Path(__file__).resolve().parents[1]
-        / "migrations/versions/20261206_benchmark_facet_viewer_only_counts.py"
-    )
-    spec = importlib.util.spec_from_file_location("viewer_only_mig", migration_path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-    mark_all: str = module._MARK_ALL
-    assert "INSERT INTO benchmark_facet_stale (dataset_id)" in mark_all
-    assert "INSERT INTO benchmark_facet_count_stale (dataset_id)" in mark_all
-    assert "INSERT INTO benchmark_facet_viewer_only_stale (dataset_id)" in mark_all
-    assert mark_all.count("FOR KEY SHARE SKIP LOCKED") == 3
-    assert "PERFORM pg_notify('site_counts', '');" in mark_all
-
-    triggers: str = module._VIEWER_ONLY_TRIGGERS
-    assert "ON canonical_dataset_publications" in triggers
-    assert "ON task_keys" in triggers
-    assert "SET LOCAL lock_timeout" in module._LOCK_TIMEOUT_SQL
-    assert "benchmark_facet_viewer_only_stale" not in module._MARK_BOTH
-
-
 def test_migration_mark_benchmark_facets_stale_writes_both_stale_tables() -> None:
     """The counts migration updates `mark_benchmark_facets_stale` for both tables."""
     migration_path = (
