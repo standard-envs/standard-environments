@@ -308,3 +308,6 @@ at create. Task QA does not use this open.
 The skill's questions and the goal's link are in `packages/plugins/benchmark-builder/`. The closing link
 starts at the path, since the agent does not know the site's address, and sets `leaderboard_sort`; results
 stay per run group. The card is the only copy of the list, so the agent does not retype it in its message.
+- The Benchmarks page's keyword search is mirrored by a per-benchmark word set outside
+  Tantivy (lowered unique whitespace tokens, token-substring match, empty query matches
+  nothing), held to the index by a parity test (2026-12-06, STA-469).

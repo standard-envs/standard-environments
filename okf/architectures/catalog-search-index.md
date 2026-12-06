@@ -163,3 +163,6 @@ These apply to every builder chat on every harness, the benchmarks page and the 
   published and drop out once it is unpublished, archived or being deleted. They never count on the
   Benchmarks page.
 - A container with no usable index answers that search is unavailable.
+- The Benchmarks page's keyword search can be mirrored outside Tantivy by a per-benchmark
+  word set (lowered, unique whitespace tokens); a word matches as a substring of a token,
+  and an empty or whitespace query matches nothing (2026-12-06, STA-469).
