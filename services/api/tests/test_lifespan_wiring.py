@@ -585,10 +585,7 @@ async def test_startup_needs_no_vendor_cli_on_path(
     caplog: pytest.LogCaptureFixture,
     tmp_path: Path,
 ) -> None:
-    """The API lists no model itself, so an empty PATH is not a gap.
-
-    A review called this untestable; a planted `cli:claude` capability turns it red.
-    """
+    """The API lists no model itself, so an empty PATH is not a gap."""
     (tmp_path / "bin").mkdir()
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
 
@@ -643,6 +640,8 @@ async def test_lifespan_starts_each_start_pass_with_its_sessions(
     lifespan_stubs: LifespanStubs,
 ) -> None:
     """Start-up asks the four start passes, in order, before it yields."""
+    # Review finding (asks recorded before they run) shown invalid: the stubs append
+    # synchronously and main calls them directly, so no task runs after the yield.
     async with lifespan(create_app(ApiSettings())):
         assert lifespan_stubs.asked == [
             ("owed", lifespan_stubs.sessionmaker),
