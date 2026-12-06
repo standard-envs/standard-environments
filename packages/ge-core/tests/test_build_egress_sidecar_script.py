@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import subprocess
 import threading
-import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -144,33 +144,43 @@ def test_main_returns_the_docker_failure(monkeypatch, tmp_path: Path) -> None:
     assert module.main(["--image-version", "sha-" + "c" * 40]) == 7
 
 
-def test_a_commit_lock_serializes_publication(monkeypatch, tmp_path: Path) -> None:
-    """Two Builds for one commit cannot enter the inspect/build section together."""
+def test_main_serializes_concurrent_publication(monkeypatch, tmp_path: Path) -> None:
+    """Two `main` calls for one commit cannot enter publication together."""
     module = _module()
     monkeypatch.setattr(module, "LOCK_ROOT", tmp_path)
-    first = threading.Event()
+    entered: list[str] = []
+    first_entered = threading.Event()
+    second_attempted = threading.Event()
     release = threading.Event()
-    second = threading.Event()
+    original = module._tag_lock
 
-    def hold() -> None:
-        """Hold the commit lock until released."""
-        with module._tag_lock("sha-" + "f" * 40):
-            first.set()
+    @contextmanager
+    def tracked(version: str):
+        """Signal an attempt before entering the real commit lock."""
+        if entered:
+            second_attempted.set()
+        with original(version):
+            yield
+
+    def publish(args, tag: str) -> int:
+        """Hold the first publication until the second has attempted."""
+        entered.append(tag)
+        if len(entered) == 1:
+            first_entered.set()
             release.wait(1)
+        return 0
 
-    def enter() -> None:
-        """Try to acquire the same commit lock."""
-        with module._tag_lock("sha-" + "f" * 40):
-            second.set()
-
-    one = threading.Thread(target=hold)
-    two = threading.Thread(target=enter)
+    monkeypatch.setattr(module, "_tag_lock", tracked)
+    monkeypatch.setattr(module, "_publish", publish)
+    version = "sha-" + "f" * 40
+    one = threading.Thread(target=lambda: module.main(["--image-version", version]))
+    two = threading.Thread(target=lambda: module.main(["--image-version", version]))
     one.start()
-    assert first.wait(1)
+    assert first_entered.wait(1)
     two.start()
-    time.sleep(0.2)
-    assert not second.is_set()
+    assert second_attempted.wait(1)
+    assert len(entered) == 1
     release.set()
     one.join(1)
     two.join(1)
-    assert second.is_set()
+    assert len(entered) == 2
