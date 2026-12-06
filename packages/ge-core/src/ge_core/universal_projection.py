@@ -475,6 +475,8 @@ class UniversalProjector:
         self.has_text: dict[int, bool] = {}  # a list holds non-blank text
         self.pending_calls: list[dict[str, Any]] = []
         self.pending_call_keys: set[tuple[Any, Any]] = set()  # (id, name) of each
+        # Review (2026-12-06): index call IDs; no new per-turn refusal (Code 14).
+        self.pending_calls_by_id: dict[str, dict[str, Any]] = {}
         self.pending_results: dict[str | None, str] = {}
         self.pending_usage: dict[str, Any] | None = None
         self.pending_delta = False  # text is still arriving piecewise
@@ -641,6 +643,8 @@ class UniversalProjector:
             if key not in self.pending_call_keys:
                 self.pending_call_keys.add(key)
                 self.pending_calls.append(call)
+                if event.merge_calls_by_id and call["tool_call_id"]:
+                    self.pending_calls_by_id[call["tool_call_id"]] = call
                 self.saw_content = True
         if event.call_update is not None and not self._update_call(*event.call_update):
             return
@@ -662,19 +666,16 @@ class UniversalProjector:
 
     def _update_call(self, call_id: str, name: str | None, args: Any) -> bool:
         """Enrich a pending call from a later event without emitting a second call."""
-        for call in self.pending_calls:
-            if call["tool_call_id"] != call_id:
-                continue
-            self.pending_call_keys.discard((call_id, call["function_name"]))
-            if name:
-                call["function_name"] = name
-            if args is not None:
-                call["arguments"] = _call(call_id, call["function_name"], args)[
-                    "arguments"
-                ]
-            self.pending_call_keys.add((call_id, call["function_name"]))
-            return True
-        return False
+        call = self.pending_calls_by_id.get(call_id)
+        if call is None:
+            return False
+        self.pending_call_keys.discard((call_id, call["function_name"]))
+        if name:
+            call["function_name"] = name
+        if args is not None:
+            call["arguments"] = _call(call_id, call["function_name"], args)["arguments"]
+        self.pending_call_keys.add((call_id, call["function_name"]))
+        return True
 
     def _append(self, parts: list[str], text: str, delta: bool) -> None:
         """Add a delta or whole block to *parts*; a whole block replaces pieces that
@@ -770,6 +771,7 @@ class UniversalProjector:
         self.has_text = {}
         self.pending_calls = []
         self.pending_call_keys = set()
+        self.pending_calls_by_id = {}
         self.pending_results = {}
         self.pending_usage = None
         self.unemitted_tokens = 0

@@ -286,3 +286,26 @@ def test_kiro_message_after_answered_tool_without_boundary_starts_new_step() -> 
     assert [r["content"] for r in _results([tool])] == ["written"]
     assert response["message"] == "Done"
     assert not response.get("tool_calls")
+
+
+def test_lifecycle_updates_lookup_pending_call_without_ordered_list_scan() -> None:
+    """An ID update finds its call without iterating the turn's ordered call list."""
+
+    class NoScan(list):
+        """The ordered list is for emission, not identity lookup."""
+
+        def __iter__(self):
+            raise AssertionError("lifecycle lookup scanned ordered calls")
+
+    projector = shaped(HARNESS_SHAPES["kiro-cli"])()
+    lines = _lines("kiro-cli-stream.jsonl")
+    projector.feed(lines[2:4])
+    ordered = projector.pending_calls
+    with patch.object(projector, "pending_calls", NoScan(ordered)):
+        projector.feed(lines[4:6])
+    first = projector.feed([lines[10]], finalize=True)
+    assert [c["function_name"] for c in _tool_calls(first.steps)] == ["fs_write"]
+    assert [r["content"] for r in _results(first.steps)] == ["written"]
+    second = projector.feed(lines[2:6], finalize=True)
+    assert [c["function_name"] for c in _tool_calls(second.steps)] == ["fs_write"]
+    assert [r["content"] for r in _results(second.steps)] == ["written"]
