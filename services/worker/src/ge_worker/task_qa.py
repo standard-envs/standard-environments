@@ -52,12 +52,14 @@ from ge_worker.metering import (
 )
 from ge_worker.plugin_runs import (
     NO_ROUTE,
+    STARTED_CANCELLED,
     PluginRunDeps,
     Seen,
     activate_gateway,
     drained,
     escalate_stuck_release,
     release_route,
+    started_failure,
 )
 
 logger = logging.getLogger(__name__)
@@ -268,8 +270,15 @@ class TaskQaActivities:
                     return ""
                 row.execution = execution
         except BaseException as exc:
-            await deps.jobs.cancel(execution)
-            if (reason := drained(exc)) is not None:
+            reason = drained(exc)
+            try:
+                await deps.jobs.cancel(execution)
+            except BaseException as cancel_exc:
+                cancel_type, cancelled = started_failure(cancel_exc, str(cancel_exc))
+                if reason is None or cancel_type == STARTED_CANCELLED:
+                    raise
+                reason += f"; cancellation failed: {cancelled}"
+            if reason is not None:
                 raise ApplicationError(reason, non_retryable=True) from exc
             raise
         return execution

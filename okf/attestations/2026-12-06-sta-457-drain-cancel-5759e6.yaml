@@ -31,3 +31,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because task-qa.md changed. Searched both for cancel, drain, worker shutdown, task_qa_launch and launch fail: the one hit (benchmark-builder.md line 125, a route cancelling its handler) is unrelated. Did not read either note in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:51:11.422760Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed launch sentences after the Sonnet review: run-submission against PluginRunActivities.launch (try starts after deps.jobs.run returns), PluginRunWorkflow.run's cancel branch and finally, and finish's launched_execution fallback; task-qa against TaskQaActivities.launch's except branch. Rest of each note not reread."
+  details: "Narrowed both to the window after :run returns; run-submission now says a cancel before that still ends the run cancelled and finish stops any started execution by attempt key; task-qa says the reason survives a failed stop."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-457-drain-cancel"
+  at: "2026-12-06T00:51:11.422760Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed launch sentences after the Sonnet review: run-submission against PluginRunActivities.launch (try starts after deps.jobs.run returns), PluginRunWorkflow.run's cancel branch and finally, and finish's launched_execution fallback; task-qa against TaskQaActivities.launch's except branch. Rest of each note not reread."
+  details: "Narrowed both to the window after :run returns; run-submission now says a cancel before that still ends the run cancelled and finish stops any started execution by attempt key; task-qa says the reason survives a failed stop."
