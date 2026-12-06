@@ -15,7 +15,7 @@ from uuid import uuid4
 from ge_cli import COMMAND
 from ge_cli._harbor import resolve_trial_dirs
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
-from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import (
@@ -25,6 +25,7 @@ from ge_core.harbor.harness_registry import (
     gateway_smoke_proof_from_trial_result,
     record_gateway_smoke_proof,
     refresh_harness_registry,
+    trial_agent_tokens,
 )
 from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
@@ -100,6 +101,20 @@ def _consume_task_result(task: asyncio.Task) -> None:
     """Retrieve a late daemon-backed lifecycle result after its caller left."""
     if not task.cancelled():
         task.exception()
+
+
+async def _single_gateway_token_count(
+    proxy: LiteLlmProxyClient, token_id: str
+) -> int | None:
+    """Read LiteLLM spend logs once before revocation; never retry or wait."""
+    try:
+        usage = await proxy.key_usage(token_id)
+    except LiteLlmProxyError:
+        logger.warning("gateway smoke could not read LiteLLM key_usage")
+        return None
+    if usage is None:
+        return None
+    return usage.prompt_tokens + usage.completion_tokens
 
 
 #: Never copied into a record: the runner's credential channels.
@@ -305,12 +320,24 @@ async def run_gateway_smoke(
         trials = resolve_trial_dirs(handle.output_dir)
         if len(trials) != 1:
             raise ValueError(f"gateway smoke produced {len(trials)} trial results")
+        result_bytes = (trials[0] / "result.json").read_bytes()
         proof = gateway_smoke_proof_from_trial_result(
-            (trials[0] / "result.json").read_bytes(),
+            result_bytes,
             harness=harness,
             gateway_model=gateway_model,
             protocol=GatewayProtocol(plan.protocol),
         )
+        agent_tokens = trial_agent_tokens(result_bytes)
+        if agent_tokens <= 0:
+            gateway_tokens = await _single_gateway_token_count(proxy, grant.token_id)
+            if gateway_tokens is None or gateway_tokens <= 0:
+                gateway_detail = (
+                    "unavailable" if gateway_tokens is None else str(gateway_tokens)
+                )
+                raise ValueError(
+                    "gateway smoke trial recorded no token usage: "
+                    f"tokens={agent_tokens} (gateway tokens={gateway_detail})"
+                )
         if record_dir is not None:
             # The runner's evidence GC removes the run dir; the benchmark's
             # dated jobs folder is the durable record.

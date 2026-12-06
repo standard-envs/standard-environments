@@ -146,7 +146,10 @@ nothing is saved. The API reads proofs only from
 the seed ledger shipped in its image. The operator CLI (`se registry
 refresh-harnesses`, `smoke-gateway`) keeps its local `harnesses.json` and
 `gateway-smokes.json` and shares `build_harness_registry`, `stale_harness_registry` and
-`current_harness_registry` with the API.
+`current_harness_registry` with the API. `gateway_smoke_proof_from_trial_result`
+accepts a trial only with `exception_info: null` and a valid verifier `reward == 1.0`,
+and `se registry smoke-gateway` additionally requires positive token usage from
+`agent_result` or a single LiteLLM `key_usage` read before revoking the scoped key.
 
 The registry distinguishes a source-supported route from retained runtime proof
 and from an explicit blocker. Credential delivery channels and wire protocols

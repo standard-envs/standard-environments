@@ -14,6 +14,7 @@ import pytest
 from pydantic import SecretStr
 
 from ge_cli import _gateway_smoke
+from ge_core.adapters.litellm_proxy import GatewayUsage, LiteLlmProxyError
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
@@ -30,6 +31,7 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
     )
     revoke = AsyncMock()
     revoke_alias = AsyncMock()
+    key_usage = AsyncMock(return_value=None)
     monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "mint_scoped_key", mint)
     monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "revoke_virtual_key", revoke)
     monkeypatch.setattr(
@@ -37,7 +39,13 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
         "revoke_virtual_key_alias",
         revoke_alias,
     )
-    yield SimpleNamespace(mint=mint, revoke=revoke, revoke_alias=revoke_alias)
+    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "key_usage", key_usage)
+    yield SimpleNamespace(
+        mint=mint,
+        revoke=revoke,
+        revoke_alias=revoke_alias,
+        key_usage=key_usage,
+    )
     if mint.await_count:
         mint.assert_awaited_once()
         assert revoke.await_count + revoke_alias.await_count == 1
@@ -66,6 +74,7 @@ def _trial_result() -> dict:
         "id": "72f348f9-0c98-4ee0-85df-70d84b31b6ab",
         "finished_at": "2026-08-30T15:00:00Z",
         "exception_info": None,
+        "verifier_result": {"rewards": {"reward": 1.0}},
         "agent_info": {
             "name": "goose",
             "model_info": {
@@ -892,3 +901,185 @@ def test_the_checked_in_smoke_task_runs_on_any_harness() -> None:
     assert (
         "/app/hello.txt" in verify.read_text() and "/app/hello.txt" in solve.read_text()
     )
+
+
+@pytest.mark.asyncio
+async def test_smoke_gateway_refuses_zero_reward_and_retains_no_proof(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key, warm_registry
+) -> None:
+    """A zero-reward trial (nemo-agent shape) must fail without writing a proof."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    payload = _trial_result()
+    payload["verifier_result"] = {"rewards": {"reward": 0.0}}
+    payload["agent_result"] = {"n_input_tokens": 0, "n_output_tokens": 0}
+    (trial / "result.json").write_text(json.dumps(payload))
+    runner = _Runner(output)
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    proof_path = tmp_path / "gateway-smokes.json"
+    record_dir = tmp_path / "jobs"
+
+    with pytest.raises(ValueError) as exc_info:
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=proof_path,
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+            record_dir=record_dir,
+        )
+
+    message = str(exc_info.value)
+    assert "reward=0.0" in message
+    assert "sk-test-gateway-secret" not in message
+    assert "sk-test-scoped-smoke" not in message
+    assert "test-scoped-token-id" not in message
+    assert not proof_path.exists()
+    assert not record_dir.exists()
+    assert runner.cleaned is True
+    scoped_gateway_key.key_usage.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_smoke_gateway_accepts_zero_agent_tokens_with_gateway_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key, warm_registry
+) -> None:
+    """No-token adapters pass when LiteLLM key_usage reports positive tokens once."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    payload = _trial_result()
+    payload["agent_result"] = {"n_input_tokens": None, "n_output_tokens": None}
+    (trial / "result.json").write_text(json.dumps(payload))
+    runner = _Runner(output)
+    order: list[str] = []
+
+    async def read_usage(token_id: str) -> GatewayUsage:
+        order.append(f"key_usage:{token_id}")
+        return GatewayUsage(
+            requests=1,
+            prompt_tokens=100,
+            completion_tokens=20,
+            spend_usd=0.001,
+            failed_requests=0,
+        )
+
+    async def revoke_key(token_id: str) -> None:
+        order.append(f"revoke:{token_id}")
+
+    scoped_gateway_key.key_usage.side_effect = read_usage
+    scoped_gateway_key.revoke.side_effect = revoke_key
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    proof_path = tmp_path / "gateway-smokes.json"
+
+    proof = await _gateway_smoke.run_gateway_smoke(
+        settings=_settings(tmp_path),
+        task=task,
+        harness="goose",
+        gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+        proof_path=proof_path,
+        registry_path=tmp_path / "harnesses.json",
+        timeout_seconds=10,
+    )
+
+    assert proof.harness == "goose"
+    assert proof_path.exists()
+    scoped_gateway_key.key_usage.assert_awaited_once_with("test-scoped-token-id")
+    assert order == [
+        "key_usage:test-scoped-token-id",
+        "revoke:test-scoped-token-id",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("usage_effect", "expected_gateway_detail"),
+    [
+        (
+            GatewayUsage(
+                requests=0,
+                prompt_tokens=0,
+                completion_tokens=0,
+                spend_usd=0.0,
+                failed_requests=0,
+            ),
+            "gateway tokens=0",
+        ),
+        (None, "gateway tokens=unavailable"),
+        (
+            LiteLlmProxyError("boom sk-test-scoped-smoke"),
+            "gateway tokens=unavailable",
+        ),
+    ],
+    ids=("zero-usage", "none-usage", "proxy-error"),
+)
+async def test_smoke_gateway_refuses_zero_agent_and_zero_gateway_tokens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scoped_gateway_key,
+    warm_registry,
+    usage_effect,
+    expected_gateway_detail,
+) -> None:
+    """Zero agent tokens and no positive gateway usage fails once without proof."""
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    payload = _trial_result()
+    payload["agent_result"] = {"n_input_tokens": 0, "n_output_tokens": 0}
+    (trial / "result.json").write_text(json.dumps(payload))
+    runner = _Runner(output)
+    if isinstance(usage_effect, Exception):
+        scoped_gateway_key.key_usage.side_effect = usage_effect
+    else:
+        scoped_gateway_key.key_usage.return_value = usage_effect
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    proof_path = tmp_path / "gateway-smokes.json"
+    record_dir = tmp_path / "jobs"
+
+    with pytest.raises(ValueError) as exc_info:
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=proof_path,
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+            record_dir=record_dir,
+        )
+
+    message = str(exc_info.value)
+    assert "tokens=0" in message
+    assert expected_gateway_detail in message
+    assert "sk-test-gateway-secret" not in message
+    assert "sk-test-scoped-smoke" not in message
+    assert "test-scoped-token-id" not in message
+    assert not proof_path.exists()
+    assert not record_dir.exists()
+    assert runner.cleaned is True
+    scoped_gateway_key.key_usage.assert_awaited_once_with("test-scoped-token-id")
