@@ -868,6 +868,23 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         "    runners = [run, (run := print)]\n"
         '    runners[0]("DELETE FROM t")\n',
     ),
+    (
+        "composite_list_trailing_print_walrus_sink_snapshot",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    runners = [op.execute, print, (x := 0)]\n"
+        '    runners[0]("DELETE FROM t")\n',
+    ),
+    (
+        "non_fresh_aliased_attr_rebound_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    x = get_holder()\n"
+        "    y = x\n"
+        "    y.run = print\n"
+        "    x.run = op.execute\n"
+        '    y.run("DELETE FROM t")\n',
+    ),
 ]
 
 

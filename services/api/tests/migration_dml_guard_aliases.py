@@ -616,6 +616,13 @@ def assign_leaf_target(
                 set_name_alias(aliases, akey, alias, clear=True)
                 if alias is not None:
                     aliases.pop(f"meta:attr_clear:{akey}", None)
+                    for ck in [
+                        k
+                        for k in aliases
+                        if k.startswith("meta:attr_clear:")
+                        and k.endswith(f".{target.attr}")
+                    ]:
+                        aliases.pop(ck, None)
                 elif rhs is not None and not isinstance(
                     rhs, (ast.Dict, ast.List, ast.Set)
                 ):

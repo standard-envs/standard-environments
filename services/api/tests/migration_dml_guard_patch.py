@@ -29,157 +29,6 @@ class _MutatorState:
     sys_mod_roots: Collection[str] = ()
 
 
-def _is_types_or_sys_dict(expr: ast.AST, dict_aliases: Collection[str] = ()) -> bool:
-    """True when `expr` references `types.__dict__`, `vars(types)`, or `sys.modules`."""
-    if isinstance(expr, ast.Name) and expr.id in dict_aliases:
-        return True
-    if (
-        isinstance(expr, ast.Call)
-        and (
-            (isinstance(expr.func, ast.Name) and expr.func.id == "getattr")
-            or (isinstance(expr.func, ast.Attribute) and expr.func.attr == "getattr")
-        )
-        and len(expr.args) >= 2
-        and isinstance(expr.args[0], ast.Name)
-        and expr.args[0].id in {"types", "sys"}
-        and not (
-            isinstance(expr.args[1], ast.Constant)
-            and expr.args[1].value not in {"__dict__", "modules"}
-        )
-    ):
-        return True
-    resolved = _ast.resolve_getattr_expr(expr) or expr
-    return (
-        isinstance(resolved, ast.Attribute)
-        and isinstance(resolved.value, ast.Name)
-        and (
-            (resolved.value.id == "types" and resolved.attr == "__dict__")
-            or (resolved.value.id == "sys" and resolved.attr == "modules")
-        )
-    ) or (
-        isinstance(expr, ast.Call)
-        and isinstance(expr.func, ast.Name)
-        and expr.func.id == "vars"
-        and bool(expr.args)
-        and isinstance(expr.args[0], ast.Name)
-        and expr.args[0].id in {"types", "sys"}
-    )
-
-
-def collect_fresh_shadows(
-    tree: ast.Module, names: Collection[str], *, has_builtins: bool = True
-) -> frozenset[str]:
-    """Return tracked fresh constructor/module names bound or shadowed in `tree`."""
-    watched = frozenset(names)
-    shadows: set[str] = set()
-    saw_builtin = False
-    dict_aliases: set[str] = set()
-    named_nodes = (
-        ast.FunctionDef,
-        ast.AsyncFunctionDef,
-        ast.ClassDef,
-        ast.ExceptHandler,
-        ast.MatchAs,
-        ast.MatchStar,
-    )
-    nodes = list(ast.walk(tree))
-    for node in nodes:
-        if (
-            isinstance(node, (ast.Assign, ast.AnnAssign))
-            and node.value is not None
-            and _is_types_or_sys_dict(node.value)
-        ):
-            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for tgt in tgts:
-                dict_aliases.update(_sql.target_names(tgt))
-        elif isinstance(node, ast.NamedExpr) and _is_types_or_sys_dict(node.value):
-            dict_aliases.add(node.target.id)
-    for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "builtins":
-                    saw_builtin = True
-                local = alias.asname or alias.name.split(".")[0]
-                if local in watched and not (
-                    alias.name == "types" and alias.asname is None
-                ):
-                    shadows.add(local)
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            for alias in node.names:
-                if alias.name == "*":
-                    if mod != "alembic.op":
-                        shadows.update(watched)
-                else:
-                    local = alias.asname or alias.name
-                    if local in watched and not (
-                        mod == "types"
-                        and alias.name == "SimpleNamespace"
-                        and alias.asname is None
-                    ):
-                        shadows.add(local)
-        elif isinstance(node, named_nodes) and node.name is not None:
-            if node.name in watched:
-                shadows.add(node.name)
-        elif isinstance(node, ast.arg) and node.arg in watched:
-            shadows.add(node.arg)
-        elif isinstance(node, ast.Name):
-            if node.id in {"builtins", "__builtins__", "setattr"}:
-                saw_builtin = True
-            if isinstance(node.ctx, (ast.Store, ast.Del)) and node.id in watched:
-                shadows.add(node.id)
-        elif isinstance(node, ast.Attribute):
-            if node.attr in {"setattr", "__setattr__"}:
-                saw_builtin = True
-            if isinstance(node.ctx, (ast.Store, ast.Del)):
-                if node.attr == "SimpleNamespace":
-                    shadows.update(
-                        k for k in ("types", "SimpleNamespace") if k in watched
-                    )
-                elif (
-                    isinstance(node.value, ast.Name)
-                    and node.value.id == "types"
-                    and "types" in watched
-                ):
-                    shadows.add("types")
-        elif isinstance(node, ast.Subscript) and isinstance(
-            node.ctx, (ast.Store, ast.Del)
-        ):
-            if _is_types_or_sys_dict(node.value, dict_aliases):
-                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
-        elif isinstance(node, ast.Call):
-            fn = node.func
-            if isinstance(fn, ast.Name) and fn.id == "setattr" and len(node.args) >= 2:
-                tgt_arg, attr_arg = node.args[0], node.args[1]
-                if (isinstance(tgt_arg, ast.Name) and tgt_arg.id == "types") or (
-                    isinstance(attr_arg, ast.Constant)
-                    and attr_arg.value == "SimpleNamespace"
-                ):
-                    shadows.update(
-                        k for k in ("types", "SimpleNamespace") if k in watched
-                    )
-            elif isinstance(fn, ast.Attribute) and (
-                (
-                    fn.attr in _ast.MUTATING_METHODS
-                    and _is_types_or_sys_dict(fn.value, dict_aliases)
-                )
-                or (
-                    fn.attr in {"setitem", "__setitem__", "__setattr__"}
-                    and any(
-                        _is_types_or_sys_dict(arg, dict_aliases)
-                        or (isinstance(arg, ast.Name) and arg.id == "types")
-                        for arg in node.args
-                    )
-                )
-            ):
-                shadows.update(k for k in ("types", "SimpleNamespace") if k in watched)
-        elif isinstance(node, ast.MatchMapping) and node.rest in watched:
-            shadows.add(node.rest)
-    if has_builtins and saw_builtin:
-        shadows.update(builtin_namespace_shadows(tree, watched))
-    return frozenset(shadows)
-
-
 def builtin_namespace_shadows(
     tree: ast.AST, names: Collection[str] = _ast.INTROSPECT_CALLS
 ) -> frozenset[str]:
@@ -524,6 +373,33 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
     return any(is_dyn_expr(call.func) for call in calls)
 
 
+def _arg_exposes_namespace_dict(
+    expr: ast.AST,
+    roots: Collection[str],
+    sys_roots: Collection[str],
+    sys_mod_roots: Collection[str],
+) -> bool:
+    """True if `expr` passes a mutable namespace dict outside `.get`/`.keys` reads."""
+    if _is_module_namespace_dict(expr, roots, sys_roots, sys_mod_roots):
+        return True
+    if (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr in {"get", "keys"}
+        and _is_module_namespace_dict(expr.func.value, roots, sys_roots, sys_mod_roots)
+    ):
+        return any(
+            _arg_exposes_namespace_dict(a, roots, sys_roots, sys_mod_roots)
+            for a in (*expr.args, *(kw.value for kw in expr.keywords))
+        )
+    if isinstance(expr, ast.Constant):
+        return False
+    return any(
+        _arg_exposes_namespace_dict(child, roots, sys_roots, sys_mod_roots)
+        for child in ast.iter_child_nodes(expr)
+    )
+
+
 def has_dynamic_namespace_write(
     tree: ast.AST, ns_roots: Collection[str] | None = None
 ) -> bool:
@@ -555,10 +431,8 @@ def has_dynamic_namespace_write(
             ):
                 return True
             if any(
-                _is_module_namespace_dict(sub, roots, sys_roots, sys_mod_roots)
-                for arg in (*node.args, *(kw.value for kw in node.keywords))
-                for sub in ast.walk(arg)
-                if not isinstance(sub, ast.Constant)
+                _arg_exposes_namespace_dict(a, roots, sys_roots, sys_mod_roots)
+                for a in (*node.args, *(kw.value for kw in node.keywords))
             ):
                 return True
             continue

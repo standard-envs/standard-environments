@@ -624,6 +624,13 @@ _SAFE_SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         '    op.execute(sa.text(text="CREATE INDEX i ON t (x)"))\n',
     ),
+    (
+        "print_globals_get_sa_text_safe",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(globals().get("__name__"))\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
 ]
 
 
@@ -787,6 +794,28 @@ _CONTAINER_ESCAPE_CASES: list[tuple[str, str]] = [
         "    for s in stmts:\n"
         "        op.execute(s)\n"
         '        stmts += ["DELETE FROM t"]\n',
+    ),
+    (
+        "nested_list_copy_subscript_mutated_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    rows = [["SELECT 1"]]\n'
+        "    inner = rows.copy()[0]\n"
+        '    inner[0] = "DELETE FROM t"\n'
+        "    for r in rows:\n"
+        "        for s in r:\n"
+        "            op.execute(s)\n",
+    ),
+    (
+        "nested_dict_values_loop_mutated_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    rows = {"a": ["SELECT 1"]}\n'
+        "    for v in rows.values():\n"
+        '        v.append("DELETE FROM t")\n'
+        "    for v in rows.values():\n"
+        "        for s in v:\n"
+        "            op.execute(s)\n",
     ),
 ]
 

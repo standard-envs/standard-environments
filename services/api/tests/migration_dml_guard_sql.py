@@ -75,6 +75,10 @@ class LoopRows(tuple[str, ...]):
         return obj
 
 
+class DictKeys(tuple[str, ...]):
+    """Flattened dict keys preserving hashable key-only semantics across `tuple(d)`."""
+
+
 _FN_CALL_PAT = (
     r"(?:"
     r"\."
@@ -428,6 +432,10 @@ def eval_sql_expr(
             return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
     if isinstance(node, (ast.Tuple, ast.List)):
+        if isinstance(node, ast.List) and any(
+            isinstance(elt, (ast.List, ast.Dict, ast.Set)) for elt in node.elts
+        ):
+            return None
         elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
         if (
@@ -441,12 +449,13 @@ def eval_sql_expr(
             return LoopRows(flat, rows) if len({len(r) for r in rows}) == 1 else flat
         return flat
     if isinstance(node, ast.Dict):
-        return flatten_sql_vals(
+        keys_flat = flatten_sql_vals(
             [
                 None if key is None else eval_sql_expr(key, env, sa_refs)
                 for key in node.keys
             ]
         )
+        return DictKeys(keys_flat) if keys_flat is not None else None
     if isinstance(node, ast.Call):
         overrides = _CALL_OVERRIDES.get()
         if overrides is not None and id(node) in overrides:

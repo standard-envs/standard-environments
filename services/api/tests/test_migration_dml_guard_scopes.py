@@ -955,6 +955,13 @@ _SCOPE_AND_FLOW_CASES: list[tuple[str, str]] = [
         '    operator.setitem(globals(), "SQL", "DELETE FROM t")\n'
         "    op.execute(SQL)\n",
     ),
+    (
+        "lambda_walrus_restores_dropped_sink",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        '    (lambda: ((run := print), (run := op.execute), run("DELETE FROM t")))()\n',
+    ),
 ]
 
 

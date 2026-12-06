@@ -19,6 +19,7 @@ from migration_dml_guard_walk import (
     WalkCtx,
     apply_call_side_effects,
     bind_assignment,
+    collect_fresh_shadows,
     collect_global_sinks,
     escaped_container_names,
     flush_bind_snaps,
@@ -230,8 +231,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                         uncond=walrus_uncond[id(node)],
                         eval_aliases=_al.scope_call_aliases(t_a, expr_scopes),
                     )
-                    if cur_lid is not None and (dropped_a := before_a - set(t_a)):
-                        lam_drops.setdefault(cur_lid, set()).update(dropped_a)
+                    if cur_lid is not None:
+                        after_a = set(t_a)
+                        drops = lam_drops.setdefault(cur_lid, set())
+                        drops.update(before_a - after_a)
+                        drops.difference_update(after_a)
                     continue
                 assert isinstance(node, ast.Call)
                 s_env, s_a = scope_state(
@@ -743,10 +747,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         else {}
     )
     if _FRESH_CTOR_RE.search(source):
-        for cname in _patch.collect_fresh_shadows(
+        for cname in collect_fresh_shadows(
             tree,
             _ast.ISOLATED_CTOR_NAMES | _ast.SAFE_FRESH_NAMES | {"types"},
             has_builtins=has_builtins,
+            builtin_shadow_fn=_patch.builtin_namespace_shadows,
         ):
             mod_aliases[f"{_sql.FRESH_SHADOW_PREFIX}{cname}"] = "1"
     mod_dicts: set[str] = set()
@@ -815,6 +820,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             for s in top.body
         ],
         mod_dicts,
+        mod_env,
     )
     _sql.drop_names(
         mod_env,
