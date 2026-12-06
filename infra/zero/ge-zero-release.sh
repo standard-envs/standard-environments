@@ -314,6 +314,12 @@ teardown_slot() {
   fi
 }
 
+# Record a standby whose abandon failed and re-arm the check, so this poller's next pass gives the active slot back (STA-477).
+mark_stale_standby() {
+  printf '%s\n' "$1" >"$stale_marker" 2>/dev/null || true
+  stale_marker_checked=0
+}
+
 # Tear down a standby the swap gave up on, then let the slot that keeps serving restart and start it again.
 abandon_standby() {
   local standby="$1" image="$2" other_image="$3" active="$4" rc=0
@@ -428,7 +434,7 @@ swap_to_standby() {
       if [ "${running_standby#*|}" != healthy ]; then
         if ! wait_healthy "$standby" "$new_image" "$keep_image"; then
           if rollback_redirect "$active"; then
-            abandon_standby "$standby" "$new_image" "$keep_image" "$active"
+            abandon_standby "$standby" "$new_image" "$keep_image" "$active" || mark_stale_standby "$standby"
           else
             echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
           fi
@@ -438,7 +444,7 @@ swap_to_standby() {
       name_lineages "$standby" "$new_image" "$keep_image" unknown
       if ! write_slot_state "$active" "$standby" "$new_image" "$keep_image" "$verified_new_lineage" "$prev_lineage"; then
         if rollback_redirect "$active"; then
-          abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
+          abandon_standby "$standby" "$new_image" "$keep_image" "$active" || { mark_stale_standby "$standby"; return 1; }
         else
           echo "ge-zero-release: redirect rollback failed; keeping serving zero-$standby" >&2
         fi
@@ -453,7 +459,7 @@ swap_to_standby() {
     else
       apply_redirect "$(slot_port "$active")" >/dev/null 2>&1 || return 1
     fi
-    abandon_standby "$standby" "$new_image" "$keep_image" "$active" || return 1
+    abandon_standby "$standby" "$new_image" "$keep_image" "$active" || { mark_stale_standby "$standby"; return 1; }
   fi
 
   compose_with_images "$standby" "$new_image" "$keep_image" pull "zero-$standby" \
@@ -541,8 +547,7 @@ cleanup_stale_standby() {
     # The active slot may still be down at restart=no, so the next poll tries again (STA-477).
     # Review note: no timer is added; this rides the poller's existing pass and stops on the first
     # success, a failure-only retry under CLAUDE.md Code rule 11. A bound would leave Zero down.
-    printf '%s\n' "$target_standby" >"$stale_marker" 2>/dev/null || true
-    stale_marker_checked=0
+    mark_stale_standby "$target_standby"
     echo "ge-zero-release: stale standby $target_standby cleanup failed; retrying next poll" >&2
   fi
 }
@@ -555,8 +560,7 @@ reconcile_active_slot() {
   if [ "$active_slot" = legacy ]; then
     if [ "$live_port" = "$(slot_port green)" ]; then
       rollback_redirect legacy || return 0
-      # A failed restore keeps the stale marker, so cleanup_stale_standby retries it (STA-477).
-      abandon_standby green "$current" "$current" legacy || printf '%s\n' green >"$stale_marker" 2>/dev/null || true
+      abandon_standby green "$current" "$current" legacy || mark_stale_standby green
     elif [ "$live_port" = "$(slot_port blue)" ] \
       && [ -z "$(read_env_var GE_ZERO_IMAGE)" ] \
       && [ -n "$(read_env_var GE_ZERO_BLUE_IMAGE)" ]; then
@@ -570,8 +574,7 @@ reconcile_active_slot() {
     if [ "$live_port" != "$active_port" ]; then
       apply_redirect "$active_port" || return 0
       if [ -n "$live_port" ]; then
-        abandon_standby "$standby" "$current" "$current" "$active_slot" \
-          || printf '%s\n' "$standby" >"$stale_marker" 2>/dev/null || true
+        abandon_standby "$standby" "$current" "$current" "$active_slot" || mark_stale_standby "$standby"
       fi
     fi
   fi

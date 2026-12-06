@@ -295,6 +295,40 @@ for (const serving of ['zero-blue', 'ge-zero-zero-1'] as const) {
     });
 }
 
+test('a newer release that cannot restore the active slot after removing a stranded standby retries it next poll',
+  /** Verify the resumed-swap branch keeps the stale marker when abandoning the standby fails. */
+  t => {
+    const zero = strandedSwap();
+    t.after(zero.clean);
+    zero.release(JSON.stringify({image: THIRD, commit: 'd'.repeat(40)}));
+    zero.failRestoreOnce();
+    zero.run();
+    assert.equal(zero.run().status, 0);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
+test('a long-running poller retries a failed restore after an earlier pass already checked the marker',
+  /** Verify a re-armed stale marker is acted on inside one poller process, as the service runs it. */
+  t => {
+    const zero = vm(JSON.stringify({image: OLD, commit: 'c'.repeat(40), attempt: 'rollback'}));
+    t.after(zero.clean);
+    const result = spawnSync('bash', ['-c', [
+      'source "$GE_ZERO_RELEASE_BIN"',
+      'apply_once',
+      'mv "$1/containers/zero-blue" "$1/containers/zero-blue.stopped"',
+      'printf "no\\n" >"$1/policy-zero-blue"',
+      'printf "%s\\n" "$2" >"$1/containers/zero-green"',
+      'printf "24848\\n" >"$1/nft-port"',
+      'printf "table inet ge_zero_redirect {\\n  chain prerouting { tcp dport 4848 redirect to :24848 }\\n}\\n" >"$1/nft-rule"',
+      ': >"$1/restore-fails-once"',
+      'apply_once',
+    ].join('\n'), 'call', zero.directory, NEW], {encoding: 'utf8', env: zero.spawnEnv()});
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.restartPolicy('zero-blue'), 'unless-stopped');
+  });
+
 test('a legacy cutover at boot keeps the legacy container from taking the change log back',
   /** Verify start.sh holds ge-zero-zero-1 at restart=no before zero-blue starts. */
   t => {
