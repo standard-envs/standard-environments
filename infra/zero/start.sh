@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Retryable service start: pulls and starts the active Zero slot and restores the nftables redirect.
-set -euo pipefail
-umask 077
-readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
-readonly data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
-readonly release_bin="${GE_ZERO_RELEASE_BIN:-/usr/local/bin/ge-zero-release}"
-readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -euo pipefail
+  umask 077
+fi
+config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
+data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
+release_bin="${GE_ZERO_RELEASE_BIN:-/usr/local/bin/ge-zero-release}"
+lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  readonly config_dir data_dir release_bin lock_file
+fi
 
 # Read one instance attribute without logging secret-bearing responses.
 metadata() {

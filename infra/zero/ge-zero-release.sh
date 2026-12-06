@@ -2,17 +2,22 @@
 # Polls GCS zero.json and atomically swaps Zero blue/green slots on port 4848 via nftables.
 # Usage: ge-zero-release.sh [--once | --ensure-slot-dirs <slot> | --retire-legacy | --redirect <slot> | --lock-fd
 #   | --hold-restart <slot> | --restore-restart <slot> | --slot-up <slot>]
-set -uo pipefail
-umask 077
-readonly config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
-readonly data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
-readonly md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
-readonly storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
-readonly poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
-readonly nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
-readonly lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
-readonly stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  set -uo pipefail
+  umask 077
+fi
+config_dir="${GE_ZERO_CONFIG_DIR:-/etc/ge-zero}"
+data_dir="${GE_ZERO_DATA_DIR:-/var/lib/ge-zero}"
+md="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
+storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
+poll="${GE_ZERO_RELEASE_POLL_SECONDS:-30}"
+nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
+lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
+stale_marker="$(dirname "$lock_file")/ge-zero-stale-standby"
 stale_marker_checked=0
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  readonly config_dir data_dir md storage poll nft_bin lock_file stale_marker
+fi
 
 # Acquire an exclusive advisory lock on open file descriptor 9.
 acquire_lock() {
@@ -92,9 +97,8 @@ read_env_var() { sed -n "s/^$1=//p" "$config_dir/.env" 2>/dev/null | head -n 1; 
 
 # Create a directory inside data_dir via dir-fd/O_NOFOLLOW so symlinks cannot hijack chmod/chown.
 ensure_slot_dir() {
-  # Review (2026-12-05), shown invalid: tests set GE_ZERO_MOCK_SLOT_DIR to skip
-  # this python fork. Production leaves it unset. The symlink case clears it
-  # and still runs the O_NOFOLLOW path below.
+  # Tests set GE_ZERO_MOCK_SLOT_DIR to skip this python fork. Production leaves it unset.
+  # The symlink case clears it and still runs the O_NOFOLLOW path.
   if [ "${GE_ZERO_MOCK_SLOT_DIR:-}" = 1 ]; then
     mkdir -p -- "$1"
     return 0
@@ -202,6 +206,9 @@ flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 def rmtree_at(parent_fd: int, name: str) -> None:
     """Recursively delete entry under parent_fd without following symlinks."""
+    # GE_ZERO_PRUNE_DENY names one lineage to keep. Root can unlink a process cwd.
+    if name == os.environ.get("GE_ZERO_PRUNE_DENY", ""):
+        raise OSError(13, "Permission denied")
     try:
         sub_fd = os.open(name, flags, dir_fd=parent_fd)
     except OSError:
