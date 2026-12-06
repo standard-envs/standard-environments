@@ -404,6 +404,9 @@ class Gh:
                 # base. `commits(old base tip, tip)` would list that base's rewrite too, so neither lists commits.
                 grew = bool(last) and last != tip and not ahead and not self._git.commits(repo, tip, last)
                 grown = self._git.commits(repo, last, tip) if grew else []
+                # Review (bot, 2026-12-05), not changed: a head and base both moved to a commit that holds the last tip
+                # read as a head that grew and was merged, since git does not say whose push made the new commits.
+                # `test_a_head_that_grew_and_was_merged_before_anyone_looked_lists_all_its_commits` pins that reading.
                 # Nothing ahead of the base: an unmoved head keeps its list, one that grew from its last tip
                 # before the base took it in adds what it grew by, and one moved back or elsewhere holds nothing.
                 if ahead or last != tip:
