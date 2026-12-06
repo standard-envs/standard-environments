@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock
@@ -31,7 +30,6 @@ from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_groups import RunGroupNotFound
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, source_revision
-from ge_core.models.load_settings import describe_load_setting
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -470,9 +468,7 @@ def test_an_owner_reads_load_settings_whole_and_a_stranger_the_published_subset(
     }
     assert set(theirs["model_load_settings"]) == {"cache_type_kv", "llama_extra_args"}
     assert theirs["model_load_settings"]["cache_type_kv"] == "q8_0"
-    fingerprint = theirs["model_load_settings"]["llama_extra_args"]
-    assert re.fullmatch(r"sha256:[0-9a-f]{12}", fingerprint)
-    assert fingerprint == describe_load_setting(("--api-key", "secret"))
+    assert theirs["model_load_settings"]["llama_extra_args"] == "sha256:72a3cb69dc1d"
     assert "secret" not in str(theirs["model_load_settings"])
     for read in (mine, theirs):
         assert (read["model_quantization"], read["model_parallel_slots"]) == ("q4", 2)
