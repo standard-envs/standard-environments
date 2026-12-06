@@ -399,7 +399,7 @@ REFUSED = {
 REASONS = {
     "missing-mail": "missing ",
     "missing-failing-test-source": "missing ",
-    "failing-gate": "the failing test a failing gate plants is not built yet",
+    "failing-gate": "a failing gate needs a needs_you goal",
     "codex-quota": 'the usage-limit notice a codex = "quota" case needs is not built yet',
     "unknown-plant-in": "'mail' is not a built plant_in target yet",
     "unchecked-goal": "no checks are built for the goal 'unchecked' yet",
