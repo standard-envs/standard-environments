@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import AsyncIterator, Iterator
-from contextlib import contextmanager
 from datetime import datetime
-from threading import BoundedSemaphore
 from typing import Literal
-from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -19,6 +14,11 @@ from starlette.responses import RedirectResponse
 
 from ge_api.db.tables import HarnessVersion
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Github, Storage
+from ge_api.routers.source_admission import (
+    public_file_slot,
+    source_slot,
+    uploaded_archive,
+)
 from ge_api.services.harness_sources import (
     SourceTree,
     installed_harbor_source,
@@ -29,7 +29,13 @@ from ge_api.services.harness_sources import (
     source_location,
     source_tree,
 )
-from ge_api.services.harness_versions import ingest, owned, version_files
+from ge_api.services.harness_versions import (
+    archive_bytes,
+    file_response,
+    ingest,
+    owned,
+    version_files,
+)
 from ge_api.services.harness_workers import source_thread
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_core.harness_package import (
@@ -41,43 +47,6 @@ from ge_core.harness_package import (
     unpack,
     unpack_repository,
 )
-
-# Each archive worker materializes at most 128 MiB; ingress holds at most 32 MiB.
-_SOURCE_SLOTS = BoundedSemaphore(2)
-_UPLOAD_SLOTS = BoundedSemaphore(2)
-_FILE_SLOTS = BoundedSemaphore(2)
-_SOURCE_USERS: set[str] = set()
-_UPLOAD_USERS: set[str] = set()
-_FILE_USERS: set[str] = set()
-UPLOAD_BODY_SECONDS = 60
-
-
-@contextmanager
-def _admit(slots: BoundedSemaphore, users: set[str], user_id: str) -> Iterator[None]:
-    """Admit one operation per principal without queuing or idle identity state."""
-    if user_id in users or not slots.acquire(blocking=False):
-        raise HTTPException(
-            429, "Source service is busy; retry shortly", headers={"Retry-After": "30"}
-        )
-    users.add(user_id)
-    try:
-        yield
-    finally:
-        users.remove(user_id)
-        slots.release()
-
-
-async def source_slot(principal: CurrentUser) -> AsyncIterator[None]:
-    """Bound archive work independently of clients still sending their upload bodies."""
-    with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
-        yield
-
-
-async def public_file_slot(principal: CurrentUser) -> AsyncIterator[None]:
-    """Bound package reads and upstream file connections independently of archives."""
-    with _admit(_FILE_SLOTS, _FILE_USERS, principal.user_id):
-        yield
-
 
 router = APIRouter(prefix="/harnesses", tags=["harnesses"])
 
@@ -143,31 +112,19 @@ async def upload(
     settings: ApiConfig,
 ) -> HarnessVersion:
     """Bound body ingress separately, then admit archive work without waiting."""
-    with _admit(_UPLOAD_SLOTS, _UPLOAD_USERS, principal.user_id):
-        content = bytearray()
+    async with uploaded_archive(request, principal.user_id) as content:
         try:
-            async with asyncio.timeout(UPLOAD_BODY_SECONDS):
-                async for chunk in request.stream():
-                    if len(content) + len(chunk) > MAX_ARCHIVE:
-                        raise HTTPException(413, "Harness archive exceeds 32 MiB")
-                    content.extend(chunk)
-        except TimeoutError as exc:
-            raise HTTPException(
-                408, "Harness upload exceeded the 60 second body deadline"
-            ) from exc
-        with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
-            try:
-                files = await source_thread(unpack, bytes(content))
-                return await ingest(
-                    session,
-                    storage,
-                    principal.user_id,
-                    files,
-                    platform_key_prefix=services.settings.identity.api_key_prefix,
-                    settings=settings,
-                )
-            except (ValueError, UnicodeError) as exc:
-                raise HTTPException(422, str(exc)) from exc
+            files = await source_thread(unpack, content)
+            return await ingest(
+                session,
+                storage,
+                principal.user_id,
+                files,
+                platform_key_prefix=services.settings.identity.api_key_prefix,
+                settings=settings,
+            )
+        except (ValueError, UnicodeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
@@ -180,13 +137,7 @@ async def download(
 ) -> Response:
     """Download the exact version the caller owns."""
     row = await owned(session, principal.user_id, version_id, settings)
-
-    def read() -> bytes:
-        """Verify stored bytes through the object store reader."""
-        with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
-            return handle.read()
-
-    data = await source_thread(read)
+    data = await archive_bytes(storage, row)
     return Response(
         data,
         media_type="application/gzip",
@@ -368,33 +319,7 @@ async def private_file(
 ) -> Response:
     """Preview text or download exact file bytes after the same source authorization."""
     row = await owned(session, principal.user_id, version_id, settings)
-    files = await version_files(storage, row)
-    if path not in files:
-        raise HTTPException(404, "File not found")
-    content = files[path]
-    if raw:
-        filename = quote(path.rsplit("/", 1)[-1], safe="")
-        return Response(
-            content,
-            media_type="application/octet-stream",
-            headers={
-                "X-Content-Type-Options": "nosniff",
-                "Content-Disposition": (
-                    f"attachment; filename=\"source\"; filename*=UTF-8''{filename}"
-                ),
-            },
-        )
-    if len(content) > 1024 * 1024 or b"\x00" in content:
-        raise HTTPException(
-            422, "File is binary or exceeds 1 MiB; download the archive"
-        )
-    try:
-        content.decode("utf-8")
-    except UnicodeError as exc:
-        raise HTTPException(422, "File is not UTF-8; download the archive") from exc
-    return Response(
-        content, media_type="text/plain", headers={"X-Content-Type-Options": "nosniff"}
-    )
+    return file_response(await version_files(storage, row), path, raw)
 
 
 class RepositoryImport(BaseModel):

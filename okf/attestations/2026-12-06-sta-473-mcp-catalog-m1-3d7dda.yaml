@@ -1,0 +1,203 @@
+- note: "okf/architectures/mcp-catalog.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:23.933055Z"
+  kind: reread
+  status: pass
+  method: "New note. Read each paragraph against services/mcp_catalog.py (SKIP_RULES, CatalogEntry.slug, describe, ingest_server), routers/mcp_catalog.py, db/tables/mcp_catalog.py, 20261205_mcp_catalog.py, cli._run_mcp_catalog_sync, routers/source_admission.py and the web bridge entries at this head; the extract counts are from scratchpad probe/describe_real.out."
+  details: "New note for the MCP catalogue M1 (STA-473): tables, skip rules, slug, describe, ingest, sync CLI, read routes and admin push."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:25.711208Z"
+  kind: reread
+  status: pass
+  method: "Read the admission, CLI collector, source kind, refusal and private raw download sentences against routers/source_admission.py, ge_core.harness_package (local_files, git_ignored, CredentialsFound), services/harness_sources.SourceTree and services/harness_versions.file_response at this head. The rest of the note was not re-read."
+  details: "The collector moved to ge_core.harness_package, admission moved to routers/source_admission.py and is shared with the MCP routes, file_response is shared, CredentialsFound is named, and source trees gain the mcp kind (STA-473)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:27.796858Z"
+  kind: reread
+  status: pass
+  method: "Read the bridge upload paragraph (upload routes, proxy skip, key body cap) against UPLOAD_ROUTES and uploadBodyLimit in web/src/lib/api-transport.ts and the web/src/proxy.ts matcher; searched for ge-ingest, settings.py and openapi.json, whose passages name commands, settings and routes this change leaves alone. The rest of the note was not re-read."
+  details: "POST /mcp-catalog/servers joins the bridge's upload routes, so it streams past the proxy and a key may send 32 MiB (STA-473)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:29.330739Z"
+  kind: reread
+  status: pass
+  method: "Read the regenerated web/rest-inventory.json rows for /mcp-catalog against services/api/openapi.json and the kind rules in web/scripts/rest-inventory.mjs. The rest of the note was not re-read."
+  details: "Names the seven mcp-catalog operations, their kinds, and that no web data file calls them yet (STA-473)."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:30.860773Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for UPLOAD_ROUTES, uploadBodyLimit, upload route and api-transport; none appears. The change adds mcp-catalog/servers to the bridge's upload routes. The rest of the note was not re-read."
+  details: "No change: the note states no upload route or body limit."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:32.611039Z"
+  kind: reread
+  status: pass
+  method: "Read point 6 against the deps.upload_slot users at this head: POST /mcp-catalog/servers takes routers/source_admission.uploaded_archive like POST /harnesses/versions, not deps.upload_slot. Searched for UPLOAD_ROUTES and api-transport. The rest of the note was not re-read."
+  details: "No change: point 6 lists deps.upload_slot routes, and the MCP push uses the harness upload admission."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:34.660962Z"
+  kind: reread
+  status: pass
+  method: "Searched for ge-ingest, mcp and settings.py; read the Configuration Reference table, which lists dataset pipeline settings, against settings.py at this head (mcp_catalog_index_root added after dataset_envelope_root). The ge-ingest commands it names are unchanged. The rest of the note was not re-read."
+  details: "No change: mcp-catalog-sync and GE_API_MCP_CATALOG_INDEX_ROOT are not pipeline parts; mcp-catalog.md states them."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:36.472626Z"
+  kind: reread
+  status: pass
+  method: "Searched for include_router, main.py, cache boundary, Cache-Control and api-transport; read the api_request logging bullet against api-transport.ts, whose logging this change leaves alone. No passage names the API's routers or upload routes. The rest of the note was not re-read."
+  details: "No change: a new router and an upload route change no control-plane resource."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:38.487320Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched both notes for pathspec and uv.lock; neither names pathspec, and pin-history's uv.lock lines name Harbor commits this change leaves alone. The rest of the notes was not re-read."
+  details: "No change: no Harbor pin moved."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:38.487320Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched both notes for pathspec and uv.lock; neither names pathspec, and pin-history's uv.lock lines name Harbor commits this change leaves alone. The rest of the notes was not re-read."
+  details: "No change: no Harbor pin moved."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:39.979333Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched each note for pathspec and uv.lock; none names pathspec. The rest of the notes was not re-read."
+  details: "No change: no package version changed."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:39.979333Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched each note for pathspec and uv.lock; none names pathspec. The rest of the notes was not re-read."
+  details: "No change: no package version changed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:39.979333Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched each note for pathspec and uv.lock; none names pathspec. The rest of the notes was not re-read."
+  details: "No change: no package version changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:39.979333Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched each note for pathspec and uv.lock; none names pathspec. The rest of the notes was not re-read."
+  details: "No change: no package version changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:41.337464Z"
+  kind: reread
+  status: pass
+  method: "Diffed uv.lock and packages/ge-core/pyproject.toml against origin/main: pathspec 1.1.1 moves from ge-cli's dependencies to ge-core's at the same version and no other package or the Harbor pin changes. Searched the note for pathspec, uv.lock, mcp_catalog, MCP_CATALOG and settings.py; none appears. The rest of the note was not re-read."
+  details: "No change: no package version or WorkOS setting changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:42.770082Z"
+  kind: reread
+  status: pass
+  method: "Searched for mcp_catalog, MCP_CATALOG and settings.py; none appears, and its MCP passages concern task-declared MCP tools, not the catalogue. The rest of the note was not re-read."
+  details: "No change: the new index root setting is the catalogue's alone."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:44.302671Z"
+  kind: reread
+  status: pass
+  method: "Searched for tables/__init__, matcher, proxy.ts and mcp; tables/__init__.py appears only in the frontmatter sources and no passage names a table export or a proxy matcher row. The rest of the note was not re-read."
+  details: "No change: the new table exports and proxy test rows change no in-app docs behaviour."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:45.776674Z"
+  kind: reread
+  status: pass
+  method: "Searched for ge-ingest, include_router, main.py, UPLOAD_ROUTES and api-transport; read the main.py listener sentence against main.py at this head, unchanged. The catalogue adds REST reads with no feed and a one-shot command. The rest of the note was not re-read."
+  details: "No change: no listener, timer or feed added."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:47.352001Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for ge-ingest and mcp-catalog; the commands they name are unchanged in cli.py at this head, which only adds mcp-catalog-sync. The rest of the notes was not re-read."
+  details: "No change: no command they describe moved."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:47.352001Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for ge-ingest and mcp-catalog; the commands they name are unchanged in cli.py at this head, which only adds mcp-catalog-sync. The rest of the notes was not re-read."
+  details: "No change: no command they describe moved."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:47.352001Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for ge-ingest and mcp-catalog; the commands they name are unchanged in cli.py at this head, which only adds mcp-catalog-sync. The rest of the notes was not re-read."
+  details: "No change: no command they describe moved."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:47.352001Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for ge-ingest and mcp-catalog; the commands they name are unchanged in cli.py at this head, which only adds mcp-catalog-sync. The rest of the notes was not re-read."
+  details: "No change: no command they describe moved."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:48.717457Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for openapi.json, ge-ingest, mcp_catalog and settings.py; the commands, settings and routes they name are unchanged at this head, and the new operations are under /mcp-catalog only. The rest of the notes was not re-read."
+  details: "No change: no outcome, taxonomy or image command, setting or route moved."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:48.717457Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for openapi.json, ge-ingest, mcp_catalog and settings.py; the commands, settings and routes they name are unchanged at this head, and the new operations are under /mcp-catalog only. The rest of the notes was not re-read."
+  details: "No change: no outcome, taxonomy or image command, setting or route moved."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:48.717457Z"
+  kind: reread
+  status: pass
+  method: "Searched each note for openapi.json, ge-ingest, mcp_catalog and settings.py; the commands, settings and routes they name are unchanged at this head, and the new operations are under /mcp-catalog only. The rest of the notes was not re-read."
+  details: "No change: no outcome, taxonomy or image command, setting or route moved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:50.191357Z"
+  kind: reread
+  status: pass
+  method: "Searched for openapi, ge-ingest, tables/__init__, mcp-catalog and Where run files live; the commands it names (evaluation-config-backfill, restore-layered, job-submit) are unchanged and this change writes or reads no run file. The rest of the note was not re-read."
+  details: "No change: no run submission path moved."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:51.465513Z"
+  kind: reread
+  status: pass
+  method: "Searched for ge-ingest, matcher, proxy.ts, harnesses and mcp; read the three matcher-exempt webhook bullets against web/src/proxy.ts at this head. The change adds mcp-catalog/servers to the streamed upload paths, whose bridge handler still reads the session or key, and leaves the exempt routes alone. The rest of the note was not re-read."
+  details: "No change: no route becomes reachable without a session or key."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:52.859080Z"
+  kind: reread
+  status: pass
+  method: "Searched for tables/__init__, include_router, main.py and cache boundary; tables/__init__.py appears only in the frontmatter sources and no passage names the API's routers. The rest of the note was not re-read."
+  details: "No change: task QA reads no catalogue table or route."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-473-mcp-catalog-m1"
+  at: "2026-12-06T02:01:54.340479Z"
+  kind: reread
+  status: pass
+  method: "Searched for openapi.json; its one sentence names the custom benchmark, fork and private-version routes, which this change leaves alone. The rest of the note was not re-read."
+  details: "No change: the roster schema names no catalogue route."

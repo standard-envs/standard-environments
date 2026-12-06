@@ -475,6 +475,20 @@ describe("API-key bridge (TM-01)", () => {
     expect((await second).status).toBe(201);
   });
 
+  it("lets a key push an MCP server archive up to the 32 MiB the API accepts", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 201 }));
+    const push = (bytes: number) => forwardApiKeyRequest(
+      new Request("https://ge.test/api/ge/mcp-catalog/servers", {
+        method: "POST",
+        headers: { authorization: "Bearer ge-sk-0123456789ab.secret", "content-length": String(bytes) },
+      }),
+      ["mcp-catalog", "servers"], configuration, "ge-sk-0123456789ab.secret", fetcher,
+    );
+    expect((await push(2 * 1024 * 1024)).status).toBe(201);
+    expect((await push(33 * 1024 * 1024)).status).toBe(413);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it("caps one key's uploads in flight", async () => {
     const holds: Array<() => void> = [];
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {

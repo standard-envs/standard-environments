@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Protocol
+from urllib.parse import quote
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -136,12 +138,62 @@ async def owned(
     return row
 
 
-async def version_files(storage: ObjectStorage, row: HarnessVersion) -> SourceFiles:
-    """Verify a CAS archive before using its files."""
+class StoredArchive(Protocol):
+    """A row naming one source archive in CAS by digest and size."""
 
-    def read() -> SourceFiles:
+    @property
+    def digest(self) -> str:
+        """The archive's `sha256:` digest."""
+        ...
+
+    @property
+    def size_bytes(self) -> int:
+        """The archive's compressed length."""
+        ...
+
+
+async def archive_bytes(storage: ObjectStorage, row: StoredArchive) -> bytes:
+    """Read an archive through the store reader, which checks size and digest."""
+
+    def read() -> bytes:
         """The synchronous store reader checks both size and content digest."""
         with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
-            return unpack(handle.read())
+            return handle.read()
 
     return await source_thread(read)
+
+
+async def version_files(storage: ObjectStorage, row: StoredArchive) -> SourceFiles:
+    """Verify a CAS archive before using its files."""
+    data = await archive_bytes(storage, row)
+    return await source_thread(unpack, data)
+
+
+def file_response(files: SourceFiles, path: str, raw: bool) -> Response:
+    """One stored file: exact bytes as an attachment, or a UTF-8 text preview."""
+    if path not in files:
+        raise HTTPException(404, "File not found")
+    content = files[path]
+    if raw:
+        filename = quote(path.rsplit("/", 1)[-1], safe="")
+        return Response(
+            content,
+            media_type="application/octet-stream",
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": (
+                    f"attachment; filename=\"source\"; filename*=UTF-8''{filename}"
+                ),
+            },
+        )
+    if len(content) > 1024 * 1024 or b"\x00" in content:
+        raise HTTPException(
+            422, "File is binary or exceeds 1 MiB; download the archive"
+        )
+    try:
+        content.decode("utf-8")
+    except UnicodeError as exc:
+        raise HTTPException(422, "File is not UTF-8; download the archive") from exc
+    return Response(
+        content, media_type="text/plain", headers={"X-Content-Type-Options": "nosniff"}
+    )

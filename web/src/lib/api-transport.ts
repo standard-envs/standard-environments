@@ -278,9 +278,9 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** POST uploads streamed through the bridge: bundles, overlays, analyses, harness
- *  archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/];
+/** POST uploads streamed through the bridge: bundles, overlays, analyses, harness and
+ *  MCP server archives, and documentation images and videos. */
+const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
@@ -320,7 +320,8 @@ const MAX_DOC_IMAGE_REQUEST_BYTES = 8 * 1024 * 1024 + 64 * 1024;
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
-  if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
+  // Both mirror MAX_ARCHIVE in packages/ge-core/src/ge_core/harness_package.py.
+  if (request.method === "POST" && (route === "harnesses/versions" || route === "mcp-catalog/servers")) return 32 * 1024 * 1024;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   // Videos have no size cap (owner's call); the API refuses a body unlike its declared `size`.
   if (request.method === "POST" && route === "docs/videos") return Number.POSITIVE_INFINITY;

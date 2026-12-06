@@ -289,7 +289,7 @@ SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insen
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
-(`POST /bundles`, `/harnesses/versions`, `/docs/images`, `/docs/videos`, `/skill-overlays`,
+(`POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers` (STA-473, 2026-12-05; 32 MiB, like a harness archive), `/docs/images`, `/docs/videos`, `/skill-overlays`,
 `/rounds/{id}/analyses`, `/analyses`, and
 `PUT /uploads/{id}/files/{n}`; `/skill2env/sources/upload` left this list on 2026-11-21 with
 the Skill2Env tile), and six in all (429 past

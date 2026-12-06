@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI, Request
 
 from ge_api import deps
-from ge_api.routers import harnesses
+from ge_api.routers import harnesses, source_admission
 
 
 @pytest.fixture
@@ -116,7 +116,7 @@ async def test_upload_deadline_is_absolute_and_releases_ingress(
     source_app, monkeypatch
 ):
     """Regular chunks cannot renew the deadline, and a timed-out user can retry."""
-    monkeypatch.setattr(harnesses, "UPLOAD_BODY_SECONDS", 0.05, raising=False)
+    monkeypatch.setattr(source_admission, "UPLOAD_BODY_SECONDS", 0.05)
 
     async def drip():
         """Make progress indefinitely, faster than an idle read timeout."""
@@ -180,8 +180,8 @@ async def test_completed_upload_rejects_busy_work_without_unpacking(
 
     unpack = Mock(side_effect=AssertionError("must not expand before admission"))
     monkeypatch.setattr(harnesses, "unpack", unpack)
-    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+    assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+    assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=source_app), base_url="http://test"
@@ -192,14 +192,14 @@ async def test_completed_upload_rejects_busy_work_without_unpacking(
             assert response.status_code == 429, response.text
             unpack.assert_not_called()
     finally:
-        harnesses._SOURCE_SLOTS.release()
-        harnesses._SOURCE_SLOTS.release()
-    assert not harnesses._UPLOAD_USERS
+        source_admission._SOURCE_SLOTS.release()
+        source_admission._SOURCE_SLOTS.release()
+    assert not source_admission._UPLOAD_USERS
 
 
 async def test_oversized_upload_releases_ingress(source_app, monkeypatch):
     """The body cap remains enforced before unpacking and allows a later retry."""
-    monkeypatch.setattr(harnesses, "MAX_ARCHIVE", 8)
+    monkeypatch.setattr(source_admission, "MAX_ARCHIVE", 8)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=source_app), base_url="http://test"
     ) as client:
@@ -256,21 +256,21 @@ async def test_cancelled_upload_retains_admission_until_worker_finishes(
             assert not task.done(), "request released admission before its worker ended"
             refused = await client.post("/harnesses/versions", content=b"archive")
             assert refused.status_code == 429
-            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+            assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
             try:
-                assert not harnesses._SOURCE_SLOTS.acquire(blocking=False)
+                assert not source_admission._SOURCE_SLOTS.acquire(blocking=False)
             finally:
-                harnesses._SOURCE_SLOTS.release()
+                source_admission._SOURCE_SLOTS.release()
             release.set()
             with pytest.raises(asyncio.CancelledError, match="original cancellation"):
                 await asyncio.wait_for(task, 2)
             ingest.assert_not_awaited()
-            assert not harnesses._SOURCE_USERS
-            assert not harnesses._UPLOAD_USERS
-            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-            harnesses._SOURCE_SLOTS.release()
-            harnesses._SOURCE_SLOTS.release()
+            assert not source_admission._SOURCE_USERS
+            assert not source_admission._UPLOAD_USERS
+            assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+            assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+            source_admission._SOURCE_SLOTS.release()
+            source_admission._SOURCE_SLOTS.release()
             await asyncio.sleep(0)
             assert not errors
         finally:
@@ -348,8 +348,8 @@ async def test_public_file_admission_is_separate_and_releases_errors(
 
     read = AsyncMock(side_effect=[ValueError("missing file"), b"print(42)\n"])
     monkeypatch.setattr(harnesses, "source_file", read)
-    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
+    assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+    assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
     try:
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=source_app), base_url="http://test"
@@ -360,8 +360,8 @@ async def test_public_file_admission_is_separate_and_releases_errors(
             retried = await client.get("/harnesses/codex/file", params=params)
             assert retried.status_code == 200
     finally:
-        harnesses._SOURCE_SLOTS.release()
-        harnesses._SOURCE_SLOTS.release()
+        source_admission._SOURCE_SLOTS.release()
+        source_admission._SOURCE_SLOTS.release()
 
 
 async def test_cancelled_public_file_retains_reader_until_worker_finishes(
@@ -471,16 +471,16 @@ async def test_cancelled_cas_write_retains_admission_without_publishing(
             assert not task.done(), "CAS worker outlived source admission"
             refused = await client.post("/harnesses/versions", content=archive)
             assert refused.status_code == 429
-            assert "alice" in harnesses._SOURCE_USERS
-            assert "alice" in harnesses._UPLOAD_USERS
+            assert "alice" in source_admission._SOURCE_USERS
+            assert "alice" in source_admission._UPLOAD_USERS
             release.set()
             with pytest.raises(asyncio.CancelledError, match="original cancellation"):
                 await asyncio.wait_for(task, 2)
             reserve.assert_awaited_once()
             session.execute.assert_not_awaited()
             session.commit.assert_not_awaited()
-            assert not harnesses._SOURCE_USERS
-            assert not harnesses._UPLOAD_USERS
+            assert not source_admission._SOURCE_USERS
+            assert not source_admission._UPLOAD_USERS
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)

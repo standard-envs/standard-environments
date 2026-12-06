@@ -42,6 +42,9 @@ describe("proxy matcher", () => {
   it.each([
     ["/api/ge/harnesses/versions", false],
     ["/api/ge/harnesses/versions/v1", true],
+    ["/api/ge/mcp-catalog/servers", false],
+    ["/api/ge/mcp-catalog/servers/x", true],
+    ["/api/ge/mcp-catalog", true],
     ["/api/ge/bundles", false],
     ["/api/ge/skill-overlays", false],
     ["/api/ge/docs/images", false],
