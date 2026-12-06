@@ -60,6 +60,13 @@ def _session() -> AsyncMock:
     return AsyncMock(spec=AsyncSession)
 
 
+def _round_session(row: CompletedRound) -> AsyncMock:
+    """A mocked session whose `get` finds *row* only under its own primary key."""
+    session = _session()
+    session.get.side_effect = lambda _model, key: row if key == row.round_id else None
+    return session
+
+
 def _attempt(job_id: UUID, task_id: UUID) -> RunGroupAttemptExecutionRead:
     """One lineage row, shaped as the attempt history read returns it."""
     return RunGroupAttemptExecutionRead(
@@ -206,30 +213,32 @@ async def test_a_round_with_an_unreadable_member_is_unavailable(
 ) -> None:
     """Every member of a round must be visible, or the round is a 404."""
     first, second = Trial(trial_id=uuid4()), Trial(trial_id=uuid4())
-    session = _session()
-    session.get.return_value = CompletedRound(
-        round_id=uuid4(), member_trial_ids=[first.trial_id, second.trial_id]
+    round_id = uuid4()
+    session = _round_session(
+        CompletedRound(
+            round_id=round_id, member_trial_ids=[first.trial_id, second.trial_id]
+        )
     )
     session.scalars.return_value = [first, second][:visible]
 
     if refused:
         with pytest.raises(HTTPException) as over:
-            await _resolve(session, "round", uuid4())
+            await _resolve(session, "round", round_id)
         assert (over.value.status_code, over.value.detail) == (404, "Round unavailable")
     else:
-        assert (await _resolve(session, "round", uuid4()))[2] == [first, second]
+        assert (await _resolve(session, "round", round_id))[2] == [first, second]
 
 
 async def test_a_round_reads_its_members_beside_their_added_gradings() -> None:
     """A round's trial read takes its members and the trials of their added gradings."""
     member, grading = Trial(trial_id=uuid4()), Trial(trial_id=uuid4())
-    session = _session()
-    session.get.return_value = CompletedRound(
-        round_id=uuid4(), member_trial_ids=[member.trial_id]
+    round_id = uuid4()
+    session = _round_session(
+        CompletedRound(round_id=round_id, member_trial_ids=[member.trial_id])
     )
     session.scalars.return_value = [member, grading]
 
-    got = await _resolve(session, "round", uuid4())
+    got = await _resolve(session, "round", round_id)
 
     assert got[2] == [member, grading]
     sql = _sql(session.scalars.await_args.args[0])
@@ -664,9 +673,8 @@ async def test_a_jobs_copied_gateway_usage_stays_only_on_its_sole_trial(
     monkeypatch: pytest.MonkeyPatch, job_trials: int | None, kept: bool
 ) -> None:
     """A job-wide usage total is a trial's own only when it was the job's sole trial."""
-    # Review note: test_observability_snapshot.py hands `_project_trial` its count and
-    # job. This pins where `indexed_snapshot` gets them; mutants on that wiring
-    # (missing-count default, dropped GROUP BY, job not passed) passed that file.
+    # test_observability_snapshot.py hands `_project_trial` its count and job; this
+    # pins where `indexed_snapshot` gets them.
     seen: list[tuple[str, str]] = []
     session, world = await _snapshot_world(
         monkeypatch,
