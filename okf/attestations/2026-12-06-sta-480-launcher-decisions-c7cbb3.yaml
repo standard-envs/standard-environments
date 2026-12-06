@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-480-launcher-decisions"
+  at: "2026-12-06T04:17:01.677047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for publication-lifecycle, planReplica, planStop, createStopper, startReconciled and publication-launcher-wiring; found no matches and did not reread either note in full."
+  details: "The Zero note records lifecycle decision extraction and mocked ordering coverage; it does not change the listed dependent notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-480-launcher-decisions"
+  at: "2026-12-06T04:17:01.677047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for publication-lifecycle, planReplica, planStop, createStopper, startReconciled and publication-launcher-wiring; found no matches and did not reread either note in full."
+  details: "The Zero note records lifecycle decision extraction and mocked ordering coverage; it does not change the listed dependent notes."

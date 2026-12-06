@@ -9,6 +9,7 @@ import {Connector} from '@google-cloud/cloud-sql-connector';
 import {serveConnector, type CloudSqlProxy} from './cloud-sql-proxy.ts';
 import {PUBLICATION_NAME} from './publication.ts';
 import {publicationConnection, reconcileReplica, watchPublication, type PublicationOptions} from './publication-fingerprint.ts';
+import {createStopper, startReconciled} from './publication-lifecycle.ts';
 
 /** Start Zero with its Cloud SQL connector and query server under one lifecycle. */
 async function main(): Promise<void> {
@@ -39,21 +40,22 @@ async function main(): Promise<void> {
     upstream = {url: url.href};
   }
   const children: ReturnType<typeof spawn>[] = [];
-  let stopping = false;
-  /** Stop every child before releasing connector sockets. */
-  async function stop(code: number): Promise<void> {
-    if (stopping) return;
-    stopping = true;
-    proxy?.shuttingDown();
-    await publication.close();
-    await stopChildren(children);
-    // Neither await above rejects (stopChildren waits on exit events, postgres.js end() resolves),
-    // so the proxy and connector always close here; the review finding asking for try/finally does not hold.
-    proxy?.close();
-    connector.close();
-    await rm(operatorDirectory, {recursive: true, force: true});
-    process.exitCode = code;
-  }
+  const {stop, isStopping} = createStopper({
+    /** Mark the optional connector proxy as shutting down. */
+    proxyShutdown() {proxy?.shuttingDown();},
+    /** Close the listener before releasing its connector. */
+    closePublication() {return publication.close();},
+    /** Wait for every child to exit. */
+    stopChildren() {return stopChildren(children);},
+    /** Release the optional proxy after the children exit. */
+    closeProxy() {proxy?.close();},
+    /** Release the Cloud SQL connector. */
+    closeConnector() {connector.close();},
+    /** Remove the private operator socket directory. */
+    removeOperator() {return rm(operatorDirectory, {recursive: true, force: true});},
+    /** Preserve the stop reason as the launcher's exit code. */
+    setExitCode(code) {process.exitCode = code;},
+  });
   const publication = watchPublication(PUBLICATION_NAME, publicationConnection(upstream), /** Stop Zero after a committed publication change. */ () => {
     console.log('published tables changed: restarting to resync');
     void stop(1);
@@ -69,20 +71,24 @@ async function main(): Promise<void> {
   try {
     published = await publication.start();
   } catch (error) {
-    if (stopping) return;
+    if (isStopping()) return;
     await stop(1);
     throw error;
   }
-  if (stopping) return;
-  Object.assign(env, epochEnvironment(published));
-  if (await reconcileReplica(replicaFile, published) === 'reset') console.log(`published tables changed: replica ${replicaFile} deleted, zero-cache will copy afresh`);
-  if (stopping) return;
-  const root = dirname(dirname(fileURLToPath(import.meta.url)));
-  children.push(spawn(process.execPath, ['--experimental-strip-types', join(root, 'src/server.ts')], {env, stdio: 'inherit'}),
-    spawn(process.execPath, [join(root, 'node_modules/@rocicorp/zero/out/zero/src/cli.js')], {env, stdio: 'inherit'}));
-  for (const child of children) {
-    child.on('error', () => stop(1));
-    child.on('exit', code => stop(code ?? 1));
-  }
+  await startReconciled(isStopping, /** Set the publication epoch and reconcile before either child starts. */ () => {
+    Object.assign(env, epochEnvironment(published));
+    return reconcileReplica(replicaFile, published);
+  },
+  /** Report a reset before checking whether shutdown started. */ result => {
+    if (result === 'reset') console.log(`published tables changed: replica ${replicaFile} deleted, zero-cache will copy afresh`);
+  }, /** Start and supervise both children. */ () => {
+    const root = dirname(dirname(fileURLToPath(import.meta.url)));
+    children.push(spawn(process.execPath, ['--experimental-strip-types', join(root, 'src/server.ts')], {env, stdio: 'inherit'}),
+      spawn(process.execPath, [join(root, 'node_modules/@rocicorp/zero/out/zero/src/cli.js')], {env, stdio: 'inherit'}));
+    for (const child of children) {
+      child.on('error', /** Stop on a child startup error. */ () => stop(1));
+      child.on('exit', /** Stop when either child exits. */ code => stop(code ?? 1));
+    }
+  });
 }
 main().catch(error => {console.error(error); process.exit(1);});
