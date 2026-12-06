@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -364,8 +364,12 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
 
     lock_conn = Mock()
     lock_conn.scalar = AsyncMock(return_value=True)
-    lock_conn.scalars = AsyncMock(return_value=_Rows(["gair/agency", "mercor/apex"]))
-    lock_conn.execute = AsyncMock()
+    plan = Mock()
+    plan.scalar_one.return_value = [{"Plan": {"Total Cost": 1.0}}]
+    drifted = Mock()
+    drifted.scalars.return_value = _Rows(["gair/agency", "mercor/apex"])
+    lock_conn.execute = AsyncMock(side_effect=[plan, drifted, None])
+    lock_conn.begin_nested = Mock(return_value=nullcontext())
     lock_conn.rollback = AsyncMock()
     lock_conn.commit = AsyncMock()
 
@@ -458,7 +462,7 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
         {("org", "gair/agency-task"), ("fork", "f1")},
         {("org", "mercor/apex-task"), ("fork", "f1")},
     ]
-    drift_sql = _compile(lock_conn.scalars.await_args.args[0])
+    drift_sql = _compile(lock_conn.execute.await_args_list[1].args[0])
     assert "DISTINCT ON (canonical_dataset_publications.name)" in drift_sql
     assert (
         "canonical_dataset_publications.dataset_id = "
@@ -476,7 +480,7 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
     # When another worker already holds the startup lock, skip immediately.
     busy_conn = Mock()
     busy_conn.scalar = AsyncMock(return_value=False)
-    busy_conn.scalars = AsyncMock()
+    busy_conn.execute = AsyncMock()
     busy_conn.rollback = AsyncMock()
 
     @asynccontextmanager
@@ -495,7 +499,7 @@ async def test_reconcile_publication_current_flags_repairs_drifted_names_at_star
         )
         == 0
     )
-    busy_conn.scalars.assert_not_awaited()
+    busy_conn.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio
