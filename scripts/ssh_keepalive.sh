@@ -10,6 +10,10 @@ cutoff=361
 # Tests scale the clock; production keeps 5 s to TERM and 1 s to KILL.
 probe_deadline=${GE_SSH_PROBE_DEADLINE:-5}
 probe_grace=${GE_SSH_PROBE_GRACE:-1}
+# A bad override must not remove the deadline: only positive numbers are read.
+positive() { awk -v v="$1" 'BEGIN { exit !(v ~ /^[0-9]+(\.[0-9]+)?$/ && v + 0 > 0) }'; }
+positive "$probe_deadline" || probe_deadline=5
+positive "$probe_grace" || probe_grace=1
 host=
 port=
 warn_only=0
