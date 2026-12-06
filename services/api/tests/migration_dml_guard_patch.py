@@ -379,6 +379,8 @@ def _arg_exposes_dict(
     unsafe_get_keys: Collection[str] | None = None,
 ) -> bool:
     """True if `expr` passes a tracked dictionary outside `.keys`/safe `.get` reads."""
+    # Rule 8: sys.modules.get(...).__dict__ reflection stays unchased;
+    # the guard lints our migrations (0 matches via rg in migrations/).
     if is_dict(expr):
         return True
     if (
@@ -734,7 +736,7 @@ def is_sa_monkeypatched(
             ):
                 call_candidates.append(node)
             if any(
-                isinstance(a, (ast.Name, ast.Attribute, ast.Subscript, ast.Call))
+                not isinstance(a, ast.Constant)
                 for a in (*node.args, *(kw.value for kw in node.keywords))
             ):
                 arg_calls.append(node)

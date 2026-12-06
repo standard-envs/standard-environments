@@ -382,6 +382,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         b_aliases: dict[str, str],
         rebound: set[str] | None = None,
         trailing: Sequence[ast.stmt] = (),
+        escaped_out: set[str] | None = None,
     ) -> dict[str, str]:
         """Walk a nested block inheriting dict bindings and merge aliases."""
         b_dicts = st.dicts - rebound if rebound else st.dicts
@@ -397,8 +398,11 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         )
         seen = walk_stmts(block, b_env, b_aliases, ctx)
         _sql.merge_aliases(st.aliases, seen)
-        if block_esc and st.branch_escaped is not None:
-            st.branch_escaped.update(block_esc)
+        if block_esc:
+            if st.branch_escaped is not None:
+                st.branch_escaped.update(block_esc)
+            if escaped_out is not None:
+                escaped_out.update(block_esc)
         if rebound:
             st.dicts.intersection_update(b_dicts | rebound)
         return seen
@@ -554,7 +558,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         iter_sql = _sql.eval_sql_expr(stmt.iter, st.env, _sa.sa_refs(st.aliases))
         loop_targets = _sql.target_names(stmt.target)
         body_mutated = _sa.mutated_names(stmt.body)
-        iter_mutated = body_mutated | escaped_container_names(stmt.body, st.dicts)
+        iter_mutated = body_mutated | escaped_container_names(
+            stmt.body, st.dicts, st.env, get_container_shadows() if st.dicts else ()
+        )
         iter_refs = {n.id for n in ast.walk(stmt.iter) if isinstance(n, ast.Name)}
         if iter_refs & iter_mutated:
             iter_sql = None
@@ -621,6 +627,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             drop_sa: set[str],
             src_nodes: list[ast.stmt],
             rebound: set[str] | None = None,
+            escaped_out: set[str] | None = None,
         ) -> None:
             """Walk one try branch with dropped SQL and SA bindings."""
             if not block:
@@ -630,23 +637,40 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             b_aliases = _sa.copy_aliases_dropping_sa(
                 st.aliases, drop_sa, src_nodes, drop_fresh=rebound or ()
             )
-            _walk_block(st, block, b_env, b_aliases, rebound, later_stmts)
+            _walk_block(
+                st,
+                block,
+                b_env,
+                b_aliases,
+                rebound,
+                later_stmts,
+                escaped_out=escaped_out,
+            )
 
-        _walk_block(st, stmt.body, st.env, st.aliases, trailing=later_stmts)
-        try_mut = _sa.mutated_names(stmt.body)
+        try_esc: set[str] = set()
+        _walk_block(
+            st, stmt.body, st.env, st.aliases, trailing=later_stmts, escaped_out=try_esc
+        )
+        try_mut = _sa.mutated_names(stmt.body) | try_esc
         try_sa = _sa.mutated_names(stmt.body, include_calls=False)
+        pre_esc = set(try_esc)
         handlers: list[ast.stmt] = []
         for handler in stmt.handlers:
             h_names = {handler.name} if handler.name else set()
             walk_try_branch(
-                handler.body, try_mut | h_names, try_sa | h_names, stmt.body, h_names
+                handler.body,
+                try_mut | h_names,
+                try_sa | h_names,
+                stmt.body,
+                h_names,
+                escaped_out=pre_esc,
             )
             handlers.extend(handler.body)
-        walk_try_branch(stmt.orelse, try_mut, try_sa, stmt.body)
+        walk_try_branch(stmt.orelse, try_mut, try_sa, stmt.body, escaped_out=pre_esc)
         pre_fin = [*stmt.body, *handlers, *stmt.orelse]
         walk_try_branch(
             stmt.finalbody,
-            _sa.mutated_names(pre_fin),
+            _sa.mutated_names(pre_fin) | pre_esc,
             _sa.mutated_names(pre_fin, include_calls=False),
             pre_fin,
         )

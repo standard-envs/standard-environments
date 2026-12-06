@@ -432,9 +432,7 @@ def eval_sql_expr(
             return _eval_percent_format(node.left, node.right, env, sa_refs)
         return None
     if isinstance(node, (ast.Tuple, ast.List)):
-        if isinstance(node, ast.List) and any(
-            isinstance(elt, (ast.List, ast.Dict, ast.Set)) for elt in node.elts
-        ):
+        if any(isinstance(elt, (ast.List, ast.Dict, ast.Set)) for elt in node.elts):
             return None
         elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
         flat = flatten_sql_vals(elt_vals)
@@ -953,8 +951,7 @@ def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
     p = target_prefix
     prefixes = (
         *attr_prefixes(p),
-        f"{ATTR_CLEAR_PREFIX}attr:{p}.",
-        f"{ATTR_CLEAR_PREFIX}attr:{p}[",
+        *(f"{ATTR_CLEAR_PREFIX}{prefix}" for prefix in attr_prefixes(p)),
     )
     for key in [k for k in aliases if k.startswith(prefixes)]:
         aliases.pop(key, None)

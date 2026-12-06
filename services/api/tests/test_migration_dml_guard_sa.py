@@ -771,6 +771,14 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         '    mutate(globals().get("ns"))\n'
         '    op.execute(sa.text("SELECT 1"))\n',
     ),
+    (
+        "list_wrapped_sa_dict_call_patch",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    patch([sa.__dict__])\n"
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
 ]
 
 

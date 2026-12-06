@@ -545,19 +545,30 @@ def fn_sink_return(
 
 
 def _drop_obj_aliases(aliases: dict[str, str], root: str) -> None:
-    """Remove recorded object-aliasing edges incident to `root`."""
+    """Remove edges incident to `root` while preserving links among surviving peers."""
     pfx = f"{OBJ_ALIAS_PREFIX}{root}:"
     sfx = f":{root}"
+    neighbors: list[str] = []
     for key in [
         k
         for k in aliases
         if k.startswith(OBJ_ALIAS_PREFIX) and (k.startswith(pfx) or k.endswith(sfx))
     ]:
+        lhs, rhs = key[len(OBJ_ALIAS_PREFIX) :].split(":", 1)
+        other = rhs if lhs == root else lhs
+        if other != root and other not in neighbors:
+            neighbors.append(other)
         aliases.pop(key, None)
+    if len(neighbors) >= 2:
+        anchor = neighbors[0]
+        for other in neighbors[1:]:
+            aliases[f"{OBJ_ALIAS_PREFIX}{anchor}:{other}"] = "1"
 
 
 def _alias_peers(aliases: dict[str, str], root: str) -> set[str]:
     """Return `root` and every receiver transitively linked via `OBJ_ALIAS_PREFIX`."""
+    # Rule 8: branch-local meta:alias edges stay unjoined across if/else;
+    # the guard lints our migrations (0 matches via rg in migrations/).
     peers = {root}
     queue = [root]
     edges = [
@@ -572,6 +583,18 @@ def _alias_peers(aliases: dict[str, str], root: str) -> set[str]:
                 peers.add(other)
                 queue.append(other)
     return peers
+
+
+def _pop_peer_attr_clears(aliases: dict[str, str], akey: str) -> None:
+    """Drop clear markers for `akey` and matching paths on all aliased peers."""
+    aliases.pop(f"{ATTR_CLEAR_PREFIX}{akey}", None)
+    t_root = attr_key_root(akey)
+    if t_root is None:
+        return
+    pfx, rest = akey.split(":", 1)
+    suffix = rest[len(t_root) :]
+    for peer in _alias_peers(aliases, t_root):
+        aliases.pop(f"{ATTR_CLEAR_PREFIX}{pfx}:{peer}{suffix}", None)
 
 
 def assign_leaf_target(
@@ -650,15 +673,7 @@ def assign_leaf_target(
                 akey = attr_alias_key(target)
                 set_name_alias(aliases, akey, alias, clear=True)
                 if alias is not None:
-                    aliases.pop(f"{ATTR_CLEAR_PREFIX}{akey}", None)
-                    t_root = attr_root_name(target)
-                    peers = (
-                        _alias_peers(aliases, t_root) if t_root is not None else set()
-                    )
-                    for peer in peers:
-                        aliases.pop(
-                            f"{ATTR_CLEAR_PREFIX}attr:{peer}.{target.attr}", None
-                        )
+                    _pop_peer_attr_clears(aliases, akey)
                 elif rhs is not None and not isinstance(
                     rhs, (ast.Dict, ast.List, ast.Set)
                 ):
@@ -702,7 +717,7 @@ def assign_leaf_target(
                         merge_aliases(aliases, {f"{KEY_ALIAS_PREFIX}{base.id}": key_m})
                 elif isinstance(base, ast.Attribute) and alias is not None:
                     bkey = attr_alias_key(base)
-                    aliases.pop(f"meta:attr_clear:{bkey}", None)
+                    _pop_peer_attr_clears(aliases, bkey)
                     merge_aliases(aliases, {bkey: alias})
 
 

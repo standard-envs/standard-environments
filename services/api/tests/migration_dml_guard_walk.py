@@ -373,6 +373,34 @@ def _scan_container_escapes(
             )
         ):
             return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        gens = node.generators
+        if gens:
+            _scan_container_escapes(gens[0].iter, tracked, out, dict_key_only, shadowed)
+        comp_locals: set[str] = set()
+        for idx, gen in enumerate(gens):
+            comp_locals.update(_sql.target_names(gen.target))
+            sub_t = tracked - comp_locals
+            if not sub_t:
+                return
+            sub_dk = dict_key_only & sub_t
+            sub_sh = shadowed | (comp_locals & CONTAINER_BUILTINS)
+            if idx > 0:
+                _scan_container_escapes(gen.iter, sub_t, out, sub_dk, sub_sh)
+            for cond in gen.ifs:
+                _scan_container_escapes(cond, sub_t, out, sub_dk, sub_sh)
+        sub_t = tracked - comp_locals
+        if sub_t:
+            sub_dk = dict_key_only & sub_t
+            sub_sh = shadowed | (comp_locals & CONTAINER_BUILTINS)
+            elts = (
+                (node.key, node.value)
+                if isinstance(node, ast.DictComp)
+                else (node.elt,)
+            )
+            for elt in elts:
+                _scan_container_escapes(elt, sub_t, out, sub_dk, sub_sh)
+        return
     if (
         isinstance(node, ast.Subscript)
         and isinstance(node.ctx, ast.Load)

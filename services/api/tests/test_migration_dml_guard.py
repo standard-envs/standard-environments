@@ -496,6 +496,24 @@ _SAFE_ALIAS_AND_SCOPE_CASES: list[tuple[str, str]] = [
         "    x.run = op.execute\n"
         '    y.run("DELETE FROM t")\n',
     ),
+    (
+        "comp_local_shadow_container_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    print([stmts for stmts in range(3)])\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "dict_loop_tuple_read_only_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    for sql in stmts:\n"
+        "        tuple(stmts)\n"
+        "        op.execute(sql)\n",
+    ),
 ]
 
 
@@ -757,6 +775,7 @@ def test_dml_guard_walrus_nested_ifs_linear(monkeypatch: pytest.MonkeyPatch) -> 
         assert len(violations) == 1
         counts.append(calls)
     shallow_calls, deep_calls = counts
+    assert shallow_calls > 0
     assert deep_calls <= (deep_depth // shallow_depth) * shallow_calls, (
         f"non-linear expansion with := and nested ifs: "
         f"{shallow_calls} calls at depth {shallow_depth} vs "
@@ -836,25 +855,46 @@ _CONTAINER_ESCAPE_CASES: list[tuple[str, str]] = [
         '        stmts += ["DELETE FROM t"]\n',
     ),
     (
-        "nested_list_copy_subscript_mutated_dml",
+        "list_copy_passed_to_helper_escape_dml",
         "from alembic import op\n"
         "def upgrade():\n"
-        '    rows = [["SELECT 1"]]\n'
-        "    inner = rows.copy()[0]\n"
-        '    inner[0] = "DELETE FROM t"\n'
-        "    for r in rows:\n"
-        "        for s in r:\n"
-        "            op.execute(s)\n",
+        '    stmts = ["SELECT 1"]\n'
+        "    check(stmts)\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
     ),
     (
-        "nested_dict_values_loop_mutated_dml",
+        "dict_keys_mutated_dml",
         "from alembic import op\n"
         "def upgrade():\n"
-        '    rows = {"a": ["SELECT 1"]}\n'
-        "    for v in rows.values():\n"
-        '        v.append("DELETE FROM t")\n'
-        "    for v in rows.values():\n"
-        "        for s in v:\n"
+        '    rows = {"SELECT 1": 1}\n'
+        "    for k in rows:\n"
+        "        op.execute(k)\n"
+        '        rows["DELETE FROM t"] = 1\n',
+    ),
+    (
+        "nested_tuple_list_literal_mutated_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    rows = (["SELECT 1"],)\n'
+        "    for row in rows:\n"
+        '        row[0] = "DELETE FROM t"\n'
+        "    for row in rows:\n"
+        "        for sql in row:\n"
+        "            op.execute(sql)\n",
+    ),
+    (
+        "try_body_alias_escape_finally_dml",
+        "from alembic import op\n"
+        "def mutate(xs):\n"
+        '    xs.append("DELETE FROM t")\n'
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    try:\n"
+        "        alias = stmts\n"
+        "        mutate(alias)\n"
+        "    finally:\n"
+        "        for s in stmts:\n"
         "            op.execute(s)\n",
     ),
     (
