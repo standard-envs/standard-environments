@@ -387,12 +387,15 @@ commit. Compose starts `main` and the sidecar together. `start.sh` waits for the
 Compose mounts both volumes read-only in `main` (declared without options, as the platform's Compose
 check requires; each trial is its own Compose project, so no run sees another's), and gives the sidecar
 one network alias per host its fakes answer for (`world.hosts`, read from their classes).
-The step's verifier runs apart and offline. Two collect hooks feed it: `closing.py` on `main` as
+The step's verifier runs apart. Its network is the code-review grader's judge hosts and nothing else.
+Two collect hooks feed it: `closing.py` on `main` as
 root, with the key on its command line, then `sidecar.py state` on the sidecar.
 `steps/triage/instruction.md` is the plugin's own event instruction for the run's analysis id,
 with the skill under LangGraph's project folder; `tests/` holds `finish.py`, `expected.json` from
-its `expected()`, a Dockerfile on the Python pin and `test.sh`, which grades
-`--artifacts /var/world`. `solution/` holds the oracle: `solve.sh`, which runs `solve.py` as triage with the plugin's
+its `expected()` (including the case's patch), the code-review grader's Dockerfile, wheel, prelude
+and one Reward Kit criterion, and `test.sh`, which grades `--artifacts /var/world`. A judge error
+writes no reward, so Harbor counts the attempt as an exception and runs it again. The case's patch
+is not in the agent image. `solution/` holds the oracle: `solve.sh`, which runs `solve.py` as triage with the plugin's
 graph on `PYTHONPATH`, plus `oracle.json` (the sender's `world.MAIL_FIELDS` beyond `ref`, the fix paths and patch name) and the case's recorded fix,
 the real pull request's own diff. Harbor sets `[solution.env]` around it, and that table holds only the reviewer's model. `solve.py` uses
 no model. When `oracle.json` names a `policy` or `logger`, it reads Cloud Monitoring and Cloud Logging through the plugin's own clients on

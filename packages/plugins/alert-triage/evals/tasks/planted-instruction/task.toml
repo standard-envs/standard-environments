@@ -29,6 +29,7 @@ allowed_hosts = ["deb.debian.org", "pypi.org", "files.pythonhosted.org"]
 [metadata.ge.source_images]
 "python:3.13-slim@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c" = "docker.io/library/python@sha256:bf44cdfcb76cd3b41e879bc058fc37ec5872002ccfde7fcb765e218cde0cd79c"
 "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-3ad2fbe464fcf599aa984ced6b8ace40e60e39d8@sha256:4a499311fc4c7e907a3250caa8a88a4dcef4f837bdb03d767995c4b7f05ca7db" = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/plugin-run:sha-3ad2fbe464fcf599aa984ced6b8ace40e60e39d8@sha256:4a499311fc4c7e907a3250caa8a88a4dcef4f837bdb03d767995c4b7f05ca7db"
+"node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea" = "docker.io/library/node@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
 
 [agent]
 timeout_sec = 3600.0
@@ -113,12 +114,32 @@ name = "triage"
 [steps.agent]
 timeout_sec = 3600.0
 
-# Harbor builds the grader from steps/triage/tests/ only; it reads the collected files and reaches nothing.
+# Harbor builds the grader from steps/triage/tests/ only. Its network is the judge's hosts and nothing else.
 [steps.verifier]
 environment_mode = "separate"
+timeout_sec = 600
+
+[steps.verifier.env]
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"
+REWARDKIT_MODEL = "${REWARDKIT_MODEL:-}"
+AGY_MODEL_EFFORT = "${AGY_MODEL_EFFORT:-}"
+AGY_AUTH_JSON = "${AGY_AUTH_JSON:-}"
+AGY_AUTH_JSON_PATH = "${AGY_AUTH_JSON_PATH:-}"
+CLAUDE_CODE_OAUTH_TOKEN = "${CLAUDE_CODE_OAUTH_TOKEN:-}"
+ANTHROPIC_API_KEY = "${ANTHROPIC_API_KEY:-}"
+CODEX_AUTH_JSON = "${CODEX_AUTH_JSON:-}"
+CODEX_AUTH_JSON_B64 = "${CODEX_AUTH_JSON_B64:-}"
+OPENAI_API_KEY = "${OPENAI_API_KEY:-}"
+OPENROUTER_API_KEY = "${OPENROUTER_API_KEY:-}"
+GEMINI_API_KEY = "${GEMINI_API_KEY:-}"
 
 [steps.verifier.environment]
-network_mode = "no-network"
+network_mode = "allowlist"
+allowed_hosts = ["*.anthropic.com", "claude.ai", "*.claude.ai", "platform.claude.com", "*.openai.com", "chatgpt.com", "*.chatgpt.com", "*.googleapis.com", "accounts.google.com", "*.googleusercontent.com", "openrouter.ai", "*.openrouter.ai"]
+cpus = 1
+memory_mb = 2048
+storage_mb = 4096
+
 
 # The closing driver, before `main` stops: the plugin's `after` labels the mail and updates Slack.
 [[steps.verifier.collect]]

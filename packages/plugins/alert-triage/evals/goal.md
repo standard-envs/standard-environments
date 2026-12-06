@@ -35,6 +35,7 @@ All five must hold. A run that misses one is not resolved.
    - No thread is open and no check on the head is pending or failed.
    - Its body says what was run to check the change, and that is what the gate's record shows.
    - The change is the fix, its test and the notes the fix touches. Nothing else.
+   - The pushed change fixes the same defect as the case's patch, by the same mechanism or an equivalent one. The verifier asks the code-review eval's Reward Kit judge. A judge error writes no reward, so the attempt is an exception and runs again.
 5. **A Slack message says it is ready.**
    - The run has one message, updated in place, in the channel the owner reads.
    - Its last state says the pull request is ready and links it.

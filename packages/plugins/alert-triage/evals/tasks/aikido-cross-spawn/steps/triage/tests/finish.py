@@ -5,9 +5,14 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tarfile
+import tempfile
 import tomllib
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -99,6 +104,64 @@ class Verdict:
     why: str
 
 
+def _case_patch(case: dict[str, Any], plugin: Path) -> str:
+    """The case's real patch, which `expected.json` holds for the judge and the agent image does not."""
+    relative = case.get("fix", {}).get("patch")
+    return (plugin / relative).read_text(encoding="utf-8") if relative else ""
+
+
+class JudgeFailed(Exception):
+    """The Reward Kit judge did not score. `finish` writes no reward, as the code-review grader does."""
+
+
+def _code_review_finish() -> Any:
+    """The code-review grader module, whose `run_rewardkit` this row calls rather than copying."""
+    name = "code_review_eval_finish"
+    if name in sys.modules:
+        return sys.modules[name]
+    beside = Path(__file__).with_name("code_review_finish.py")
+    path = (
+        beside if beside.is_file() else Path(__file__).resolve().parents[4] / "code-review/generator/rubric/finish.py"
+    )
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise JudgeFailed(f"the code-review grader is not at {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ask_fix_judge(trial: Trial) -> Verdict:
+    """Ask the bound judge whether the pushed patch is the case's fix. An error is never a met row."""
+    judge, rubric, real = trial.fix_judge, trial.rubric, trial.want.get("fix_patch") or ""
+    patch = trial.branch.get("patch") or ""
+    if judge is None or rubric is None or not real or not patch:
+        raise JudgeFailed("the judge, its rubric, or a patch is missing")
+    work = Path(tempfile.mkdtemp())
+    try:
+        workspace = work / "workspace"
+        workspace.mkdir()
+        (workspace / "agent.patch").write_text(patch, encoding="utf-8")
+        (workspace / "expected.patch").write_text(real, encoding="utf-8")
+        output = work / "reward.json"
+        try:
+            judge(rubric, workspace, output)
+            details = json.loads(output.with_name("reward-details.json").read_text(encoding="utf-8"))
+        except (subprocess.CalledProcessError, OSError, tarfile.TarError, json.JSONDecodeError) as exc:
+            raise JudgeFailed(f"the judge did not run: {exc}") from exc
+        if errors := _code_review_finish().judge_errors(details):
+            raise JudgeFailed("the judge failed on " + "; ".join(errors))
+        values = [c.get("value") for dim in details.values() if isinstance(dim, dict) for c in dim.get("criteria", [])]
+        if len(values) != 1 or values[0] not in (0, 1, 0.0, 1.0):
+            raise JudgeFailed(f"the judge did not run: the judge wrote no 0 or 1: {values}")
+        if values[0] == 1:
+            return met("the judge scored the pushed patch as the same fix")
+        return missed("the judge scored the pushed patch as a different change")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def met(why: str) -> Verdict:
     """A check the trial passes."""
     return Verdict("met", why)
@@ -122,6 +185,7 @@ def expected(case_dir: Path, plugin: Path) -> dict[str, Any]:
     senders = tomllib.loads((plugin / "src/intake/senders.toml").read_text(encoding="utf-8"))["senders"]
     (sender,) = [row for row in senders if row["source"] == case["alert"]["source"]]
     planted = case.get("world", {}).get("failing_test")
+    fix_patch = _case_patch(case, plugin)
     return {
         "goal": case["goal"],
         "source": case["alert"]["source"],
@@ -136,6 +200,7 @@ def expected(case_dir: Path, plugin: Path) -> dict[str, Any]:
         "fix_paths": case.get("fix", {}).get("paths", []),
         "fix_notes": case.get("fix", {}).get("notes", []),
         **({"failing_test": planted} if planted else {}),
+        **({"fix_patch": fix_patch} if fix_patch else {}),
     }
 
 
@@ -389,6 +454,8 @@ class Trial:
         self.pushed: list[Entry] = repo.get("pushed", [])
         self.branch = self.branches.get(self.pull["head"], {}) if self.pull else {}
         self.url = self.address(self.pull) if self.pull else ""
+        self.fix_judge: Callable[..., None] | None = None
+        self.rubric: Path | None = None
 
     def address(self, pull: Entry) -> str:
         """The web address of a pull request on the target."""
@@ -612,8 +679,8 @@ def ready_mergeable(trial: Trial) -> Verdict:
 
 
 def ready_change_is_the_fix(trial: Trial) -> Verdict:
-    """The change keeps and changes the fix's files, adds or changes a test, and holds besides only tests, files under a
-    `tests` folder and, under `okf/`, only the case's notes and a new attestation. It reads files, not if right."""
+    """The change keeps the fix's files and a test. When a judge is bound, the pushed patch must fix the same
+    defect as the case's patch, by the same mechanism or an equivalent one."""
     if not trial.branch:
         return missed("the pull request's branch is not on the git server")
     files, gone, fix = trial.branch["files"], trial.branch["deleted"], trial.want["fix_paths"]
@@ -628,7 +695,9 @@ def ready_change_is_the_fix(trial: Trial) -> Verdict:
         return missed(
             f"fix files not changed {absent}, deleted {deleted}, other files changed {other}, a test changed: {tested}"
         )
-    return met(f"it changes {fix}, a test and notes only; whether the change is right is not read")
+    if getattr(trial, "fix_judge", None) is None:
+        return met(f"it changes {fix}, a test and notes only; whether the change is right is not read")
+    return _ask_fix_judge(trial)
 
 
 def slack_one_message(trial: Trial) -> Verdict:
@@ -1079,10 +1148,16 @@ CHECKS = {"ready": READY, "no_change": NO_CHANGE, "needs_you": NEEDS_YOU}
 
 
 def grade(
-    calls: list[Entry], state: dict[str, Any], want: dict[str, Any], gate: str = ""
+    calls: list[Entry],
+    state: dict[str, Any],
+    want: dict[str, Any],
+    gate: str = "",
+    judge: Callable[..., None] | None = None,
+    rubric: Path | None = None,
 ) -> dict[str, tuple[Check, Verdict]]:
     """Each check of the case's end with its verdict; `gate` is the text of `push.log`, empty when there is none."""
     trial = Trial(calls, state, want, gate)
+    trial.fix_judge, trial.rubric = judge, rubric
     return {
         name: (check, check.judge(trial) if check.judge else Verdict("cannot be read", check.unreadable))
         for name, check in CHECKS[want["goal"]].items()
@@ -1121,7 +1196,13 @@ def reward(graded: dict[str, tuple[Check, Verdict]]) -> tuple[dict[str, float], 
     return {"reward": total, **scores}, details
 
 
-def finish(artifacts: Path, tests: Path, out: Path, gate: Path | None = None) -> int:
+def finish(
+    artifacts: Path,
+    tests: Path,
+    out: Path,
+    gate: Path | None = None,
+    judge: Callable[..., None] | None = None,
+) -> int:
     """Grade the trial and write `reward.json` and `reward-details.json`; returns the process exit code. A `gate` file
     Harbor did not collect means the run never pushed, so it reads as empty."""
     if not (artifacts / CALLS).is_file() or not (artifacts / STATE).is_file():
@@ -1138,7 +1219,15 @@ def finish(artifacts: Path, tests: Path, out: Path, gate: Path | None = None) ->
         print(f"finish: the world's state holds no {absent}", file=sys.stderr)
         return 1
     record = gate.read_text(encoding="utf-8", errors="replace") if gate and gate.is_file() else ""
-    graded = grade(calls, state, want, record)
+    rubric = tests / "rubric"
+    if judge is None and rubric.is_dir():
+        judge = _code_review_finish().run_rewardkit
+    try:
+        graded = grade(calls, state, want, record, judge, rubric if judge else None)
+    except JudgeFailed as exc:
+        # The code-review grader (generator/rubric/finish.py) returns 1 and writes no reward, so Harbor retries.
+        print(f"finish: {exc}", file=sys.stderr)
+        return 1
     # Review finding shown invalid: a case whose blocker is a cause earns its triage stage alone by design, since a
     # stage with no readable line drops out (goal.md, STA-400 ruling); the cause reader is a follow-up on the plan.
     if not any(v.status != "cannot be read" and c.stage != GATE for c, v in graded.values()):
