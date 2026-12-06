@@ -299,6 +299,37 @@ async def test_the_entry_point_follows_a_queue_chain_across_families(
 
 
 @pytest.mark.asyncio
+async def test_the_entry_point_stops_once_a_pass_adds_no_family(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Score traffic queues a new job on a at every scan, each running only on a; the
+    first pass adds no family, so the scan ends there instead of following arrivals."""
+    a = ("o", "a")
+    scans: list[UUID] = []
+
+    async def expand(
+        session: Any, *, families: Any = (), **_: Any
+    ) -> list[tuple[str, str]]:
+        """The named families: every job here runs on a alone."""
+        return sorted(set(families))
+
+    async def run(statement: Any) -> MagicMock:
+        """Answer each queue scan with a job no earlier scan returned."""
+        if "FROM score_refresh_queue" not in str(statement):
+            return _result([])
+        assert len(scans) < 3, "the closure followed new arrivals"
+        scans.append(UUID(int=len(scans) + 1))
+        return _result([(scans[-1],)])
+
+    monkeypatch.setattr(canonical_task_counts, "_expand_families", expand)
+    _members_of_expanded(monkeypatch)
+    session = _session()
+    session.execute = run
+    assert await canonical_task_counts.lock_task_writes(session, families=[a]) == [a]
+    assert len(scans) == 1
+
+
+@pytest.mark.asyncio
 async def test_the_entry_point_holds_the_hop_of_a_family_the_drain_seeds(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

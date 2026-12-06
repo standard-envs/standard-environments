@@ -1918,8 +1918,10 @@ may be refreshed later, and that refresh expands one more hop over fork returns 
 queues that hop's custom-only families (`_defer_custom_only`) for the drain, which
 expands each by its queued and settled runs and a hop again. Since 2026-12-06 (STA-485)
 the entry point repeats the queue scan, the run expansion and the hop until a pass adds
-no job and no family, so a run queued on a family only a run or a hop added is held too;
-the loop ends because the queued jobs and families it reads are finite. Its task stage
+no family, so a run queued on a family only a run or a hop added is held too. A job that
+pass finds runs only on families already held, so new jobs queued on held families do
+not keep it scanning; each further pass adds a family, and the families its reads return
+are finite. Its task stage
 (`lock_task_rows`, one id-ordered pass) also takes the task rows a write's foreign keys
 check (`referenced`: a fork return's fork and parent, the tasks a membership write adds)
 in that check's own `FOR KEY SHARE` mode, since the check waits on a deletion,

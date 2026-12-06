@@ -31,7 +31,7 @@ class _Classifier:
     def __init__(self, response: ClassifierResponse) -> None:
         self.response = response
         self.calls = 0
-        self.requests = []
+        self.requests: list[object] = []
 
     async def classify(self, request):
         self.calls += 1
@@ -178,6 +178,7 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
     report = await task_taxonomy_backfill.backfill_task_taxonomy(
         session, catalog_root=tmp_path, apply=True
     )
+    assert lock.await_args is not None
     assert set(lock.await_args.kwargs["tasks"]) == {locked.task_id}
     assert (locked.domain, locked.category) == ("math", "proof")
     assert (late.domain, late.category) == (None, None)
@@ -190,6 +191,7 @@ def _reloading(task: SimpleNamespace, stored: tuple[str, str], events: list[str]
     labels another writer committed, as `populate_existing` does."""
 
     async def execute(statement):
+        """Apply the stored labels when *statement* reloads *task*'s row."""
         if statement.get_execution_options().get("populate_existing"):
             assert "FROM tasks" in str(statement)
             bound = statement.compile().params.values()
@@ -299,19 +301,29 @@ async def test_fork_backfill_skips_a_fork_labelled_after_its_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A fork labelled between the backfill's read and its lock keeps those labels: it
-    is skipped, not labelled again."""
+    is skipped, not labelled again, while a fork still unlabelled is labelled."""
     from ge_api.services import fork_taxonomy_backfill
 
-    fork, source = SimpleNamespace(task_id=uuid4()), uuid4()
+    fork, fresh, source = (SimpleNamespace(task_id=uuid4()) for _ in range(3))
     rows = MagicMock()
-    rows.all.return_value = [(fork, source)]
+    rows.all.return_value = [(fork, source.task_id), (fresh, source.task_id)]
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
     inherit = AsyncMock(return_value=True)
     monkeypatch.setattr(fork_taxonomy_backfill, "inherit_task_taxonomy", inherit)
-    session = SimpleNamespace(
-        execute=AsyncMock(return_value=rows),
-        scalars=AsyncMock(return_value=[fork.task_id]),
-    )
+
+    async def scalars(statement):
+        """The asked ids a recheck returns: those with an assignment when it asks for
+        one (only *fork*, labelled since the read), all of them when it does not."""
+        bound = statement.compile().params.values()
+        asked = [v for p in bound for v in (p if isinstance(p, list) else [p])]
+        assigned = "task_taxonomy_assignments" in str(statement)
+        return (
+            [i for i in asked if i in {fork.task_id, fresh.task_id}]
+            if not assigned
+            else [i for i in asked if i == fork.task_id]
+        )
+
+    session = SimpleNamespace(execute=AsyncMock(return_value=rows), scalars=scalars)
     report = await fork_taxonomy_backfill.backfill_fork_taxonomy(session, apply=True)
-    inherit.assert_not_awaited()
+    assert [call.args[2] for call in inherit.await_args_list] == [fresh]
     assert report.skipped == (fork.task_id,)

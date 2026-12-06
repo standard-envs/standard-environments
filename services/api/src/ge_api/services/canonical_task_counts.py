@@ -794,13 +794,13 @@ async def lock_task_writes(
         dataset_ids=dataset_ids,
         run_job_ids=run_jobs,
     )
-    # The commit's drain expands any family queued here (a refresh queues its fork hop)
-    # by its queued and settled runs and a fork hop, so the set closes under all three.
+    # The drain expands a queued family by its queued and settled runs and a fork hop,
+    # so repeat both until a pass adds no family; a job found then runs on held ones.
     settled = set(session.info.get(SETTLED_KEY) or ())
     while True:
         jobs = (settled | await _queued_jobs(session, expanded)) - run_jobs
         grown = await _expand_families(session, families=expanded, run_job_ids=jobs)
-        if not jobs and set(grown) <= set(expanded):
+        if set(grown) <= set(expanded):
             break
         run_jobs |= jobs
         expanded = grown
