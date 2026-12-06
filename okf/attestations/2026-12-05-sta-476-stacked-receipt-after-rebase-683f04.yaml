@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the rebased-receipt paragraph after the local review round against scripts/review_receipt.py (_symbolic_head, _stacked_base, the cached series in refusal) and cli/tests/test_review_rebase.py (HEAD push, single pushed-series read, the fixture's mocked _commits); the new sentences on a HEAD push, the trusted unpruned tracking ref and the refused squash-merged parent match the code. The rest of the note was not re-read."
   details: "Names the HEAD push, the trusted last-fetched tracking ref, and the squash-merged parent the commit match still refuses (STA-476 review)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-476-stacked-receipt-after-rebase"
+  at: "2026-12-06T00:40:08.280768Z"
+  kind: reread
+  status: pass
+  method: "Reread the STA-476 commit-match paragraph after review round 1 against scripts/review_receipt.py (_rebased_review_matches: the whole-diff _same_edits return before series, and _series returning None for a merge via _commits) and the .githooks/pre-push receipt loop; the paragraph now says only the commit match refuses a merge, why the whole-diff match does not, and puts 'With neither' after the gh-merge-base and upstream sentences it refers to. The rest of the note was not re-read."
+  details: "Scopes the merge-commit refusal to the commit match, explains why the whole-diff match accepts equal net edits, and reorders the stacked-base sentences (STA-476 review round 1)."

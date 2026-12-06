@@ -777,6 +777,9 @@ def _rebased_review_matches(
         selected = functools.cache(
             functools.partial(_selected_tests, sha, manifest, classifier)
         )
+        # Review (PR 3597), shown invalid: only the commit match below refuses a merge.
+        # Equal net edits mean a merge brought in nothing unreviewed, and refusing it
+        # here would add a refusal that Code rule 14 leaves to the principal.
         if _same_edits(old, new, selected):
             return True
         reviewed, pushed = series(reviewed_base, head), series(base, sha)
