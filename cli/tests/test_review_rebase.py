@@ -253,6 +253,143 @@ def stacked_review(rebased_review, monkeypatch):
     return module, review, commits, diffs, remote
 
 
+@pytest.fixture
+def squash_review(stacked_review, monkeypatch):
+    """Mock a reviewed parent and child, with the parent squashed onto main."""
+    module, review, commits, diffs, remote = stacked_review
+    diffs["parent1"] = {
+        "parent1.py": (
+            "A",
+            "000000",
+            "100644",
+            b"diff --git a/parent1.py b/parent1.py\n--- /dev/null\n"
+            b"+++ b/parent1.py\n@@ -0,0 +1 @@\n+parent1\n",
+        )
+    }
+    diffs["parent2"] = {
+        "parent2.py": (
+            "A",
+            "000000",
+            "100644",
+            b"diff --git a/parent2.py b/parent2.py\n--- /dev/null\n"
+            b"+++ b/parent2.py\n@@ -0,0 +1 @@\n+parent2\n",
+        )
+    }
+    commits["reviewed"] = ["parent1", "parent2", "r1", "r2"]
+    commits["pushed"] = ["p1", "p2"]
+    landed = {**diffs["parent1"], **diffs["parent2"]}
+    main_history = ["squash old-base"]
+    prior_diff = module._review_diffs
+
+    def review_diffs(base, head):
+        """Answer the squashed parent and each reviewed prefix by its endpoints."""
+        if base == "old-base" and head in ("parent1", "parent2"):
+            return (
+                diffs["parent1"]
+                if head == "parent1"
+                else {**diffs["parent1"], **diffs["parent2"]}
+            )
+        if base == "squash^" and head == "squash":
+            return landed
+        return prior_diff(base, head)
+
+    real_run = subprocess.run
+    prior_contains = module._contains
+
+    def contains(ref, commit):
+        """The old reviewed base is an ancestor of the pushed main base."""
+        return (ref, commit) == ("new-base", "old-base") or prior_contains(ref, commit)
+
+    def git(command, **kwargs):
+        """The only landed first-parent commit is the mocked parent squash."""
+        if command[:3] == ["git", "rev-list", "--first-parent"]:
+            return subprocess.CompletedProcess(
+                command, 0, stdout="\n".join(main_history)
+            )
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(module, "_review_diffs", review_diffs)
+    monkeypatch.setattr(module, "_contains", contains)
+    monkeypatch.setattr(module.subprocess, "run", git)
+    return module, review, commits, diffs, remote, landed, main_history
+
+
+def test_squashed_parent_receipt_covers_rebased_child_without_parent_ref(squash_review):
+    """A landed parent squash can stand in for the reviewed parent commits."""
+    module, review, _, _, _, _, _ = squash_review
+    assert module.refusal(review, "pushed", "new-base") is None
+
+
+def test_squashed_parent_receipt_refuses_different_landed_patch(squash_review):
+    """A different change on main is not the reviewed parent squash."""
+    module, review, _, _, _, landed, _ = squash_review
+    status, old_mode, new_mode, patch = landed["parent2.py"]
+    landed["parent2.py"] = (
+        status,
+        old_mode,
+        new_mode,
+        patch.replace(b"+parent2", b"+different"),
+    )
+    assert module.refusal(review, "pushed", "new-base") is not None
+
+
+@pytest.mark.parametrize("history", ["absent", "merge"])
+def test_squashed_parent_requires_a_single_first_parent_commit(squash_review, history):
+    """A missing squash or a merge commit does not represent the parent prefix."""
+    module, review, _, _, _, _, main_history = squash_review
+    main_history[:] = [] if history == "absent" else ["squash old-base other"]
+    assert module.refusal(review, "pushed", "new-base") is not None
+
+
+def test_squashed_parent_requires_the_reviewed_base_in_main(squash_review, monkeypatch):
+    """An unrelated main history cannot supply a matching parent squash."""
+    module, review, _, _, _, _, _ = squash_review
+    monkeypatch.setattr(module, "_contains", lambda *_: False)
+    assert module.refusal(review, "pushed", "new-base") is not None
+
+
+@pytest.mark.parametrize("change", ["missing", "changed", "reordered", "early"])
+def test_squashed_parent_still_requires_reviewed_child_edits(squash_review, change):
+    """The child edits must survive in order without an unrelated early commit."""
+    module, review, commits, diffs, _, _, _ = squash_review
+    if change == "missing":
+        commits["pushed"] = ["p1"]
+    elif change == "changed":
+        diffs["p2"] = {"changed.py": ("A", "000000", "100644", b"different")}
+    elif change == "reordered":
+        commits["pushed"] = ["p2", "p1"]
+    else:
+        commits["pushed"] = ["new", "p1", "p2"]
+    assert module.refusal(review, "pushed", "new-base") is not None
+
+
+def test_squashed_parent_accepts_a_later_review_fix(squash_review):
+    """A fix after the last reviewed child edit remains covered."""
+    module, review, commits, _, _, _, _ = squash_review
+    commits["pushed"] = ["p1", "p2", "fix"]
+    assert module.refusal(review, "pushed", "new-base") is None
+
+
+def test_squashed_parent_ignores_markdown_changes(squash_review):
+    """The existing Markdown exemption applies to the squash comparison."""
+    module, review, _, _, _, landed, _ = squash_review
+    landed["notes.md"] = ("A", "000000", "100644", b"documentation")
+    assert module.refusal(review, "pushed", "new-base") is None
+
+
+def test_squashed_parent_accepts_existing_stacked_base_commit(squash_review):
+    """The existing stacked-base exception also applies before a child edit."""
+    module, review, commits, _, remote, _, _ = squash_review
+    commits["pushed"] = ["fix", "p1", "p2"]
+    remote["refs/remotes/origin/parent"].add("fix")
+    assert (
+        module.refusal(
+            review, "pushed", "new-base", stacked="refs/remotes/origin/parent"
+        )
+        is None
+    )
+
+
 def test_rebased_review_accepts_commits_after_the_reviewed_ones(stacked_review):
     """A review-fix commit after the rebased reviewed commits needs no new review."""
     module, review, commits, _, _ = stacked_review

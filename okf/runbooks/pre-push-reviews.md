@@ -118,9 +118,12 @@ branch is cut from `origin/<parent>`, and `push -u` replaces it only after the h
 run. With neither, or from an older hook, an unmatched commit before the last reviewed
 one is refused. A push of `HEAD` is read as the branch HEAD names. The checker trusts
 the stacked remote-tracking ref as last fetched, even when its branch was deleted on
-the remote and never pruned. A child whose parent was squash-merged into main before
-the child's first push is refused, because the parent's reviewed commits no longer
-appear in the push. This commit match refuses a merge commit in either range. The
+the remote and never pruned. If a parent was squash-merged before the child's first
+push, the checker also accepts a reviewed prefix whose combined patch matches one
+first-parent commit on the pushed base, followed by the reviewed child commits in the
+push. This needs no parent ref; a parent landed in several commits or with changed
+conflict context may still need a new review. This commit match refuses a merge commit
+in either range. The
 whole-diff match above does not, because it compares only the net edits, so a merge
 that leaves them as reviewed brings in nothing unreviewed. A missing commit or a
 failed comparison requires a new review. The existing rule also accepts a reviewed

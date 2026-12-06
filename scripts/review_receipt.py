@@ -755,6 +755,56 @@ def _same_edits(old: Diffs, new: Diffs, selected: Callable[[], set[str]]) -> boo
     return True
 
 
+def _squashed_review_matches(
+    reviewed_base: str,
+    base: str,
+    reviewed: list[tuple[str, Diffs]],
+    pushed: list[tuple[str, Diffs]],
+    stacked: str | None,
+    selected: Callable[[], set[str]],
+) -> bool:
+    """Match a reviewed parent prefix on main, then the remaining child in the push."""
+    if not _contains(base, reviewed_base):
+        return False
+    for split in range(1, len(reviewed)):
+        matched = split
+        for commit, diffs in pushed:
+            if matched < len(reviewed) and _same_edits(
+                reviewed[matched][1], diffs, selected
+            ):
+                matched += 1
+            elif matched < len(reviewed) and not (
+                stacked and _contains(stacked, commit)
+            ):
+                break
+        if matched != len(reviewed):
+            continue
+        parent = _review_diffs(reviewed_base, reviewed[split - 1][0])
+        if not any(not _is_markdown(path) for path in parent):
+            continue
+        rows = subprocess.run(
+            [
+                "git",
+                "rev-list",
+                "--first-parent",
+                "--parents",
+                f"{reviewed_base}..{base}",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.splitlines()
+        for row in rows:
+            fields = row.split()
+            if len(fields) != 2:
+                continue
+            commit = fields[0]
+            landed = _review_diffs(f"{commit}^", commit)
+            if _same_edits(parent, landed, set):
+                return True
+    return False
+
+
 def _rebased_review_matches(
     head: str,
     sha: str,
@@ -798,8 +848,12 @@ def _rebased_review_matches(
             elif matched < len(reviewed) and not (
                 stacked and _contains(stacked, commit)
             ):
-                return False
-        return matched == len(reviewed)
+                break
+        if matched == len(reviewed):
+            return True
+        return _squashed_review_matches(
+            reviewed_base, base, reviewed, pushed, stacked, selected
+        )
     except (ImportError, OSError, subprocess.SubprocessError, ValueError):
         return False
 
