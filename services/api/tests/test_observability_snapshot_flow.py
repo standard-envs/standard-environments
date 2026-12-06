@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 from pydantic import BaseModel
-from row_shape_support import scored_criterion, scored_reward
+from row_shape_support import DIGEST, is_stored_digest, scored_criterion, scored_reward
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -595,9 +595,7 @@ async def _snapshot_world(
             "trials": [] if job_trials is None else [(job.job_id, job_trials)],
             "trial_rewards": [scored_reward(trial.trial_id, "reward", 1.0)],
             "trial_criterion_results": [scored_criterion(trial.trial_id, "c1")],
-            "tasks": [
-                Task(task_id=task_id, org="acme", name="fix", digest="sha256:ab")
-            ],
+            "tasks": [Task(task_id=task_id, org="acme", name="fix", digest=DIGEST)],
         },
         seen,
     )
@@ -632,8 +630,9 @@ async def test_a_snapshot_carries_its_six_parts_for_the_resolved_trials(
         str(trial.trial_id): {"trace_status": "available"}
     }
     assert snapshot["tasks"] == {
-        str(world["task_id"]): {"org": "acme", "name": "fix", "digest": "sha256:ab"}
+        str(world["task_id"]): {"org": "acme", "name": "fix", "digest": DIGEST}
     }
+    assert is_stored_digest(snapshot["tasks"][str(world["task_id"])]["digest"])
     assert snapshot["jobs"][str(world["job"].job_id)]["trial_ids"] == [
         str(trial.trial_id)
     ]
