@@ -1029,6 +1029,9 @@ def _launcher_reads(
     reached: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
     imports: dict[str, frozenset[str]] = {}
 
+    # Review (STA-482), shown invalid: ge-core's tests that run run-analysis's
+    # `ra_report.py` by file name are still selected by the hook's other rules, and a
+    # fallback to every same-named file would bring back the 413-file over-selection.
     def allowed(name: str, path: str, home: str) -> bool:
         """Whether *name* may resolve to *path*: a script the test names by file is the
         repo root's or one in the test's own package *home*, never another package's."""
