@@ -100,12 +100,59 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
   expect(writeText).toHaveBeenCalledWith("# GitHub MCP\n");
 });
 
-it("hides unsafe upstream links and emits url for streamable HTTP transport", /** Verify unsafe URL rejection and HTTP transport TOML fields. */ async () => {
-  renderSource({ upstream: "javascript:alert(1)", transport: "http" });
+it("hides unsafe upstream links and emits url for HTTP and SSE transports", /** Verify unsafe URL rejection plus streamable-http and sse TOML fields. */ async () => {
+  const { unmount } = renderSource({ upstream: "javascript:alert(1)", transport: "http" });
   expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
   expect(screen.getByText(/transport = "streamable-http"/)).toBeVisible();
   expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();
+
+  unmount();
+  renderSource({ transport: "sse" });
+  expect(await screen.findByText(/transport = "sse"/)).toBeVisible();
+  expect(screen.getByText(/url = "<server-url>"/)).toBeVisible();
+});
+
+it("prefers recorded entrypoints over README.md, and falls back to README.md when entrypoints is empty", /** Verify default file selection precedence between entrypoints and README fallback. */ async () => {
+  const trees = [
+    {
+      ...sampleTree,
+      paths: ["README.md", "src/index.ts"],
+      entrypoints: ["src/index.ts"],
+    },
+    {
+      ...sampleTree,
+      paths: ["a-first.txt", "README.md"],
+      sizes: { "a-first.txt": 10, "README.md": 18 },
+      entrypoints: [],
+    },
+  ];
+  for (const treeFixture of trees) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(/** Serve tree with custom entrypoints and revision-pinned file text. */ async (url: string) => {
+        if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(treeFixture);
+        if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+          const params = new URL(url, "http://localhost").searchParams;
+          if (params.get("revision") !== sampleServer.digest) {
+            return Response.json({ detail: "Missing or wrong revision" }, { status: 400 });
+          }
+          const target = params.get("path");
+          return new Response(target === "src/index.ts" ? "export const ok = true;\n" : "# GitHub MCP\n");
+        }
+        if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(sampleServer);
+        return Response.json({ detail: "Not found" }, { status: 404 });
+      }),
+    );
+    const { unmount } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <McpSource slug="github-mcp" />
+      </QueryClientProvider>,
+    );
+    const expectedPath = treeFixture.entrypoints[0] ?? "README.md";
+    expect(await screen.findByRole("region", { name: `Preview ${expectedPath}` })).toBeVisible();
+    unmount();
+  }
 });
 
 it("syncs selected file paths to ?path= and loads non-default files", /** Verify clicking a tree file updates ?path= and fetches its content. */ async () => {

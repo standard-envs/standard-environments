@@ -45,9 +45,9 @@ async function readErrorDetail(response: Response): Promise<string> {
   return typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`;
 }
 
-/** Perform a schema-validated JSON GET against `/mcp-catalog`. */
-async function mcpRequest<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}/mcp-catalog${path}`, { signal });
+/** Perform a schema-validated JSON GET against an MCP catalogue endpoint. */
+async function mcpRequest<T>(url: string, schema: z.ZodType<T>, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, { signal });
   if (!response.ok) {
     throw new ApiRequestError(await readErrorDetail(response), response.status);
   }
@@ -61,17 +61,17 @@ async function mcpRequest<T>(path: string, schema: z.ZodType<T>, signal?: AbortS
 
 /** List all real, distinct MCP servers in the catalogue. */
 export function fetchMcpCatalog(signal?: AbortSignal): Promise<McpServer[]> {
-  return mcpRequest("", mcpServerListSchema, signal);
+  return mcpRequest(`${API_BASE_URL}/mcp-catalog`, mcpServerListSchema, signal);
 }
 
 /** Read metadata for a single MCP server by slug. */
 export function fetchMcpServer(slug: string, signal?: AbortSignal): Promise<McpServer> {
-  return mcpRequest(`/${encodeURIComponent(slug)}`, mcpServerSchema, signal);
+  return mcpRequest(`${API_BASE_URL}/mcp-catalog/${encodeURIComponent(slug)}`, mcpServerSchema, signal);
 }
 
 /** Read the stored CAS file tree for an MCP server. */
 export function fetchMcpTree(slug: string, signal?: AbortSignal): Promise<McpSourceTree> {
-  return mcpRequest(`/${encodeURIComponent(slug)}/tree`, mcpSourceTreeSchema, signal);
+  return mcpRequest(`${API_BASE_URL}/mcp-catalog/${encodeURIComponent(slug)}/tree`, mcpSourceTreeSchema, signal);
 }
 
 /** Build the preview or raw download URL for one MCP source file. */

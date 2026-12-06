@@ -48,6 +48,22 @@ const servers = [
     digest: "sha256:" + "b".repeat(64),
     updated_at: "2026-12-05T12:00:00Z",
   },
+  {
+    slug: "fetch-mcp",
+    name: "Fetch",
+    group: "community/web",
+    language: "rust",
+    transport: "streamable-http",
+    upstream: "https://fetch.invalid/mcp",
+    version_or_pin: null,
+    tool_count: null,
+    needs_credentials: false,
+    description: null,
+    tool_names: [],
+    license: null,
+    digest: "sha256:" + "c".repeat(64),
+    updated_at: "2026-12-05T12:00:00Z",
+  },
 ];
 
 beforeEach(/** Reset fetch before each test. */ () => {
@@ -81,7 +97,10 @@ it("owns its scroll container and renders the MCP catalogue columns", /** Verify
   expect(screen.getByText("typescript")).toBeVisible();
   expect(screen.getByText("stdio")).toBeVisible();
   expect(screen.getByText("14")).toBeVisible();
+  expect(screen.getByText("2")).toBeVisible();
+  expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(2);
   expect(screen.getByText("Required")).toBeVisible();
+  expect(screen.getByText("None")).toBeVisible();
   expect(screen.getByText("Unknown")).toBeVisible();
 });
 
@@ -132,6 +151,25 @@ it("offers a retry control when loading the MCP catalogue fails", /** Verify err
   expect(await screen.findByRole("alert")).toHaveTextContent("Catalogue unavailable");
   await user.click(screen.getByRole("button", { name: "Retry catalogue" }));
   expect(await screen.findByRole("link", { name: "GitHub" })).toBeVisible();
+});
+
+it("keeps previously loaded servers visible when a background refetch fails", /** Verify cached catalogue rows stay mounted beneath an error alert on refresh failure. */ async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(servers))
+    .mockResolvedValueOnce(Response.json({ detail: "Refresh failed" }, { status: 503 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <McpLibrary />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("link", { name: "GitHub" })).toBeVisible();
+  await client.refetchQueries({ queryKey: ["mcp-catalog", "viewer-1"] });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Refresh failed");
+  expect(screen.getByRole("link", { name: "GitHub" })).toBeVisible();
 });
 
 it("maps /mcp and /mcp/[slug] to their docs targets cleanly", /** Verify mcp-library matches only /mcp while mcp-source hosts /mcp/[slug]. */ () => {

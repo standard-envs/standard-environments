@@ -42,15 +42,17 @@ function matchesMcpSearch(server: McpServer, needle: string): boolean {
 /** Render explicit loading, empty, or populated states for the MCP table. */
 function McpCatalogueBody({
   isPending,
+  hasData,
   hasError,
   items,
 }: {
   isPending: boolean;
+  hasData: boolean;
   hasError: boolean;
   items: McpServer[];
 }) {
-  if (isPending) return <p className="text-sm text-muted">Loading MCP servers…</p>;
-  if (hasError) return null;
+  if (!hasData && isPending) return <p className="text-sm text-muted">Loading MCP servers…</p>;
+  if (!hasData && hasError) return null;
   if (items.length === 0) return <p className="text-sm text-muted">No MCP servers match your search.</p>;
 
   return (
@@ -151,7 +153,12 @@ export function McpLibrary() {
             </div>
           )}
 
-          <McpCatalogueBody isPending={catalog.isPending} hasError={!!catalog.error} items={items} />
+          <McpCatalogueBody
+            isPending={catalog.isPending}
+            hasData={catalog.data !== undefined}
+            hasError={!!catalog.error}
+            items={items}
+          />
         </div>
       </div>
     </div>
