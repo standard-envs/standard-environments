@@ -147,6 +147,28 @@ def test_the_case_patch_stays_in_the_verifier() -> None:
     assert REAL not in (task / "steps/triage/instruction.md").read_text(encoding="utf-8")
 
 
+def test_the_patch_probe_runs_when_a_branch_has_a_patch(tmp_path: Path) -> None:
+    """The shell runs the probe as Python, so a branch patch reaches the judge prelude."""
+    script = (TASKS / "error-line-right-fix/steps/triage/tests/test.sh").read_text(encoding="utf-8")
+    line = next(row for row in script.splitlines() if row.startswith("if python3 -c "))
+    command = line.removeprefix("if ").split("; then", 1)[0]
+    held = tmp_path / "state.json"
+    held.write_text(
+        json.dumps({"github-git": {"repos": {"o/r": {"branches": {"b": {"patch": "diff"}}}}}}),
+        encoding="utf-8",
+    )
+    empty = tmp_path / "empty.json"
+    empty.write_text(json.dumps({"github-git": {"repos": {}}}), encoding="utf-8")
+    has = subprocess.run(
+        ["bash", "-c", command.replace("/var/world/state.json", str(held))], capture_output=True, text=True
+    )
+    lacks = subprocess.run(
+        ["bash", "-c", command.replace("/var/world/state.json", str(empty))], capture_output=True, text=True
+    )
+    assert has.returncode == 0
+    assert lacks.returncode == 1
+
+
 def test_the_verifier_allowlist_is_only_the_judge_hosts() -> None:
     """The verifier names the code-review grader's judge hosts, and the judge env is that bundle's list."""
     grader = tomllib.loads(CODE_REVIEW.read_text(encoding="utf-8"))["grader"]

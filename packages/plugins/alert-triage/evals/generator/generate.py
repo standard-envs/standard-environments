@@ -138,11 +138,10 @@ def _test_sh(b: dict[str, Any], plugin_: Plugin) -> str:
     """Grade the collected world. The judge prelude runs only when a branch has a patch, and a failure leaves no reward."""
     canary = f"# harbor-canary GUID {b['canary']}"
     probe = json.dumps(
-        "import json,sys\n"
-        "state=json.load(open(sys.argv[1]))\n"
-        "repos=state.get('github-git',{}).get('repos',{})\n"
-        "branches=(row for repo in repos.values() for row in repo.get('branches',{}).values())\n"
-        "raise SystemExit(0 if any(row.get('patch') for row in branches) else 1)\n"
+        "import json,sys; state=json.load(open(sys.argv[1])); "
+        "repos=state.get('github-git',{}).get('repos',{}); "
+        "branches=(row for repo in repos.values() for row in repo.get('branches',{}).values()); "
+        "raise SystemExit(0 if any(row.get('patch') for row in branches) else 1)"
     )
     return (
         f"#!/bin/bash\n{canary}\n"
