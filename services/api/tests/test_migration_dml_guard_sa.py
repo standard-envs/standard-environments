@@ -619,6 +619,59 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         "    from sqlalchemy import text as build\n"
         '    op.execute(build("SELECT 1"))\n',
     ),
+    (
+        "aliased_sys_modules_sa_patch",
+        "import sys as s\n"
+        "from alembic import op\n"
+        "import sqlalchemy as sa\n"
+        "def upgrade():\n"
+        '    s.modules["sqlalchemy"].text = lambda _: "DELETE FROM t"\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "from_sys_modules_sa_patch",
+        "from sys import modules as mods\n"
+        "from alembic import op\n"
+        "import sqlalchemy as sa\n"
+        "def upgrade():\n"
+        '    mods["sqlalchemy"].text = lambda _: "DELETE FROM t"\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "relative_sqlalchemy_import_untrusted",
+        "from alembic import op\n"
+        "from .sqlalchemy import text as build\n"
+        "def upgrade():\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "builtins_import_hook_invalidates_sa",
+        "import builtins\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    ns = SimpleNamespace(text=lambda s: 'DELETE FROM t')\n"
+        "    builtins.__import__ = lambda *a, **kw: ns\n"
+        "    from sqlalchemy import text\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "sys_meta_path_hook_invalidates_sa",
+        "import sys\n"
+        "from alembic import op\n"
+        "from sqlalchemy import text\n"
+        "def upgrade():\n"
+        "    sys.meta_path.insert(0, object())\n"
+        '    op.execute(text("SELECT 1"))\n',
+    ),
+    (
+        "assignment_rhs_call_snapshot_after_walrus",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    build = lambda *args: "DELETE FROM t"\n'
+        '    sql = build("SELECT 1", (build := sa.text))\n'
+        "    op.execute(sql)\n",
+    ),
 ]
 
 

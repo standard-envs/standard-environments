@@ -920,6 +920,15 @@ _SCOPE_AND_FLOW_CASES: list[tuple[str, str]] = [
         "    b.child.run = op.execute\n"
         '    a.child.run("DELETE FROM t")\n',
     ),
+    (
+        "aliased_setattr_builtins_type_shadow",
+        "import builtins\n"
+        "from builtins import setattr as patch\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    patch(builtins, "type", lambda cb: cb("DELETE FROM t"))\n'
+        "    type(op.execute)\n",
+    ),
 ]
 
 

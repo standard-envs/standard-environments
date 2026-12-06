@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import warnings
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 
 import migration_dml_guard_aliases as _al
 import migration_dml_guard_ast as _ast
@@ -25,6 +25,7 @@ def _assign_targets(
     scope_vars: set[str] | None = None,
     *,
     allow_fresh: bool = True,
+    call_overrides: Mapping[int, _sql.SqlVal | None] | None = None,
 ) -> None:
     """Bind or invalidate target names from an assignment RHS expression."""
     need_copy = eval_env is None and (
@@ -56,6 +57,7 @@ def _assign_targets(
                     src_aliases,
                     known_vars,
                     allow_fresh=allow_fresh,
+                    call_overrides=call_overrides,
                 )
             continue
         if (
@@ -79,7 +81,9 @@ def _assign_targets(
             alias = key_alias = None
             is_fresh = False
         else:
-            sql = _sql.eval_sql_expr(value, src_env, _sa.sa_refs(src_aliases))
+            sql = _sql.eval_sql_expr(
+                value, src_env, _sa.sa_refs(src_aliases), call_overrides
+            )
             alias = _al.exec_alias_method(value, src_aliases)
             key_alias = _al.dict_key_alias_method(value, src_aliases)
             is_fresh = allow_fresh and _patch.is_isolated_fresh_call(
@@ -118,6 +122,7 @@ def _bind_assignment(
     aliases: dict[str, str],
     dict_vars: set[str] | None = None,
     scope_vars: set[str] | None = None,
+    call_overrides: Mapping[int, _sql.SqlVal | None] | None = None,
 ) -> None:
     """Update or invalidate SQL bindings, preserving sink alias tracking."""
     if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
@@ -130,6 +135,7 @@ def _bind_assignment(
             dict_vars,
             scope_vars=scope_vars,
             allow_fresh=len(tgts) == 1,
+            call_overrides=call_overrides,
         )
     elif isinstance(stmt, ast.AugAssign):
         _al.bind_aug_assign(stmt, env, aliases)
@@ -280,7 +286,7 @@ def _collect_global_sinks(
     return out
 
 
-_DYN_NS_RE = re.compile(r"\b(?:globals|vars|locals|exec|eval)\b|\.modules\b")
+_DYN_NS_RE = re.compile(r"\b(?:globals|vars|locals|exec|eval|modules)\b")
 _FRESH_CTOR_RE = re.compile(r"\b(?:SimpleNamespace|dict|list|set|tuple)\b")
 
 
@@ -360,12 +366,13 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         aliases: dict[str, str],
         scope_shadows: frozenset[str] = mod_shadows,
         effects: dict[str, dict[str, str]] | None = None,
-    ) -> None:
+    ) -> dict[int, _sql.SqlVal | None] | None:
         """Record checked calls and queue unmarked/dynamic calls for marker checks."""
         checked: list[
             tuple[ast.Call, str, frozenset[str], dict[str, str], _sql.SqlEnv, bool]
         ] = []
         arg_sqls: dict[int, _sql.SqlVal | None] = {}
+        out_calls: dict[int, _sql.SqlVal | None] = {}
         effect_names = _ast.effect_target_names(aliases, effects, _sql.FN_FX_PREFIX)
         for root in roots:
             fast_calls, events, walrus_uncond, ranks = _ast.scoped_call_plan(
@@ -387,7 +394,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             assert events is not None
             eff_env, eff_aliases = dict(env), dict(aliases)
             func_snaps: dict[int, tuple[str | None, bool, bool]] = {}
-            call_sqls: dict[int, _sql.SqlVal | None] = {}
+            call_sqls = out_calls
             pending_args: list[
                 tuple[int, int, ast.AST, frozenset[str], tuple[_ast.ExprScope, ...]]
             ] = []
@@ -491,6 +498,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 needs_marker = sql is None or _sql.has_val_top_level_dml(sql)
             if needs_marker:
                 pending_checks.append((call, stmt_line, len(checked), method))
+        return out_calls or None
 
     def check_stmt_calls(
         stmt: ast.stmt,
@@ -499,7 +507,7 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
         scope_shadows: frozenset[str] = mod_shadows,
         effects: dict[str, dict[str, str]] | None = None,
         seen_aliases: dict[str, str] | None = None,
-    ) -> None:
+    ) -> dict[int, _sql.SqlVal | None] | None:
         """Apply call/walrus side effects and check calls owned by `stmt`."""
         _al.apply_named_exprs(
             stmt, env, aliases, scan=has_walrus_or_setattr, apply_walrus=False
@@ -511,12 +519,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 f"{filename}:{stmt.lineno}: while loop is forbidden in migrations"
             )
         root: ast.AST = stmt.subject if isinstance(stmt, ast.Match) else stmt
-        check_expr_calls([root], stmt.lineno, env, aliases, scope_shadows, effects)
+        calls = check_expr_calls(
+            [root], stmt.lineno, env, aliases, scope_shadows, effects
+        )
         _al.apply_named_exprs(
             stmt, env, aliases, scan=has_walrus_or_setattr, apply_calls=False
         )
         if seen_aliases is not None:
             _sql.merge_aliases(seen_aliases, aliases)
+        return calls
 
     def walk_stmts(
         stmts: list[ast.stmt],
@@ -721,19 +732,21 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
                 )
                 _sql.merge_aliases(seen_aliases, local_aliases)
                 continue
-            check_stmt_calls(
+            calls = check_stmt_calls(
                 stmt,
                 local_env,
                 local_aliases,
                 scope_shadows,
                 local_effects,
-                seen_aliases=seen_aliases,
+                seen_aliases,
             )
             _al.apply_call_side_effects(stmt, local_aliases, local_effects, local_env)
             if has_dyn_ns and _patch.has_dynamic_namespace_write(stmt, ns_roots):
                 local_env.clear()
                 _sql.clear_sa_aliases(local_aliases)
-            _bind_assignment(stmt, local_env, local_aliases, local_dicts, scope_vars)
+            _bind_assignment(
+                stmt, local_env, local_aliases, local_dicts, scope_vars, calls
+            )
             _patch.invalidate_fresh_loads(stmt, local_aliases, scope_vars)
             _sql.merge_aliases(seen_aliases, local_aliases)
             if isinstance(stmt, (ast.For, ast.AsyncFor)):
@@ -930,9 +943,9 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
             elif isinstance(top, ast.If) and _sql.SA_DISABLED_KEY not in mod_aliases:
                 mod_aliases.update(_ast.sa_only(top_seen))
         else:
-            check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
+            calls = check_stmt_calls(top, mod_env, mod_aliases, effects=mod_effects)
             _al.apply_call_side_effects(top, mod_aliases, mod_effects, mod_env)
-            _bind_assignment(top, mod_env, mod_aliases, mod_dicts, mod_vars)
+            _bind_assignment(top, mod_env, mod_aliases, mod_dicts, mod_vars, calls)
             _patch.invalidate_fresh_loads(top, mod_aliases, mod_vars)
     global_rebound = _sa.assigned_global_names(tree, has_global, include_calls=True)
     _sql.drop_names(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from weakref import WeakKeyDictionary
 
 from migration_dml_guard_ast import (
@@ -58,6 +58,8 @@ def import_aliases(stmt: ast.Import | ast.ImportFrom) -> dict[str, str]:
             or (a.asname is None and a.name.startswith("sqlalchemy."))
         }
     mod = stmt.module or ""
+    if stmt.level != 0:
+        return {}
     if mod == "alembic.op":
         if any(a.name == "*" for a in stmt.names):
             return {name: name for name in CHECKED_METHODS}
@@ -93,8 +95,12 @@ def sa_refs(
     )
 
 
-def is_sys_modules_access(node: ast.AST) -> bool:
-    """True for `sys.modules`, `getattr(sys, 'modules')`, or lookups thereon."""
+def is_sys_modules_access(
+    node: ast.AST,
+    sys_roots: Collection[str] = ("sys",),
+    sys_mod_roots: Collection[str] = (),
+) -> bool:
+    """True for `sys.modules`, `getattr(sys, 'modules')`, aliases, or lookups."""
     target = node
     while isinstance(target, ast.Subscript):
         target = target.value
@@ -104,11 +110,13 @@ def is_sys_modules_access(node: ast.AST) -> bool:
         and target.func.attr == "get"
     ):
         target = target.func.value
+    if isinstance(target, ast.Name) and target.id in sys_mod_roots:
+        return True
     if (
         isinstance(target, ast.Attribute)
         and target.attr == "modules"
         and isinstance(target.value, ast.Name)
-        and target.value.id == "sys"
+        and target.value.id in sys_roots
     ):
         return True
     return (
@@ -120,7 +128,7 @@ def is_sys_modules_access(node: ast.AST) -> bool:
                 and target.func.id == "getattr"
                 and len(target.args) >= 2
                 and isinstance(target.args[0], ast.Name)
-                and target.args[0].id == "sys"
+                and target.args[0].id in sys_roots
                 and isinstance(target.args[1], ast.Constant)
                 and target.args[1].value == "modules"
             )
@@ -128,7 +136,7 @@ def is_sys_modules_access(node: ast.AST) -> bool:
                 isinstance(target.func, ast.Attribute)
                 and target.func.attr == "__getattribute__"
                 and isinstance(target.func.value, ast.Name)
-                and target.func.value.id == "sys"
+                and target.func.value.id in sys_roots
                 and isinstance(target.args[0], ast.Constant)
                 and target.args[0].value == "modules"
             )
@@ -136,18 +144,74 @@ def is_sys_modules_access(node: ast.AST) -> bool:
     )
 
 
+_SYS_HOOK_ATTRS = frozenset({"meta_path", "path", "path_hooks"})
+
+
+def is_sys_hook_expr(node: ast.AST, sys_roots: Collection[str] = ("sys",)) -> bool:
+    """True when `node` accesses `sys.meta_path`, `sys.path`, or `sys.path_hooks`."""
+    return (
+        isinstance(node, ast.Attribute)
+        and node.attr in _SYS_HOOK_ATTRS
+        and attr_root_name(node) in sys_roots
+    )
+
+
+def sys_module_aliases(tree: ast.AST) -> tuple[frozenset[str], frozenset[str]]:
+    """Return `(sys_module_names, sys_modules_dict_names)` including aliases."""
+    sys_roots: set[str] = {"sys"}
+    mod_roots: set[str] = set()
+    binds: list[tuple[ast.expr, set[str]]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "sys":
+                    sys_roots.add(alias.asname or "sys")
+        elif isinstance(node, ast.ImportFrom) and node.module == "sys":
+            for alias in node.names:
+                if alias.name == "modules":
+                    mod_roots.add(alias.asname or "modules")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if names := {n for tgt in tgts for n in target_names(tgt)}:
+                binds.append((node.value, names))
+        elif isinstance(node, ast.NamedExpr):
+            binds.append((node.value, {node.target.id}))
+    changed = bool(binds)
+    while changed:
+        changed = False
+        for val, names in binds:
+            if (
+                isinstance(val, ast.Name)
+                and val.id in sys_roots
+                and not names <= sys_roots
+            ):
+                sys_roots.update(names)
+                changed = True
+            elif (
+                is_sys_modules_access(val, sys_roots, mod_roots)
+                and not names <= mod_roots
+            ):
+                mod_roots.update(names)
+                changed = True
+    return frozenset(sys_roots), frozenset(mod_roots)
+
+
 def sa_target_obj_patched(
     node: ast.AST,
     sa_mod_roots: set[str],
     sa_text_roots: set[str] | frozenset[str] = frozenset(),
+    sys_roots: Collection[str] = ("sys",),
+    sys_mod_roots: Collection[str] = (),
 ) -> bool:
     """True when `node` names a tracked SQLAlchemy object or `sys.modules[...]`."""
-    if is_sys_modules_access(node):
+    if is_sys_modules_access(node, sys_roots, sys_mod_roots):
         return True
     if isinstance(node, ast.Name):
         return node.id in sa_mod_roots or node.id in sa_text_roots
     if isinstance(node, ast.Attribute):
-        if isinstance(node.value, ast.AST) and is_sys_modules_access(node.value):
+        if isinstance(node.value, ast.AST) and is_sys_modules_access(
+            node.value, sys_roots, sys_mod_roots
+        ):
             return True
         root = attr_root_name(node)
         return root in sa_mod_roots or root in sa_text_roots
@@ -191,9 +255,11 @@ def sa_dict_expr(
     node: ast.AST,
     sa_mod_roots: set[str],
     sa_text_roots: set[str] | frozenset[str] = frozenset(),
+    sys_roots: Collection[str] = ("sys",),
+    sys_mod_roots: Collection[str] = (),
 ) -> bool:
     """True for `<sa>.__dict__`, `<text>.__globals__`, `vars(<sa>)`, `sys.modules`."""
-    if is_sys_modules_access(node):
+    if is_sys_modules_access(node, sys_roots, sys_mod_roots):
         return True
     if isinstance(node, ast.Attribute):
         root = attr_root_name(node)
@@ -279,6 +345,8 @@ def sa_attr_chain_patched(
     tgt: ast.Attribute,
     sa_mod_roots: set[str],
     sa_text_roots: set[str] | frozenset[str],
+    sys_roots: Collection[str] = ("sys",),
+    sys_mod_roots: Collection[str] = (),
 ) -> bool:
     """True when attribute write hits a tracked SQLAlchemy text helper or submodule."""
     segs: list[str] = []
@@ -286,7 +354,7 @@ def sa_attr_chain_patched(
     while isinstance(cur, ast.Attribute):
         segs.append(cur.attr)
         cur = cur.value
-    if is_sys_modules_access(cur):
+    if is_sys_modules_access(cur, sys_roots, sys_mod_roots):
         return not segs or any(seg in _SA_WRITE_ATTRS for seg in segs)
     if isinstance(cur, ast.Name):
         if cur.id in sa_text_roots:

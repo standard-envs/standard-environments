@@ -8,7 +8,9 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from migration_dml_guard_sql import (
     ANY_ATTR_PREFIX,
     FRESH_PREFIX,
+    FRESH_SHADOW_PREFIX,
     KEY_ALIAS_PREFIX,
+    SA_DISABLED_KEY,
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
     SqlEnv,
@@ -747,6 +749,44 @@ def effect_target_names(
     }
 
 
+def is_builtin_dict_expr(
+    expr: ast.AST, ns_roots: Collection[str], dict_roots: Collection[str]
+) -> bool:
+    """True when `expr` references `__builtins__` or `builtins.__dict__`/`vars`."""
+    if isinstance(expr, ast.Name):
+        return expr.id in dict_roots
+    if (
+        isinstance(expr, ast.Attribute)
+        and isinstance(expr.value, ast.Name)
+        and expr.value.id in ns_roots
+    ):
+        return expr.attr in {"__dict__", "__builtins__"}
+    return (
+        isinstance(expr, ast.Call)
+        and isinstance(expr.func, ast.Name)
+        and expr.func.id == "vars"
+        and len(expr.args) == 1
+        and isinstance(expr.args[0], ast.Name)
+        and expr.args[0].id in ns_roots
+    )
+
+
+def resolve_getattr_expr(node: ast.AST) -> ast.Attribute | None:
+    """Resolve `getattr(obj, 'attr')` to a synthetic `Attribute`, else None."""
+    if (
+        isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Name) and node.func.id == "getattr")
+            or (isinstance(node.func, ast.Attribute) and node.func.attr == "getattr")
+        )
+        and len(node.args) >= 2
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+    ):
+        return ast.Attribute(value=node.args[0], attr=node.args[1].value)
+    return None
+
+
 def copy_global_aliases(
     fn_aliases: dict[str, str], mod_aliases: dict[str, str], global_names: Iterable[str]
 ) -> None:
@@ -834,3 +874,92 @@ def top_callable_defs(
             for block in child_stmt_blocks(cur):
                 stack.extend(block)
     return found
+
+
+ISOLATED_CTOR_NAMES = frozenset({"SimpleNamespace", "dict", "list", "set", "tuple"})
+
+
+def _is_known_fresh_ctor(func: ast.AST, aliases: dict[str, str]) -> bool:
+    """True only for unshadowed side-effect-free fresh container constructors."""
+    if SA_DISABLED_KEY in aliases:
+        return False
+    if isinstance(func, ast.Name):
+        return (
+            func.id in ISOLATED_CTOR_NAMES
+            and f"{FRESH_SHADOW_PREFIX}{func.id}" not in aliases
+        )
+    return (
+        isinstance(func, ast.Attribute)
+        and ast.unparse(func) == "types.SimpleNamespace"
+        and f"{FRESH_SHADOW_PREFIX}types" not in aliases
+    )
+
+
+def is_isolated_fresh_call(
+    node: ast.AST | None, aliases: dict[str, str], mutated: set[str]
+) -> bool:
+    """True when `node` constructs fresh containers from constants/fresh calls only."""
+    if not isinstance(node, ast.Call) or not _is_known_fresh_ctor(node.func, aliases):
+        return False
+    stack: list[ast.AST] = [*node.args, *(kw.value for kw in node.keywords)]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, ast.Constant):
+            continue
+        if isinstance(cur, ast.Name):
+            if (
+                cur.id in SAFE_FRESH_NAMES
+                and cur.id not in mutated
+                and cur.id not in aliases
+                and f"{FRESH_SHADOW_PREFIX}{cur.id}" not in aliases
+            ):
+                continue
+            return False
+        if isinstance(cur, ast.Call) and _is_known_fresh_ctor(cur.func, aliases):
+            stack.extend(cur.args)
+            stack.extend(kw.value for kw in cur.keywords)
+            continue
+        if isinstance(cur, (ast.Tuple, ast.List, ast.Set)):
+            stack.extend(cur.elts)
+            continue
+        if isinstance(cur, ast.Dict):
+            stack.extend(k for k in cur.keys if k is not None)
+            stack.extend(cur.values)
+            continue
+        return False
+    return True
+
+
+def invalidate_fresh_loads(
+    stmt: ast.stmt, aliases: dict[str, str], mutated: set[str]
+) -> None:
+    """Drop `fresh:<name>` when `<name>` escapes or aliases another object."""
+    if not any(k.startswith(FRESH_PREFIX) for k in aliases):
+        return
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for name in def_scope_ref_names(stmt):
+            aliases.pop(f"{FRESH_PREFIX}{name}", None)
+        return
+    discard_call = stmt_discard_attr_call(stmt)
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign)) and stmt.value is not None:
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if not (
+            isinstance(stmt.value, ast.Constant)
+            or is_isolated_fresh_call(stmt.value, aliases, mutated)
+        ):
+            for tgt in iter_write_leaf_targets(targets):
+                if isinstance(tgt, (ast.Attribute, ast.Subscript)):
+                    cur: ast.AST = tgt
+                    while isinstance(cur, (ast.Attribute, ast.Subscript)):
+                        cur = cur.value
+                    if isinstance(cur, ast.Name):
+                        aliases.pop(f"{FRESH_PREFIX}{cur.id}", None)
+        exprs: list[ast.AST] = [stmt.value]
+        exprs.extend(
+            sub for t in targets for sub in ast.walk(t) if isinstance(sub, ast.Call)
+        )
+    else:
+        exprs = [stmt]
+    for root_expr in exprs:
+        for name in escaped_load_roots(root_expr, discard_call, obj_dict_target):
+            aliases.pop(f"{FRESH_PREFIX}{name}", None)
