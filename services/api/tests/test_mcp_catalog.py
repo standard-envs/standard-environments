@@ -136,6 +136,23 @@ def test_describe_skips_a_manifest_nested_too_deep_to_parse():
     assert describe(files).description == "Prose."
 
 
+class _Undecodable(bytes):
+    """File bytes that fail the test when anything decodes them."""
+
+    def decode(self, *args: object, **kwargs: object) -> str:
+        """Fail: `describe` decodes a file for its fields only when it is a manifest."""
+        raise AssertionError("decoded a file that is not a manifest")
+
+
+def test_describe_decodes_only_manifests():
+    """A collected file that is not a manifest is never decoded for manifest fields."""
+    files = {
+        "package.json": b'{"description": "Server."}',
+        "data.bin": _Undecodable(b"\x00" * 64),
+    }
+    assert describe(files).description == "Server."
+
+
 def test_describe_skips_tool_registrations_in_root_test_files():
     """A root `test.py`, `tests.ts` or `conftest.py` registers fixtures, not tools."""
     files = {

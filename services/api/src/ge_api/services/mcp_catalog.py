@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from email.parser import HeaderParser
 from pathlib import Path
@@ -118,25 +118,46 @@ def _text(value: object) -> str | None:
     )
 
 
-def _manifest_fields(name: str, content: bytes) -> tuple[str | None, str | None]:
-    """The description and licence one package manifest declares, if it is one."""
-    text = content.decode("utf-8", errors="replace")
-    if name == "package.json":
-        data = json.loads(text)
-        if isinstance(data, dict):
-            return _text(data.get("description")), _text(data.get("license"))
-    elif name == "pyproject.toml":
-        project = tomllib.loads(text).get("project")
-        if isinstance(project, dict):
-            found = project.get("license")
-            if isinstance(found, dict):
-                found = found.get("text")
-            return _text(project.get("description")), _text(found)
-    elif name in ("METADATA", "PKG-INFO"):
-        headers = HeaderParser().parsestr(text)
-        found = headers.get("License-Expression") or headers.get("License")
-        return _text(headers.get("Summary")), _text(found)
+def _package_json(text: str) -> tuple[str | None, str | None]:
+    """The description and licence a `package.json` declares."""
+    data = json.loads(text)
+    if isinstance(data, dict):
+        return _text(data.get("description")), _text(data.get("license"))
     return None, None
+
+
+def _pyproject(text: str) -> tuple[str | None, str | None]:
+    """The description and licence a `pyproject.toml` project table declares."""
+    project = tomllib.loads(text).get("project")
+    if isinstance(project, dict):
+        found = project.get("license")
+        if isinstance(found, dict):
+            found = found.get("text")
+        return _text(project.get("description")), _text(found)
+    return None, None
+
+
+def _package_metadata(text: str) -> tuple[str | None, str | None]:
+    """The summary and licence a `METADATA` or `PKG-INFO` header block declares."""
+    headers = HeaderParser().parsestr(text)
+    found = headers.get("License-Expression") or headers.get("License")
+    return _text(headers.get("Summary")), _text(found)
+
+
+#: The package manifests `describe` reads, by file name, and how to read each.
+_MANIFESTS: dict[str, Callable[[str], tuple[str | None, str | None]]] = {
+    "package.json": _package_json,
+    "pyproject.toml": _pyproject,
+    "METADATA": _package_metadata,
+    "PKG-INFO": _package_metadata,
+}
+
+
+def _manifest_fields(name: str, content: bytes) -> tuple[str | None, str | None]:
+    """The description and licence one package manifest declares, if it is one; any
+    other file is not decoded."""
+    read = _MANIFESTS.get(name)
+    return read(content.decode("utf-8", errors="replace")) if read else (None, None)
 
 
 def shallowest(paths: Iterable[str], name: re.Pattern[str]) -> str | None:
