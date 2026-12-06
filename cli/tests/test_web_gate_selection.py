@@ -140,8 +140,8 @@ def test_a_web_path_outside_web_src_keeps_the_full_suite(
 def test_a_data_json_outside_web_src_runs_related_tests(
     tree: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A JSON data file reaches its tests by import or through the module that reads
-    it, so `related` takes it with every file-opening module (STA-483)."""
+    """A JSON data file reaches its tests by import or through a module that reads it,
+    so the gate sends it to `vitest related` with each file-opening module (STA-483)."""
     _write(
         tree,
         {

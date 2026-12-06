@@ -5,3 +5,10 @@
   status: pass
   method: "Read the web-selection paragraph (the vitest related inputs and when the full suite runs) against run_touched_tests.related_web_sources, execute and WEB_SETTINGS_JSON after the STA-483 change; the rest of the note was not re-read."
   details: "A changed JSON file in web/ outside web/src, other than package.json and tsconfig.json, now goes to vitest related as a changed module instead of running the full suite."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-483-web-json-related"
+  at: "2026-12-06T01:25:38.171376Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded web-selection sentences (data JSON to vitest related, WEB_SETTINGS_JSON exception, pre-STA-483 history) against related_web_sources and WEB_SETTINGS_JSON after the review fixes; the rest of the note was not re-read."
+  details: "Split the data-JSON sentence into rule, exception and history; the history now names STA-483 instead of a guessed merge date."
