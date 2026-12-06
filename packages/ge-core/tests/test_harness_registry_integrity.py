@@ -1474,3 +1474,17 @@ def test_the_pinned_provider_aliases_are_the_installed_harbors() -> None:
     from harbor.agents.agent_auth_resolution import provider_aliases
 
     assert dict(provider_support.PINNED_PROVIDER_ALIASES) == provider_aliases()
+
+
+def test_new_028_harnesses_have_distinct_source_backed_routes() -> None:
+    """OpenCode V2 can receive our endpoint; Kiro only receives its own key."""
+    rows = PINNED_HARNESS_PROVIDER_SUPPORT
+    v2 = rows["opencode-v2"]
+    kiro = rows["kiro-cli"]
+    assert v2.accepted_providers == {"anthropic", "google", "openai"}
+    assert v2.gateway_protocol.value == "openai_compatible"
+    assert v2.gateway_blocker is None
+    assert kiro.accepted_providers == set()
+    assert kiro.key_resolution.value == "model_connection"
+    assert kiro.gateway_protocol.value == "unproven"
+    assert kiro.gateway_blocker is not None

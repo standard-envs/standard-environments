@@ -450,13 +450,21 @@ GE pins Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patch
 STA-377; GE's port is STA-378). [Harbor fork pin history](harbor-fork-pin-history.md) holds
 the error-policy and environment changes. For harnesses:
 
-- **Two new agents, unproven.** `opencode-v2` (`harbor.agents.installed.opencode_v2`, a
-  subclass of opencode that installs the official `@opencode/cli`) and `kiro-cli`
-  (`harbor.agents.installed.kiro_cli`, which sends every model to Kiro's own service with
-  `KIRO_API_KEY` and sets no base URL) join `HARBOR_PINNED_NATIVE_AGENT_NAMES`. Each has an
-  undetermined provider row with a sourced gateway blocker, so neither gets a gateway route,
-  and `OPAQUE` in `test_harness_host_coverage.py` refuses both on on-demand tasks until
-  `REVIEWED_HOSTS` has a row. STA-478 offers and proves them.
+- **Two new agents (STA-478).** `opencode-v2` installs the official `@opencode/cli`
+  2.x separately from `opencode`. Its inherited model connection and V2 provider
+  config support Anthropic, Google and OpenAI. There is no fixed native credential
+  provider in Harbor's definition, so the evaluation launcher still awaits a
+  retained gateway smoke on beast; the registry admits only existing proven routes. The mocked launch snapshot covers separate V2 config and log paths,
+  including both gateway alias shapes; it is not a live key or endpoint trial.
+  `kiro-cli` sends every model to Kiro's own service with `KIRO_API_KEY`, has no base
+  URL handoff and no supported GE credential provider, and stays unproven; no Kiro
+  key or live trial is available. The OPAQUE host-coverage list still includes Kiro;
+  V2's named providers use the existing derived endpoint hosts. V2's JSONL matches
+  OpenCode's part fields but may omit `step_finish`, so the native trace row retains
+  unfinished text and turn boundaries without filling absent usage. Kiro's ACP
+  session-update stream projects chunks and pairs call updates by ID; its ATIF
+  retains reported credits, not token counts, and no dollar cost without an explicit
+  credit rate. Both agents' raw log and native trajectory handling have fixture tests.
 - **Rows re-quoted against the new source.** acp's evidence names
   `ACP_RUNNER_REQUESTED_MODEL`; copilot-cli's key symbol is `_resolve_auth_env`; openclaw
   accepts `google`, so the snapshot gains `openclaw | google`, which hands the CLI

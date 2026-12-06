@@ -38,7 +38,6 @@ OPAQUE = {
     "fabric",
     "kiro-cli",
     "langgraph",
-    "opencode-v2",
     "rovodev-cli",
     "strands",
 }

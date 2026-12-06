@@ -1,0 +1,7 @@
+{"type":"step_start","sessionID":"fixture"}
+{"type":"text","part":{"text":"First turn"}}
+{"type":"tool_use","part":{"type":"tool","callID":"call-1","tool":"shell","state":{"input":{"command":"true"},"output":"fixture output"}}}
+{"type":"step_finish","part":{"tokens":{"input":10,"output":5}}}
+{"type":"step_start"}
+{"type":"step_start"}
+{"type":"text","part":{"text":"Final text"}}

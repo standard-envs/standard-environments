@@ -1989,14 +1989,27 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "opencode-v2",
             "harbor.agents.installed.opencode_v2",
-            GateKind.UNDETERMINED,
-            frozenset(),
-            _UNDETERMINED_NOTE,
-            gateway_evidence=("Run the official ``@opencode/cli`` distribution",),
-            gateway_blocker=(
-                "New in 0.28. opencode-v2 installs the official @opencode/cli "
-                "distribution beside opencode, and no trial has yet proven its "
-                "provider or gateway route on this platform."
+            GateKind.EXPLICIT_ENDPOINT_HANDOFF,
+            frozenset({"anthropic", "google", "openai"}),
+            "OpenCode's connection resolver feeds the V2 provider configuration.",
+            branch=frozenset({"anthropic", "google", "openai"}),
+            evidence=(
+                "class OpenCodeV2(OpenCode):",
+                "return super().resolve_model_connection_config(",
+                "providers = build_opencode_provider_config(",
+                'provider["settings"] = provider.pop("options")',
+                "**self.model_connection.env,",
+            ),
+            key_symbol="_runtime_env",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
+            routing_class=HarnessRoutingClass.SHARED_ROUTING,
+            routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+            gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            gateway_evidence=(
+                "base_url=self._execution_base_url,",
+                '"@ai-sdk/openai-compatible": '
+                '"@opencode/ai/providers/openai-compatible",',
+                'config["providers"] = converted',
             ),
         ),
         _row(
@@ -2004,11 +2017,18 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.kiro_cli",
             GateKind.UNDETERMINED,
             frozenset(),
-            _UNDETERMINED_NOTE,
+            "Kiro uses its own service and resolves only KIRO_API_KEY.",
+            evidence=(
+                'api_key_candidate_names=["KIRO_API_KEY"]',
+                "api_key = self.model_connection.api_key",
+                'env = {"KIRO_API_KEY": self._require_api_key()}',
+            ),
+            key_symbol="_require_api_key",
+            key_resolution=KeyResolution.MODEL_CONNECTION,
             gateway_evidence=('base_url_destination_names={"default": None},',),
             gateway_blocker=(
-                "New in 0.28. kiro-cli sends every model through Kiro's own service "
-                "with KIRO_API_KEY, and its connection sets no base URL."
+                "Kiro CLI sends every model through Kiro's own service with "
+                "KIRO_API_KEY, and its connection sets no base URL."
             ),
         ),
         _row(

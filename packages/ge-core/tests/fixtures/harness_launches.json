@@ -2177,6 +2177,24 @@
     "model": "openrouter/vendor/model-x-1",
     "uploads": {}
   },
+  "kiro-cli | kiro": {
+    "env_names": [
+      "KIRO_API_KEY"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; export PATH=\"$HOME/.local/bin:$PATH\"; kiro-cli chat --v3 --no-interactive --trust-all-tools --trust-workspace --output-format stream-json --model auto --effort low -- PROBE-INSTRUCTION 2>&1 | stdbuf -oL tee /logs/agent/kiro-cli.txt",
+        "env": {
+          "KIRO_API_KEY": "KEY-SENTINEL"
+        }
+      }
+    ],
+    "kwargs": {
+      "reasoning_effort": "low"
+    },
+    "model": "kiro/auto",
+    "uploads": {}
+  },
   "mcode | gateway": {
     "env_names": [
       "OPENAI_API_KEY",
@@ -2886,6 +2904,229 @@
     "model": "openai/model-x-1",
     "uploads": {
       "/tmp/opencode-instruction-<ID>.txt": "PROBE-INSTRUCTION"
+    }
+  },
+  "opencode-v2 | anthropic": {
+    "env_names": [
+      "ANTHROPIC_API_KEY"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; export NVM_DIR=\"$HOME/.nvm\"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\"; nvm use default >/dev/null 2>&1 || true; fi; if [ -x \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\" ]; then printf '%s\\n' \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\"; else command -v opencode2 || command -v opencode; fi",
+        "env": {}
+      },
+      {
+        "command": "/home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode --version",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p /logs/agent/opencode-v2/xdg-config/opencode && printf '%s\\n' '{\n  \"providers\": {\n    \"anthropic\": {\n      \"models\": {\n        \"model-x-1\": {}\n      },\n      \"settings\": {\n        \"apiKey\": \"{env:ANTHROPIC_API_KEY}\"\n      }\n    }\n  }\n}' > /logs/agent/opencode-v2/xdg-config/opencode/opencode.json",
+        "env": {
+          "ANTHROPIC_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; chown agent /tmp/opencode-v2-instruction-<ID>.txt && chmod 600 /tmp/opencode-v2-instruction-<ID>.txt",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; set -o pipefail; /home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode run --standalone --model=anthropic/model-x-1 --format=json --thinking --auto 2>&1 </tmp/opencode-v2-instruction-<ID>.txt | stdbuf -oL tee /logs/agent/opencode-v2.txt",
+        "env": {
+          "ANTHROPIC_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      }
+    ],
+    "kwargs": {},
+    "model": "anthropic/model-x-1",
+    "uploads": {
+      "/tmp/opencode-v2-instruction-<ID>.txt": "PROBE-INSTRUCTION"
+    }
+  },
+  "opencode-v2 | gateway": {
+    "env_names": [
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; export NVM_DIR=\"$HOME/.nvm\"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\"; nvm use default >/dev/null 2>&1 || true; fi; if [ -x \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\" ]; then printf '%s\\n' \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\"; else command -v opencode2 || command -v opencode; fi",
+        "env": {}
+      },
+      {
+        "command": "/home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode --version",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p /logs/agent/opencode-v2/xdg-config/opencode && printf '%s\\n' '{\n  \"providers\": {\n    \"openai\": {\n      \"models\": {\n        \"ge-alias-1\": {}\n      },\n      \"settings\": {\n        \"baseURL\": \"https://gateway.example/v1\",\n        \"apiKey\": \"{env:OPENAI_API_KEY}\"\n      }\n    }\n  }\n}' > /logs/agent/opencode-v2/xdg-config/opencode/opencode.json",
+        "env": {
+          "OPENAI_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; chown agent /tmp/opencode-v2-instruction-<ID>.txt && chmod 600 /tmp/opencode-v2-instruction-<ID>.txt",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; set -o pipefail; /home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode run --standalone --model=openai/ge-alias-1 --format=json --thinking --auto 2>&1 </tmp/opencode-v2-instruction-<ID>.txt | stdbuf -oL tee /logs/agent/opencode-v2.txt",
+        "env": {
+          "OPENAI_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      }
+    ],
+    "kwargs": {},
+    "model": "openai/ge-alias-1",
+    "uploads": {
+      "/tmp/opencode-v2-instruction-<ID>.txt": "PROBE-INSTRUCTION"
+    }
+  },
+  "opencode-v2 | gateway | routed": {
+    "env_names": [
+      "OPENAI_API_KEY",
+      "OPENAI_BASE_URL"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; export NVM_DIR=\"$HOME/.nvm\"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\"; nvm use default >/dev/null 2>&1 || true; fi; if [ -x \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\" ]; then printf '%s\\n' \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\"; else command -v opencode2 || command -v opencode; fi",
+        "env": {}
+      },
+      {
+        "command": "/home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode --version",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p /logs/agent/opencode-v2/xdg-config/opencode && printf '%s\\n' '{\n  \"providers\": {\n    \"openai\": {\n      \"models\": {\n        \"openrouter/vendor/model-x-1\": {}\n      },\n      \"settings\": {\n        \"baseURL\": \"https://gateway.example/v1\",\n        \"apiKey\": \"{env:OPENAI_API_KEY}\"\n      }\n    }\n  }\n}' > /logs/agent/opencode-v2/xdg-config/opencode/opencode.json",
+        "env": {
+          "OPENAI_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; chown agent /tmp/opencode-v2-instruction-<ID>.txt && chmod 600 /tmp/opencode-v2-instruction-<ID>.txt",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; set -o pipefail; /home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode run --standalone --model=openai/openrouter/vendor/model-x-1 --format=json --thinking --auto 2>&1 </tmp/opencode-v2-instruction-<ID>.txt | stdbuf -oL tee /logs/agent/opencode-v2.txt",
+        "env": {
+          "OPENAI_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      }
+    ],
+    "kwargs": {},
+    "model": "openai/openrouter/vendor/model-x-1",
+    "uploads": {
+      "/tmp/opencode-v2-instruction-<ID>.txt": "PROBE-INSTRUCTION"
+    }
+  },
+  "opencode-v2 | google": {
+    "env_names": [
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; export NVM_DIR=\"$HOME/.nvm\"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\"; nvm use default >/dev/null 2>&1 || true; fi; if [ -x \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\" ]; then printf '%s\\n' \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\"; else command -v opencode2 || command -v opencode; fi",
+        "env": {}
+      },
+      {
+        "command": "/home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode --version",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p /logs/agent/opencode-v2/xdg-config/opencode && printf '%s\\n' '{\n  \"providers\": {\n    \"google\": {\n      \"models\": {\n        \"model-x-1\": {}\n      },\n      \"settings\": {\n        \"apiKey\": \"{env:GOOGLE_API_KEY}\"\n      }\n    }\n  }\n}' > /logs/agent/opencode-v2/xdg-config/opencode/opencode.json",
+        "env": {
+          "GOOGLE_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; chown agent /tmp/opencode-v2-instruction-<ID>.txt && chmod 600 /tmp/opencode-v2-instruction-<ID>.txt",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; set -o pipefail; /home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode run --standalone --model=google/model-x-1 --format=json --thinking --auto 2>&1 </tmp/opencode-v2-instruction-<ID>.txt | stdbuf -oL tee /logs/agent/opencode-v2.txt",
+        "env": {
+          "GOOGLE_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      }
+    ],
+    "kwargs": {},
+    "model": "google/model-x-1",
+    "uploads": {
+      "/tmp/opencode-v2-instruction-<ID>.txt": "PROBE-INSTRUCTION"
+    }
+  },
+  "opencode-v2 | openai": {
+    "env_names": [
+      "OPENAI_API_KEY"
+    ],
+    "exec": [
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; export NVM_DIR=\"$HOME/.nvm\"; if [ -s \"$NVM_DIR/nvm.sh\" ]; then . \"$NVM_DIR/nvm.sh\"; nvm use default >/dev/null 2>&1 || true; fi; if [ -x \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\" ]; then printf '%s\\n' \"$HOME/.harbor/agents/opencode-v2/node_modules/.bin/opencode\"; else command -v opencode2 || command -v opencode; fi",
+        "env": {}
+      },
+      {
+        "command": "/home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode --version",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; mkdir -p /logs/agent/opencode-v2/xdg-config/opencode && printf '%s\\n' '{\n  \"providers\": {\n    \"openai\": {\n      \"models\": {\n        \"model-x-1\": {}\n      },\n      \"settings\": {\n        \"apiKey\": \"{env:OPENAI_API_KEY}\"\n      }\n    }\n  }\n}' > /logs/agent/opencode-v2/xdg-config/opencode/opencode.json",
+        "env": {
+          "OPENAI_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; chown agent /tmp/opencode-v2-instruction-<ID>.txt && chmod 600 /tmp/opencode-v2-instruction-<ID>.txt",
+        "env": {}
+      },
+      {
+        "command": "(set -o pipefail) 2>/dev/null && set -o pipefail; set -o pipefail; /home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode run --standalone --model=openai/model-x-1 --format=json --thinking --auto 2>&1 </tmp/opencode-v2-instruction-<ID>.txt | stdbuf -oL tee /logs/agent/opencode-v2.txt",
+        "env": {
+          "OPENAI_API_KEY": "KEY-SENTINEL",
+          "OPENCODE_FAKE_VCS": "git",
+          "XDG_CONFIG_HOME": "/logs/agent/opencode-v2/xdg-config",
+          "XDG_DATA_HOME": "/logs/agent/opencode-v2/xdg-data",
+          "XDG_STATE_HOME": "/logs/agent/opencode-v2/xdg-state"
+        }
+      }
+    ],
+    "kwargs": {},
+    "model": "openai/model-x-1",
+    "uploads": {
+      "/tmp/opencode-v2-instruction-<ID>.txt": "PROBE-INSTRUCTION"
     }
   },
   "openhands | gateway": {

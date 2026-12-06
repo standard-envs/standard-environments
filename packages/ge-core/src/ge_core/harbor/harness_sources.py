@@ -6,6 +6,8 @@ ORIGINAL_REPOSITORIES: dict[str, str | None] = {
     "eve": "vercel/eve",
     "fabric": None,
     "opencode": "anomalyco/opencode",
+    "opencode-v2": "anomalyco/opencode",
+    "kiro-cli": None,
     "kimi-code": "MoonshotAI/kimi-code",
     "kimi-cli": "MoonshotAI/kimi-cli",
     "nemo-agent": "NVIDIA/NeMo-Agent-Toolkit",
@@ -50,6 +52,7 @@ ORIGINAL_REPOSITORIES: dict[str, str | None] = {
 HARBOR_IMPLEMENTATIONS = frozenset({"oracle", "nop", "terminus-2", "computer-1"})
 
 SOURCE_NOTES = {
+    "kiro-cli": "Kiro CLI distributes its own installer; browse the Harbor adapter.",
     "acp": "ACP connects to your chosen harness. Its protocol adapter is available.",
     "mcode": "MiniMax Code source is not cataloged. Its Harbor adapter is available.",
     "fx": "fx source is not cataloged here. Its Harbor adapter is available.",

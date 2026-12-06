@@ -113,6 +113,8 @@ _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
         "run": ("bash",),
         "other": ("task", "todowrite", "todoread", "webfetch"),
     },
+    "opencode-v2": {"read": ("read",), "run": ("shell",), "other": ("webfetch",)},
+    "kiro-cli": {"edit": ("fs_write",), "run": ("run_command",)},
     "terminus-2": {"run": ("bash_command",)},
     "trae-agent": {
         "edit": ("str_replace_based_edit_tool",),

@@ -102,17 +102,24 @@ class EventRule:
     calls: str | None = None  # a list of call objects; call_* then resolve per item
     call_id: str | None = None
     call_name: str | None = None
+    call_name_id_separator: str | None = None
+    merge_calls_by_id: bool = False
     call_args: str | None = None
+    call_update_id: str | None = None
+    call_update_name: str | None = None
+    call_update_args: str | None = None
     result_id: str | None = None
     result: str | None = None
     result_error: str | None = None  # truthy value marks the result an error
     error: bool = False  # every result from this kind is an error
     model: str | None = None
+    model_from_list: bool = False
     version: str | None = None
     usage: str | None = None
     cumulative: str | None = None  # usage keys with this prefix are run totals; dropped
     delta: bool = False  # text and thinking append to the pending turn
     opens: bool = False  # flush the pending turn before applying this event
+    opens_after_calls: bool = False  # a new streamed message after a tool turn
     boundary: bool = False  # flush the pending turn after applying this event
     replay: bool = False  # text repeats the last agent message; keep the remainder
 
@@ -120,6 +127,9 @@ class EventRule:
         own = [
             self.text,
             self.thinking,
+            self.call_update_id,
+            self.call_update_name,
+            self.call_update_args,
             self.result_id,
             self.result,
             self.result_error,
@@ -163,11 +173,14 @@ class _Event:
     thinking: str = ""
     calls: list[dict[str, Any]] = field(default_factory=list)
     results: list[tuple[str | None, str]] = field(default_factory=list)
+    call_update: tuple[str, str | None, Any] | None = None
+    merge_calls_by_id: bool = False
     model: str | None = None
     version: str | None = None
     usage: dict[str, Any] | None = None
     delta: bool = False
     opens: bool = False
+    opens_after_calls: bool = False
     boundary: bool = False
     replay: bool = False
 
@@ -351,11 +364,17 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         role=rule.role,
         delta=rule.delta,
         opens=rule.opens,
+        opens_after_calls=rule.opens_after_calls,
+        merge_calls_by_id=rule.merge_calls_by_id,
         boundary=rule.boundary,
         replay=rule.replay,
     )
     if rule.model:
         model = resolve_path(obj, rule.model)
+        if rule.model_from_list and isinstance(model, list):
+            model = next(
+                (value for value in reversed(model) if isinstance(value, str)), None
+            )
         event.model = model if isinstance(model, str) and model else None
     if rule.version:
         version = resolve_path(obj, rule.version)
@@ -381,11 +400,29 @@ def shaped_lift(shape: EventShape, obj: Mapping[str, Any]) -> _Event | None:
         call_nodes = [obj] if rule.call_name else []
     for node in call_nodes:
         name = resolve_path(node, rule.call_name) if rule.call_name else None
+        call_id = resolve_path(node, rule.call_id) if rule.call_id else None
+        if rule.call_name_id_separator and isinstance(call_id, str):
+            prefix, separator, _ = call_id.partition(rule.call_name_id_separator)
+            if separator and prefix:
+                name = prefix
         if not isinstance(name, str) or not name:
             continue
-        call_id = resolve_path(node, rule.call_id) if rule.call_id else None
         args = resolve_path(node, rule.call_args) if rule.call_args else None
         event.calls.append(_call(call_id, name, args))
+    if rule.call_update_id:
+        call_id = resolve_path(obj, rule.call_update_id)
+        if isinstance(call_id, str) and call_id:
+            name = (
+                resolve_path(obj, rule.call_update_name)
+                if rule.call_update_name
+                else None
+            )
+            args = (
+                resolve_path(obj, rule.call_update_args)
+                if rule.call_update_args
+                else None
+            )
+            event.call_update = (call_id, name if isinstance(name, str) else None, args)
     if rule.result:
         result = resolve_path(obj, rule.result)
         if result is not None:
@@ -587,14 +624,26 @@ class UniversalProjector:
             if event.text and not event.delta:
                 self._emit(steps, source=event.role, message=event.text)
             return
-        if event.opens:
+        if event.opens or (
+            event.opens_after_calls and self.pending_calls and self._calls_answered
+        ):
             self._flush(steps)
         for call in event.calls:
+            if (
+                event.merge_calls_by_id
+                and call["tool_call_id"]
+                and self._update_call(
+                    call["tool_call_id"], None, call["arguments"] or None
+                )
+            ):
+                continue
             key = (call["tool_call_id"], call["function_name"])
             if key not in self.pending_call_keys:
                 self.pending_call_keys.add(key)
                 self.pending_calls.append(call)
                 self.saw_content = True
+        if event.call_update is not None and not self._update_call(*event.call_update):
+            return
         for call_id, content in event.results:
             self.pending_results[call_id] = content
             self.saw_content = True
@@ -610,6 +659,22 @@ class UniversalProjector:
             self._append(self.pending_text, text, event.delta)
         if event.boundary:
             self._flush(steps)
+
+    def _update_call(self, call_id: str, name: str | None, args: Any) -> bool:
+        """Enrich a pending call from a later event without emitting a second call."""
+        for call in self.pending_calls:
+            if call["tool_call_id"] != call_id:
+                continue
+            self.pending_call_keys.discard((call_id, call["function_name"]))
+            if name:
+                call["function_name"] = name
+            if args is not None:
+                call["arguments"] = _call(call_id, call["function_name"], args)[
+                    "arguments"
+                ]
+            self.pending_call_keys.add((call_id, call["function_name"]))
+            return True
+        return False
 
     def _append(self, parts: list[str], text: str, delta: bool) -> None:
         """Add a delta or whole block to *parts*; a whole block replaces pieces that

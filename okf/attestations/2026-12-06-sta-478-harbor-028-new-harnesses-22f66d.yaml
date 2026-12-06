@@ -1,0 +1,28 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-12-06T00:13:15.557525Z"
+  kind: reread
+  status: pass
+  method: "Read pinned fork 6d79379682fafda4f44d8aa4258c9f0de924006f opencode_v2.py and kiro_cli.py, upstream V2 unit fixtures and Kiro stream fixture; compared provider source evidence, host derivation, registry/native projection rows, tool classes and six mock launch snapshots. Existing launch entries unchanged; no gateway or Kiro live trial. Read the new 0.28 paragraph, not unrelated sections."
+  details: "STA-478: source-backed V2 provider handoff and new live trace rows; direct routes through existing admission, real gateway proof deferred. Kiro key-only route remains unproven, credits not tokens."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/lane4"
+  at: "2026-12-06T00:13:17.185581Z"
+  kind: reread
+  status: pass
+  method: "Read native source inventory paragraph against ORIGINAL_REPOSITORIES, source_description and services/api/src/ge_api/services/harness_sources.py:source_location. Verified official @opencode/cli npm repository.url equals anomalyco/opencode; Kiro installer is proprietary and only the Harbor adapter is cataloged. Source inventory tests passed; other paragraphs not reread."
+  details: "STA-478: new source inventory decisions; no source API or version admission change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/lane4"
+  at: "2026-12-06T00:13:18.800551Z"
+  kind: reread
+  status: pass
+  method: "Read starter guide import/update/publish section against load_seed_guides and the existing Run setup guide block schema; test_docs_seed_content passed including the options table, with an additive availability paragraph only. No change to seed import/update/publish behavior; rest not reread."
+  details: "STA-478: Run setup explains V2 routes and Kiro unproven status; no contextual target changes."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/lane4"
+  at: "2026-12-06T00:16:15.718971Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new 0.28 paragraph against provider_support, native projection rows, pinned fork converters, and load_native_agent_definitions: both new harnesses load with no fixed credential provider; route matrix preserves gateway proof admission. Focused tests and roster passed; no live smoke. Other sections not reread."
+  details: "STA-478: V2 source-ready; the evaluation launcher has no currently admitted route until the retained gateway smoke. Kiro stays unproven. Neither changes existing launch behavior."

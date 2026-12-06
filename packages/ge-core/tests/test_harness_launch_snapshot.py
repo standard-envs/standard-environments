@@ -66,6 +66,15 @@ def _environment(uploads: dict[str, str], logs: Path) -> AsyncMock:
             stdout = "\nCODEX_RUNTIME_ID 1000 1000\n"
         elif "pwd -P && id -u && id -g" in command:
             stdout = "/workspace\n1000\n1000\n"  # DeerFlow's workdir and user probe
+        elif "command -v opencode2" in command and "opencode-v2" in command:
+            stdout = (
+                "/home/agent/.harbor/agents/opencode-v2/node_modules/.bin/opencode\n"
+            )
+        elif (
+            "/.harbor/agents/opencode-v2/node_modules/.bin/opencode --version"
+            in command
+        ):
+            stdout = "2.0.29\n"
         return AsyncMock(return_code=0, stdout=stdout, stderr="")
 
     async def upload(source_path: Any, target_path: Any, *_: Any, **__: Any) -> None:
@@ -137,6 +146,14 @@ async def _launches(logs: Path) -> dict[str, Any]:
     for harness, row in sorted(PINNED_HARNESS_PROVIDER_SUPPORT.items()):
         if custom_agent_binding(harness) or ".installed." not in row.module:
             continue  # ours, or a host-side agent that needs a live environment
+        if harness == "kiro-cli":
+            cases["kiro-cli | kiro"] = await _launch(
+                harness,
+                "kiro/auto",
+                {"KIRO_API_KEY": _KEY},
+                {"reasoning_effort": "low"},
+                logs,
+            )
         routed = row.gateway_protocol is not GatewayProtocol.UNPROVEN
         aliases = _ALIASES if routed and not row.gateway_blocker else {}
         for label, alias in aliases.items():
