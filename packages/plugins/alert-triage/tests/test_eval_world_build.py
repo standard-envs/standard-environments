@@ -693,15 +693,26 @@ def test_the_test_leaf_says_it_is_a_servers_certificate(tmp_path):
     assert x509.oid.ExtendedKeyUsageOID.SERVER_AUTH in served
 
 
-def test_a_folder_and_leaf_key_left_open_by_an_earlier_run_are_made_the_owners_alone(tmp_path):
+def test_a_folder_and_leaf_key_left_open_by_an_earlier_run_are_made_the_owners_alone(tmp_path, monkeypatch):
     """A rerun into the same folder writes the new private key only after the folder is 0700 and the key 0600."""
     folder = tmp_path / "tls"
     folder.mkdir(mode=0o755)
     folder.chmod(0o755)
     (folder / "leaf.key").write_bytes(b"an earlier run's key")
     (folder / "leaf.key").chmod(0o644)
+    modes_at_write = []
+    write_bytes = Path.write_bytes
+
+    def watch(path, data):
+        """Note the folder's and key's modes as the new private key's bytes are written."""
+        if path.name == "leaf.key":
+            modes_at_write.append((stat.S_IMODE(path.parent.stat().st_mode), stat.S_IMODE(path.stat().st_mode)))
+        return write_bytes(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", watch)
     certificate(folder, ["one.example"])
 
+    assert [(oct(dir_mode), oct(key_mode)) for dir_mode, key_mode in modes_at_write] == [("0o700", "0o600")]
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     assert stat.S_IMODE((folder / "leaf.key").stat().st_mode) == 0o600
     assert b"PRIVATE KEY" in (folder / "leaf.key").read_bytes()
