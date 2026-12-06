@@ -1,0 +1,98 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:34.126674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x, 2.50.x and the verifier image's pydantic pin; none of these notes names any of them. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:35.364058Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x and 2.50.x; the hits are the Harbor fork's agent install constraints (pydantic<2.14.0 for trae-agent, pydantic-settings for openhands) and a design remark about closed Pydantic models, none states the workspace's pydantic pin. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:35.364058Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x and 2.50.x; the hits are the Harbor fork's agent install constraints (pydantic<2.14.0 for trae-agent, pydantic-settings for openhands) and a design remark about closed Pydantic models, none states the workspace's pydantic pin. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:35.364058Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: searched each body for pydantic, 2.14.x and 2.50.x; the hits are the Harbor fork's agent install constraints (pydantic<2.14.0 for trae-agent, pydantic-settings for openhands) and a design remark about closed Pydantic models, none states the workspace's pydantic pin. The rest of each body was not read."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:36.562212Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: F-pydantic-2142-cves: read steps 1 to 8 (long lines were truncated at 330 characters in my view) and followed the floor-row-first, relock with the version named, read-back and frozen-sync steps; searched for pydantic and found no hit. The Node-only steps were not exercised."
+  details: "F-pydantic-2142-cves: pydantic 2.14.0 to 2.14.4 and pydantic-core 2.50.0 to 2.50.5 in uv.lock, the four pyproject pins and the verifier Dockerfile pin; attestation only, no text change."
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "claude/f-pydantic-2142-cves"
+  at: "2026-12-06T05:41:37.734552Z"
+  kind: reread
+  status: pass
+  method: "Re-read all 72 lines against the change: only line 57 compared the workspace's pydantic version (2.14.0 against upstream's 2.13.4) and it is updated; every other statement concerns infra/litellm/uv.lock and FastAPI, which this PR does not touch. Not run: the deploy and gateway checks the note records."
+  details: "F-pydantic-2142-cves: line 57 now says the workspace was on pydantic 2.14.0 on 2026-12-05 and that this PR moves it to 2.14.4."

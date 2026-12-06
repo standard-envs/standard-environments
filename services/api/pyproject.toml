@@ -21,7 +21,7 @@ dependencies = [
     "duckdb==1.5.5",
     # The Decimal schema change this pin brings is held by `make contracts-openapi`, which diffs the
     # generated schema against the checked-in openapi.json before every push.
-    "pydantic==2.14.0",
+    "pydantic==2.14.4",
     "pydantic-settings==2.15.0",
     "python-multipart==0.0.32",
     # gitignore matching, so our bundle digest applies the same file filter
