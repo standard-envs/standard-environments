@@ -16,6 +16,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    REPLACE_GRADING,
     CompletedRound,
     JobSubmission,
     Task,
@@ -97,7 +98,7 @@ def _job(**fields: Any) -> JobSubmission:
             "failure_reason": None,
             "retry_of_trial_id": None,
             "source_agent_job_id": None,
-            "grading_purpose": None,
+            "grading_purpose": REPLACE_GRADING,
             **fields,
         }
     )
@@ -410,6 +411,7 @@ def test_a_job_read_names_its_trials_failure_and_regrade() -> None:
     assert (read["failure_kind"], read["failure_class"]) == ("rate_limit", "system")
     assert read["draft_revision_id"] == str(draft)
     assert (read["status"], read["environment"]) == ("succeeded", "docker")
+    assert read["grading_purpose"] == REPLACE_GRADING
     assert (read["started_at"], read["finished_at"]) == (STARTED, FINISHED)
     unknown = reads[str(odd.job_id)]
     assert (unknown["failure_kind"], unknown["failure_class"]) == (None, "agent")
