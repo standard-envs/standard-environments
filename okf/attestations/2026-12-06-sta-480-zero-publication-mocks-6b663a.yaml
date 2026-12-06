@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-480-zero-publication-mocks"
+  at: "2026-12-06T03:57:54.755260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for publication-events-mocked, publication-fingerprint, watchPublication, the notification channel, launcher and replica; neither describes this watcher test. The campaign launcher matches concern a different component; neither note was re-read in full."
+  details: "The Zero display note adds mocked watcher coverage and names the launcher lifecycle gap; no Zero behavior changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-480-zero-publication-mocks"
+  at: "2026-12-06T03:57:54.755260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for publication-events-mocked, publication-fingerprint, watchPublication, the notification channel, launcher and replica; neither describes this watcher test. The campaign launcher matches concern a different component; neither note was re-read in full."
+  details: "The Zero display note adds mocked watcher coverage and names the launcher lifecycle gap; no Zero behavior changed."
