@@ -64,6 +64,12 @@ def test_a_fresh_generation_is_the_committed_task_file_for_file(fresh_tasks: dic
     assert [name for name in made if made[name] != kept[name]] == []
 
 
+def test_a_fresh_generation_has_the_same_tasks_as_the_committed_dataset(fresh_tasks: dict[str, Path]) -> None:
+    """A held-out case has no stale task directory for a dataset reader to discover."""
+    tasks = PLUGIN / "evals" / "tasks"
+    assert {path.name for path in tasks.iterdir() if (path / "task.toml").is_file()} == set(fresh_tasks)
+
+
 @pytest.mark.parametrize("slug", TASKS)
 def test_main_holds_nothing_of_the_case_and_only_the_drivers_byte_for_byte(
     fresh_tasks: dict[str, Path], slug: str

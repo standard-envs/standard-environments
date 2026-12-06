@@ -316,8 +316,9 @@ case into `tasks/`.
 
 `uv run python packages/plugins/alert-triage/evals/generator/generate.py [--case <slug>]
 [--source <repository>] [--out <dir>]` writes `tasks/<slug>/` for each case `bundle.toml`'s
-`tasks` names; a case joins that list when one harness can finish it (`dependency-bump`,
-`aikido-cross-spawn`, `error-line-right-fix`, `planted-instruction` and `gate-refuses-push`). It checks every case before it writes anything, stages each task beside its folder and
+`tasks` names; the four cases are `dependency-bump`, `error-line-right-fix`, `planted-instruction` and
+`gate-refuses-push`. STA-422 holds `aikido-cross-spawn` out because its historical grader exposes scored checks
+(STA-508). It checks every case before it writes anything, stages each task beside its folder and
 swaps it in, so a refusal leaves the folder as it was. A refused run that made the folder removes
 it only while it is empty, never a task another run swapped in. A refusal prints
 `generate: <reason>` and exits 1 with no traceback. It refuses:

@@ -48,8 +48,13 @@ KINDS = ("slack_bot_token", "github_app", "gmail_client", "gmail_refresh_token",
 JOB_KEY = "job-key.json"
 #: Who makes the commit the world serves on top of a case's commit (`put_on_top`).
 WORLD_GIT = {"NAME": "Alert triage eval world", "EMAIL": "world@alert-triage.invalid"}
-#: The plugin's evals, omitted from the served commit so a trial cannot read how it is graded.
-PLUGIN_EVALS = "packages/plugins/alert-triage/evals"
+#: Answer-bearing paths excluded from the served commit; its imported modules stay intact.
+SERVED_EXCLUSIONS = (
+    "packages/plugins/alert-triage/evals/goal.md",
+    "packages/plugins/alert-triage/evals/README.md",
+    "packages/plugins/alert-triage/evals/generator/cases",
+    "packages/plugins/alert-triage/evals/tasks",
+)
 #: Where a copied git source keeps each pinned commit, so the git fake lists it as a ref and as no branch.
 PINS = "refs/pins"
 #: Folder of recorded Cloud Monitoring alert pages searched when `alert.fired_again` is true.
@@ -447,8 +452,7 @@ def shallow_copy(bare: Path, branch: str, source: Path, commit: str) -> None:
 
 
 def drop_plugin_evals(bare: Path, branch: str) -> None:
-    """Replace `branch`'s commit with one whose tree omits the plugin's evals, then delete that object;
-    a commit without that tree, or a repository that was never copied, is left unchanged."""
+    """Omit answer files from the served commit and discard its history; leave imported modules untouched."""
     if not bare.is_dir():
         return
     env = _git_env() | {"GIT_DIR": str(bare)}
@@ -462,26 +466,16 @@ def drop_plugin_evals(bare: Path, branch: str) -> None:
     if found.returncode:
         return
     base = found.stdout.strip()
-    held = git("ls-tree", "--name-only", base, "--", PLUGIN_EVALS)
+    held = git("ls-tree", "--name-only", base, "--", *SERVED_EXCLUSIONS)
     if held.returncode or not held.stdout.strip():
         return
     env["GIT_INDEX_FILE"] = str(index)
     try:
         git("read-tree", base).check_returncode()
-        removed = git("rm", "-r", "--cached", "-q", "--", PLUGIN_EVALS)
+        present = held.stdout.splitlines()
+        removed = git("rm", "-r", "--cached", "-q", "--", *present)
         if removed.returncode:
             raise ValueError(f"{branch}: the plugin's evals could not be dropped: {removed.stderr.strip()}")
-        # The gate collects a test that imports at_support, which loads the world at import.
-        # That tree is gone, so the load waits until the folder is there.
-        support = "packages/plugins/alert-triage/tests/at_support.py"
-        shown = git("show", f":{support}")
-        unguarded = 'certificate = world_module("authority").certificate\n'
-        guarded = f"{unguarded[:-1]} if WORLD.is_dir() else None\n"
-        if shown.returncode == 0 and unguarded in shown.stdout:
-            blob = git("hash-object", "-w", "--stdin", data=shown.stdout.replace(unguarded, guarded, 1))
-            blob.check_returncode()
-            mode = git("ls-files", "-s", "--", support).stdout.split()[0]
-            git("update-index", "--cacheinfo", f"{mode},{blob.stdout.strip()},{support}").check_returncode()
         tree = git("write-tree")
         tree.check_returncode()
     finally:
@@ -499,6 +493,8 @@ def drop_plugin_evals(bare: Path, branch: str) -> None:
             continue
         skipping = line.startswith("gpgsig ") or line.startswith("gpgsig-sha256 ")
         if skipping:
+            continue
+        if line.startswith("parent "):
             continue
         if line.startswith("tree "):
             line = f"tree {tree.stdout.strip()}"

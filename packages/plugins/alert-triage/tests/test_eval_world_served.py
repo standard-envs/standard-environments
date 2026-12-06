@@ -1,4 +1,4 @@
-"""The repository the world serves omits the plugin's evals, and the case commit's object is gone."""
+"""The served repository keeps imported modules but omits answer files and original history."""
 
 from __future__ import annotations
 
@@ -33,14 +33,17 @@ def _parents(repo: Path, commit: str) -> list[str]:
     return [line.split()[1] for line in text.splitlines() if line.startswith("parent ")]
 
 
-def test_a_served_history_from_a_commit_holding_evals_has_none(tmp_path: Path) -> None:
-    """Serving a commit that holds the plugin's evals leaves no such path, and `cat-file -e` of that commit fails."""
+def test_a_served_history_keeps_imports_but_omits_answers(tmp_path: Path) -> None:
+    """The filtered tree preserves imported modules and support code without exposing answers or history."""
     source = tmp_path / "source"
     _commit(source, {"README": "kept\n"}, "start")
     original = _commit(
         source,
         {
             f"{EVALS}/goal.md": "the golden\n",
+            f"{EVALS}/generator/cases/example/case.toml": "answer = 42\n",
+            f"{EVALS}/tasks/example/solution/solve.sh": "the solution\n",
+            f"{EVALS}/generator/world/authority.py": "certificate = object()\n",
             "packages/plugins/alert-triage/tests/at_support.py": (
                 'WORLD = PLUGIN / "evals" / "generator" / "world"\n'
                 "\n"
@@ -50,7 +53,6 @@ def test_a_served_history_from_a_commit_holding_evals_has_none(tmp_path: Path) -
         "holds the evals",
     )
     golden = git(source, "rev-parse", f"{original}:{EVALS}/goal.md").stdout.strip()
-    parents = _parents(source, original)
     bare = tmp_path / "served.git"
     world.shallow_copy(bare, "main", source, original)
     world.drop_plugin_evals(bare, "main")
@@ -58,11 +60,14 @@ def test_a_served_history_from_a_commit_holding_evals_has_none(tmp_path: Path) -
     tip = git(bare, "rev-parse", "refs/heads/main").stdout.strip()
     paths = git(bare, "ls-tree", "-r", "--name-only", tip).stdout.splitlines()
     assert tip != original
-    assert _parents(bare, tip) == parents
-    assert not any(path == EVALS or path.startswith(f"{EVALS}/") for path in paths)
+    assert _parents(bare, tip) == []
+    assert f"{EVALS}/goal.md" not in paths
+    assert f"{EVALS}/generator/cases/example/case.toml" not in paths
+    assert f"{EVALS}/tasks/example/solution/solve.sh" not in paths
+    assert f"{EVALS}/generator/world/authority.py" in paths
     assert "README" in paths
     support = git(bare, "show", f"{tip}:packages/plugins/alert-triage/tests/at_support.py").stdout
-    assert 'certificate = world_module("authority").certificate if WORLD.is_dir() else None' in support
+    assert 'certificate = world_module("authority").certificate\n' in support
     assert git(bare, "rev-list", "--all").stdout.split() == [tip]
     assert git(bare, "cat-file", "-e", original, check=False).returncode != 0
     assert git(bare, "cat-file", "-e", golden, check=False).returncode != 0
