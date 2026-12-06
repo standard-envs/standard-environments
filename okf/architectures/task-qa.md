@@ -820,7 +820,12 @@ message marks the new conversation failed with its error, and its first message 
 it (`submit_message`). A launch that a worker shutdown cancels after `:run` returned its
 execution stops that execution and fails with its reason, `launch cancelled (worker
 shutdown)`, even when the stop itself fails, since 2026-12-05 (STA-457); the SDK completed
-it as cancelled before, so the conversation's error read only "Cancelled". Opening an existing Task QA conversation starts nothing. Opening a
+it as cancelled before, so the conversation's error read only "Cancelled". A handle write
+that fails for any other reason also fails the launch with its own message, which no longer
+starts with the exception's class name. Either failure carries the execution handle to
+finish, as trace conversions do, so finish stops an execution whose launch-time stop failed
+without needing the attempt-key lookup (STA-457 review). Opening an existing Task QA
+conversation starts nothing. Opening a
 benchmark-builder conversation (`POST /task-qa/sessions/{id}/open`, once when its chat
 mounts) queues it when it is idle or failed, and leaves a queued, starting or running one
 as it is. The launch switch still refuses, and the page shows that reason. The open

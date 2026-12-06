@@ -56,7 +56,6 @@ from ge_worker.plugin_runs import (
     PluginRunDeps,
     Seen,
     activate_gateway,
-    drained,
     escalate_stuck_release,
     release_route,
     started_failure,
@@ -270,17 +269,21 @@ class TaskQaActivities:
                     return ""
                 row.execution = execution
         except BaseException as exc:
-            reason = drained(exc)
+            failure_type, message = started_failure(exc, str(exc) or type(exc).__name__)
             try:
                 await deps.jobs.cancel(execution)
             except BaseException as cancel_exc:
                 cancel_type, cancelled = started_failure(cancel_exc, str(cancel_exc))
-                if reason is None or cancel_type == STARTED_CANCELLED:
+                if cancel_type == STARTED_CANCELLED:
                     raise
-                reason += f"; cancellation failed: {cancelled}"
-            if reason is not None:
-                raise ApplicationError(reason, non_retryable=True) from exc
-            raise
+                message += f"; cancellation failed: {cancelled}"
+            if failure_type == STARTED_CANCELLED:
+                raise
+            # The error carries the handle, as in trace conversions, so finish can stop
+            # the execution without the attempt-key lookup (STA-457 review).
+            raise ApplicationError(
+                message, execution, type=failure_type, non_retryable=True
+            ) from exc
         return execution
 
     @activity.defn(name="task_qa_poll")

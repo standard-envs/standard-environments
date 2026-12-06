@@ -89,27 +89,36 @@ async def test_the_sweep_wakes_lost_access_before_it_reads_held_rows() -> None:
 
 async def test_workflow_always_retires_generation(monkeypatch):
     """Empty launches, failed polls and drained launches all run durable cleanup; a
-    drain's reason reaches finish with no handle (STA-457 review)."""
+    drain's bare reason and the handle its error carries reach finish (STA-457)."""
     from unittest.mock import AsyncMock
 
     from ge_core.adapters.cloud_run_jobs import ExecutionState
-    from ge_worker.plugin_runs import Seen
+    from ge_worker.plugin_runs import STARTED_FAILURE, Seen
     from ge_worker.workflows import task_qa
 
+    def failed(cause: ApplicationError) -> ActivityError:
+        """The workflow's view of a launch that raised *cause*."""
+        error = ActivityError(
+            "Activity task failed",
+            scheduled_event_id=5,
+            started_event_id=6,
+            identity="worker",
+            activity_type="task_qa_launch",
+            activity_id="1",
+            retry_state=None,
+        )
+        error.__cause__ = cause
+        return error
+
     reason = "launch cancelled (worker shutdown); cancellation failed: 503"
-    drained = ActivityError(
-        "Activity task failed",
-        scheduled_event_id=5,
-        started_event_id=6,
-        identity="worker",
-        activity_type="task_qa_launch",
-        activity_id="1",
-        retry_state=None,
+    drained = failed(ApplicationError(reason, non_retryable=True))
+    started = failed(
+        ApplicationError(reason, "execution", type=STARTED_FAILURE, non_retryable=True)
     )
-    drained.__cause__ = ApplicationError(reason, non_retryable=True)
     for results, execution, error in [
         (["", None, None], "", ""),
         ([drained, None, None], "", reason),
+        ([started, None, None], "execution", reason),
         (
             [
                 "execution",
@@ -410,10 +419,12 @@ async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
 
 
 async def _cancelled_after_run(
-    details: ActivityCancellationDetails | None, stop: Exception | None = None
+    details: ActivityCancellationDetails | None,
+    stop: Exception | None = None,
+    write: BaseException | None = None,
 ) -> BaseException:
-    """What Task QA's launch raises when its handle write after `:run` is cancelled with
-    *details* and stopping the execution raises *stop*; the stop is always tried."""
+    """What Task QA's launch raises when its handle write after `:run` raises *write* (a
+    cancel with *details* by default) and the always-tried stop raises *stop*."""
     from ge_worker import task_qa
 
     session_id = str(uuid4())
@@ -429,11 +440,11 @@ async def _cancelled_after_run(
     )  # fmt: skip
     db = MagicMock()
     db.get = AsyncMock(side_effect=[row, None])
-    db.get_one = AsyncMock(side_effect=[credential, asyncio.CancelledError()])
+    db.get_one = AsyncMock(side_effect=[credential, write or asyncio.CancelledError()])
 
     @asynccontextmanager
     async def sessions():  # noqa: ANN202
-        """The mocked session; the handle write after `:run` is cancelled."""
+        """The mocked session; the handle write after `:run` raises."""
         yield db
 
     db.begin = MagicMock(side_effect=lambda: sessions())
@@ -509,5 +520,34 @@ async def test_a_drain_whose_stop_fails_still_names_its_reason(
     assert isinstance(raised, ApplicationError)
     assert (raised.message, raised.non_retryable) == (
         f"{message}; cancellation failed: Cloud Run 503",
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("details", "write", "message"),
+    [
+        (None, ConnectionError("database down"), "database down"),
+        (
+            ActivityCancellationDetails(worker_shutdown=True),
+            None,
+            "launch cancelled (worker shutdown)",
+        ),
+    ],
+    ids=["write-error", "drain"],
+)
+async def test_a_launch_whose_handle_write_and_stop_fail_hands_finish_its_handle(
+    details, write, message
+) -> None:
+    """STA-457 review: the error carries the execution handle, as in trace conversions,
+    so finish stops the execution without needing its attempt-key lookup."""
+    raised = await _cancelled_after_run(
+        details, CloudRunJobError("Cloud Run 503"), write
+    )
+
+    assert isinstance(raised, ApplicationError)
+    assert (raised.message, raised.details, raised.non_retryable) == (
+        f"{message}; cancellation failed: Cloud Run 503",
+        (EXECUTION,),
         True,
     )
