@@ -28,12 +28,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkShare,
 )
 from ge_api.services import page_keys as keys
-from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_visibility import EVIDENCE_KEY
-from ge_api.services.trial_keys import store_trial_keys
-from ge_api.testing import (
-    drain_score_queue,
-)
 
 #: The revision that creates `analyze_page_keys`, for its copy of the task drop.
 MIGRATION = _migration(
@@ -66,21 +61,6 @@ async def _stored(session: AsyncSession) -> dict[UUID, tuple[UUID, UUID | None]]
         )
         for page_id, board_id, group_id in rows:
             pages[page_id] = (board_id, group_id)
-    return pages
-
-
-async def _key_runs(session: AsyncSession) -> None:
-    """Store every run group's and trial's keys, as the passes do after a launch."""
-    await store_group_keys(session)
-    await store_trial_keys(session)
-
-
-async def _built(session: AsyncSession) -> dict[UUID, tuple[UUID, UUID | None]]:
-    """The stored pages once every queued score is built and every run is keyed."""
-    await drain_score_queue(session)
-    await _key_runs(session)
-    pages = await _stored(session)
-    assert pages
     return pages
 
 

@@ -123,11 +123,6 @@ class Waker:
         return len(ids)
 
 
-def _consumer(sessions, wake: Waker) -> EventConsumer:  # noqa: ANN001
-    """A consumer over the test database that wakes through *wake*."""
-    return EventConsumer(sessions, DEPLOYMENT, wake, [])
-
-
 async def _job(
     sessions,  # noqa: ANN001
     *,
@@ -386,14 +381,6 @@ def _view(name: str, state: ExecutionState, ended_ago: float | None) -> Executio
 
 
 # -- the dispatcher's wake pass serves every table -----------------------------------
-
-
-def _activities(sessions, client) -> Any:  # noqa: ANN001
-    """`JobActivities` over the test database and a recording Temporal client."""
-    from ge_worker.activities import JobActivities
-
-    service = SimpleNamespace(sessionmaker=sessions, deployment=DEPLOYMENT)
-    return JobActivities(service, client, None, host_queue=None)  # type: ignore[arg-type]
 
 
 async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:

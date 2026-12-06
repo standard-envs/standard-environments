@@ -1,0 +1,56 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:25.867182Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the shell tests test_database_transfer_integration.sh and infra/zero/test_bootstrap.sh and the mise task control-plane:db:test-transfer were deleted. Searched the note with rg for test_database_transfer, test-transfer, test_bootstrap, integration test and shell test and found no mention. Did not re-read the rest of the note."
+  details: "Deleted two real-Postgres shell tests and one mise task; no behaviour the note describes changed."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:25.867182Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the shell tests test_database_transfer_integration.sh and infra/zero/test_bootstrap.sh and the mise task control-plane:db:test-transfer were deleted. Searched the note with rg for test_database_transfer, test-transfer, test_bootstrap, integration test and shell test and found no mention. Did not re-read the rest of the note."
+  details: "Deleted two real-Postgres shell tests and one mise task; no behaviour the note describes changed."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:25.867182Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the shell tests test_database_transfer_integration.sh and infra/zero/test_bootstrap.sh and the mise task control-plane:db:test-transfer were deleted. Searched the note with rg for test_database_transfer, test-transfer, test_bootstrap, integration test and shell test and found no mention. Did not re-read the rest of the note."
+  details: "Deleted two real-Postgres shell tests and one mise task; no behaviour the note describes changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:25.867182Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because the shell tests test_database_transfer_integration.sh and infra/zero/test_bootstrap.sh and the mise task control-plane:db:test-transfer were deleted. Searched the note with rg for test_database_transfer, test-transfer, test_bootstrap, integration test and shell test and found no mention. Did not re-read the rest of the note."
+  details: "Deleted two real-Postgres shell tests and one mise task; no behaviour the note describes changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:27.306291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because mise.toml lost the control-plane:db:test-transfer task and the note lists two test files as governed sources: test_live_changes.py lost _heard, and test_studio_in_use_events.py lost _heard, _sent and _sent_messages, with no test case added or removed. Searched the note with rg for those helper names, test-transfer and run_zero_tests and found no mention. Did not re-read the rest of the note."
+  details: "Removed one mise task and unused test helpers; no behaviour the note describes changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:30.634558Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_benchmark_builder_tools.py lost two unused helpers (_built, _replied) and no test case changed. Searched the note with rg for _built, _replied and test_benchmark_builder_tools and found only the source listing. Did not re-read the rest of the note."
+  details: "Removed unused test helpers; no behaviour the note describes changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:32.155406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md dropped its sentence that scripts/run_zero_tests.py reuses is_local_test_database. Searched campaigns.md with rg for run_zero_tests, is_local_test_database, ge_test_zero and Zero gate and found no mention. Did not re-read the rest of the note."
+  details: "One sentence about a shared database check was reworded; no behaviour campaigns.md describes changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-464-remove-pg-shell-tests"
+  at: "2026-12-05T22:43:34.260964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md dropped its mention of permissions.test.ts, which was deleted. Searched the research note with rg for permissions.test, publication-events, publication-launcher, run_zero_tests and ge_test_zero and found no mention. Did not re-read the rest of the note."
+  details: "Deleted real-database Zero tests; no behaviour the research note describes changed."

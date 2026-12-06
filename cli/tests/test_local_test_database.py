@@ -39,7 +39,7 @@ def test_a_remote_host_another_database_or_a_suffix_is_refused(dsn: str) -> None
 
 
 def test_the_caller_chooses_which_schemes_count() -> None:
-    """A bare postgresql URL passes for the Zero gate and not for the timing script."""
+    """A bare postgresql URL passes a list that names it, not the async-only one."""
     dsn = "postgresql://ge:ge@localhost/ge_test_x"
     assert is_local_test_database(dsn, ANY)
     assert not is_local_test_database(dsn, ASYNC)

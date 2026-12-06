@@ -2,20 +2,13 @@
 writing transaction, and never cost a write when the projection fails."""
 
 import sqlalchemy as sa
-from custom_benchmark_rounds_api_support import (
-    _benchmark,
-    _group,
-    _trial,
-)
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
-    JobSubmission,
     ScoreRefreshQueue,
     TrialOutcome,
-    TrialReward,
 )
 from ge_api.services import score_projection
 from ge_api.services.retained_metrics import (
@@ -23,7 +16,6 @@ from ge_api.services.retained_metrics import (
     RETAINED_METRIC_LABELS,
     retained_metric_columns,
 )
-from ge_core.models.trial import RewardStatus
 
 
 def _sessions(session):
@@ -36,12 +28,6 @@ def _sessions(session):
     )
 
 
-async def _family(session):
-    """One benchmark task and a launch group for it."""
-    benchmark, tasks = await _benchmark(session, 1)
-    return benchmark, tasks[0], await _group(session, benchmark, tasks)
-
-
 async def _outcome(session, trial) -> TrialOutcome:
     """The stored outcome row of `trial`."""
     return await session.scalar(
@@ -49,32 +35,6 @@ async def _outcome(session, trial) -> TrialOutcome:
         .where(TrialOutcome.trial_id == trial.trial_id)
         .execution_options(populate_existing=True)
     )
-
-
-async def _regrade(session, group, task, original, *, reward, status, at):
-    """A grader rerun of `original`, as `ensure_regrade_job` records one."""
-    job, trial = await _trial(session, group, task, reward=None, member=False)
-    await session.execute(
-        sa.update(JobSubmission)
-        .where(JobSubmission.job_id == job.job_id)
-        .values(retry_of_trial_id=original.trial_id, submitted_at=at, status=status)
-    )
-    session.add(
-        TrialReward(
-            trial_id=trial.trial_id,
-            dimension="reward",
-            value=reward,
-            status=RewardStatus.SCORED if reward is not None else RewardStatus.ERRORED,
-            # Ingest's shape for a grader that gave up: message, kind and attempts.
-            **(
-                {}
-                if reward is not None
-                else {"error": "judge timed out", "kind": "aggregate", "attempts": 3}
-            ),
-        )
-    )
-    await session.flush()
-    return job, trial
 
 
 def test_job_eligibility_is_read_once_per_job():

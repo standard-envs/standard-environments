@@ -3355,7 +3355,7 @@ def test_motion_installs_web_and_its_lockfile_then_type_checks(
 def test_zero_runs_its_lockfile_types_and_isolated_tests(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Zero skips install scripts and runs database tests under the shared lock."""
+    """Zero skips install scripts and runs its tests under the shared lock."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
     gate.run_node_packages(["services/zero/src/launcher.ts"])

@@ -29,7 +29,7 @@ reads it, and nothing sets a threshold (Dave, STA-107, 2026-11-30).
 |---|---|---|
 | `coverage-py` | `bounded_suite.py gate --suite-lock packages services cli` with `make test-py`'s markers | `py/.coverage.*`, one file per process |
 | `coverage-web` | `vitest run` with the V8 provider over `web/src` and `web/scripts` | `web/coverage-summary.json` |
-| `coverage-zero` | `scripts/run_zero_tests.py --script test:coverage` under one suite-lock slot, on the Zero gate's migrated database | `zero/lcov.info` |
+| `coverage-zero` | `scripts/run_zero_tests.py --script test:coverage` under one suite-lock slot | `zero/lcov.info` |
 | `coverage-map` | `scripts/coverage_map.py report` | `report.json` |
 
 A red test does not stop the other suites (the recipes ignore the test command's exit

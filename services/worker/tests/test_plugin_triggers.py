@@ -10,16 +10,11 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Analysis
 from ge_api.services import plugin_runs
-from ge_api.services.plugin_events import launch_event
-from ge_api.settings import get_api_settings
 from ge_api.testing import (
-    worker_sessions,
     write_triggered_plugin,
 )
 from ge_worker.batch_events import Received
 from ge_worker.plugin_triggers import (
-    Trigger,
-    TriggerConsumer,
     triggered_plugins,
 )
 
@@ -47,20 +42,6 @@ def _plugin_root(tmp_path, monkeypatch) -> None:  # noqa: ANN001
         return {}
 
     monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
-
-
-def _consumer(api_app, session, intake, *subscriptions) -> TriggerConsumer:  # noqa: ANN001
-    """A consumer whose launches are the real ones, over the test's connection."""
-    services = api_app.state.services
-
-    async def launch(db, name, event):  # noqa: ANN001, ANN202
-        """The real launch, as the worker's main wires it."""
-        return await launch_event(db, services, get_api_settings(), None, name, event)
-
-    trigger = Trigger(PLUGIN, intake, subscriptions[0])
-    return TriggerConsumer(
-        worker_sessions(session), launch, "proj-1", lambda: "token", [trigger]
-    )
 
 
 def _batch(*ids: str) -> list[Received]:

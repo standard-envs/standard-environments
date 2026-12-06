@@ -1,49 +1,38 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import postgres from 'postgres';
+import type postgres from 'postgres';
+import {HELD_DEADLINE_MS} from '../src/handler.ts';
 import {permissionsReader, readerClient} from '../src/permissions.ts';
 
-test('the server ends a read that outlasts the deadline, and the client reads on', /** Run a two-second read under a
- *  50 ms deadline; without the bound it would run to its end holding its connection. */ async t => {
-  const url = process.env.ZERO_TEST_DATABASE_URL;
-  if (!url) {t.skip('ZERO_TEST_DATABASE_URL must name an owned ge_test database'); return;}
-  assert.match(new URL(url).pathname, /^\/ge_test/);
-  const base = readerClient(url, 50);
-  t.after(/** Close the bounded client. */ () => base.end({timeout: 1}));
-  const [bound] = await base<{statement_timeout: string}[]>`SHOW statement_timeout`;
-  assert.equal(bound.statement_timeout, '50ms');
-  await assert.rejects(base`SELECT pg_sleep(2)`, {code: '57014'});
-  assert.deepEqual(await permissionsReader(base)(`zero-permissions-none-${process.pid}`), {keys: [], role: ''});
+/** Answer from rows while recording the SQL template and bound values. */
+function answering(rows: {permissions: string[]; role: string}[], bound: unknown[][], queries: string[]): postgres.Sql {
+  return ((/** Record the query and values bound into the read. */ strings: TemplateStringsArray, ...values: unknown[]) => {
+    queries.push(strings.join('?'));
+    bound.push(values);
+    return Promise.resolve(rows);
+  }) as unknown as postgres.Sql;
+}
+
+test('the reader client bounds every read with the server-side statement timeout, by default the held deadline', /** Read
+ *  the client's parsed options, which open no connection. */ async t => {
+  const bounded = readerClient('postgresql://ge:ge@localhost:5432/ge_test_reader', 50);
+  const defaultDeadline = readerClient('postgresql://ge:ge@localhost:5432/ge_test_reader');
+  t.after(/** Close both clients. */ () => Promise.all([bounded.end({timeout: 1}), defaultDeadline.end({timeout: 1})]));
+  assert.equal(bounded.options.connection.statement_timeout, 50);
+  assert.equal(defaultDeadline.options.connection.statement_timeout, HELD_DEADLINE_MS);
 });
 
-test('the reader returns the list the database stores for an account, and an empty one for an inactive or unknown account', /** Write an account
- *  through the migrated schema, whose own triggers store its list, then read it as the query server does. */ async t => {
-  const url = process.env.ZERO_TEST_DATABASE_URL;
-  if (!url) {t.skip('ZERO_TEST_DATABASE_URL must name an owned ge_test database'); return;}
-  assert.match(new URL(url).pathname, /^\/ge_test/);
-  // A real database on purpose: the Zero gate still builds one (okf/runbooks/pre-push-reviews.md),
-  // and no mock holds the list the schema's triggers store.
-  const sql = postgres(url, {max: 1, onnotice: /** Ignore fixture database notices. */ () => {}});
-  const account = `zero-permissions-${process.pid}-${Math.random().toString(16).slice(2)}`;
-  t.after(/** Remove only the rows this account owns, its trigger-made organization before the user. */ async () => {
-    try {
-      await sql`DELETE FROM public.organization_members WHERE user_id = ${account}`;
-      await sql`DELETE FROM public.organizations WHERE created_by = ${account}`;
-      await sql`DELETE FROM public.users WHERE user_id = ${account}`;
-    } finally {
-      await sql.end({timeout: 1});
-    }
-  });
-  const held = permissionsReader(sql);
-  assert.deepEqual(await held(account), {keys: [], role: ''});
-  await sql`INSERT INTO public.users (user_id, role) VALUES (${account}, 'contributor')`;
-  const [stored] = await sql<{keys: string[]}[]>`SELECT public.user_permission_keys(${account}) AS keys`;
-  assert.ok(stored.keys.includes(`user:${account}`), 'the schema stores no key for the account itself');
-  const answer = await held(account);
-  assert.deepEqual([...answer.keys].sort(), [...stored.keys].sort());
-  assert.equal(answer.role, 'contributor');
-  await sql`UPDATE public.users SET role = 'lab' WHERE user_id = ${account}`;
-  assert.equal((await held(account)).role, 'lab');
-  await sql`UPDATE public.users SET is_active = false WHERE user_id = ${account}`;
-  assert.deepEqual((await held(account)).keys, []);
+// Review finding (no real-schema test of deactivation) shown invalid: Tests rules 5 and 9 bar a database
+// here (STA-107, STA-445). handler.test.ts refuses an account whose stored list is empty; the trigger that
+// empties it on deactivation is schema code no database-free test reaches.
+test('the reader returns the stored list and role, and an empty list and role for an unknown account', /** Answer the
+ *  read from rows the test hands it. */ async () => {
+  const bound: unknown[][] = [];
+  const queries: string[] = [];
+  const stored = [{permissions: ['user:alice', 'org:acme'], role: 'lab'}];
+  assert.deepEqual(await permissionsReader(answering(stored, bound, queries))('alice'), {keys: ['user:alice', 'org:acme'], role: 'lab'});
+  assert.deepEqual(await permissionsReader(answering([], bound, queries))('nobody'), {keys: [], role: ''});
+  assert.deepEqual(bound, [['alice'], ['nobody']]);
+  const expectedQuery = 'SELECT permissions, role FROM public.users WHERE user_id = ?';
+  assert.deepEqual(queries, [expectedQuery, expectedQuery]);
 });

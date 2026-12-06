@@ -774,38 +774,6 @@ def worker_sessions(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
     )
 
 
-async def stored_setup(session: AsyncSession, settings: Any) -> Any:
-    """A model setup's stored row (its page and board), read fresh; None until built."""
-    from sqlalchemy.orm import undefer
-
-    from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
-
-    table = SETUP_KINDS[setup_kind(settings)].table
-    return await session.scalar(
-        sa.select(table)
-        .options(undefer(table.page), undefer(table.page_orders))
-        .execution_options(populate_existing=True)
-        .where(table.settings_id == settings.id)
-    )
-
-
-async def build_setup(session: AsyncSession, settings: Any) -> None:
-    """Build a model setup's stored row as its owner's rebuild does, clearing the marks
-    it saw; for tests that need the row without a worker."""
-    from datetime import UTC, datetime
-
-    from ge_api.services.analyze_parts import clear_mark, marks_of
-    from ge_api.services.leaderboard_model_groups import store_model_group_settings
-
-    row = await stored_setup(session, settings)
-    marks = await marks_of(session, [row.board_id]) if row is not None else {}
-    await store_model_group_settings(session, settings)
-    settings.computed_at, settings.dirty = datetime.now(UTC), False
-    for board, (digest, _why) in marks.items():
-        await clear_mark(session, board, digest)
-    await session.flush()
-
-
 async def drain_queued(session: AsyncSession, queued: Sequence[Any]) -> None:
     """Drain these queue rows in a transaction of their own, as the worker does."""
     from ge_api.services.lock_order import forget_for_harness

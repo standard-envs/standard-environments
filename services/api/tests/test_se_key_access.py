@@ -13,9 +13,6 @@ from unittest.mock import AsyncMock
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import (
-    GatewaySyncAsk,
-)
 from ge_api.services import se_key_access
 from ge_api.services.se_key_access import (
     drain_sync_asks,
@@ -148,16 +145,6 @@ async def _drain(session, gateway: _Gateway, api_app, *, byok: bool = True):
         api_app.state.services.secrets,
         byok_enabled=byok,
     )
-
-
-async def _asks(session) -> list[tuple[str, str]]:
-    """The asks waiting, as (kind, subject)."""
-    rows = await session.execute(
-        sa.select(GatewaySyncAsk.kind, GatewaySyncAsk.subject).order_by(
-            GatewaySyncAsk.ask_id
-        )
-    )
-    return [tuple(row) for row in rows]
 
 
 def test_the_checked_in_openapi_names_the_gateway_fields_settings_returns() -> None:

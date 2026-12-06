@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -107,21 +105,6 @@ def test_legacy_credential_identity_writes_wake_display_repair(
     # Review, shown invalid: PATCH rejects provider and kind. Direct SQL edits
     # to those fields use the repair wake, outside the owner notification contract.
     assert f"OLD.{field}" not in owner_update and f"NEW.{field}" not in owner_update
-
-
-@asynccontextmanager
-async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
-    """The subjects that committed writes send while this listens, in order."""
-    async with engine.connect() as listening:
-        raw = (await listening.get_raw_connection()).driver_connection
-        heard: asyncio.Queue[str] = asyncio.Queue()
-
-        def hear(_connection, _pid, _channel: str, payload: str) -> None:
-            """Keep each subject sent."""
-            heard.put_nowait(payload)
-
-        await raw.add_listener(LIVE_CHANNEL, hear)
-        yield heard
 
 
 async def _sent(writer: AsyncSession, heard: asyncio.Queue[str]) -> list[str]:

@@ -2,12 +2,10 @@
 
 from uuid import uuid4
 
-import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import (
     OWNER,
 )
 
-from ge_api.db.tables import LeaderboardModelSettings
 from ge_api.testing import (
     as_user,
 )
@@ -47,12 +45,3 @@ def _body(settings, groups):
         "task_ids": [task["task_id"] for task in settings["tasks"]],
         "groups": groups,
     }
-
-
-async def _setup_row(session, benchmark):
-    """The benchmark's saved model setup."""
-    return await session.scalar(
-        sa.select(LeaderboardModelSettings).where(
-            LeaderboardModelSettings.custom_benchmark_id == benchmark.benchmark_id
-        )
-    )

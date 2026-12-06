@@ -10,15 +10,12 @@ from uuid import uuid4
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
-    DraftRevision,
     Job,
     JobSubmission,
     RunGroup,
     RunGroupJob,
     RunGroupTask,
-    RunGroupTaskRevision,
     Task,
-    TaskDraft,
     Trial,
     TrialReward,
 )
@@ -229,47 +226,6 @@ async def _trial(
         )
         await session.flush()
     return job, trial
-
-
-async def _slot_revision(session, group: RunGroup, task: Task) -> str:
-    """A draft revision of `task` that `group` ran in its slot, recorded as
-    `run_groups.finalize_run_group` records it; returns its Harbor digest."""
-    draft_id, revision_id = uuid4(), uuid4()
-    revision = DraftRevision(
-        revision_id=revision_id,
-        draft_id=draft_id,
-        parent_revision_id=None,
-        sequence=1,
-        manifest_digest=_digest(f"draft-archive-{uuid4()}"),
-        harbor_digest=_digest(f"draft-{uuid4()}"),
-        created_by=OWNER,
-    )
-    session.add_all(
-        [
-            TaskDraft(
-                draft_id=draft_id,
-                contributor_id=OWNER,
-                org=task.org,
-                name=task.name,
-                base_task_id=task.task_id,
-                current_revision_id=revision_id,
-            ),
-            revision,
-        ]
-    )
-    await session.flush()
-    session.add(
-        RunGroupTaskRevision(
-            group_id=group.group_id,
-            task_id=task.task_id,
-            draft_id=draft_id,
-            revision_id=revision_id,
-            revision_digest=revision.harbor_digest,
-            manifest_digest=revision.manifest_digest,
-        )
-    )
-    await session.flush()
-    return revision.harbor_digest
 
 
 async def _rounds(client, benchmark: CustomBenchmark, user: str = OWNER, **params):
