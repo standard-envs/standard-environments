@@ -46,7 +46,8 @@ test('fifo cleanup reaps the stub subshell before the directory is removed', {ti
     assert.ok(dir.startsWith(join(homedir(), '.cache', 'ge-zero-release-tests')));
     const gate = join(dir, 'gate');
     assert.equal(spawnSync('mkfifo', [gate]).status, 0);
-    const proc = spawn('bash', ['-c', '( echo "$BASHPID"; echo ready; read -r _ <"$1" )', 'call', gate], {detached: true});
+    // macOS /bin/bash 3.2 has no $BASHPID; an exec'd sh in a command substitution reports the subshell as its parent.
+    const proc = spawn('bash', ['-c', '( echo "$(exec sh -c \'echo $PPID\')"; echo ready; read -r _ <"$1" )', 'call', gate], {detached: true});
     let child = '';
     proc.stdout?.on('data', chunk => { child += chunk.toString(); });
     try {

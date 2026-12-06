@@ -223,6 +223,32 @@ test('a failed stale-standby cleanup keeps its marker even when it could not be 
     assert.match(res.stderr, /retrying next poll/);
   });
 
+test('a stale-standby cleanup tears the standby down before its marker removal fails, and says so',
+  /** Verify a marker that cannot be removed neither skips the teardown nor fails silently. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}), NEW);
+    t.after(zero.clean);
+    zero.breakTeardown('zero-green');
+    zero.run();
+    rmSync(join(zero.directory, 'stop-fails-zero-green'));
+    zero.failStaleRm();
+    const res = zero.run();
+    assert.equal('zero-green' in zero.runningContainers(), false);
+    assert.match(res.stderr, /cannot remove ge-zero-stale-standby marker/);
+  });
+
+test('a boot hold that cannot stop a restarting slot fails so the active slot is not started beside it',
+  /** Verify a failed stop of a restarting slot is reported as unheld (2), since its pending restart still fires. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    zero.restarting('zero-blue');
+    zero.breakTeardown('zero-blue');
+    const res = spawnSync('bash', [script, '--hold-restart', 'blue'], {encoding: 'utf8', env: zero.spawnEnv()});
+    assert.equal(res.status, 2);
+    assert.match(res.stderr, /could not stop restarting ge-zero-zero-blue-1/);
+  });
+
 test('a stale standby that cannot be recorded is reported instead of promising a retry',
   /** Verify reconcile logs a failed marker write after a failed restore rather than claiming it is armed. */
   t => {
