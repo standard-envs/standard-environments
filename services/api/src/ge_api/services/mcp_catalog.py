@@ -118,8 +118,13 @@ def _text(value: object) -> str | None:
     )
 
 
+_MANIFEST_NAMES = frozenset({"package.json", "pyproject.toml", "METADATA", "PKG-INFO"})
+
+
 def _manifest_fields(name: str, content: bytes) -> tuple[str | None, str | None]:
     """The description and licence one package manifest declares, if it is one."""
+    if name not in _MANIFEST_NAMES:
+        return None, None
     text = content.decode("utf-8", errors="replace")
     if name == "package.json":
         data = json.loads(text)
@@ -183,8 +188,11 @@ def describe(files: dict[str, bytes]) -> Description:
     }
     description = license = None
     for path in sorted(own, key=lambda path: (path.count("/"), path)):
+        name = path.rsplit("/", 1)[-1]
+        if name not in _MANIFEST_NAMES:
+            continue
         try:
-            found, declared = _manifest_fields(path.rsplit("/", 1)[-1], own[path])
+            found, declared = _manifest_fields(name, own[path])
         except (ValueError, RecursionError):
             continue
         description, license = description or found, license or declared

@@ -1,6 +1,7 @@
 """Harness CLI packaging preserves local source and immutable download identity."""
 
 import errno
+import os
 
 import httpx
 import pytest
@@ -402,6 +403,21 @@ def test_local_files_refuses_a_file_that_grows_after_its_checks(tmp_path, monkey
         _harness.local_files(tmp_path)
 
 
+def test_local_files_refuses_a_file_truncated_after_its_checks(tmp_path, monkeypatch):
+    """A same-inode truncation after the size check never publishes short bytes."""
+    (tmp_path / "main.py").write_bytes(b"inside\n")
+
+    def truncate():
+        """Shorten the checked file in place, keeping its inode."""
+        (tmp_path / "main.py").write_bytes(b"in")
+
+    _swap_before_read(monkeypatch, tmp_path / "main.py", truncate)
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: main.py$"
+    ):
+        _harness.local_files(tmp_path)
+
+
 def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
     tmp_path, monkeypatch
 ):
@@ -429,7 +445,14 @@ def test_local_files_reads_the_walked_folder_after_a_parent_swap(tmp_path, monke
         (source / "pkg").symlink_to(outside)
 
     _swap_before_read(monkeypatch, source / "pkg" / "main.py", replace)
-    assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
+    if hasattr(os, "fwalk"):
+        assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
+    else:
+        # Without folder descriptors the read goes by path and sees the swap.
+        with pytest.raises(
+            ValueError, match="^Source path changed while collected: pkg/main.py$"
+        ):
+            _harness.local_files(source)
 
 
 def test_root_harness_registration_exposes_authoring_commands(tmp_path):

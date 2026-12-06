@@ -396,6 +396,10 @@ def _walk(
     if hasattr(os, "fwalk"):
         yield from os.fwalk(root, follow_symlinks=False, onerror=onerror)
         return
+    # A child swapped for a link after the filter above is pruned by `os.walk` at
+    # descent (`followlinks=False` re-checks `is_symlink`); reproduced with the swap
+    # inside the filter and after the parent's yield, no outside file collected. The
+    # residual race is inside `os.walk` itself, not this filter.
     for directory, directories, filenames in os.walk(
         root, followlinks=False, onerror=onerror
     ):
@@ -423,7 +427,7 @@ def _read_checked(
         if not os.path.samestat(os.fstat(handle.fileno()), checked):
             raise ValueError(changed)
         content = handle.read(checked.st_size + 1)
-    if len(content) > checked.st_size:
+    if len(content) != checked.st_size:
         raise ValueError(changed)
     return content
 

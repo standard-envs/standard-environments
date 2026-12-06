@@ -78,6 +78,25 @@ def test_slug_joins_group_and_name_into_one_lowercase_word_run():
     )
 
 
+def test_describe_does_not_decode_files_that_are_not_manifests(monkeypatch):
+    """A large non-manifest file is never decoded looking for manifest fields."""
+    decoded: list[str] = []
+    real = mcp_catalog._manifest_fields
+
+    def spy(name: str, content: bytes):
+        """Record the names the helper is asked to read."""
+        decoded.append(name)
+        return real(name, content)
+
+    monkeypatch.setattr(mcp_catalog, "_manifest_fields", spy)
+    found = describe(
+        {"big.txt": b"x" * 2_000_000, "pyproject.toml": b"[project]\ndescription='d'\n"}
+    )
+
+    assert found.description == "d"
+    assert "big.txt" not in decoded
+
+
 def test_describe_prefers_the_shallowest_manifest_over_the_readme():
     """A root package.json describes the server; nested and test manifests do not."""
     files = {
