@@ -198,6 +198,7 @@ from ge_api.db.tables.fork_catchups import ForkCatchup
 from ge_api.db.tables.gateway_routes import (
     GatewayCallRecord,
     GatewayKeyCredential,
+    GatewayKeyRun,
     GatewayLoginModel,
     GatewaySyncAsk,
     JobGatewayRoute,
@@ -598,6 +599,7 @@ __all__ = [
     "JobLogRedactionCredential",
     "GatewayCallRecord",
     "GatewayKeyCredential",
+    "GatewayKeyRun",
     "GatewayLoginModel",
     "GatewaySyncAsk",
     "JobGatewayRoute",

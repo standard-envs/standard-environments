@@ -305,7 +305,10 @@ from the notice's metadata and size for each eligible object (including optional
 `cache_write_tokens`, stored as NULL on pre-rollout notices lacking them), and in the same commit
 stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `minted_at IS NULL`-guarded
 `UPDATE` (no extra reads, zero rows updated for already-confirmed keys), before its
-ack; it never reads the object, and a redelivered notice adds nothing. Tombstoned owners
+ack; it never reads the object, and a redelivered notice adds nothing.
+The accepted SE rows mark and apply their per-owner/key/session run deltas in the same
+transaction; no-session calls each own a separate summary. Deletion and expiry subtract only
+returned counted rows; no new wake or recurring task is needed. Tombstoned owners
 and records through a requested deletion cutoff are excluded. A notice without a usable creation
 time is indexed without one and queues backfill, including under a deletion cutoff. A notice past the
 retention cutoff is indexed and queues its expiry in the same transaction. The days come from
@@ -319,7 +322,9 @@ That stamp is
 the "timeless language" line is a plugin checklist, not a repo rule. -->
 `batch_events.confirm_se_keys`, which the one-shot `ge_worker.call_record_backfill` (2026-11-30)
 also calls after it fills a row's NULL columns from its object; that backfill is run by hand,
-never by the worker loop ([platform gateway](../architectures/platform-gateway.md), "Backfill"). The worker's
+never by the worker loop ([platform gateway](../architectures/platform-gateway.md), "Backfill").
+After the new worker replaces its predecessor, that same backfill seeds unmarked SE summary contributions
+in bounded source-locked batches without reading their objects; a rerun adds nothing for marked calls. The worker's
 relay pull, its rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`, deleted in STA-107). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the

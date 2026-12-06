@@ -578,6 +578,59 @@ def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
     assert row["completion_tokens"] == 4
 
 
+async def test_run_summaries_count_only_inserted_call_records(monkeypatch) -> None:
+    """Only accepted notices contribute, and prepared rows carry their run marker."""
+    from ge_api.db.tables.gateway_routes import GatewayCallRecord
+    from ge_worker import batch_events, settings
+
+    monkeypatch.setattr(
+        settings,
+        "get_worker_settings",
+        lambda: SimpleNamespace(gateway_calls_retention_days=None),
+    )
+    notices = {
+        call_record_notice(
+            _call_record_notice(
+                call_id=call_id, key_kind=kind, se_key_prefix="se-prefix"
+            )
+        )
+        for call_id, kind in (("accepted", "se"), ("duplicate", "se"), ("job", "job"))
+    }
+    assert None not in notices
+    accepted = [
+        {
+            **dict.fromkeys(GatewayCallRecord.__table__.c.keys()),
+            "object_name": "accepted",
+            "user_id": "owner",
+            "call_id": "accepted",
+            "status": "success",
+            "key_kind": "se",
+            "se_key_prefix": "se-prefix",
+            "run_summary_id": "run-id",
+        }
+    ]
+    result = Mock(mappings=lambda: Mock(all=lambda: accepted))
+    session = Mock(execute=AsyncMock(return_value=result))
+    changes, confirm = AsyncMock(), AsyncMock()
+    marker = Mock(side_effect=lambda row: "run-id" if row["key_kind"] == "se" else None)
+    monkeypatch.setattr(batch_events, "apply_call_changes", changes, raising=False)
+    monkeypatch.setattr(batch_events, "run_summary_id", marker, raising=False)
+    monkeypatch.setattr(batch_events, "confirm_se_keys", confirm)
+
+    await batch_events.store_call_records(session, notices)
+
+    statement = session.execute.await_args.args[0]
+    assert set(statement._returning) == set(GatewayCallRecord.__table__.c)
+    changes.assert_awaited_once_with(session, [], accepted)
+    confirmed = confirm.await_args.args[1]
+    assert {row["call_id"] for row in confirmed} == {"accepted", "duplicate", "job"}
+    assert {row["call_id"]: row["run_summary_id"] for row in confirmed} == {
+        "accepted": "run-id",
+        "duplicate": "run-id",
+        "job": None,
+    }
+
+
 PLUGIN_BATCH_ID = "ge-plugin-batch-" + "a" * 32
 #: Batch's notices name the project by number; the stored run names it by ID.
 PLUGIN_BATCH_JOB = f"projects/453345977606/locations/us-east1/jobs/{PLUGIN_BATCH_ID}"

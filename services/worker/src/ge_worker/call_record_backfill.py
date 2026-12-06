@@ -1,5 +1,5 @@
-"""Fill call-record index columns an older gateway callback left empty, from each
-row's own object; a dry run unless `--apply` (okf/architectures/platform-gateway.md)."""
+"""Fill older call-record metadata and seed SE run summaries; a dry run unless
+`--apply` (okf/architectures/platform-gateway.md)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import asyncio
 import importlib.util
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -24,6 +24,7 @@ from ge_worker.batch_events import (
     _call_record_row,
     confirm_se_keys,
 )
+from ge_worker.gateway_key_runs import apply_call_changes, run_summary_id
 
 #: The record object's JSON, or None when the object is gone.
 Read = Callable[[str], bytes | None]
@@ -38,7 +39,7 @@ FILLABLE = tuple(
     column.name
     for column in TABLE.columns
     if column.nullable
-    and column.name not in ("object_name", "size_bytes", "created_at")
+    and column.name not in ("object_name", "size_bytes", "created_at", "run_summary_id")
 )
 #: Records since #2396 carry `trace_id`, and `ended_at` when LiteLLM gives an end time;
 #: a row with neither came from the old callback (other columns are NULL by kind).
@@ -47,14 +48,15 @@ OLD_CALLBACK_ROW = sa.and_(TABLE.c.ended_at.is_(None), TABLE.c.trace_id.is_(None
 
 @dataclass
 class BackfillReport:
-    """Rows read, rows that gained a value, objects missing or unreadable, and job
-    calls given a trial by its agent window."""
+    """Rows read, filled, missing or unreadable, job calls linked to trials, and SE
+    calls seeded into run summaries."""
 
     scanned: int = 0
     filled: int = 0
     missing: int = 0
     unreadable: int = 0
     trials_linked: int = 0
+    calls_seeded: int = 0
 
 
 def _parsed(name: str, data: bytes, fields_of: FieldsOf) -> dict[str, Any] | None:
@@ -66,8 +68,36 @@ def _parsed(name: str, data: bytes, fields_of: FieldsOf) -> dict[str, Any] | Non
     return _call_record_row(CallRecordNotice(name, tuple(sorted(fields.items())), None))
 
 
+async def _mark_runs(
+    session: AsyncSession, rows: Sequence[Mapping[str, Any]]
+) -> list[Mapping[str, Any]]:
+    """Mark locked source rows from their stored values and return the written rows."""
+    source = sa.values(
+        sa.column("object_name", sa.Text),
+        sa.column("run_summary_id", sa.Text),
+        name="marked",
+    ).data([(row["object_name"], run_summary_id(row)) for row in rows])
+    result = await session.execute(
+        sa.update(TABLE)
+        .where(TABLE.c.object_name == source.c.object_name)
+        .values(run_summary_id=sa.cast(source.c.run_summary_id, sa.Text))
+        .returning(TABLE)
+    )
+    return [dict(row) for row in result.mappings().all()]
+
+
 async def _fill(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
-    """Set each fillable column that is NULL and now known; a set value is kept."""
+    """Fill NULL columns under source locks and update counted run contributions."""
+    locked = await session.execute(
+        sa.select(TABLE)
+        .where(TABLE.c.object_name.in_([row["object_name"] for row in rows]))
+        .order_by(TABLE.c.object_name)
+        .with_for_update()
+    )
+    before = {row["object_name"]: dict(row) for row in locked.mappings().all()}
+    rows = [row for row in rows if row["object_name"] in before]
+    if not rows:
+        return 0
     source = sa.values(
         sa.column("object_name", sa.Text),
         *(sa.column(name, TABLE.c[name].type) for name in FILLABLE),
@@ -92,8 +122,48 @@ async def _fill(session: AsyncSession, rows: list[dict[str, Any]]) -> int:
                 for n in FILLABLE
             }
         )
+        .returning(table)
     )
-    return cast(CursorResult[Any], result).rowcount or 0
+    filled = [dict(row) for row in result.mappings().all()]
+    if filled:
+        after = await _mark_runs(session, filled)
+        await apply_call_changes(
+            session, [before[row["object_name"]] for row in after], after
+        )
+    return len(filled)
+
+
+async def _seed_runs(
+    sessions: async_sessionmaker[AsyncSession], *, apply: bool, batch_size: int
+) -> int:
+    """Count existing eligible SE calls once, with one locked transaction per page."""
+    seeded = 0
+    cursor = ""
+    while True:
+        async with sessions() as session:
+            result = await session.execute(
+                sa.select(TABLE)
+                .where(
+                    TABLE.c.object_name > cursor,
+                    TABLE.c.run_summary_id.is_(None),
+                    TABLE.c.key_kind == "se",
+                    TABLE.c.user_id != "",
+                    TABLE.c.se_key_prefix.is_not(None),
+                    TABLE.c.se_key_prefix != "",
+                )
+                .order_by(TABLE.c.object_name)
+                .limit(batch_size)
+                .with_for_update()
+            )
+            before = [dict(row) for row in result.mappings().all()]
+            if not before:
+                return seeded
+            cursor = before[-1]["object_name"]
+            after = await _mark_runs(session, before)
+            await apply_call_changes(session, before, after)
+            seeded += len(after)
+            if apply:
+                await session.commit()
 
 
 #: A trial's agent windows as Harbor writes them: the trial's own `agent_execution`, and
@@ -139,8 +209,8 @@ async def backfill_call_records(
     # and the walk still reads every row the old callback wrote, so it caps nothing.
     batch_size: int = 500,
 ) -> BackfillReport:
-    """Walk rows the old callback wrote in object-name order, one commit per batch; a
-    rerun reads only rows whose object was missing, unreadable or held neither field."""
+    """Fill old callback metadata, then seed uncounted SE calls in bounded pages;
+    each phase commits its batches only when apply is requested."""
     report = BackfillReport()
     after = ""
     table = TABLE
@@ -155,6 +225,9 @@ async def backfill_call_records(
                 )
             )
         if not names:
+            report.calls_seeded = await _seed_runs(
+                sessions, apply=apply, batch_size=batch_size
+            )
             return report
         # The cursor, not the fills, moves the walk on, so a dry run reads no row twice.
         after = names[-1]
@@ -227,7 +300,9 @@ async def _main(argv: list[str] | None = None) -> None:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bucket", required=True, help="the call-records bucket")
-    parser.add_argument("--apply", action="store_true", help="commit the fills")
+    parser.add_argument(
+        "--apply", action="store_true", help="commit fills and summaries"
+    )
     args = parser.parse_args(argv)
     try:
         report = await backfill_call_records(
