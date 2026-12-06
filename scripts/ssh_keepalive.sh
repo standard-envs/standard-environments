@@ -7,7 +7,9 @@ set -eu
 cutoff=361
 # Locking-wrapper stall (#2516, 2026-11-21): ssh -G took 0.008-0.010s, and a
 # wrapper's lock held the probe; TERM at this deadline, then KILL 1s later.
-probe_deadline=5
+# Tests scale the clock; production keeps 5 s to TERM and 1 s to KILL.
+probe_deadline=${GE_SSH_PROBE_DEADLINE:-5}
+probe_grace=${GE_SSH_PROBE_GRACE:-1}
 host=
 port=
 warn_only=0
@@ -128,10 +130,11 @@ run_g() {
   set -- "$@" -- "$host"
   # The probe is its own process group. TERM at the deadline, then KILL, so a
   # program that ignores TERM cannot hold the push (#2516).
-  perl -MPOSIX -e '
+  perl -MPOSIX -MTime::HiRes=alarm -e '
 use POSIX qw(setpgid sigprocmask SIG_BLOCK SIG_UNBLOCK);
 use Errno qw(EINTR);
 my $deadline = shift @ARGV;
+my $grace = shift @ARGV;
 my $pid;
 # Ctrl-C signals this group, not the probe group. Kill that group before exiting.
 my $stop = sub {
@@ -170,7 +173,7 @@ local $SIG{ALRM} = sub {
     if ($phase == 0) {
         $phase = 1;
         kill "TERM", -$pid;
-        alarm 1;
+        alarm $grace;
     } else {
         $phase = 2;
         kill "KILL", -$pid;
@@ -188,7 +191,7 @@ if ($phase > 0 || kill(0, -$pid)) {
     }
 }
 alarm 0;
-' "$probe_deadline" "$@"
+' "$probe_deadline" "$probe_grace" "$@"
 }
 
 # Print ServerAliveInterval from ssh -G. A signal exit is above 128.

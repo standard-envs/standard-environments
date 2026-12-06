@@ -143,7 +143,11 @@ check. The probe's process group is sent TERM at 5 s and KILL one second later i
 running (locking-wrapper stall, #2516, 2026-11-21: `ssh -G` took 0.008-0.010 s, and a
 wrapper holding its lock never returned), so a program that ignores TERM cannot hold the
 push. The deadline stays armed after the leader exits, including when it exits before
-TERM, so a grandchild that still holds the probe's output is killed too. An empty group
+TERM, so a grandchild that still holds the probe's output is killed too. The clock is
+read from `GE_SSH_PROBE_DEADLINE` (seconds, default 5) and `GE_SSH_PROBE_GRACE` (seconds
+from TERM to KILL, default 1); tests scale it through perl's fractional `Time::HiRes`
+alarm so the four signal cases run the real hook in under a second, and production keeps
+both defaults. An empty group
 is not signalled, because its id can be reused. SIGINT, SIGTERM or SIGHUP to the supervisor kills that group before the supervisor exits, and that signal status stops the check instead of starting another probe, so cancelling the push does not leave the probe running. The deadline is a perl process; when perl is not on PATH the script says so and
 exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
 missing keepalive. A signal status stops install-hooks the same way, before it writes

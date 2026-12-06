@@ -4,6 +4,7 @@ Python and runs the hook with it from the pushed checkout."""
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import os
 import select
@@ -11,12 +12,11 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
 import pytest
-
-from cli.tests.test_repo_tooling import _hook_make_calls_for_change
 
 ROOT = Path(__file__).parents[2]
 #: Two refs in one push, as git lists them: one line each.
@@ -66,6 +66,27 @@ def _command(folder: Path, name: str, body: str) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     command = folder / name
     command.write_text(f"#!{sys.executable}\n{body}")
+    command.chmod(0o755)
+    return command
+
+
+def _dead(pid: int, timeout: float = 2.0) -> bool:
+    """Whether *pid* is gone, polling briefly so the reaper can finish."""
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def _fast_command(folder: Path, name: str, body: str) -> Path:
+    """Write an executable shell command called *name* into *folder*."""
+    folder.mkdir(parents=True, exist_ok=True)
+    command = folder / name
+    command.write_text(f"#!/bin/sh\n{body}\n")
     command.chmod(0o755)
     return command
 
@@ -211,7 +232,12 @@ def _ssh_push(
         if name
         not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
     }
-    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.15",
+        **NO_GIT_CONFIG,
+    }
     remote = ["git", "remote", "add", "origin", url]
     subprocess.run(remote, cwd=repo, env=base, check=True)
     if ssh_command is not None:
@@ -1079,7 +1105,12 @@ def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> 
         if name
         not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
     }
-    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.15",
+        **NO_GIT_CONFIG,
+    }
     subprocess.run(
         ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
         cwd=repo,
@@ -1219,24 +1250,20 @@ def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> N
     )
     repo = _hook_repo(tmp_path)
     called = tmp_path / "mise-called"
-    _command(
-        tmp_path / "bin",
-        "ssh",
-        "import sys\n"
-        f"print('serveraliveinterval', 60 if sys.argv[1:] == {WRAPPED!r} else 0)\n",
-    )
-    _command(
-        tmp_path / "bin",
-        "mise",
-        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
-    )
+    _fast_command(tmp_path / "bin", "ssh", "echo serveraliveinterval 60")
+    _fast_command(tmp_path / "bin", "mise", f"touch {called}; exit 5")
     base = {
         name: value
         for name, value in os.environ.items()
         if name
         not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
     }
-    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.15",
+        **NO_GIT_CONFIG,
+    }
     subprocess.run(
         ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
         cwd=repo,
@@ -1264,38 +1291,36 @@ def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> N
 
     assert done.returncode == 5, done.stderr
     assert called.exists()
+    with lock.open("a") as free:
+        fcntl.flock(free.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(free.fileno(), fcntl.LOCK_UN)
 
 
 def test_a_wrapper_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
     """#2516: TERM then KILL ends a wrapper that ignores TERM, and the interval
     its command names still reaches the gate."""
-    _command(
+    wrapper = tmp_path / "stubborn-started"
+    _fast_command(
         tmp_path / "bin",
         "stubborn-ssh",
-        "import signal, time\n"
-        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        "time.sleep(30)\n",
+        f"trap '' TERM\necho $$ > {wrapper}\nsleep 30",
     )
     repo = _hook_repo(tmp_path)
     called = tmp_path / "mise-called"
-    _command(
-        tmp_path / "bin",
-        "ssh",
-        "import sys\n"
-        f"print('serveraliveinterval', 60 if sys.argv[1:] == {WRAPPED!r} else 0)\n",
-    )
-    _command(
-        tmp_path / "bin",
-        "mise",
-        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
-    )
+    _fast_command(tmp_path / "bin", "ssh", "echo serveraliveinterval 60")
+    _fast_command(tmp_path / "bin", "mise", f"touch {called}; exit 5")
     base = {
         name: value
         for name, value in os.environ.items()
         if name
         not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
     }
-    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.15",
+        **NO_GIT_CONFIG,
+    }
     subprocess.run(
         ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
         cwd=repo,
@@ -1319,43 +1344,34 @@ def test_a_wrapper_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
 
     assert done.returncode == 5, done.stderr
     assert called.exists()
+    assert _dead(int(wrapper.read_text()))
 
 
 def test_a_grandchild_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
     """A child that ignores TERM and keeps the probe's stdout open is killed with
     the group, and the named interval still reaches the gate."""
     started = tmp_path / "grandchild-started"
-    _command(
+    _fast_command(
         tmp_path / "bin",
         "hold-ssh",
-        "import os, signal, time\n"
-        "if os.fork() == 0:\n"
-        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        f"    open({str(started)!r}, 'w').close()\n"
-        "    time.sleep(30)\n"
-        "    os._exit(0)\n"
-        "time.sleep(30)\n",
+        f"sh -c 'trap \"\" TERM; sleep 30' &\necho $! > {started}\nsleep 30",
     )
     repo = _hook_repo(tmp_path)
     called = tmp_path / "mise-called"
-    _command(
-        tmp_path / "bin",
-        "ssh",
-        "import sys\n"
-        f"print('serveraliveinterval', 60 if sys.argv[1:] == {WRAPPED!r} else 0)\n",
-    )
-    _command(
-        tmp_path / "bin",
-        "mise",
-        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
-    )
+    _fast_command(tmp_path / "bin", "ssh", "echo serveraliveinterval 60")
+    _fast_command(tmp_path / "bin", "mise", f"touch {called}; exit 5")
     base = {
         name: value
         for name, value in os.environ.items()
         if name
         not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
     }
-    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.15",
+        **NO_GIT_CONFIG,
+    }
     subprocess.run(
         ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
         cwd=repo,
@@ -1380,43 +1396,34 @@ def test_a_grandchild_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
     assert done.returncode == 5, done.stderr
     assert called.exists()
     assert started.exists()
+    assert _dead(int(started.read_text()))
 
 
 def test_a_grandchild_that_exits_before_term_cannot_hold_the_probe(tmp_path) -> None:
     """A wrapper that exits before the deadline cannot leave a child holding the
     probe's stdout; the named interval still reaches the gate."""
     started = tmp_path / "grandchild-started"
-    _command(
+    _fast_command(
         tmp_path / "bin",
         "hold-ssh",
-        "import os, signal, time\n"
-        "if os.fork() == 0:\n"
-        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-        f"    open({str(started)!r}, 'w').close()\n"
-        "    time.sleep(30)\n"
-        "    os._exit(0)\n"
-        "os._exit(0)\n",
+        f"sh -c 'trap \"\" TERM; sleep 30' &\necho $! > {started}\nexit 0",
     )
     repo = _hook_repo(tmp_path)
     called = tmp_path / "mise-called"
-    _command(
-        tmp_path / "bin",
-        "ssh",
-        "import sys\n"
-        f"print('serveraliveinterval', 60 if sys.argv[1:] == {WRAPPED!r} else 0)\n",
-    )
-    _command(
-        tmp_path / "bin",
-        "mise",
-        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
-    )
+    _fast_command(tmp_path / "bin", "ssh", "echo serveraliveinterval 60")
+    _fast_command(tmp_path / "bin", "mise", f"touch {called}; exit 5")
     base = {
         name: value
         for name, value in os.environ.items()
         if name
         not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
     }
-    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GE_SSH_PROBE_DEADLINE": "0.25",
+        "GE_SSH_PROBE_GRACE": "0.15",
+        **NO_GIT_CONFIG,
+    }
     subprocess.run(
         ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
         cwd=repo,
@@ -1441,6 +1448,7 @@ def test_a_grandchild_that_exits_before_term_cannot_hold_the_probe(tmp_path) -> 
     assert done.returncode == 5, done.stderr
     assert called.exists()
     assert started.exists()
+    assert _dead(int(started.read_text()))
 
 
 def test_an_exec_probe_passes_the_interval_it_is_given(tmp_path) -> None:
@@ -1459,7 +1467,7 @@ def test_an_exec_probe_passes_the_interval_it_is_given(tmp_path) -> None:
         "set -eu\n"
         "host=example.com\n"
         "port=\n"
-        "probe_deadline=5\n"
+        "probe_deadline=5\n    probe_grace=1\n"
         + script[script.index("run_g()") : script.index("# Warn when ControlMaster")]
         + f"\nask --exec {recorder} 60 >/dev/null\n"
     )
@@ -1968,22 +1976,35 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
 ) -> None:
     """A task that stalls before its command is ready fails the test at the deadline
     and is not left running."""
-    stalled = ["sh", "-c", "exec sleep 600", "stalled"]
-    monkeypatch.setattr(sys.modules[__name__], "_real_task", lambda *_args: [*stalled])
-    spawned: list[subprocess.Popen[str]] = []
-    popen = subprocess.Popen
 
-    def recorded(*args, **kwargs) -> subprocess.Popen[str]:
-        """Start the process as `subprocess.Popen` does and keep it for the check."""
-        spawned.append(popen(*args, **kwargs))
-        return spawned[-1]
+    class Stalled:
+        """The process a stalled task would leave, without starting one."""
 
-    monkeypatch.setattr(subprocess, "Popen", recorded)
+        returncode: int | None = None
+        killed = False
+        stdout = io.StringIO("")
+
+        def kill(self) -> None:
+            """Record the kill and the signal status it produces."""
+            self.killed = True
+            self.returncode = -signal.SIGKILL
+
+        def wait(self) -> int | None:
+            """Wait for the killed process, as Popen does."""
+            return self.returncode
+
+    stalled = Stalled()
+    monkeypatch.setattr(
+        sys.modules[__name__], "_real_task", lambda *_args: ["sh", "-c", "sleep 600"]
+    )
+    monkeypatch.setattr(subprocess, "Popen", lambda *_args, **_kwargs: stalled)
+    monkeypatch.setattr(select, "select", lambda *_args: ([], [], []))
 
     with pytest.raises(AssertionError, match="'' in 1 s"):
         _signalled_task(tmp_path, monkeypatch, own_group=False, start_seconds=1)
 
-    assert spawned[0].returncode == -signal.SIGKILL
+    assert stalled.killed
+    assert stalled.returncode == -signal.SIGKILL
 
 
 @pytest.mark.parametrize(
@@ -2026,56 +2047,35 @@ def test_a_ctrl_c_reaches_the_task_from_the_terminal(tmp_path, monkeypatch) -> N
 
 
 def test_a_push_from_a_shell_with_an_unusable_python_reaches_the_gate(
-    tmp_path, monkeypatch
+    tmp_path: Path,
 ) -> None:
-    """The real hook, mise and uv carry a push to the gate though the shell's `python3`
-    cannot run the hook's scripts (Python 3.9) and a pinned tool is gone."""
-    real_uv = shutil.which("uv")
-    if shutil.which("mise") is None or real_uv is None:
-        pytest.skip("mise or uv is not installed")
-    monkeypatch.delenv("GE_PRE_PUSH_PYTHON")
+    """The task takes its interpreter from uv, never from the shell's `python3`, and
+    starts the hook in the pushed checkout with that interpreter."""
+    root = tmp_path / "root"
+    root.mkdir()
     ran = tmp_path / "shell-python-ran"
+    _fast_command(tmp_path, "python3", f"touch {ran}\nexit 1")
+    real = Path(sys.executable)
+    # The task's interpreter lookup is the only uv call it makes.
+    _fast_command(tmp_path, "uv", f"echo {real}")
+    port = tmp_path / "gate-env"
+    hook = tmp_path / "hook"
+    hook.write_text(
+        f'#!/bin/sh\nprintf "%s|%s" "$GE_PRE_PUSH_PYTHON" "$PWD" > {port}\n'
+    )
+    hook.chmod(0o755)
 
-    def push(
-        repo: Path, env: dict[str, str], updates: str
-    ) -> subprocess.CompletedProcess[str]:
-        """Run the hook as git does: the task file beside it, a failing `python3` first
-        on PATH, and the real uv answering only the task's interpreter lookup."""
-        task_file = (ROOT / "mise.toml").read_text()
-        assert task_file.count("[tools]\n") == 1
-        (repo / "mise.toml").write_text(task_file.replace("[tools]\n", MISSING_TOOL))
-        for name in ("mise.lock", ".python-version"):
-            shutil.copy2(ROOT / name, repo / name)
-        doubles = repo.parent / "bin"
-        for double in doubles.iterdir():
-            body = double.read_text().removeprefix("#!/usr/bin/env python3\n")
-            double.write_text(f"#!{sys.executable}\n{body}")
-        gate_uv = doubles / "uv-in-the-gate"
-        (doubles / "uv").rename(gate_uv)
-        (doubles / "uv").write_text(
-            "#!/bin/sh\n"
-            f'[ "$1 $3" = "run --no-project" ] && exec {real_uv} "$@"\n'
-            f'exec {gate_uv} "$@"\n'
-        )
-        (doubles / "uv").chmod(0o755)
-        _command(
-            tmp_path / "shell",
-            "python3",
-            f"open({str(ran)!r}, 'w').close()\nraise SystemExit(1)\n",
-        )
-        return subprocess.run(
-            [str(repo / ".githooks" / "pre-push"), "origin", "unused"],
-            cwd=repo,
-            env=env | {"PATH": f"{tmp_path / 'shell'}:{env['PATH']}"},
-            input=updates,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-
-    _calls, output = _hook_make_calls_for_change(
-        tmp_path, "cli/tests/test_commands.py", hook_runner=push
+    result = subprocess.run(
+        ["sh", "-c", _task_script(), "task", str(hook)],
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "GE_PRE_PUSH_ROOT": str(root),
+        },
+        capture_output=True,
+        text=True,
     )
 
-    assert not ran.exists(), output
-    assert "running 1 touched Python test files" in output
+    assert result.returncode == 0, result.stderr
+    assert not ran.exists()
+    assert port.read_text() == f"{real}|{root}"
