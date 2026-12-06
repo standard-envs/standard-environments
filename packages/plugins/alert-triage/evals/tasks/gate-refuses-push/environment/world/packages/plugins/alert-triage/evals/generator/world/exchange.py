@@ -43,7 +43,8 @@ class Call:
 
 @dataclass(frozen=True)
 class Answer:
-    """What a fake sends back: a status and a JSON body, or bytes sent as they are with their headers."""
+    """What a fake sends back: a status and a JSON body, or bytes sent as they are with their headers.
+    An open file goes out the same way from its read position, and the server closes it."""
 
     status: int
     body: Any

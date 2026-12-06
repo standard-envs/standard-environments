@@ -8,6 +8,7 @@ import os
 import subprocess
 import threading
 import time
+import tracemalloc
 from base64 import b64encode
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -95,7 +96,11 @@ class _Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         headers = {name.lower(): value for name, value in self.headers.items()}
         answer = self.server.fake.answer(Call(self.command, "github.com", path, headers, self._body(), query))  # type: ignore[attr-defined]
-        raw = answer.body if isinstance(answer.body, bytes) else json.dumps(answer.body).encode()
+        if hasattr(answer.body, "read"):
+            with answer.body as sent:
+                raw = sent.read()
+        else:
+            raw = answer.body if isinstance(answer.body, bytes) else json.dumps(answer.body).encode()
         self.send_response(answer.status)
         for name, value in answer.headers.items():
             self.send_header(name, value)
@@ -210,6 +215,47 @@ def test_the_plugins_clone_brings_main_with_an_app_read_token_and_the_log_holds_
     assert {(line["repo"], line["service"], line["status"]) for line in lines} == {(REPO, "git-upload-pack", 200)}
     logged = world.log.path.read_text()
     assert token not in logged and b64encode(f"x-access-token:{token}".encode()).decode() not in logged
+
+
+def _stub_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    """Put a `git` first on PATH that runs `script`, so the fake's `git http-backend` call meets that output."""
+    stub = tmp_path / "bin" / "git"
+    stub.parent.mkdir()
+    stub.write_text(f"#!/bin/sh\n{script}\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+
+
+def _fetch(world):
+    """The fake's answer to the owner's `git-upload-pack` request, with the stubbed `git` answering it."""
+    headers = {"authorization": "Basic " + b64encode(f"x:{OWNER}".encode()).decode()}
+    return world.fake.answer(Call("POST", "github.com", f"/{REPO}.git/git-upload-pack", headers, b""))
+
+
+def test_a_clone_answer_is_the_file_git_wrote_and_its_pack_is_never_held_in_memory(world, monkeypatch, tmp_path):
+    """STA-507: the eval's clone pack is 207 MB; a stub git writing 16 MB leaves the answer under 4 MB of Python."""
+    head = r"printf 'Status: 200 OK\r\nContent-Type: application/x-git-upload-pack-result\r\n\r\n'"
+    _stub_git(tmp_path, monkeypatch, f"{head}; head -c 16000000 /dev/zero")
+
+    tracemalloc.start()
+    answer = _fetch(world)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+
+    assert peak < 4_000_000
+    assert (answer.status, dict(answer.headers)) == (200, {"Content-Type": "application/x-git-upload-pack-result"})
+    with answer.body as pack:
+        assert sum(len(piece) for piece in iter(lambda: pack.read(1 << 20), b"")) == 16_000_000
+
+
+def test_a_git_that_writes_no_header_block_is_a_500_answer_and_still_logged(world, monkeypatch, tmp_path):
+    """Output with no blank line after its headers is not a CGI answer: a plain 500, with its log line."""
+    _stub_git(tmp_path, monkeypatch, "printf 'fatal: no header block here\\n'")
+
+    answer = _fetch(world)
+
+    assert (answer.status, answer.body) == (500, b"git could not answer this request\n")
+    assert [(line["call"], line["status"]) for line in world.git_lines()] == [("fetch", 500)]
 
 
 def test_a_token_minted_for_another_repository_gets_the_words_the_plugin_waits_on(world, monkeypatch):

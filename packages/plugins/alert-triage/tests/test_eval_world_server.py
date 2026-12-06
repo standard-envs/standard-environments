@@ -6,7 +6,9 @@ import json
 import socket
 import socketserver
 import ssl
+import tempfile
 import threading
+import tracemalloc
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -40,6 +42,12 @@ class Echo:
             raise RuntimeError("secret detail")
         if call.path == "/raw":
             return Answer(207, call.body, {"Content-Type": "application/x-eval", "X-Fake": "echo"})
+        if call.path == "/file":
+            sent = tempfile.TemporaryFile()  # noqa: SIM115 (the server closes it)
+            for _ in range(16):
+                sent.write(b"\x00" * 1_000_000)
+            sent.seek(1_000_000)
+            return Answer(200, sent, {"Content-Type": "application/x-eval"})
         seen = {"method": call.method, "host": call.host, "path": call.path, "query": call.query}
         return Answer(200, {**seen, "body": call.body.decode(), "sent": call.headers.get("x-sent")})
 
@@ -119,6 +127,26 @@ def test_an_answer_of_bytes_goes_out_as_it_is_with_the_fakes_headers(world):
 
     assert (got.status_code, got.content) == (207, b"\x00\x01pack")
     assert (got.headers["content-type"], got.headers["x-fake"]) == ("application/x-eval", "echo")
+
+
+def test_an_answer_of_an_open_file_is_sent_from_where_it_is_read_and_never_held_whole(world):
+    """STA-507: git's pack goes out of the file git wrote; 15 MB left in a file cost the server under 4 MB."""
+    tracemalloc.start()
+    with httpx.stream("GET", "https://echo.example/file") as got:
+        size = sum(len(piece) for piece in got.iter_raw())
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+
+    assert (got.status_code, got.headers["content-length"], size) == (200, "15000000", 15_000_000)
+    assert got.headers["content-type"] == "application/x-eval"
+    assert peak < 4_000_000
+
+
+def test_a_head_for_an_open_file_gets_its_length_and_no_bytes(world):
+    """A HEAD answer sends the length a GET would and no body."""
+    got = httpx.head("https://echo.example/file")
+
+    assert (got.status_code, got.headers["content-length"], got.content) == (200, "15000000", b"")
 
 
 def test_a_body_sent_in_chunks_arrives_whole(world):

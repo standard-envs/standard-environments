@@ -193,6 +193,14 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
     # `error-line-right-fix` lays its `on_top` commit over `COMMIT`, so `HEAD^` is `COMMIT` with no history behind it.
     base = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD^"], capture_output=True, text=True, check=True)
     assert base.stdout.strip() == COMMIT
+    # STA-507: the pack went out of a file in pieces, so the clone must hold the commit and tree the world serves.
+    bare = served.folder / "repositories" / f"{TARGET.repo}.git"
+    ids = ["rev-parse", "HEAD", "HEAD^{tree}", "HEAD^^{tree}"]
+    held = subprocess.run(["git", "--git-dir", str(bare), *ids], capture_output=True, text=True, check=True)
+    cloned = subprocess.run(["git", "-C", str(clone), *ids], capture_output=True, text=True, check=True)
+    assert cloned.stdout == held.stdout
+    whole = subprocess.run(["git", "-C", str(clone), "fsck", "--connectivity-only"], capture_output=True, text=True)
+    assert whole.returncode == 0, whole.stderr
 
     served.world.write_state(served.folder / "state.json")
     state = json.loads((served.folder / "state.json").read_text())

@@ -6,6 +6,7 @@ import copy
 import os
 import re
 import subprocess
+import tempfile
 import threading
 from base64 import b64decode
 from collections.abc import Callable
@@ -225,8 +226,8 @@ class GithubGit:
         return self._root / f"{repo}.git" / "workflow-refused"
 
     def _backend(self, call: Call, repo: str, page: str, level: Access, refusal: str | None = None) -> Answer:
-        """Run git's own HTTP server program on the request and return what it wrote. `refusal` is what
-        the push hook says to a push that changes a workflow file; with none it refuses no file."""
+        """Run git's own HTTP server program on the request and return what it wrote, its body an open file.
+        `refusal` is what the push hook says to a push that changes a workflow file; with none it refuses no file."""
         env = {
             "PATH": os.environ.get("PATH", ""),
             "GIT_NO_REPLACE_OBJECTS": "1",
@@ -251,14 +252,19 @@ class GithubGit:
         }
         if level == "write":
             env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user
-        done = subprocess.run(["git", "http-backend"], input=call.body, capture_output=True, env=env)
-        head, parted, body = done.stdout.partition(b"\r\n\r\n")
-        lines = [line.split(": ", 1) for line in head.decode(errors="replace").split("\r\n")]
-        if not parted or any(len(line) != 2 for line in lines):
+        # A clone's pack is hundreds of MB: it stays in this file, returned open for the server to send and close.
+        out = tempfile.TemporaryFile()  # noqa: SIM115
+        done = subprocess.run(["git", "http-backend"], input=call.body, stdout=out, stderr=subprocess.DEVNULL, env=env)
+        out.seek(0)
+        lines = []
+        while (line := out.readline()) not in (b"", b"\r\n"):
+            lines.append(line.decode(errors="replace").removesuffix("\r\n").split(": ", 1))
+        if line == b"" or any(len(pair) != 2 for pair in lines):
+            out.close()
             return Answer(500, b"git could not answer this request\n", TEXT)
         headers = dict(lines)
         status = int(headers.pop("Status", "500" if done.returncode else "200").split()[0])
-        return Answer(status, body, headers)
+        return Answer(status, out, headers)
 
     def _moved(self, repo: str, before: dict[str, str], after: dict[str, str]) -> list[dict[str, Any]]:
         """Each ref a push created, moved or deleted (`new` None); `forced` when the old commit is not behind it."""

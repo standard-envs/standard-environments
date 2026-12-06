@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import shutil
 import socket
 import ssl
 import threading
@@ -92,7 +94,7 @@ class _Handler(BaseHTTPRequestHandler):
         return b"".join(chunks)
 
     def _serve(self) -> None:
-        """Answer one request: JSON for a body that is not bytes, bytes as they are with their headers."""
+        """Answer one request: a JSON body is encoded; bytes and an open file go out as they are, with their headers."""
         path, _, query = self.path.partition("?")
         headers = {name.lower(): value for name, value in self.headers.items()}
         router: Router = self.server.router  # type: ignore[attr-defined]
@@ -104,23 +106,36 @@ class _Handler(BaseHTTPRequestHandler):
             # Review (headless, 2026-11-15), not changed: a log that cannot be written still drops the
             # connection. Nothing a verifier reads is true after that, so the trial should fail loudly.
             answer, broken = router.failed(self.command, host, path, error), True
-        raw = answer.body if isinstance(answer.body, bytes) else json.dumps(answer.body).encode()
+        file = answer.body if hasattr(answer.body, "read") else None
+        if file is not None:
+            raw, length = b"", os.fstat(file.fileno()).st_size - file.tell()
+        else:
+            raw = answer.body if isinstance(answer.body, bytes) else json.dumps(answer.body).encode()
+            length = len(raw)
         self.send_response(answer.status)
         sent = {name.lower() for name in answer.headers}
         for name, value in answer.headers.items():
             self.send_header(name, value)
-        if "content-type" not in sent and not isinstance(answer.body, bytes):
+        if "content-type" not in sent and file is None and not isinstance(answer.body, bytes):
             self.send_header("Content-Type", "application/json; charset=UTF-8")
         # Review (bot, 2026-11-15), not changed: `send_header` sets `close_connection` itself for this
         # header (`http.server`), so the handler closes; the wire tests read to the stream's end and return.
         if broken:
             self.send_header("Connection", "close")  # what is left of the request cannot be trusted
-        self.send_header("Content-Length", str(len(raw)))
-        self.end_headers()
-        # Review (headless, 2026-11-15), not changed: 204 and 304 would get a body. No fake answers
-        # either, and one that does brings its rule here then.
-        if self.command != "HEAD":
-            self.wfile.write(raw)
+        self.send_header("Content-Length", str(length))
+        try:
+            self.end_headers()
+            # Review (headless, 2026-11-15), not changed: 204 and 304 would get a body. No fake answers
+            # either, and one that does brings its rule here then.
+            if self.command == "HEAD":
+                pass
+            elif file is not None:
+                shutil.copyfileobj(file, self.wfile, 1 << 20)
+            else:
+                self.wfile.write(raw)
+        finally:
+            if file is not None:
+                file.close()
 
     do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _serve
 
