@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from ge_api import deps
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.main import _apply_private_cache_boundary
-from ge_api.routers import mcp_catalog
+from ge_api.routers import mcp_catalog, source_admission
 from ge_core.harness_package import pack
 from ge_core.ports.identity import Principal, Role
 
@@ -93,12 +93,62 @@ def client(session, storage):
 SIGNED_IN = {"x-test-role": "contributor"}
 
 
-async def test_reads_need_a_signed_in_caller(client):
-    """Every read refuses an anonymous caller."""
+SOURCE_READS = [
+    ("GET", "/archipelago-calendar/tree"),
+    ("GET", "/archipelago-calendar/file?path=README.md"),
+    ("GET", "/archipelago-calendar/archive"),
+    ("HEAD", "/archipelago-calendar/archive"),
+]
+
+
+async def test_reads_need_a_signed_in_caller(client, storage):
+    """Every read, the source bytes included, refuses an anonymous caller."""
+    reads = [("GET", ""), ("GET", "/archipelago-calendar"), *SOURCE_READS]
     async with client:
-        for path in ("", "/archipelago-calendar", "/archipelago-calendar/tree"):
-            response = await client.get(f"/mcp-catalog{path}")
-            assert response.status_code == 401, path
+        for method, path in reads:
+            response = await client.request(method, f"/mcp-catalog{path}")
+            assert response.status_code == 401, (method, path)
+    storage.open_reader.assert_not_called()
+
+
+@pytest.fixture
+def busy_sources():
+    """Both shared source slots held, as two archive reads in flight would hold them."""
+    for _ in range(2):
+        assert source_admission._SOURCE_SLOTS.acquire(blocking=False)
+    yield
+    for _ in range(2):
+        source_admission._SOURCE_SLOTS.release()
+
+
+@pytest.mark.parametrize(("method", "path"), SOURCE_READS)
+async def test_source_reads_share_the_harness_source_slots(
+    client, storage, busy_sources, method, path
+):
+    """With the shared slots busy, a source read answers 429 before opening CAS."""
+    async with client:
+        response = await client.request(
+            method, f"/mcp-catalog{path}", headers=SIGNED_IN
+        )
+    assert response.status_code == 429
+    storage.open_reader.assert_not_called()
+
+
+async def test_a_push_while_the_source_slots_are_busy_is_never_expanded(
+    client, busy_sources, monkeypatch
+):
+    """The push takes the harness upload admission, so it is refused unexpanded."""
+    unpack = Mock(side_effect=AssertionError("must not expand before admission"))
+    monkeypatch.setattr(mcp_catalog, "unpack", unpack)
+    async with client:
+        response = await client.post(
+            "/mcp-catalog/servers",
+            params=_push_params(),
+            content=ARCHIVE,
+            headers={"x-test-role": "admin"},
+        )
+    assert response.status_code == 429
+    unpack.assert_not_called()
 
 
 async def test_the_list_is_bare_and_names_the_group_field_group(client):
@@ -177,6 +227,28 @@ async def test_a_file_at_a_held_revision_reads_that_archive(client, session, sto
         )
     assert response.text == "A server.\n"
     storage.open_reader.assert_called_once_with(older.digest, expected_size=9)
+
+
+async def test_a_raw_file_downloads_its_exact_bytes_as_an_attachment(
+    client, session, storage
+):
+    """raw=true serves binary bytes untouched, as an unsniffed attachment."""
+    binary = pack({"README.md": b"A server.\n", "logo.png": b"\x89PNG\x00\xff"})
+    row = _server(size_bytes=len(binary))
+    session.get.side_effect = lambda table, key, **_: row
+    storage.open_reader.return_value.__enter__ = lambda self: io.BytesIO(binary)
+    async with client:
+        response = await client.get(
+            "/mcp-catalog/archipelago-calendar/file",
+            params={"path": "logo.png", "raw": "true"},
+            headers=SIGNED_IN,
+        )
+    assert response.status_code == 200, response.text
+    assert response.content == b"\x89PNG\x00\xff"
+    assert response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["content-disposition"].startswith("attachment;")
+    storage.open_reader.assert_called_once_with(row.digest, expected_size=len(binary))
 
 
 async def test_the_archive_head_matches_get_without_a_body(client):

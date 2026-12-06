@@ -1,12 +1,14 @@
 """MCP catalogue index rows, source descriptions and the one ingest path."""
 
 import hashlib
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api import cli
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
@@ -16,6 +18,7 @@ from ge_api.services.mcp_catalog import (
     catalog_rows,
     describe,
     ingest_server,
+    server_files,
 )
 from ge_core.harness_package import CredentialsFound, pack
 
@@ -118,6 +121,38 @@ def test_describe_skips_setext_headings_and_fenced_code():
     assert describe({"README.md": readme}).description == "Real prose."
 
 
+def test_describe_skips_numbered_steps_and_plus_bullets():
+    """Ordered setup steps and `+` items are lists, not the server's summary."""
+    readme = b"# Server\n\n1. Install\n2. Run\n\n3) Serve\n\n+ item\n\nReal prose.\n"
+    assert describe({"README.md": readme}).description == "Real prose."
+
+
+def test_describe_skips_a_manifest_nested_too_deep_to_parse():
+    """A manifest that overflows the parser is skipped like any malformed one."""
+    files = {
+        "package.json": b"[" * 100_000,
+        "pyproject.toml": b"a = " + b"[" * 100_000,
+        "README.md": b"Prose.\n",
+    }
+    assert describe(files).description == "Prose."
+
+
+def test_a_server_path_outside_the_root_is_never_collected(tmp_path):
+    """`..`, an absolute path elsewhere and a link out of the root are refused; an
+    absolute path inside the root, as the real extract writes, is collected."""
+    root, outside = tmp_path / "root", tmp_path / "outside"
+    (root / "s").mkdir(parents=True)
+    outside.mkdir()
+    (root / "s" / "main.py").write_bytes(b"x\n")
+    (outside / "key.py").write_bytes(b"y\n")
+    (root / "link").symlink_to(outside)
+
+    assert dict(server_files(root, (root / "s").resolve())) == {"main.py": b"x\n"}
+    for escape in (root / ".." / "outside", outside, root / "link"):
+        with pytest.raises(ValueError, match="outside the catalogue root"):
+            server_files(root, escape)
+
+
 def test_describe_ignores_readmes_and_licences_in_tests_and_dependencies():
     """A fixture's README or a vendored LICENSE does not describe the server."""
     files = {
@@ -180,6 +215,8 @@ def _session(server=None, version=None):
         side_effect=lambda table, key: server if table is McpCatalogServer else version
     )
     session.execute = AsyncMock()
+    session.scalar = AsyncMock(return_value=ENTRY.slug)
+    session.rollback = AsyncMock()
     session.commit = AsyncMock()
     return session
 
@@ -222,6 +259,7 @@ async def test_an_unchanged_server_writes_nothing():
     assert await ingest_server(session, storage, ENTRY, FILES) is False
 
     storage.put_bytes.assert_not_awaited()
+    session.scalar.assert_not_awaited()
     session.execute.assert_not_awaited()
     session.commit.assert_not_awaited()
 
@@ -235,7 +273,8 @@ async def test_a_new_digest_is_stored_and_indexed_in_one_transaction():
 
     storage.put_bytes.assert_awaited_once()
     assert storage.put_bytes.await_args.args[0] == pack(FILES)
-    tables = [call.args[0].table.name for call in session.execute.await_args_list]
+    writes = [*session.scalar.await_args_list, *session.execute.await_args_list]
+    tables = [call.args[0].table.name for call in writes]
     assert tables == ["mcp_catalog_servers", "mcp_catalog_versions"]
     session.commit.assert_awaited_once()
 
@@ -252,7 +291,7 @@ async def test_a_metadata_change_on_known_bytes_skips_the_store():
     assert await ingest_server(session, storage, ENTRY, FILES) is True
 
     storage.put_bytes.assert_not_awaited()
-    assert session.execute.await_count == 2
+    assert session.scalar.await_count == session.execute.await_count == 1
     session.commit.assert_awaited_once()
 
 
@@ -266,7 +305,50 @@ async def test_a_slug_another_server_holds_is_refused():
         await ingest_server(session, storage, ENTRY, FILES)
 
     storage.put_bytes.assert_not_awaited()
+    session.scalar.assert_not_awaited()
     session.execute.assert_not_awaited()
+
+
+async def test_a_slug_taken_after_the_read_is_refused_by_the_upsert():
+    """The upsert updates only a row naming the same group and name, so a second first
+    ingest racing the read above is refused instead of overwriting the first."""
+    digest, size = _stored()
+    session, storage = _session(), _storage(digest, size)
+    session.scalar.return_value = None
+
+    with pytest.raises(ValueError, match="already names another server"):
+        await ingest_server(session, storage, ENTRY, FILES)
+
+    upsert = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
+    where = str(upsert).split("DO UPDATE SET", 1)[1].split(" WHERE ", 1)[1]
+    assert where.startswith("mcp_catalog_servers.group_name = ")
+    assert " AND mcp_catalog_servers.name = " in where
+    bound = [upsert.params[name] for name in re.findall(r"%\((\w+)\)s", where)]
+    assert bound == ["archipelago", "calendar"]
+    session.execute.assert_not_awaited()
+    session.commit.assert_not_awaited()
+
+
+async def test_the_read_transaction_ends_before_the_archive_upload():
+    """No pooled connection stays checked out while CAS takes the upload."""
+    digest, size = _stored()
+    session, storage = _session(), _storage(digest, size)
+    order = Mock()
+    order.attach_mock(session.rollback, "rollback")
+    order.attach_mock(storage.put_bytes, "put_bytes")
+
+    await ingest_server(session, storage, ENTRY, FILES)
+
+    assert [name for name, *_ in order.mock_calls] == ["rollback", "put_bytes"]
+
+
+async def test_an_empty_source_is_refused():
+    """No files is no server: nothing is read, packed, stored or indexed."""
+    session, storage = _session(), _storage(*_stored())
+    with pytest.raises(ValueError, match="no files"):
+        await ingest_server(session, storage, ENTRY, {})
+    session.get.assert_not_awaited()
+    storage.put_bytes.assert_not_awaited()
 
 
 async def test_a_name_and_group_without_a_letter_or_digit_are_refused():
@@ -306,6 +388,7 @@ async def test_a_server_holding_credentials_is_refused_before_any_write():
         await ingest_server(session, storage, ENTRY, files)
 
     storage.put_bytes.assert_not_awaited()
+    session.scalar.assert_not_awaited()
     session.execute.assert_not_awaited()
 
 
@@ -317,6 +400,7 @@ async def test_a_store_answering_other_bytes_refuses_the_index_write():
     with pytest.raises(ValueError, match="differs"):
         await ingest_server(session, storage, ENTRY, FILES)
 
+    session.scalar.assert_not_awaited()
     session.execute.assert_not_awaited()
 
 
@@ -337,7 +421,7 @@ def _sync(monkeypatch, outcomes: dict[str, object]):
         yield Mock()
 
     monkeypatch.setattr(cli, "catalog_rows", lambda root: rows)
-    monkeypatch.setattr(cli, "local_files", lambda path: {"main.py": b""})
+    monkeypatch.setattr(cli, "server_files", lambda root, path: {"main.py": b""})
     monkeypatch.setattr(cli, "ingest_server", ingest)
     monkeypatch.setattr(cli, "session_scope", scope)
     monkeypatch.setattr(cli, "build_object_storage", lambda core: Mock())

@@ -250,7 +250,7 @@ from ge_api.services.jobs import (
     require_stored_archive,
     submit_task_job,
 )
-from ge_api.services.mcp_catalog import catalog_rows, ingest_server
+from ge_api.services.mcp_catalog import catalog_rows, ingest_server, server_files
 from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
@@ -317,7 +317,7 @@ from ge_core.adapters.openrouter_taxonomy import (
 )
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.harbor.launch_options import EFFORT_OPTION
-from ge_core.harness_package import CredentialsFound, local_files
+from ge_core.harness_package import CredentialsFound
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -2225,7 +2225,7 @@ async def _run_mcp_catalog_sync(args: argparse.Namespace) -> int:
     tally: Counter[str] = Counter()
     for entry, path in catalog_rows(root):
         try:
-            files = local_files(path)
+            files = server_files(root, path)
             async with session_scope() as session:
                 changed = await ingest_server(
                     session,

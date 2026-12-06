@@ -329,7 +329,9 @@ def test_local_files_refuses_special_files_before_reading(
         if ignored:
             assert "special" not in _harness.local_files(tmp_path)
         else:
-            with pytest.raises(ValueError, match="not a regular file: special"):
+            with pytest.raises(
+                ValueError, match="^Source path is not a regular file: special$"
+            ):
                 _harness.local_files(tmp_path)
         assert all(call.args[0] != special for call in read.call_args_list)
 

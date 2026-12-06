@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.services.harness_workers import source_operation, source_thread
-from ge_core.harness_package import pack, scan_source
+from ge_core.harness_package import SourceFiles, local_files, pack, scan_source
 from ge_core.ports.storage import ObjectStorage
 
 #: Index rows that are not catalogue servers: a row is skipped when any pattern finds
@@ -41,10 +41,11 @@ _NOT_SERVER_CODE = re.compile(
 )
 README = re.compile(r"readme(\.(md|rst|txt))?", re.IGNORECASE)
 _LICENSE = re.compile(r"(LICEN[CS]E|COPYING)(\.md|\.txt)?")
-#: A README paragraph opening with one of these is a heading, badge, table or list.
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1", re.MULTILINE | re.DOTALL)
 _UNDERLINE = re.compile(r"=+|-+")
-_NOT_PROSE = ("#", "[!", "<", "!", "```", "|", "-", "*", "=")
+#: A README paragraph opening with one of these is a heading, badge, table or list.
+_NOT_PROSE = ("#", "[!", "<", "!", "```", "|", "-", "*", "+", "=")
+_ORDERED_ITEM = re.compile(r"\d+[.)](\s|$)")
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,14 @@ def catalog_rows(root: Path) -> list[tuple[CatalogEntry, Path]]:
     ]
 
 
+def server_files(root: Path, path: Path) -> SourceFiles:
+    """Collect one index row's server, refusing a path that resolves outside *root*."""
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root.resolve()):
+        raise ValueError(f"{path} is outside the catalogue root {root}")
+    return local_files(resolved)
+
+
 def _text(value: object) -> str | None:
     """A non-empty stripped string less NULs, which Postgres text refuses, or null."""
     return (
@@ -154,9 +163,15 @@ def _first_paragraph(text: str) -> str | None:
     """The first prose paragraph, past fenced code, setext headings and markup."""
     for block in re.split(r"\n\s*\n", _FENCE.sub("", text)):
         lines = block.strip().splitlines()
-        heading = len(lines) > 1 and _UNDERLINE.fullmatch(lines[1].strip())
-        if lines and not lines[0].startswith(_NOT_PROSE) and not heading:
-            return _text(" ".join(block.split()))
+        if (
+            not lines
+            or lines[0].startswith(_NOT_PROSE)
+            or _ORDERED_ITEM.match(lines[0])
+        ):
+            continue
+        if len(lines) > 1 and _UNDERLINE.fullmatch(lines[1].strip()):
+            continue
+        return _text(" ".join(block.split()))
     return None
 
 
@@ -170,7 +185,7 @@ def describe(files: dict[str, bytes]) -> Description:
     for path in sorted(own, key=lambda path: (path.count("/"), path)):
         try:
             found, declared = _manifest_fields(path.rsplit("/", 1)[-1], own[path])
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         description, license = description or found, license or declared
     if description is None:
@@ -202,6 +217,8 @@ async def ingest_server(
     if entry.tool_count is not None and not 0 <= entry.tool_count < 2**31:
         # The int4 column's own range, so the database never answers with a 500.
         raise ValueError("Tool count must be between 0 and 2147483647")
+    if not files:
+        raise ValueError("MCP server source has no files")
     await source_thread(scan_source, files, platform_key_prefix=platform_key_prefix)
     archive = await source_thread(pack, files)
     digest = "sha256:" + (await source_thread(hashlib.sha256, archive)).hexdigest()
@@ -233,19 +250,31 @@ async def ingest_server(
         getattr(current, column) == value for column, value in values.items()
     ):
         return False
-    if await session.get(McpCatalogVersion, (entry.slug, digest)) is None:
+    known = await session.get(McpCatalogVersion, (entry.slug, digest)) is not None
+    # End the read transaction so no pooled connection waits on the CAS upload.
+    await session.rollback()
+    if not known:
         stored = await source_operation(
             storage.put_bytes(archive, content_type="application/gzip")
         )
         if stored.digest != digest or stored.size_bytes != len(archive):
             raise ValueError("Stored MCP server archive differs from its packed bytes")
-    await session.execute(
+    claimed = await session.scalar(
         insert(McpCatalogServer)
         .values(slug=entry.slug, updated_at=sa.func.now(), **values)
         .on_conflict_do_update(
-            index_elements=["slug"], set_={**values, "updated_at": sa.func.now()}
+            index_elements=["slug"],
+            set_={**values, "updated_at": sa.func.now()},
+            # Another first ingest can take the slug after the read above.
+            where=sa.and_(
+                McpCatalogServer.group_name == entry.group,
+                McpCatalogServer.name == entry.name,
+            ),
         )
+        .returning(McpCatalogServer.slug)
     )
+    if claimed is None:
+        raise ValueError(f"{entry.slug} already names another server")
     await session.execute(
         insert(McpCatalogVersion)
         .values(slug=entry.slug, digest=digest, size_bytes=len(archive))

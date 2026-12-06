@@ -477,6 +477,7 @@ describe("API-key bridge (TM-01)", () => {
 
   it("lets a key push an MCP server archive up to the 32 MiB the API accepts", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 201 }));
+    /** Push an MCP server archive of `bytes` through the key bridge. */
     const push = (bytes: number) => forwardApiKeyRequest(
       new Request("https://ge.test/api/ge/mcp-catalog/servers", {
         method: "POST",

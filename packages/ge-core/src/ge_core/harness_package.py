@@ -413,7 +413,7 @@ def local_files(root: Path) -> SourceFiles:
             if git_ignored(root, file):
                 continue
             if not stat.S_ISREG(metadata.st_mode):
-                raise ValueError(f"Harness source is not a regular file: {relative}")
+                raise ValueError(f"Source path is not a regular file: {relative}")
             total += metadata.st_size
             if total > MAX_UNPACKED or len(files) >= MAX_FILES:
                 raise ValueError(
