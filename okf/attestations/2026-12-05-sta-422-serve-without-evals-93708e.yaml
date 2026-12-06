@@ -30,3 +30,9 @@
   kind: reread
   status: pass
   method: "Reread the served-commit and shallow_copy sentences after rebasing onto origin/main. Kept main's STA-429 no-change verifier text and STA-427 planted-test sentence. The served commit still omits evals, deletes the original object, guards at_support, and drops gpgsig. Did not reread the rest of the note."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/sta-422-serve-without-evals"
+  at: "2026-12-06T00:43:30.119917Z"
+  kind: reread
+  status: pass
+  method: "Reread the served-commit and shallow_copy sentences after rebasing onto 98a7bf9825. Kept main's STA-433 and STA-423 verifier text. The served commit still omits evals, deletes the original object, guards at_support, and drops gpgsig. Did not reread the rest of the note."
