@@ -32,6 +32,7 @@ import { queryKeys, useTaskFile, useTaskManifest, useTaskRuns } from "@/data/hoo
 import { passes } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
+import { mayOpenRuns } from "@/lib/nav";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedRunCostsLabel } from "@/lib/retained-metrics";
 import { saveBlob } from "@/lib/download";
@@ -377,6 +378,7 @@ function RunsWorkspace({ runs, devUserId, scrollRoot }: {
   devUserId: string;
   scrollRoot?: RefObject<HTMLElement | null>;
 }) {
+  const { identity, capabilities } = useIdentity();
   if (runs.error) {
     return (
       <div className={styles.workspace}>
@@ -394,7 +396,7 @@ function RunsWorkspace({ runs, devUserId, scrollRoot }: {
   const meanDuration = durations.length ? durations.reduce((sum, value) => sum + value, 0) / durations.length : null;
   const count = runs.data.items.length;
   const detail = count ? `${count} ${count === 1 ? "run" : "runs"} · mean ${meanDuration === null ? "—" : formatDuration(meanDuration)} · ${totalCost}` : undefined;
-  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} scrollRoot={scrollRoot} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={<Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link>} />}</div></>;
+  return <><SectionHeader label="Runs" detail={detail} /><div className={styles.workspace}>{count ? <RunsTable runs={runs.data} devUserId={devUserId} scrollRoot={scrollRoot} /> : <EmptyCopy icon={<Activity />} title="No visible runs" body="Your runs—and everyone’s runs for a public task—will appear here when available." action={mayOpenRuns(identity, capabilities) ? <Link href="/runs">Browse all runs <ArrowUpRight size={14} /></Link> : undefined} />}</div></>;
 }
 
 /** One row per visible run with its outcome, configuration, error, duration, cost and actions. */

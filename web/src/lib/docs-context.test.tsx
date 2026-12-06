@@ -965,6 +965,13 @@ it("registers the trial page, the custom benchmark tabs and each Analyze section
   expect(docsTargetHostsPath("analyze-cost", "/benchmarks/custom/b1")).toBe(true);
 });
 
+it("opens the admin-only Runs page from no row a non-admin can use", /** A reveal must not bounce a reader off /runs (STA-450); the runs row is admin-only and no other row falls back to it. */ () => {
+  const opensRuns = DOCS_TARGETS.filter(/** Keep the rows whose destination is the Runs page. */ (row) => row.href.split(/[?#]/, 1)[0] === "/runs");
+  expect(opensRuns.map(/** Read each row's key. */ (row) => row.key)).toEqual(["runs"]);
+  expect(docsTargetAccessible("runs", { isAdmin: true })).toBe(true);
+  expect(docsTargetAccessible("runs", { canWrite: true })).toBe(false);
+});
+
 /** Offer one reveal button for a target and show the notice its reveal leaves behind. */
 function RevealTarget({ target }: { target: DocsTargetKey }) {
   const docs = useDocs();
@@ -972,7 +979,7 @@ function RevealTarget({ target }: { target: DocsTargetKey }) {
 }
 
 for (const [key, fallback, detail, anchor, notice] of [
-  ["trial-grades", "/runs", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
+  ["trial-grades", "/benchmarks", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
   ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under Evaluations to see its tabs."],
 ] as const) {
   it(`keeps the ${key} reveal pending through its fallback route until the page mounts the anchor`, /** A target whose fallback is not a host route must survive arriving at the fallback. */ async () => {

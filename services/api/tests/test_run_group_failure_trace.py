@@ -262,7 +262,7 @@ async def _runs_page_failure_id(
         Principal(user_id="dev-stranger", role=Role.CONTRIBUTOR),
         session,  # type: ignore[arg-type]
         SimpleNamespace(max_page_size=100),  # type: ignore[arg-type]
-        RunFilters(),
+        RunFilters(dataset_id=uuid4()),
     )
     return page.items[0].failure_trial_id, failed, session
 

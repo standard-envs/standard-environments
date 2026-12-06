@@ -11,6 +11,7 @@ import * as api from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as reviewsApi from "@/data/human-reviews-client";
 import * as download from "@/lib/download";
+import * as identityStore from "@/lib/identity-store";
 import * as trialStream from "@/data/trial-stream";
 
 import {
@@ -206,6 +207,7 @@ afterEach(() => {
   Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
 it("heads each section with its plain label and counts, as the instruction and criteria headers do", async () => {
@@ -475,13 +477,19 @@ describe("TaskRunsSection", () => {
     expect(screen.getByText("v1")).toBeInTheDocument();
   });
 
-  it("states who can see runs and routes to the runs surface when there are none", async () => {
+  it.each([
+    ["admin", true],
+    ["contributor", false],
+  ] as const)("states who can see runs and routes only an admin to the runs surface when there are none: %s", async (role, linked) => {
+    identityStore.setIdentity(identityStore.PRESETS[role]);
     vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue(NO_RUNS);
     show(<TaskRunsSection task={task()} devUserId={USER} />);
 
     expect(await screen.findByText("No visible runs")).toBeInTheDocument();
     expect(screen.getByText(/everyone’s runs for a public task/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Browse all runs/ })).toHaveAttribute("href", "/runs");
+    const browse = screen.queryByRole("link", { name: /Browse all runs/ });
+    expect(browse !== null).toBe(linked);
+    if (browse) expect(browse).toHaveAttribute("href", "/runs");
   });
 
   it("reloads the run history when the reader tries again after a failed load", async () => {

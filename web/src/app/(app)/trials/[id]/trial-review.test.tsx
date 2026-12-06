@@ -9,6 +9,7 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { fetchTrialTraces, retryTrialGrading, type TrialTrace } from "@/data/trial-stream";
 
+import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import type { ModuleCapabilities } from "@/modules/types";
 
@@ -68,6 +69,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(initialHistoryState, "", initialUrl);
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
 it("offers the run folder only to a viewer the trial is not redacted for", () => {
@@ -469,6 +471,7 @@ function jobRow(jobId: string, status: string) {
 }
 
 it("follows an active replacement to its terminal state on its job's changes, without a remount", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin); // the chip links to the admin-only Runs page (STA-450)
   // Codex PR 395 r3: refetch-on-focus is off app-wide, so the chip follows the job's events.
   // Codex PR 395 r6: each re-read is the job row, not the whole trial detail.
   vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -664,6 +667,7 @@ it("keeps the ordinary retry for a non-judge verifier failure", async () => {
 });
 
 it("refreshes the trial when the first state seen after a retry is already terminal", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin); // the chip links to the admin-only Runs page (STA-450)
   // Codex PR 395 r4: a replacement can finish between the POST and the next
   // read; the trial-wide refresh must not depend on having seen it active.
   let posted = false;
@@ -745,6 +749,7 @@ it("says when the source ran without a judge and keeps both actions", async () =
 });
 
 it("offers another regrade beside a finished replacement", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin); // the chip links to the admin-only Runs page (STA-450)
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
@@ -795,6 +800,7 @@ it("reports a failed retry-state request instead of hiding the control", async (
 });
 
 it("links to a terminal grading replacement with its real status", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin); // the chip links to the admin-only Runs page (STA-450)
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>

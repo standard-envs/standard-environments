@@ -183,7 +183,7 @@ button carrying the target's own `data-docs-follow-target` and `aria-pressed`, a
 buttons do, is clicked the same way. A trial page carries `trial-transcript` (its transcript pane), `trial-grades` (its grades pane)
 and `trial-analyze` (the SE analyze control, drawn once the run has finished, on the control's own span, which
 `empty:hidden` hides while it draws nothing, so a reveal shows the notice then) on `/trials`, which has no
-guide of its own, so a reveal elsewhere opens `/runs` with a notice. A custom benchmark's tab strip carries
+guide of its own, so a reveal elsewhere opens `/benchmarks` with a notice (it opened `/runs` until STA-450 made that page admin-only, which would have sent a non-admin straight back out). The `runs` target is `audience: "admin"`, so `docsTargetAccessible` drops its binding for a viewer who is not an admin and the reader never offers it. A custom benchmark's tab strip carries
 `custom-benchmark-tabs` on `/benchmarks/custom/<id>` and not on the `/benchmarks/custom` list, where a reveal
 opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tabs` on `/benchmarks/<id>` and not on
 `/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
@@ -191,7 +191,7 @@ names, as well as the hosts of the new rows (issue #1658, first slice). It and t
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition, the target's
-fallback page (`/runs` for the trial rows, `/tasks` for the custom benchmark tabs and `/benchmarks` for the catalog benchmark tabs, none in its host family)
+fallback page (`/benchmarks` for the trial rows, `/tasks` for the custom benchmark tabs and `/benchmarks` for the catalog benchmark tabs, none in its host family)
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic
 following keeps it open. Pending guidance remains visible when the dock is closed,
 including after the viewport widens. Manual selections

@@ -1,8 +1,12 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { useEffect } from "react";
+
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { useIdentity } from "@/lib/identity";
+import { mayOpenRuns } from "@/lib/nav";
 
 import { RunsLists } from "./runs-lists";
 
@@ -39,7 +43,14 @@ import { RunsLists } from "./runs-lists";
  * is exactly the run this page exists to show.
  */
 export function RunsSurface({ initialSearch = "" }: { initialSearch?: string }) {
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
+  const router = useRouter();
+  const mayOpen = mayOpenRuns(identity, capabilities);
+  // The all-runs list is for admins (STA-450); anyone else is sent to the benchmarks and reads no run.
+  useEffect(() => {
+    if (!mayOpen) router.replace("/benchmarks");
+  }, [mayOpen, router]);
+  if (!mayOpen) return null;
 
   return (
     <div className="h-full overflow-y-auto">

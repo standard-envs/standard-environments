@@ -14,12 +14,13 @@ import RunsPage from "./page";
 import { RunsSurface } from "./runs-surface";
 
 const routerPush = vi.hoisted(() => vi.fn());
+const routerReplace = vi.hoisted(() => vi.fn());
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: routerPush }),
+  useRouter: () => ({ push: routerPush, replace: routerReplace }),
 }));
 
-const VIEWER = "dev-contributor";
+const VIEWER = "dev-admin";
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const TRIAL_ID = "9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f";
 
@@ -111,13 +112,38 @@ function lastActiveQuery(): runsApi.RunQuery {
 }
 
 beforeEach(() => {
-  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  routerReplace.mockClear();
+  identityStore.setIdentity(identityStore.PRESETS.admin);
   vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
   vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(EMPTY);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("RunsSurface access (STA-450)", () => {
+  it.each(["contributor", "lab"] as const)(
+    "sends a %s to the benchmarks page and reads no run",
+    async (role) => {
+      identityStore.setIdentity(identityStore.PRESETS[role]);
+      const { container } = renderRuns();
+      await waitFor(() => expect(routerReplace).toHaveBeenCalledWith("/benchmarks"));
+      expect(container).toBeEmptyDOMElement();
+      expect(runsApi.fetchRuns).not.toHaveBeenCalled();
+      expect(runsApi.fetchActiveRuns).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["admin", "dev"] as const)(
+    "shows a %s the run activity page",
+    async (role) => {
+      identityStore.setIdentity(identityStore.PRESETS[role]);
+      renderRuns();
+      expect(await screen.findByText("Run activity")).toBeInTheDocument();
+      expect(routerReplace).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("RunsSurface in-progress aggregation", () => {

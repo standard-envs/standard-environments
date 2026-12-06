@@ -322,9 +322,10 @@ function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext): RunRows {
   if (!ctx.keys) return rows.whereExists('keys', held => held.where('key', 'IN', [member, open]));
   return keyed(rows, ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence') ? member : open);
 }
-/** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
+/** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing, and with no dataset or custom
+ *  benchmark a viewer the server knows is no admin reads none, as `GET /runs` refuses (STA-450). */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
-  let scoped = rows;
+  let scoped = scope.datasetId || scope.customBenchmarkId || mayReadAdminRows(ctx) !== false ? rows : rows.where(/** No row: an empty OR. */ ({or}) => or());
   if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
   if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx);
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);

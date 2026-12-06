@@ -16,6 +16,11 @@ export interface NavItem {
 
 const always = () => true;
 
+/** Whether a viewer may open the Runs page (STA-450): the one answer its nav row, its route and every link into it share. */
+export function mayOpenRuns(_identity: Identity, capabilities: ModuleCapabilities): boolean {
+  return capabilities.isAdmin;
+}
+
 export const NAV: readonly NavItem[] = [
   { href: "/tasks", label: "Evaluations", visible: always },
   { href: "/harnesses", label: "Harnesses", visible: always },
@@ -33,13 +38,12 @@ export const NAV: readonly NavItem[] = [
     // "Get rid of results and put runs" (principal item 4, ticket 139). Runs
     // are their own destination because a run outlives the workbench that
     // launched it: leaving that page used to lose it, and an errored run
-    // vanished entirely. Visible to everyone — the page shows the caller's
-    // own runs plus everyone's runs on public tasks, and the server decides
-    // which rows those are (`job_visible_to`), so gating the entrance would
-    // hide the surface without hiding the data.
+    // vanished entirely. The all-runs list is for admins (STA-450): the API
+    // and Zero refuse it to anyone else, so the entrance is shut with them;
+    // everyone else reads runs on a benchmark's Runs tab.
     href: "/runs",
     label: "Runs",
-    visible: always,
+    visible: mayOpenRuns,
   },
   { href: "/campaigns", label: "Campaigns", visible: always },
   {

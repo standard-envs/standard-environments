@@ -563,7 +563,8 @@ test('a compute usage month read refuses a malformed month', async () => {
 /** The stored list is the whole grant: no runs query opens a row by anything else. */
 test('a runs query is open to the viewer\'s stored keys and nothing else', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`, `bench:${benchmarkId}`];
-  const {asts} = await runsAsts(everyRunsQuery, keys);
+  // An admin's unscoped list and in-flight reads are the ones a non-admin's stored role empties (run-admin-only.test.ts).
+  const {asts} = await runsAsts(everyRunsQuery, keys, access(keys, 'admin'));
   for (const ast of asts) {
     assert.equal(ast.table, 'run_list_rows');
     requireOpenTo(ast, keys);
@@ -622,7 +623,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     });
   const kept = ['audience:public', `user:${ACCOUNT}`];
   let stored = [...kept, `bench:${benchmarkId}`];
-  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};
+  const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'admin'})};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
     (await runsAsts(asked, undefined, viewer)).asts.map(ast => keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value));
   assert.deepEqual(await opened(), expected(stored));
@@ -640,7 +641,7 @@ const partsGatedBy = (attached: QueryAST[], flag: string): QueryAST | undefined 
 /** A preference part carries the key of the audience it was built for, so it attaches under the same list. */
 test('a run\'s preference parts attach under the viewer\'s stored keys alone', async () => {
   const keys = ['audience:public', `user:${ACCOUNT}`];
-  const {asts} = await runsAsts(everyRunsQuery, keys);
+  const {asts} = await runsAsts(everyRunsQuery, keys, access(keys, 'admin'));
   for (const ast of asts) {
     const attached = attachedParts(ast);
     assert.ok(partsGatedBy(attached, 'has_preference'), `${ast.table} must attach its preference parts`);
@@ -747,7 +748,7 @@ test('a client evaluating without the server keys keeps the rows the server sync
 /** Filter parity with `GET /runs`, so a page reads the same runs over either path. */
 test('a runs list takes each filter REST takes, and hides purged runs unless asked', async () => {
   const {asts} = await runsAsts([{name: 'runs.list', args: {statuses: ['failed', 'running'], since: 1000, submittedBy: 'someone', agent: 'codex', gradedOnly: true}},
-    {name: 'runs.list', args: {includePurged: true}}, {name: 'runs.list', args: {}}]);
+    {name: 'runs.list', args: {includePurged: true}}, {name: 'runs.list', args: {}}], KEYS, access(KEYS, 'admin'));
   const [filtered, withPurged, plain] = asts;
   requireScalar(filtered, 'status', 'IN', ['failed', 'running']);
   requireScalar(filtered, 'submitted_at', '>=', 1000);
@@ -774,7 +775,7 @@ test('a runs page is in REST\'s order on stored columns, ends in the job id, and
 
 /** The in-flight strip shows every live run, so it takes no page size. */
 test('the runs in flight are every pending or running run, newest first, with no limit', async () => {
-  const {asts: [active]} = await runsAsts([{name: 'runs.active', args: {submittedBy: 'someone'}}]);
+  const {asts: [active]} = await runsAsts([{name: 'runs.active', args: {submittedBy: 'someone'}}], KEYS, access(KEYS, 'admin'));
   requireScalar(active, 'status', 'IN', ['pending', 'running']);
   requireScalar(active, 'purged', '=', false);
   requireScalar(active, 'submitted_by', '=', 'someone');
@@ -785,7 +786,7 @@ test('the runs in flight are every pending or running run, newest first, with no
 /** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */
 test('runs queries hold no size bound of their own: every id and every value a caller names is read', async () => {
   const {asts: [byIds, listed]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: Array.from({length: 150}, () => taskId)}},
-    {name: 'runs.list', args: {submittedBy: 's'.repeat(300), agent: 'a'.repeat(300)}}]);
+    {name: 'runs.list', args: {submittedBy: 's'.repeat(300), agent: 'a'.repeat(300)}}], KEYS, access(KEYS, 'admin'));
   assert.equal(byIds.limit, undefined);
   assert.deepEqual(requiredKeys(listed), [`agent:${'a'.repeat(300)}`]);
   requireScalar(listed, 'submitted_by', '=', 's'.repeat(300));

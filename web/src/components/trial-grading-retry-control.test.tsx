@@ -3,6 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
+import * as identityStore from "@/lib/identity-store";
+
 import { TrialGradingRetryControl } from "./trial-grading-retry-control";
 
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -34,6 +36,7 @@ const LANES = {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
 function mount() {
@@ -79,9 +82,37 @@ it("offers a retry when the retry state itself fails to load", async () => {
   ).toBeEnabled();
 });
 
+it.each([
+  ["admin", true],
+  ["contributor", false],
+] as const)("links a finished replacement to the Runs page for an admin only: %s", async (role, linked) => {
+  // The Runs page is admin-only (STA-450); the retry action stays beside the chip for everyone.
+  identityStore.setIdentity(identityStore.PRESETS[role]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: REPLACEMENT,
+        grading_retry_job_status: "failed",
+      }),
+    ),
+  );
+  mount();
+
+  expect(await screen.findByText("grading retry failed")).toBeInTheDocument();
+  const link = screen.queryByRole("link", { name: "grading retry failed" });
+  expect(link !== null).toBe(linked);
+  if (link) expect(link).toHaveAttribute("href", `/runs?q=${REPLACEMENT}`);
+  expect(screen.getByRole("button", { name: "Retry grading" })).toBeEnabled();
+});
+
 it("keeps the retry action beside a finished replacement", async () => {
   // Late Codex review on PR 396: the server marks the trial regradable
   // again once a replacement finishes; the history chip must not hide that.
+  identityStore.setIdentity(identityStore.PRESETS.admin);
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>

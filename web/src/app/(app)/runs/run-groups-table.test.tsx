@@ -1387,8 +1387,13 @@ it("opens a durable group target and links every compact child to its task and r
   );
 });
 
-// A job whose version was deleted names no task, so no task page opens it.
-it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade by the task its job ran: %s", async (jobTask) => {
+// A job whose version was deleted names no task, so only the admin-only Runs page finds it by id (STA-450).
+it.each([
+  ["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", "contributor"],
+  [null, "admin"],
+  [null, "contributor"],
+] as const)("links a slot's regrade by the task its job ran: %s, viewed by %s", async (jobTask, role) => {
+  identityStore.setIdentity(identityStore.PRESETS[role]);
   const slotTask = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
   const regrade = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
   const wire = groupWire({
@@ -1442,6 +1447,11 @@ it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade 
   renderTable(undefined, GROUP_ID);
 
   await screen.findByText("execution lineage");
+  if (jobTask === null && role !== "admin") {
+    await waitFor(() => expect(screen.getAllByText("job 7990fc52")).toHaveLength(2));
+    expect(screen.queryAllByRole("link", { name: "job 7990fc52" })).toHaveLength(0);
+    return;
+  }
   await waitFor(() =>
     expect(screen.getAllByRole("link", { name: "job 7990fc52" })).toHaveLength(2),
   );

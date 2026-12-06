@@ -1,0 +1,91 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:14.234750Z"
+  kind: reread
+  status: pass
+  method: "Read the text this PR adds against _require_admin_without_benchmark in routers/runs.py, scopedRuns in zero queries.ts, mayOpenRuns in nav.ts, runs-surface.tsx, run-groups-table.tsx, runs-table.tsx, trial-grading-retry-control.tsx, task-sections.tsx and the runs and trial rows of docs-targets.ts. The rest of each note was not re-read."
+  details: "STA-450: listing runs with no benchmark scope is admin-only on REST, Zero and the web page; non-admin link sites are plain text; the trial docs reveals fall back to /benchmarks."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:14.234750Z"
+  kind: reread
+  status: pass
+  method: "Read the text this PR adds against _require_admin_without_benchmark in routers/runs.py, scopedRuns in zero queries.ts, mayOpenRuns in nav.ts, runs-surface.tsx, run-groups-table.tsx, runs-table.tsx, trial-grading-retry-control.tsx, task-sections.tsx and the runs and trial rows of docs-targets.ts. The rest of each note was not re-read."
+  details: "STA-450: listing runs with no benchmark scope is admin-only on REST, Zero and the web page; non-admin link sites are plain text; the trial docs reveals fall back to /benchmarks."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:14.234750Z"
+  kind: reread
+  status: pass
+  method: "Read the text this PR adds against _require_admin_without_benchmark in routers/runs.py, scopedRuns in zero queries.ts, mayOpenRuns in nav.ts, runs-surface.tsx, run-groups-table.tsx, runs-table.tsx, trial-grading-retry-control.tsx, task-sections.tsx and the runs and trial rows of docs-targets.ts. The rest of each note was not re-read."
+  details: "STA-450: listing runs with no benchmark scope is admin-only on REST, Zero and the web page; non-admin link sites are plain text; the trial docs reveals fall back to /benchmarks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:14.234750Z"
+  kind: reread
+  status: pass
+  method: "Read the text this PR adds against _require_admin_without_benchmark in routers/runs.py, scopedRuns in zero queries.ts, mayOpenRuns in nav.ts, runs-surface.tsx, run-groups-table.tsx, runs-table.tsx, trial-grading-retry-control.tsx, task-sections.tsx and the runs and trial rows of docs-targets.ts. The rest of each note was not re-read."
+  details: "STA-450: listing runs with no benchmark scope is admin-only on REST, Zero and the web page; non-admin link sites are plain text; the trial docs reveals fall back to /benchmarks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-450-runs-admin-only"
+  at: "2026-12-06T08:05:15.441457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only. Searched each note for GET /runs, /runs/active, runs.list, runs.active, Runs page and Browse all runs. Read the hits in ui-lab-consoles.md (the reward cell on the Runs page) and workos-auth-foundation.md (GET /runs keeps its principal); neither is made false. The rest of each note was not read."
+  details: "STA-450 changes who may list runs; none of these notes states who may."

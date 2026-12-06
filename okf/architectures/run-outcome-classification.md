@@ -206,6 +206,8 @@ The runs table labels another user's linked trial as shared. An unlinked activit
 
 Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
 
+The global Runs page is for admins (role `admin` or `dev`) since 2026-12-06 (STA-450), on every lane. `GET /runs` and `GET /runs/active` answer a signed-out visitor 401 and any other account 403 unless `dataset` or `custom_benchmark` is given, and a `task_id` alone does not count (`_require_admin_without_benchmark`, `routers/runs.py`); Zero's `runs.list` and `runs.active` return a non-admin no row under the same condition; and `/runs` sends everyone else to `/benchmarks` while the sidebar row shows for admins only (`mayOpenRuns` in `nav.ts`, `RunsSurface`). A benchmark's Runs tab, a task's runs, and a job, run or trial opened by id stay open to what the viewer may read. The retry, replacement and regrade links below are therefore links for an admin only: a non-admin sees the same chip or label as plain text ([Zero display sync](zero-display-sync.md) § Who may list every run).
+
 The global Runs page and every benchmark Runs tab, dataset and custom, open with Only
 mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
 and the individual runs table then both send `submitted_by` with the viewer's id, so each

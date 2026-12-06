@@ -35,6 +35,7 @@ import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOwnRun, runHref, runLogsHref } from "./run-link";
 import { useIdentity } from "@/lib/identity";
+import { mayOpenRuns } from "@/lib/nav";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
@@ -414,7 +415,8 @@ function RunRow({
   // launch with more than one attempt per model, and production held none on 2026-11-03.
   const voteTrialId = soleTrialId(run.trialIds);
   const own = isOwnRun(run, devUserId);
-  const { capabilities } = useIdentity();
+  const { identity, capabilities } = useIdentity();
+  const mayOpenRunsPage = mayOpenRuns(identity, capabilities);
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
     cancelError ||
@@ -446,12 +448,16 @@ function RunRow({
               </Chip>
             )}
             {run.retryOfJobId ? (
-              <RowLink
-                href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
-                onClick={(event) => event.stopPropagation()}
-              >
+              mayOpenRunsPage ? (
+                <RowLink
+                  href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <Chip tone="accent">agent retry</Chip>
+                </RowLink>
+              ) : (
                 <Chip tone="accent">agent retry</Chip>
-              </RowLink>
+              )
             ) : null}
             {run.retryOfTrialId ? (
               <RowLink
@@ -545,13 +551,19 @@ function RunRow({
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
           ) : own && run.replacedByJobId ? (
-            <RowLink
-              href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
-              className="font-mono text-[10.5px] text-muted underline"
-              onClick={(event) => event.stopPropagation()}
-            >
-              replacement {run.replacedByJobStatus ?? "unknown"}
-            </RowLink>
+            mayOpenRunsPage ? (
+              <RowLink
+                href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
+                className="font-mono text-[10.5px] text-muted underline"
+                onClick={(event) => event.stopPropagation()}
+              >
+                replacement {run.replacedByJobStatus ?? "unknown"}
+              </RowLink>
+            ) : (
+              <span className="font-mono text-[10.5px] text-muted">
+                replacement {run.replacedByJobStatus ?? "unknown"}
+              </span>
+            )
           ) : own &&
             run.status === "failed" &&
             run.failureStage === "agent" &&

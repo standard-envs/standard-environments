@@ -41,6 +41,8 @@ import {
   retryTrialGrading,
   type TrialAttemptFailure,
 } from "@/data/trial-stream";
+import { useIdentity } from "@/lib/identity";
+import { mayOpenRuns } from "@/lib/nav";
 import { cn } from "@/lib/utils";
 
 const NO_JUDGE_HINT =
@@ -99,6 +101,7 @@ export function TrialGradingRetryControl({
   }) => ReactNode;
 }) {
   const queryClient = useQueryClient();
+  const { identity, capabilities } = useIdentity();
   const [pickingJudge, setPickingJudge] = useState(false);
   // "" keeps the run's own lane; a lane is admitted as a fresh run's would be.
   const [pickedLane, setPickedLane] = useState("");
@@ -242,12 +245,20 @@ export function TrialGradingRetryControl({
   }
   if (!state.data) return null;
   const { attemptFailure, judgeSwitchable, sourceJudge } = state.data;
+  const replacementChip = (
+    <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
+      {active ? "retrying grading" : `grading retry ${replacementStatus ?? "unknown"}`}
+    </Chip>
+  );
+  // The Runs page is admin-only (STA-450), so any other viewer gets the chip without its link.
   const replacement = replacementJobId ? (
-    <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
-      <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
-        {active ? "retrying grading" : `grading retry ${replacementStatus ?? "unknown"}`}
-      </Chip>
-    </Link>
+    mayOpenRuns(identity, capabilities) ? (
+      <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
+        {replacementChip}
+      </Link>
+    ) : (
+      replacementChip
+    )
   ) : null;
   if (!state.data.retryable) {
     const offer = state.data.latestVersionRerun;

@@ -5,9 +5,10 @@ import { retainedCostLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { useIdentity } from "@/lib/identity";
+import { mayOpenRuns } from "@/lib/nav";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FailureTrace } from "@/components/failure-trace";
 import { PersonName } from "@/components/person-name";
@@ -84,12 +85,27 @@ const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
-/** A job's page under the task it ran (the slot's where none is sent); a job naming no
- * task (deleted, or hidden from this reader) is found by id on the Runs list. */
-function jobHref(jobId: string, jobTaskId: string | null | undefined, slotTaskId: string): string {
-  return jobTaskId === null
-    ? `/runs?q=${encodeURIComponent(jobId)}`
-    : `/tasks/${jobTaskId ?? slotTaskId}?job=${encodeURIComponent(jobId)}`;
+/** A job's page under the task it ran (the slot's where none is sent); a job naming no task
+ * is found by id on the Runs page, which only an admin opens, so any other viewer gets null. */
+function jobHref(
+  jobId: string,
+  jobTaskId: string | null | undefined,
+  slotTaskId: string,
+  mayOpenRunsPage: boolean,
+): string | null {
+  if (jobTaskId !== null) return `/tasks/${jobTaskId ?? slotTaskId}?job=${encodeURIComponent(jobId)}`;
+  return mayOpenRunsPage ? `/runs?q=${encodeURIComponent(jobId)}` : null;
+}
+
+/** A job's label as a link to *href*, or as plain text where no page this viewer may open names it. */
+function JobLink({ href, children }: { href: string | null; children: ReactNode }) {
+  return href === null ? (
+    <span>{children}</span>
+  ) : (
+    <RowLink href={href} className="hover:underline">
+      {children}
+    </RowLink>
+  );
 }
 
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
@@ -301,7 +317,8 @@ function GroupRow({
   onSelect?: (on: boolean) => void;
 }) {
   const [addingJudge, setAddingJudge] = useState(false);
-  const { capabilities } = useIdentity();
+  const { identity, capabilities } = useIdentity();
+  const mayOpenRunsPage = mayOpenRuns(identity, capabilities);
   // Owners keep lifecycle control over retained runs after execution access changes.
   // Run again and agent retries use the server's current-source permissions.
   const mayControl = listed.submittedBy === devUserId || capabilities.isAdmin;
@@ -1109,12 +1126,9 @@ function GroupRow({
                       executions of {child.jobId.slice(0, 8)}
                     </RowLink>
                   ) : (
-                    <RowLink
-                      href={jobHref(child.currentJobId, child.currentJobTaskId, child.taskId)}
-                      className="hover:underline"
-                    >
+                    <JobLink href={jobHref(child.currentJobId, child.currentJobTaskId, child.taskId, mayOpenRunsPage)}>
                       job {child.currentJobId.slice(0, 8)}
-                    </RowLink>
+                    </JobLink>
                   )}
                   <Chip tone={child.status === null ? "neutral" : stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
                     {child.stage ?? child.status ?? "—"}
@@ -1179,12 +1193,9 @@ function GroupRow({
                             </RowLink>{" "}
                             · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                           </span>
-                          <RowLink
-                            href={jobHref(execution.jobId, execution.jobTaskId, execution.taskId)}
-                            className="hover:underline"
-                          >
+                          <JobLink href={jobHref(execution.jobId, execution.jobTaskId, execution.taskId, mayOpenRunsPage)}>
                             job {execution.jobId.slice(0, 8)}
-                          </RowLink>
+                          </JobLink>
                           {outcomeSummary(execution.jobOutcomes) === "" ? null : (
                             <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
                               {outcomeSummary(execution.jobOutcomes)}

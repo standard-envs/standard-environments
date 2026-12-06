@@ -98,11 +98,29 @@ async def _require_custom_benchmark_scope(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
+def _require_admin_without_benchmark(
+    principal: Principal | None, filters: RunFilters
+) -> None:
+    """Refuse a read naming no dataset or custom benchmark to all but admins: 401 for a
+    visitor, 403 for a signed-in account (STA-450)."""
+    if filters.dataset_id is not None or filters.custom_benchmark_id is not None:
+        return
+    if principal is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="sign in required")
+    if not principal.is_admin:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="the all-runs list is for admins; "
+            "filter by dataset or custom_benchmark",
+        )
+
+
 async def _checked_filters(
     session: AsyncSession, principal: Principal | None, filters: RunFilters
 ) -> RunFilters:
-    """*filters* once the custom-benchmark scope is proved, with purged runs listed only
-    to a signed-in caller."""
+    """*filters* once the caller may read them (an admin, or a benchmark's runs with a
+    custom one proved), with purged runs listed only to a signed-in caller."""
+    _require_admin_without_benchmark(principal, filters)
     await _require_custom_benchmark_scope(
         session, principal, filters.dataset_id, filters.custom_benchmark_id
     )
@@ -213,6 +231,9 @@ async def list_runs_route(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[RunRead]:
     """Runs you may see, filtered and sorted server-side.
+
+    **Who may ask.** A read naming a `dataset` or `custom_benchmark` is any
+    account's; one naming neither is for admins (401 visitor, 403 others).
 
     **Who is in the page.** Your own runs at any status -- an errored run is a
     row carrying its `last_error`, which is the whole point -- plus the runs of
@@ -358,8 +379,9 @@ async def list_active_runs(
     `cursor`, the `next_cursor` the page before gave, starts the page after the last run
     that page fetched. A cursor and an `offset` cannot be combined (422).
 
-    The same predicate and the same projection as `GET /runs`, narrowed by
-    status. A separate route rather than a documented filter because "what is
+    The same predicate, projection and who-may-ask rule as `GET /runs` (naming
+    no `dataset` or `custom_benchmark` is for admins), narrowed by status. A
+    separate route rather than a documented filter because "what is
     in flight" is the question the runs page asks on every poll, and a client
     that has to remember two status values to ask it will eventually ask it
     differently in two places.

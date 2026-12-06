@@ -119,6 +119,33 @@ it("opens a benchmark's runs and in-progress strip on the viewer's own runs, kee
   expect(last(vi.mocked(runsApi.fetchActiveRuns))).toMatchObject(scope);
 });
 
+/** The Runs page is admin-only (STA-450), so a benchmark's Runs tab links to it only for an admin. */
+it.each([
+  ["admin", true],
+  ["contributor", false],
+] as const)("links a run's agent retry and replacement to the Runs page for an admin only: %s", async (role, linked) => {
+  const viewer = identityStore.PRESETS[role];
+  identityStore.setIdentity(viewer);
+  const original = "7990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const replacement = "8990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+  const retried = {
+    ...run(),
+    submittedBy: viewer.userId,
+    retryOfJobId: original,
+    replacedByJobId: replacement,
+    replacedByJobStatus: "failed",
+  } satisfies Run;
+  vi.spyOn(runsApi, "fetchRuns").mockResolvedValue({ ...EMPTY, items: [retried], total: 1 });
+
+  renderRuns(customBenchmarkSource(BENCHMARK_ID));
+
+  await screen.findByText("agent retry");
+  expect(screen.getByText("replacement failed")).toBeInTheDocument();
+  const hrefs = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
+  expect(hrefs.includes(`/runs?q=${original}`)).toBe(linked);
+  expect(hrefs.includes(`/runs?q=${replacement}`)).toBe(linked);
+});
+
 it("keeps a dataset's individual runs to those outside run groups", async () => {
   const fetchRuns = vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(EMPTY);
 
