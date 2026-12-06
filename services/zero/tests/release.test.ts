@@ -387,6 +387,30 @@ test('a boot holds a restarting slot at restart=no before the active slot starts
     assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
   });
 
+test('a boot stops a held slot that began restarting before its restart=no took effect',
+  /** Verify the hold reads the slot again after restart=no, since docker update leaves a restart already scheduled. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.restartsDuringHold('zero-green');
+    const res = zero.start();
+    assert.equal(res.status, 0, res.stderr);
+    assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
+    assert.equal(zero.order().some(step => step.startsWith('restart:')), false);
+  });
+
+test('a boot that cannot read the held slot again after restart=no starts nothing beside it',
+  /** Verify a failed second hold probe returns 2, so start.sh exits for a systemd retry instead of starting blue. */
+  t => {
+    const zero = rebootedMidSwap();
+    t.after(zero.clean);
+    zero.failPsAfterHold('zero-green');
+    const res = zero.start();
+    assert.notEqual(res.status, 0);
+    assert.match(res.stderr, /could not tell whether ge-zero-zero-green-1 is running/);
+    assert.deepEqual(zero.runningContainers(), {'zero-green': NEW});
+  });
+
 test('a boot that cannot give the active slot its restart policy back fails so systemd retries it',
   /** Verify a failed restore is not discarded, and the retry leaves the active slot at unless-stopped. */
   t => {

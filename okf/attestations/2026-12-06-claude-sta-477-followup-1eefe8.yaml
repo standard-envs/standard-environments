@@ -26,3 +26,24 @@
   status: pass
   method: "read-against-code"
   details: "Re-read the Zero release poller paragraph against slot_state, hold_running_slot (stops a restarting slot) and cleanup_stale_standby (keeps the marker until teardown succeeds) in infra/zero/ge-zero-release.sh and the start.sh legacy probe; added the restarting-slot stop to the boot hold text."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T04:19:27.863420Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the boot hold text against hold_running_slot in infra/zero/ge-zero-release.sh, which now reads the slot again after restart=no and stops it if restarting; updated the hold sentence to say so."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T04:21:17.693360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because zero-display-sync.md's boot-hold sentence changed again; searched for hold-restart, hold_running, restart=no, restarting and ge-zero-release and found no text about the Zero boot hold; the notes were not otherwise read"
+  details: "No boot-hold text to update"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-477-followup"
+  at: "2026-12-06T04:21:17.693360Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because zero-display-sync.md's boot-hold sentence changed again; searched for hold-restart, hold_running, restart=no, restarting and ge-zero-release and found no text about the Zero boot hold; the notes were not otherwise read"
+  details: "No boot-hold text to update"

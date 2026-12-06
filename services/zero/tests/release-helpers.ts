@@ -156,6 +156,7 @@ case "$verb" in
     if [ -f "$TEST_STATE/restore-fails-once" ] && [[ " $* " != *" --restart=no "* ]]; then rm -f "$TEST_STATE/restore-fails-once"; exit 1; fi
     case " $* " in *" --restart=no "*) echo no >"$TEST_STATE/policy-$service" ;; *) rm -f "$TEST_STATE/policy-$service" ;; esac
     if [ -f "$TEST_STATE/ps-fails-after-hold-$service" ] && [[ " $* " == *" --restart=no "* ]]; then mv "$TEST_STATE/ps-fails-after-hold-$service" "$TEST_STATE/ps-fails-$service"; fi
+    if [ -f "$TEST_STATE/restarts-during-hold-$service" ] && [[ " $* " == *" --restart=no "* ]]; then mv "$TEST_STATE/restarts-during-hold-$service" "$TEST_STATE/restarting-$service"; fi
     exit 0 ;;
   start)
     echo "start:$service" >>"$TEST_STATE/order"
@@ -232,6 +233,9 @@ case "$verb" in
       if [ -f "$TEST_STATE/restarting-$other" ]; then echo "restart:$other" >>"$TEST_STATE/order"; continue; fi
       if [ "$(cat "$TEST_STATE/policy-$other" 2>/dev/null)" = no ]; then mv "$containers/$other" "$containers/$other.stopped"
       else echo "restart:$other" >>"$TEST_STATE/order"; fi
+    done
+    for other in zero-blue zero-green ge-zero-zero-1; do
+      [ "$other" = "$service" ] || [ ! -f "$TEST_STATE/ps-fails-after-up-$other" ] || mv "$TEST_STATE/ps-fails-after-up-$other" "$TEST_STATE/ps-fails-$other"
     done
     if [ -f "$TEST_STATE/exits-once" ] && [ "$image" = "$(cat "$TEST_STATE/exits-once")" ]; then rm -f "$TEST_STATE/exits-once"; exit 1; fi
     if [ -f "$TEST_STATE/next-lineage" ]; then while IFS= read -r lin; do [ -n "$lin" ] && mkdir -p "$GE_ZERO_DATA_DIR/litestream/$lin"; done <"$TEST_STATE/next-lineage"; fi
@@ -494,8 +498,12 @@ export function vm(zeroJson: string | undefined, dockerFailsOn?: string, initial
     breakTeardown: (service: string) => writeFileSync(join(directory, `stop-fails-${service}`), ''),
     /** Keep a container running when another slot starts, as a Zero that has not handed over the change log yet. */
     keepsRunning: (service: string) => writeFileSync(join(directory, `keeps-running-${service}`), ''),
-    /** Fail docker ps for the service once it has been held at restart=no, as a daemon that stops answering mid-boot. */
+    /** Fail docker ps for the service once it has been held at restart=no, as a daemon that stops answering mid-hold. */
     failPsAfterHold: (service: string) => writeFileSync(join(directory, `ps-fails-after-hold-${service}`), ''),
+    /** Fail docker ps for the service once another slot starts, as a daemon that stops answering mid-boot. */
+    failPsAfterUp: (service: string) => writeFileSync(join(directory, `ps-fails-after-up-${service}`), ''),
+    /** Have a running service exit while it is held, so Docker schedules a restart under the policy restart=no replaces. */
+    restartsDuringHold: (service: string) => writeFileSync(join(directory, `restarts-during-hold-${service}`), ''),
     /** Fail the next docker start of the named service. */
     failStartOnce: (service: string) => writeFileSync(join(directory, `start-fails-once-${service}`), ''),
     /** List the container as restarting: a status=running-only probe misses it, and its pending restart fires unless it is stopped. */

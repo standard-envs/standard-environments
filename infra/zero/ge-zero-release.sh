@@ -66,6 +66,8 @@ hold_running_slot() {
   [ -n "$state" ] || return 1
   set_slot_restart "$1" no || return 2
   # docker update leaves a restart Docker already scheduled in place; only stop cancels it (STA-477).
+  # Read again under restart=no, which schedules no new restart, so one begun before the update is seen.
+  state="$(slot_state "$1")" || return 2
   [ "$state" != restarting ] || docker stop "$(slot_container "$1")" >/dev/null 2>&1 \
     || { echo "ge-zero-release: could not stop restarting $(slot_container "$1")" >&2; return 2; }
 }
