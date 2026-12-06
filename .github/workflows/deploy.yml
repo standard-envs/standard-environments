@@ -272,6 +272,8 @@ jobs:
           set -euo pipefail
           commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
           control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          [[ "$control" =~ ^[a-z0-9-]+-docker\.pkg\.dev/.+/control-plane@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error title=Egress sidecar registry refused::control_plane is not a registry digest"; exit 1; }
           registry="${control%/control-plane@*}"
           source="${registry}/harbor-egress-sidecar:sha-${commit}"
           unset_creds=(env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS)
@@ -302,10 +304,12 @@ jobs:
           set -euo pipefail
           commit="$(jq -r .commit "$RUNNER_TEMP/payload.json")"
           control="$(jq -r '.control_plane' "$RUNNER_TEMP/payload.json")"
+          [[ "$control" =~ ^[a-z0-9-]+-docker\.pkg\.dev/.+/control-plane@sha256:[0-9a-f]{64}$ ]] \
+            || { echo "::error title=Egress sidecar registry refused::control_plane is not a registry digest"; exit 1; }
           registry="${control%/control-plane@*}"
           repository="${registry}/harbor-egress-sidecar"
           env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
-            docker buildx imagetools create --tag "${repository}:main" "${repository}:sha-${commit}"
+            scripts/retry_network.sh docker buildx imagetools create --tag "${repository}:main" "${repository}:sha-${commit}"
       - name: Point the plugin-run job at the release
         if: env.SUPERSEDED != 'true'
         run: |

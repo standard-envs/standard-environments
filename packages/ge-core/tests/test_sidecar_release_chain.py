@@ -163,7 +163,10 @@ def test_sidecar_promotion_handles_missing_and_unreadable_images(
         commit=commit,
     )
     assert done.returncode == 0, done.stderr
-    assert "uv " in calls
+    assert (
+        f"uv run python scripts/build_egress_sidecar_image.py --image-version sha-{commit}"
+        in calls
+    )
 
     done, calls = _run_sidecar_promotion(
         tmp_path,
@@ -175,6 +178,16 @@ def test_sidecar_promotion_handles_missing_and_unreadable_images(
     )
     assert done.returncode != 0
     assert "uv " not in calls
+
+    done, calls = _run_sidecar_promotion(
+        tmp_path,
+        inspect="missing",
+        event="workflow_run",
+        migrate_event="workflow_run",
+        head=commit,
+        commit=commit,
+    )
+    assert done.returncode != 0
 
     done, calls = _run_sidecar_promotion(
         tmp_path,
