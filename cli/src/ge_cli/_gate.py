@@ -32,7 +32,7 @@ from pathlib import Path
 
 from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
-from ge_core.harbor.errors import classify_exception, without_solution_exit
+from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.task import (
@@ -426,7 +426,7 @@ def _trial_exception(trial_dir: Path) -> TrialException | None:
         return None
     if not isinstance(payload, dict):
         return None
-    info = without_solution_exit(payload).get("exception_info") or {}
+    info = payload.get("exception_info") or {}
     thrown = isinstance(info, dict) and info.get("exception_type")
     if thrown:
         raw_message = info.get("exception_message")

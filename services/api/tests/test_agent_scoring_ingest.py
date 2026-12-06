@@ -141,15 +141,12 @@ async def test_ingest_does_not_synthesize_zero_after_a_local_verifier_refusal(
     assert rewards == ([] if earned is None else [("reward", earned, "scored")])
 
 
-@pytest.mark.parametrize(
-    ("agent", "stored_type"),
-    [("oracle", None), ("claude-code", "NonZeroAgentExitCodeError")],
-)
-async def test_ingest_scores_an_oracle_solution_exit_as_harbor_025_did(
-    monkeypatch: pytest.MonkeyPatch, agent: str, stored_type: str | None
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+async def test_ingest_stores_a_non_zero_agent_exit_for_every_agent(
+    monkeypatch: pytest.MonkeyPatch, agent: str
 ) -> None:
-    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit; ingest stores its
-    score and no error, as 0.25 did, and keeps another agent's exit as an error."""
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit as it does any agent's;
+    ingest stores it as the trial's error whatever the verifier scored."""
     finished = "2026-12-05T23:00:00Z"
     payload = {
         "id": str(uuid4()),
@@ -166,24 +163,17 @@ async def test_ingest_scores_an_oracle_solution_exit_as_harbor_025_did(
         "reward_valid": False,
     }
 
-    stored, rewards = await _capture_grade(
-        monkeypatch, payload, results._TrialEvidence()
-    )
+    stored, _ = await _capture_grade(monkeypatch, payload, results._TrialEvidence())
 
-    assert stored["exception_type"] == stored_type
-    if stored_type is None:
-        assert stored["harbor_payload"]["exception_info"] is None
-        assert rewards == [("reward", 1.0, "scored")]
+    assert stored["exception_type"] == "NonZeroAgentExitCodeError"
 
 
-@pytest.mark.parametrize(
-    ("agent", "failed"), [("oracle", False), ("claude-code", True)]
-)
-async def test_ingest_scores_a_split_runs_oracle_solution_exit(
-    monkeypatch: pytest.MonkeyPatch, agent: str, failed: bool
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+async def test_ingest_fails_a_split_runs_non_zero_agent_exit_for_every_agent(
+    monkeypatch: pytest.MonkeyPatch, agent: str
 ) -> None:
-    """A split run's agent record carries the oracle's `solve.sh` exit: the grader's
-    score stands, as on 0.25, and another agent's exit still fails the attempt."""
+    """A split run's agent record carrying a non-zero exit fails the attempt, the
+    oracle's `solve.sh` exit included, even after the grader scored it."""
     finished = "2026-12-05T23:00:00Z"
     payload = {
         "id": str(uuid4()),
@@ -207,11 +197,9 @@ async def test_ingest_scores_a_split_runs_oracle_solution_exit(
         },
     )
 
-    stored, rewards = await _capture_grade(monkeypatch, payload, evidence)
+    stored, _ = await _capture_grade(monkeypatch, payload, evidence)
 
-    assert (stored["harbor_payload"].get("_ge_attempt_outcome") == "failed") is failed
-    if not failed:
-        assert rewards == [("reward", 1.0, "scored")]
+    assert stored["harbor_payload"].get("_ge_attempt_outcome") == "failed"
 
 
 async def _capture_grade(

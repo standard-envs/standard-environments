@@ -73,7 +73,6 @@ from ge_core.harbor.attempt_outcome import (
     classify_step_failures,
     classify_verifier_phase,
 )
-from ge_core.harbor.errors import without_solution_exit
 from ge_core.harbor.harness_releases import harness_release, pinned_version
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
@@ -370,11 +369,6 @@ def _payload_uuid(payload: dict, field: str) -> UUID | None:
 def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStatus:
     """Successful grading makes an agent error Harbor counts (a time limit, a refusal)
     a completed imported run."""
-    payload = without_solution_exit(payload)
-    if evidence is not None and evidence.agent_record is not None:
-        evidence = replace(
-            evidence, agent_record=without_solution_exit(evidence.agent_record)
-        )
     agent_record = evidence.agent_record if evidence else None
     reward_errors = evidence.reward_errors if evidence else None
     if classify_step_failures(

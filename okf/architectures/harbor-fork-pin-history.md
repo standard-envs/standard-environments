@@ -1012,15 +1012,9 @@ score still counts 0 (STA-373 ruling Q2). GE's port (`STA-378`):
   stored config's `environment` block holds only `source_build_images`
   (`source_build_environment` in `jobs.py`).
 - **Oracle exit.** 0.28's oracle agent raises `NonZeroAgentExitCodeError` when `solve.sh` exits
-  non-zero, where 0.25 only wrote `exit-code.txt`. GE keeps the 0.25 outcome (ruling 2026-12-05):
-  `ge_core.harbor.errors.without_solution_exit` clears that one error on an oracle trial and its
-  steps, so the verifier's score decides. The CLI gate (`_gate._trial_exception`), trial ingest
-  (`results.ingest_trial_result`, also the agent phase's record), the CLI import
-  (`cli_run_import._status`) and its protected-evidence admission check
-  (`cli_run_artifacts._validate_completed_grade`, on a copy of the candidate, so the record read
-  from disk is unchanged) read trial records through it. Another agent's non-zero exit stays
-  an error. `batch_evidence` does not use it: its exception checks read grader trials, which run
-  Harbor's NopAgent, or agent-only trials, which settle only when no trial recorded agent output.
+  non-zero (upstream Harbor #4381, `f42969ac`), where 0.25 only wrote `exit-code.txt`. GE follows
+  0.28 (Dave, 2026-12-06): the CLI gate, trial ingest, CLI import status and protected-import
+  admission report that trial as failed, as for any agent, whatever the verifier scored.
 - **Trial config.** A 0.28 trial's `config.json` adds `schema_version: 1`,
   `override_error_policy: {}` and `environment.record: false`. `evaluation_config` admits each
   only at that default and reads the Docker SSH kwargs under either name, so a 0.25 trial and a

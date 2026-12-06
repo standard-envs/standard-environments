@@ -454,34 +454,18 @@ def test_terminal_dimension_error_voids_numeric_survivors(
     assert "3 attempt" in (rung.detail or "")
 
 
-@pytest.mark.parametrize("reward", [1.0, 0.0])
-def test_an_oracle_solution_exit_leaves_the_verifiers_score(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reward: float
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+def test_a_non_zero_agent_exit_voids_the_rung_for_every_agent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str
 ):
-    """Harbor 0.28 records a non-zero `solve.sh` exit; as on 0.25, the score decides."""
-    _fake_harbor_artifacts(
-        monkeypatch,
-        reward={"reward": reward},
-        exception_type="NonZeroAgentExitCodeError",
-        exception_message="Oracle solution exited with code 3",
-        agent="oracle",
-    )
-
-    rung = _gate.run_rung(tmp_path, GateRung.ORACLE)
-
-    assert (rung.reward, rung.exceptions, rung.error) == (reward, 0, None)
-
-
-def test_an_installed_agents_non_zero_exit_still_voids_the_rung(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    """Only the oracle's exit reads as on 0.25; another agent's stays an error."""
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit as it does any agent's,
+    and the gate reports it as an error whatever the verifier scored."""
     _fake_harbor_artifacts(
         monkeypatch,
         reward={"reward": 1.0},
         exception_type="NonZeroAgentExitCodeError",
-        exception_message="exit 1",
-        agent="claude-code",
+        exception_message="Oracle solution exited with code 3",
+        agent=agent,
     )
 
     rung = _gate.run_rung(tmp_path, GateRung.ORACLE)

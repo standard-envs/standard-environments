@@ -23,12 +23,6 @@
   status: pass
   method: "Reread scoped to agent_roster.py, the source STA-378 changes: read the Contract Overview and the shared-vocabulary list against agent_roster.py. HARBOR_PINNED_NATIVE_AGENT_NAMES holds 48 distinct names (46 at merge base 3ad2fbe464, plus opencode-v2 and kiro-cli), matching '46 at 0.25, 48 at 0.28'. AgentAvailability, ModelCatalogState (four states, no prefix field), HarnessRoutingClass (five) and HarnessRoutingMechanism (six) match their enum values, and NativeAgentDefinition carries the provider, credential kinds, catalog state and optional model connection the note names. Also read the two other passages naming the pinned Harbor (OpenRouter choices, launch_options); neither cites the roster's size. The gateway, own-key, launcher and verdict-row passages, whose sources this PR does not change, were not re-read against their code, and the twelve direct policies and 26 provenance entries were not recounted."
   details: "The pinned native roster grows from 46 to 48 names; the default page no longer names a row count."
-- note: "okf/architectures/temporal-orchestration.md"
-  by: "claude/sta-378-harbor-028-pin"
-  at: "2026-12-05T23:50:52.672366Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: dataset-loading-pipeline.md, which this note depends on, gained one clause: the CLI import reads an oracle trial's solve.sh exit as no error (STA-378). Searched this note for dataset-loading-pipeline, import status, NonZeroAgentExitCodeError, oracle and cli_run_import, and read the two hits (the dataset workflow pointer and the already-run rows sentence); neither describes how an imported trial's status is decided. The rest of the note was not read."
 - note: "okf/architectures/muse-code-harness.md"
   by: "claude/sta-378-harbor-028-pin"
   at: "2026-12-06T00:17:30.008722Z"

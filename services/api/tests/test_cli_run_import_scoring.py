@@ -11,15 +11,10 @@ from ge_core.harbor.evidence import EvidenceAuthority, EvidenceReason
 from ge_core.ports.runner import RunStatus
 
 
-@pytest.mark.parametrize(
-    ("agent", "status"),
-    [("oracle", RunStatus.SUCCEEDED), ("claude-code", RunStatus.FAILED)],
-)
-def test_import_keeps_an_oracle_solution_exit_succeeded(
-    agent: str, status: RunStatus
-) -> None:
-    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit; as on 0.25, the run
-    the verifier scored succeeds, and any other agent's exit still fails it."""
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+def test_import_fails_a_non_zero_agent_exit_for_every_agent(agent: str) -> None:
+    """Harbor 0.28 records the oracle's non-zero `solve.sh` exit as it does any agent's;
+    the imported run fails whatever the verifier scored."""
     finished = "2026-12-05T23:00:00Z"
     payload = {
         "finished_at": finished,
@@ -29,18 +24,15 @@ def test_import_keeps_an_oracle_solution_exit_succeeded(
         "verifier_result": {"rewards": {"reward": 1.0}},
     }
 
-    assert cli_run_import._status(payload) == status
+    assert cli_run_import._status(payload) == RunStatus.FAILED
 
 
-@pytest.mark.parametrize(
-    ("agent", "status"),
-    [("oracle", RunStatus.SUCCEEDED), ("claude-code", RunStatus.FAILED)],
-)
-def test_import_keeps_a_split_runs_oracle_solution_exit_succeeded(
-    agent: str, status: RunStatus
+@pytest.mark.parametrize("agent", ["oracle", "claude-code"])
+def test_import_fails_a_split_runs_non_zero_agent_exit_for_every_agent(
+    agent: str,
 ) -> None:
-    """A split run's agent record carries the oracle's `solve.sh` exit; the scored run
-    succeeds as on 0.25, and any other agent's exit still fails it."""
+    """A split run's agent record carrying a non-zero exit fails the imported run, the
+    oracle's `solve.sh` exit included, even after the grader scored it."""
     finished = "2026-12-05T23:00:00Z"
     grader = {
         "finished_at": finished,
@@ -59,7 +51,7 @@ def test_import_keeps_a_split_runs_oracle_solution_exit_succeeded(
         reward_details_present=True,
     )
 
-    assert cli_run_import._status(grader, evidence=evidence) == status
+    assert cli_run_import._status(grader, evidence=evidence) == RunStatus.FAILED
 
 
 @pytest.mark.parametrize(
@@ -195,11 +187,11 @@ def test_completed_grade_rejects_rewardless_budget_error_without_checked_batch_s
     [(False, "trial failed or has no result"), (True, "trial is a failed attempt")],
 )
 @pytest.mark.parametrize("agent", ["oracle", "claude-code"])
-def test_completed_grade_admits_an_oracle_solution_exit_as_harbor_025_did(
+def test_completed_grade_refuses_a_non_zero_agent_exit_for_every_agent(
     agent: str, split: bool, refusal: str
 ) -> None:
-    """Protected import admits a scored oracle trial whose `solve.sh` exited non-zero,
-    whole or split, and leaves the record it read as Harbor wrote it."""
+    """Protected import refuses a scored trial whose agent exited non-zero, whole or
+    split, the oracle's `solve.sh` exit included."""
     finished = "2026-12-05T23:00:00Z"
     agent_part = {
         "agent_info": {"name": agent, "version": "1.0.0", "model_info": None},
@@ -228,14 +220,9 @@ def test_completed_grade_admits_an_oracle_solution_exit_as_harbor_025_did(
             else _TrialEvidence()
         ),
     )
-    record = candidate.evidence.agent_record if split else candidate.result
 
-    if agent == "oracle":
+    with pytest.raises(ValueError, match=refusal):
         _validate_completed_grade(candidate)
-    else:
-        with pytest.raises(ValueError, match=refusal):
-            _validate_completed_grade(candidate)
-    assert record["exception_info"] == agent_part["exception_info"]
 
 
 def _rewardless_budget_candidate(
