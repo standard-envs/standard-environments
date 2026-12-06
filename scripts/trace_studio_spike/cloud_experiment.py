@@ -118,6 +118,30 @@ class Experiment:
         except (OSError, ValueError):
             self.receipt_failed = True
 
+    def finish_receipt(self) -> None:
+        """Publish acceptance atomically to the authoritative file after stdout."""
+        stamp = {"utc": datetime.now(UTC).isoformat(), "stage": "experiment_end"}
+        try:
+            print(
+                json.dumps({**stamp, "acceptance_source": "cloud-receipt.jsonl"}),
+                flush=True,
+            )
+        except (OSError, ValueError):
+            self.receipt_failed = True
+        line = json.dumps(
+            {**stamp, "acceptance": self.success and not self.receipt_failed},
+            sort_keys=True,
+        )
+        receipt = self.receipt_dir / "cloud-receipt.jsonl"
+        pending = self.receipt_dir / ".cloud-receipt.finalizing"
+        try:
+            pending.write_bytes(receipt.read_bytes() + line.encode() + b"\n")
+            pending.replace(receipt)
+        except (OSError, ValueError):
+            self.receipt_failed = True
+            with contextlib.suppress(OSError):
+                pending.unlink(missing_ok=True)
+
     def cmd(self, args: list[str], *, stage: str, check=True, timeout=240):
         """Capture fixed argv without exposing provider output or inherited stdin."""
         started = time.monotonic()
@@ -1084,9 +1108,7 @@ class Experiment:
             else 0,
             billing_export_not_measured=True,
         )
-        self.event(
-            "experiment_end", acceptance=self.success and not self.receipt_failed
-        )
+        self.finish_receipt()
 
     def run(self) -> int:
         """Always attempt teardown, and report failed receipts as failed acceptance."""

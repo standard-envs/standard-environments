@@ -838,3 +838,70 @@ def test_duration_receipt_failure_cannot_report_acceptance(offline, monkeypatch)
         .splitlines()
     ]
     assert rows[-1]["stage"] == "experiment_end" and rows[-1]["acceptance"] is False
+
+
+@pytest.mark.parametrize("sink", ["stdout", "disk"])
+def test_final_receipt_write_failure_never_publishes_true_acceptance(
+    offline, monkeypatch, capsys, sink
+):
+    """A failed final sink must not leave a successful receipt in the other sink."""
+    import builtins
+
+    experiment, _, _, _, _ = offline
+    finishing = False
+    original_event, original_print, original_open = (
+        experiment.event,
+        builtins.print,
+        Path.open,
+    )
+
+    def event(stage, **values):
+        """Arm only after the complete duration receipt."""
+        nonlocal finishing
+        original_event(stage, **values)
+        if stage == "duration":
+            finishing = True
+
+    def print_receipt(*args, **kwargs):
+        """Fail the final stdout write only."""
+        if finishing and sink == "stdout":
+            raise OSError("mocked final stdout failure")
+        original_print(*args, **kwargs)
+
+    def open_receipt(path, mode="r", *args, **kwargs):
+        """Fail the final file write only, regardless of staging implementation."""
+        if finishing and sink == "disk" and ("a" in mode or "w" in mode):
+            raise OSError("mocked final file failure")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(experiment, "event", event)
+    monkeypatch.setattr(builtins, "print", print_receipt)
+    monkeypatch.setattr(Path, "open", open_receipt)
+    assert experiment.run() == 1
+    stdout = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    persisted = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert not any(row.get("acceptance") is True for row in stdout + persisted)
+
+
+def test_success_acceptance_is_only_in_authoritative_file(offline, capsys):
+    """Stdout points at the receipt without independently claiming acceptance."""
+    experiment, _, _, _, _ = offline
+    assert experiment.run() == 0
+    stdout = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    persisted = [
+        json.loads(line)
+        for line in (experiment.receipt_dir / "cloud-receipt.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert stdout[-1]["acceptance_source"] == "cloud-receipt.jsonl"
+    assert "acceptance" not in stdout[-1]
+    assert (
+        persisted[-1]["stage"] == "experiment_end"
+        and persisted[-1]["acceptance"] is True
+    )

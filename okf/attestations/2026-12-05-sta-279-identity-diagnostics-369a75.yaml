@@ -19,3 +19,10 @@
   status: pass
   method: "Reread TM-39 against the actual seventh sanitized provider identity receipt, unchanged refusal and official Cloud Run v1/v2/sandbox CLI reference; no new hosted run"
   details: "Record provider root mapping and unsupported fixed-user configuration, preserve fallback"
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-279-identity-diagnostics"
+  at: "2026-12-06T01:48:29.190757Z"
+  kind: reread
+  status: pass
+  method: "Reread final acceptance receipt against mocked final stdout and file write failures and success case; no cloud run or admission change"
+  details: "Publish final acceptance only in atomic authoritative receipt"
