@@ -71,6 +71,7 @@ verified:
     status: pass
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
+  - "web/src/lib/source-upload-cap.test.ts"
 sources:
   - resource: "scripts/setup_local_workos.py"
   - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
@@ -304,7 +305,8 @@ every other route its body is capped at 1 MiB (413). An upload session's file li
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. The bridge default is 256 MiB plus 1 MiB
-of framing; narrower route limits apply as above. An
+of framing; harness source uploads have no body-size limit and narrower route limits apply
+as above. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused
 with 408 so it frees the API's bundle reader. The four-minute wait for response headers
 starts once the body is sent. Once headers arrive, the deadline is cleared so long streams

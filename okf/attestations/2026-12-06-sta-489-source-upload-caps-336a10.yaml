@@ -1,0 +1,41 @@
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T05:40:17.853668Z"
+  kind: reread
+  status: pass
+  method: "Read the source archive and upload sections against harness_package, harnesses, harness_upstream, github_app and api-transport; did not reread unrelated sections."
+  details: "Removed the source upload admission, compressed size and absolute body deadline refusals; retained tar-header protections and shared bridge admission and deadlines."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T05:40:17.853668Z"
+  kind: reread
+  status: pass
+  method: "Read the source archive and upload sections against harness_package, harnesses, harness_upstream, github_app and api-transport; did not reread unrelated sections."
+  details: "Removed the source upload admission, compressed size and absolute body deadline refusals; retained tar-header protections and shared bridge admission and deadlines."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T05:42:11.605774Z"
+  kind: reread
+  status: pass
+  method: "Read the changed harness import paragraph and Harnesses guide description against github_app, harnesses, harness_package and docs_seed/harnesses.json; did not reread unrelated sections."
+  details: "The compressed archive cap is removed while expanded source limits and retained-source quotas remain."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T05:42:11.605774Z"
+  kind: reread
+  status: pass
+  method: "Read the changed harness import paragraph and Harnesses guide description against github_app, harnesses, harness_package and docs_seed/harnesses.json; did not reread unrelated sections."
+  details: "The compressed archive cap is removed while expanded source limits and retained-source quotas remain."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T05:42:18.509435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the bridge test diff and searched for live-event changes: the two changed assertions cover harness uploads only; live stream behavior was not reread."
+- note: "okf/architectures/harness-library.md"
+  by: "codex/sta-489-source-upload-caps"
+  at: "2026-12-06T05:44:01.356191Z"
+  kind: reread
+  status: pass
+  method: "Read the preview fallback, archive upload and cancellation passages and new test coverage references against harness_upstream, harnesses, harness_package and the focused tests; did not reread unrelated sections."
+  details: "Compressed archive size no longer triggers rejection or preview fallback; expanded data and header checks still do."

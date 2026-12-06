@@ -131,9 +131,9 @@ def test_hidden_tar_metadata_has_an_expansion_limit(monkeypatch):
         unpack(data.getvalue())
 
 
-@pytest.mark.parametrize("setting", ["MAX_ARCHIVE", "MAX_UNPACKED", "MAX_FILES"])
+@pytest.mark.parametrize("setting", ["MAX_UNPACKED", "MAX_FILES"])
 def test_archive_budgets_refuse_oversized_packages(monkeypatch, setting):
-    """Compressed bytes, expanded bytes and regular files each enforce their cap."""
+    """Expanded bytes and regular files each enforce their cap."""
     from ge_core import harness_package
 
     data = pack({"first.py": b"1234", "second.py": b"5678"})

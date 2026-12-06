@@ -60,6 +60,8 @@ Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, 
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+The Harnesses guide lists the expanded archive and retained-source quotas, without a
+per-archive compressed-size limit (STA-489).
 The CLI guide explains trace group discovery, local masking, named-folder upload,
 and the trace folder listing (STA-174). Its layout paragraph names a Harbor trial's
 `agent/trajectory.json` or a step's `steps/<step>/agent/trajectory.json` as uploading

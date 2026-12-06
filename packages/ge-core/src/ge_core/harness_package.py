@@ -18,7 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ge_core.bounded_tar import BoundedTarInfo
 from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
 
-MAX_ARCHIVE = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
 MAX_FILES = 10000
 MAX_PATH_BYTES = 1024
@@ -118,8 +117,6 @@ class _ArchiveReader(io.BufferedIOBase):
 @contextmanager
 def source_archive(data: bytes) -> Iterator[tarfile.TarFile]:
     """Stream bounded tar content without temporary disk or path extraction."""
-    if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     try:
         with (
             gzip.GzipFile(fileobj=io.BytesIO(data)) as zipped,
@@ -139,8 +136,6 @@ def unpack(data: bytes) -> SourceFiles:
 
 def _unpack(data: bytes, *, repository: bool) -> SourceFiles:
     """Apply package limits to relative files after optional repository wrapping."""
-    if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     result = SourceFiles()
     root: str | None = None
     size = 0
@@ -217,8 +212,6 @@ def pack(files: dict[str, bytes]) -> bytes:
             )
             archive.addfile(info, io.BytesIO(content))
     data = buffer.getvalue()
-    if len(data) > MAX_ARCHIVE:
-        raise SourceBudgetExceeded("Harness archive exceeds 32 MiB")
     return data
 
 

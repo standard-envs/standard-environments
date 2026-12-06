@@ -91,50 +91,6 @@ async def test_stalled_uploads_leave_archive_browsing_available(source_app):
         assert response.status_code == 200, response.text
 
 
-async def test_upload_ingress_caps_principal_and_process_and_releases(source_app):
-    """Reject duplicate and excess streams; cancellation frees capacity."""
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
-    ) as client:
-        async with stalled_upload(client, "alice"):
-            denied = await client.post(
-                "/harnesses/versions", headers={"x-test-user": "alice"}, content=b"bad"
-            )
-            assert denied.status_code == 429, denied.text
-            async with stalled_upload(client, "bob"):
-                denied = await client.post(
-                    "/harnesses/versions",
-                    headers={"x-test-user": "carol"},
-                    content=b"bad",
-                )
-                assert denied.status_code == 429, denied.text
-        async with stalled_upload(client, "alice"), stalled_upload(client, "bob"):
-            pass
-
-
-async def test_upload_deadline_is_absolute_and_releases_ingress(
-    source_app, monkeypatch
-):
-    """Regular chunks cannot renew the deadline, and a timed-out user can retry."""
-    monkeypatch.setattr(harnesses, "UPLOAD_BODY_SECONDS", 0.05, raising=False)
-
-    async def drip():
-        """Make progress indefinitely, faster than an idle read timeout."""
-        while True:
-            yield b"x"
-            await asyncio.sleep(0.005)
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
-    ) as client:
-        response = await asyncio.wait_for(
-            client.post("/harnesses/versions", content=drip()), 1
-        )
-        assert response.status_code == 408, response.text
-        response = await client.post("/harnesses/versions", content=b"invalid gzip")
-        assert response.status_code == 422, response.text
-
-
 async def test_one_principal_cannot_take_all_archive_work(source_app, monkeypatch):
     """A caller's blocked tree lookup leaves one work slot for another user."""
     started = asyncio.Event()
@@ -172,48 +128,11 @@ async def test_one_principal_cannot_take_all_archive_work(source_app, monkeypatc
         assert response.status_code == 200, response.text
 
 
-async def test_completed_upload_rejects_busy_work_without_unpacking(
-    source_app, monkeypatch
-):
-    """A completed body never queues or expands while both workers are busy."""
-    from unittest.mock import Mock
-
-    unpack = Mock(side_effect=AssertionError("must not expand before admission"))
-    monkeypatch.setattr(harnesses, "unpack", unpack)
-    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-    assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-    try:
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=source_app), base_url="http://test"
-        ) as client:
-            response = await asyncio.wait_for(
-                client.post("/harnesses/versions", content=b"archive"), 1
-            )
-            assert response.status_code == 429, response.text
-            unpack.assert_not_called()
-    finally:
-        harnesses._SOURCE_SLOTS.release()
-        harnesses._SOURCE_SLOTS.release()
-    assert not harnesses._UPLOAD_USERS
-
-
-async def test_oversized_upload_releases_ingress(source_app, monkeypatch):
-    """The body cap remains enforced before unpacking and allows a later retry."""
-    monkeypatch.setattr(harnesses, "MAX_ARCHIVE", 8)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=source_app), base_url="http://test"
-    ) as client:
-        response = await client.post("/harnesses/versions", content=b"x" * 9)
-        assert response.status_code == 413, response.text
-        response = await client.post("/harnesses/versions", content=b"bad")
-        assert response.status_code == 422, response.text
-
-
 @pytest.mark.parametrize("worker_fails", [False, True])
-async def test_cancelled_upload_retains_admission_until_worker_finishes(
+async def test_cancelled_upload_waits_for_worker_without_ingesting(
     source_app, monkeypatch, worker_fails
 ):
-    """Repeated cancellation retains leases and never resumes ingestion."""
+    """Repeated cancellation drains the worker and never resumes ingestion."""
     from threading import Event
     from unittest.mock import AsyncMock
 
@@ -253,24 +172,11 @@ async def test_cancelled_upload_retains_admission_until_worker_finishes(
             task.cancel("repeated cancellation")
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-            assert not task.done(), "request released admission before its worker ended"
-            refused = await client.post("/harnesses/versions", content=b"archive")
-            assert refused.status_code == 429
-            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-            try:
-                assert not harnesses._SOURCE_SLOTS.acquire(blocking=False)
-            finally:
-                harnesses._SOURCE_SLOTS.release()
+            assert not task.done(), "request ended before its worker"
             release.set()
             with pytest.raises(asyncio.CancelledError, match="original cancellation"):
                 await asyncio.wait_for(task, 2)
             ingest.assert_not_awaited()
-            assert not harnesses._SOURCE_USERS
-            assert not harnesses._UPLOAD_USERS
-            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-            assert harnesses._SOURCE_SLOTS.acquire(blocking=False)
-            harnesses._SOURCE_SLOTS.release()
-            harnesses._SOURCE_SLOTS.release()
             await asyncio.sleep(0)
             assert not errors
         finally:
@@ -416,7 +322,7 @@ async def test_cancelled_public_file_retains_reader_until_worker_finishes(
 
 
 @pytest.mark.parametrize("write_fails", [False, True])
-async def test_cancelled_cas_write_retains_admission_without_publishing(
+async def test_cancelled_cas_write_drains_without_publishing(
     source_app, monkeypatch, tmp_path, write_fails
 ):
     """Drain an active CAS write under repeated cancellation without creating a row."""
@@ -468,19 +374,13 @@ async def test_cancelled_cas_write_retains_admission_without_publishing(
             task.cancel("repeated cancellation")
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-            assert not task.done(), "CAS worker outlived source admission"
-            refused = await client.post("/harnesses/versions", content=archive)
-            assert refused.status_code == 429
-            assert "alice" in harnesses._SOURCE_USERS
-            assert "alice" in harnesses._UPLOAD_USERS
+            assert not task.done(), "request ended before its CAS worker"
             release.set()
             with pytest.raises(asyncio.CancelledError, match="original cancellation"):
                 await asyncio.wait_for(task, 2)
             reserve.assert_awaited_once()
             session.execute.assert_not_awaited()
             session.commit.assert_not_awaited()
-            assert not harnesses._SOURCE_USERS
-            assert not harnesses._UPLOAD_USERS
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)

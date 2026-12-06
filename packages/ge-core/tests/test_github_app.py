@@ -494,7 +494,7 @@ async def test_an_existing_branch_and_a_refused_write_are_named() -> None:
 
 
 async def test_commit_archive_follows_redirect_without_forwarding_credentials():
-    """Private archives follow GitHub's signed redirect with a strict byte budget."""
+    """Private archives follow GitHub's signed redirect without leaking credentials."""
     seen = []
 
     def answer(request):
@@ -513,7 +513,5 @@ async def test_commit_archive_follows_redirect_without_forwarding_credentials():
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
         app = GithubApp(CONFIG, client)
-        assert await app.archive("fixture", "example/source", "a" * 40, 7) == b"archive"
-        with pytest.raises(ValueError, match="limit"):
-            await app.archive("fixture", "example/source", "a" * 40, 6)
-    assert len(seen) == 4
+        assert await app.archive("fixture", "example/source", "a" * 40) == b"archive"
+    assert len(seen) == 2

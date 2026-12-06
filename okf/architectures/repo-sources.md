@@ -28,6 +28,7 @@ covers:
   - "packages/ge-core/src/ge_core/github_app.py"
   - "packages/ge-core/src/ge_core/repo_manifest.py"
   - "packages/ge-core/tests/test_github_app.py"
+  - "packages/ge-core/tests/test_github_archive_unbounded.py"
   - "packages/ge-core/tests/test_repo_manifest.py"
   - "services/api/src/ge_api/db/tables/repo_sources.py"
   - "services/api/migrations/versions/20261009_repo_sources.py"
@@ -137,4 +138,4 @@ page shows this count as supported tasks. It reports the saved import capability
 it does not re-read the repository manifest when the page loads. The import and
 launch binding is described in [repository imports](repo-imports.md).
 
-Harness source imports reuse connected repositories through `POST /harnesses/imports`; they create private immutable source archives rather than task imports. A single bounded commit archive replaces per-blob downloads, with its file set, sizes and executable modes verified against the commit tree. Saved source reads reauthorize repository access, and disconnecting a source leaves its harness version metadata but refuses its content (`harness-library.md`).
+Harness source imports reuse connected repositories through `POST /harnesses/imports`; they create private immutable source archives rather than task imports. A single commit archive replaces per-blob downloads, with expanded-size and file-count bounds and its file set, sizes and executable modes verified against the commit tree. Saved source reads reauthorize repository access, and disconnecting a source leaves its harness version metadata but refuses its content (`harness-library.md`).

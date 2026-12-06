@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import HarnessUpstreamTree
 from ge_api.services.harness_workers import source_thread
 from ge_core.harness_package import (
-    MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,
     SourceBudgetExceeded,
@@ -28,13 +27,13 @@ from ge_core.harness_package import (
 MAX_TREE_ENTRIES = 100_000
 
 
-async def read_bounded(client: httpx.AsyncClient, url: str, limit: int) -> bytes:
-    """Stop a response before accepting more than its source budget."""
+async def read_bounded(client: httpx.AsyncClient, url: str, limit: int | None) -> bytes:
+    """Read a response, enforcing its source budget when one applies."""
     chunks = bytearray()
     async with client.stream("GET", url) as response:
         response.raise_for_status()
         async for chunk in response.aiter_bytes():
-            if len(chunks) + len(chunk) > limit:
+            if limit is not None and len(chunks) + len(chunk) > limit:
                 raise SourceBudgetExceeded(
                     "Source exceeds the browsing limit; open upstream"
                 )
@@ -118,7 +117,7 @@ async def tree_sizes(
     await session.commit()
     try:
         data = await read_bounded(
-            client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
+            client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", None
         )
         sizes = await source_thread(archive_tree, data)
     except SourceBudgetExceeded:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -33,7 +32,6 @@ from ge_api.services.harness_versions import ingest, owned, version_files
 from ge_api.services.harness_workers import source_thread
 from ge_api.services.repo_sources import SourceUnavailable
 from ge_core.harness_package import (
-    MAX_ARCHIVE,
     MAX_FILES,
     MAX_UNPACKED,
     entrypoint_path,
@@ -42,14 +40,10 @@ from ge_core.harness_package import (
     unpack_repository,
 )
 
-# Each archive worker materializes at most 128 MiB; ingress holds at most 32 MiB.
 _SOURCE_SLOTS = BoundedSemaphore(2)
-_UPLOAD_SLOTS = BoundedSemaphore(2)
 _FILE_SLOTS = BoundedSemaphore(2)
 _SOURCE_USERS: set[str] = set()
-_UPLOAD_USERS: set[str] = set()
 _FILE_USERS: set[str] = set()
-UPLOAD_BODY_SECONDS = 60
 
 
 @contextmanager
@@ -142,32 +136,22 @@ async def upload(
     services: CoreServices,
     settings: ApiConfig,
 ) -> HarnessVersion:
-    """Bound body ingress separately, then admit archive work without waiting."""
-    with _admit(_UPLOAD_SLOTS, _UPLOAD_USERS, principal.user_id):
-        content = bytearray()
-        try:
-            async with asyncio.timeout(UPLOAD_BODY_SECONDS):
-                async for chunk in request.stream():
-                    if len(content) + len(chunk) > MAX_ARCHIVE:
-                        raise HTTPException(413, "Harness archive exceeds 32 MiB")
-                    content.extend(chunk)
-        except TimeoutError as exc:
-            raise HTTPException(
-                408, "Harness upload exceeded the 60 second body deadline"
-            ) from exc
-        with _admit(_SOURCE_SLOTS, _SOURCE_USERS, principal.user_id):
-            try:
-                files = await source_thread(unpack, bytes(content))
-                return await ingest(
-                    session,
-                    storage,
-                    principal.user_id,
-                    files,
-                    platform_key_prefix=services.settings.identity.api_key_prefix,
-                    settings=settings,
-                )
-            except (ValueError, UnicodeError) as exc:
-                raise HTTPException(422, str(exc)) from exc
+    """Read and ingest a source archive from the authenticated author."""
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+    try:
+        files = await source_thread(unpack, bytes(content))
+        return await ingest(
+            session,
+            storage,
+            principal.user_id,
+            files,
+            platform_key_prefix=services.settings.identity.api_key_prefix,
+            settings=settings,
+        )
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @router.get("/versions/{version_id}/archive", dependencies=[Depends(source_slot)])
@@ -449,7 +433,7 @@ async def import_repository(
                 "Repository exceeds the harness package limit; "
                 "push a selected folder with the CLI"
             )
-        archive = await github.archive(token, source.full_name, revision, MAX_ARCHIVE)
+        archive = await github.archive(token, source.full_name, revision)
         files = await source_thread(unpack_repository, archive)
         expected = {entry.path: entry for entry in entries}
         if set(files) != set(expected):
