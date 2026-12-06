@@ -12,6 +12,9 @@ from server import listen
 
 #: What `main` holds in place of the key: the fixer sends it, and the relay puts the key where it arrives.
 PLACEHOLDER = "relayed-by-the-world"
+#: The headers the gateway reads a key from (`_presented_key`); only these get the key, so a header its call records
+#: keep, such as `Session-Id`, never carries it.
+AUTH_HEADERS = frozenset(("authorization", "x-api-key"))
 #: Headers that belong to one connection, so neither leg passes them on; the relay sets its own `Host`.
 HOP_BY_HOP = frozenset(
     ("connection", "host", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer")
@@ -20,7 +23,7 @@ HOP_BY_HOP = frozenset(
 
 
 class _Relay(BaseHTTPRequestHandler):
-    """One request to the gateway: the placeholder becomes the key and the rest goes through as it came."""
+    """One request to the gateway: the placeholder becomes the key in an auth header and the rest goes as it came."""
 
     def _refuse(self, status: int, error: str) -> None:
         """Answer `status` with the relay's own JSON error body, never anything from the gateway."""
@@ -50,7 +53,9 @@ class _Relay(BaseHTTPRequestHandler):
             connection.putheader("Host", gateway.netloc)
             for name, value in self.headers.items():
                 if name.lower() not in HOP_BY_HOP:
-                    connection.putheader(name, value.replace(PLACEHOLDER, key))
+                    connection.putheader(
+                        name, value.replace(PLACEHOLDER, key) if name.lower() in AUTH_HEADERS else value
+                    )
             connection.endheaders(body)
             response = connection.getresponse()
         except (OSError, http.client.HTTPException) as error:

@@ -377,9 +377,11 @@ and the key file's path, both empty when the host sets no `GE_SUBAGENT_REVIEWER_
 reviewer, as before). The key and the gateway address (`GE_SUBAGENT_REVIEWER_BASE_URL`, required with a key) go
 to the sidecar alone, never into `main`'s environment or files, so `docker inspect` of the sidecar on the trial
 host shows them. The file in `main`'s HOME holds a placeholder, which the agent may read; the relay swaps it for the
-key in whichever header the fixer's client sends and forwards to the configured gateway only. No cap limits the
-relay. The agent can spend its own reviewer budget for the trial's length, as production's agent can. A platform
-lane's Compose receives only the service channel's names, so a model trial there has no reviewer yet.
+key in `Authorization` or `x-api-key`, the two headers the gateway reads its key from (any other header goes on as
+sent, so `Session-Id`, which the gateway's call records keep, never carries it), and forwards to the configured
+gateway only. No cap limits the relay. The agent can spend its own reviewer budget for the trial's length, as
+production's agent can. A platform lane's Compose receives only the service channel's names, so a model trial there
+has no reviewer yet.
 `environment/world/` is the sidecar's build context, laid by `world_layout` at `/opt/world`: the
 world folder and the files `inputs` lists, at their repo paths, the Python pin with `git` and
 the world's packages at `uv.lock`'s versions, and a `COPY` of `case-commit.git` by name, so a

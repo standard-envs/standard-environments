@@ -192,6 +192,22 @@ def test_whichever_auth_header_carries_the_placeholder_gets_the_real_key_and_not
     assert sent["host"] == gateway.netloc
 
 
+def test_a_header_that_is_not_an_auth_header_keeps_the_placeholder_and_never_gets_the_key(gateway, relay):
+    """`Session-Id` is kept in the gateway's call records, so the placeholder in it (or any non-auth header) is
+    sent on as it came while the auth header beside it still gets the key."""
+    headers = {
+        "X-Api-Key": relay_module.PLACEHOLDER,
+        "Session-Id": relay_module.PLACEHOLDER,
+        "X-Other": f"a {relay_module.PLACEHOLDER}",
+    }
+    _call(relay(), headers=headers)
+    (seen,) = gateway.seen
+    sent = _sent(seen)
+    assert sent["x-api-key"] == KEY
+    assert (sent["session-id"], sent["x-other"]) == (relay_module.PLACEHOLDER, f"a {relay_module.PLACEHOLDER}")
+    assert [name for name, value in seen.headers if KEY in value] == ["x-api-key"]
+
+
 def test_the_gateways_status_headers_and_body_come_back_as_they_are(gateway, relay):
     """A refusal such as a rate limit reaches the caller with its status, headers and body."""
     gateway.script.update(_plain(b"slow down", 429, {"retry-after": "7"}))
