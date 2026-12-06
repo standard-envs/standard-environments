@@ -94,14 +94,12 @@ def test_a_change_the_images_carry_deploys(repo: Path, path: str) -> None:
     assert mod.should_deploy(base, head, cwd=repo) is True
 
 
-def test_boot_time_vm_files_roll_out_through_terraform_not_a_deploy(
-    repo: Path,
-) -> None:
+def test_main_vm_runtime_files_roll_out_through_a_deploy(repo: Path) -> None:
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
     head = _commit(repo, "infra/main-vm/compose.yaml")
 
-    assert mod.should_deploy(base, head, cwd=repo) is False
+    assert mod.should_deploy(base, head, cwd=repo) is True
 
 
 def test_with_no_production_deployment_on_record_it_deploys(repo: Path) -> None:

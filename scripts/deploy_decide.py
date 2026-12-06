@@ -34,6 +34,8 @@ DEPLOYABLE = (
     "scripts/build_batch_runner_image.py",
     "scripts/build_egress_sidecar_image.py",
     # Beast's units, release.sh and the release healer run from its release worktree.
+    "infra/main-vm/compose.yaml",
+    "infra/main-vm/ge-release.sh",
     "infra/beast/",
     "scripts/release_healer.py",
     "okf/research/gateway-smokes.json",

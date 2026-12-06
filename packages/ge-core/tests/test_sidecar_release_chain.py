@@ -49,6 +49,27 @@ def test_build_images_publishes_an_immutable_egress_sidecar() -> None:
     assert "if" not in step
 
 
+def test_deploy_installs_the_main_vm_release_watcher_before_releasing() -> None:
+    """A merged ge-release.sh change reaches the running VM in the release chain."""
+    deploy = _workflow(WORKFLOWS / "deploy.yml")
+    steps = deploy["jobs"]["apply"]["steps"]
+    names = [step.get("name") for step in steps]
+    (step,) = [
+        step
+        for step in steps
+        if step.get("name") == "Install the main VM's runtime files"
+    ]
+    assert names.index("Install the main VM's runtime files") < names.index(
+        "Release to the main VM and wait for its report"
+    )
+    assert (
+        step["if"] == "env.SUPERSEDED != 'true' && github.event_name == 'workflow_run'"
+    )
+    assert "scripts/install_main_vm_runtime.py" in step["run"]
+    assert '"$MAIN_VM_INSTANCE"' in step["run"]
+    assert '"$MAIN_VM_ZONE"' in step["run"]
+
+
 def test_deploy_records_the_sidecar_digest_in_the_release() -> None:
     """The release payload carries the sidecar digest the launch path reads."""
     deploy = _workflow(WORKFLOWS / "deploy.yml")
@@ -80,4 +101,8 @@ def test_the_launch_path_reads_the_payload_sidecar() -> None:
 
 def test_the_sidecar_builder_is_deployable() -> None:
     """A merge that changes only the sidecar builder still starts Build."""
-    assert _load_deploy_decide().deployable(["scripts/build_egress_sidecar_image.py"])
+    deployable = _load_deploy_decide().deployable
+    assert deployable(["scripts/build_egress_sidecar_image.py"])
+    assert deployable(["infra/main-vm/compose.yaml"])
+    assert deployable(["infra/main-vm/ge-release.sh"])
+    assert not deployable(["infra/main-vm/startup.sh"])
