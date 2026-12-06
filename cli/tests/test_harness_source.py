@@ -492,21 +492,26 @@ def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
     assert dict(_harness.local_files(tmp_path)) == {"pkg/main.py": b"inside\n"}
 
 
-def test_local_files_reads_the_walked_folder_after_a_parent_swap(tmp_path, monkeypatch):
-    """A folder swapped for a link mid-walk still reads the folder the walk opened."""
-    source, outside = tmp_path / "source", tmp_path / "outside"
-    (source / "pkg").mkdir(parents=True)
-    outside.mkdir()
-    (outside / "main.py").write_bytes(b"outside\n")
-    (source / "pkg" / "main.py").write_bytes(b"inside\n")
+@pytest.mark.parametrize("by_path", [False, True], ids=["fwalk", "by path"])
+def test_local_files_reads_the_walked_folder_after_a_parent_swap(
+    tmp_path, monkeypatch, by_path
+):
+    """A folder swapped for a link mid-walk still reads the folder the walk opened, or,
+    walking by path, refuses the read that the link sends outside the tree."""
+    import os
 
-    def replace():
-        """Move the walked folder aside and link its name to a folder outside."""
-        (source / "pkg").rename(tmp_path / "moved")
-        (source / "pkg").symlink_to(outside)
-
+    source = tmp_path / "source"
+    replace = _linked_away(source, tmp_path / "outside")
+    if by_path:
+        monkeypatch.delattr(os, "fwalk")
     _swap_before_read(monkeypatch, source / "pkg" / "main.py", replace)
-    assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
+    if not by_path:
+        assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
+        return
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: pkg/main.py$"
+    ):
+        _harness.local_files(source)
 
 
 def test_root_harness_registration_exposes_authoring_commands(tmp_path):
