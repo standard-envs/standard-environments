@@ -286,14 +286,17 @@ def test_rebased_review_refuses_new_code_before_a_reviewed_commit(
     assert module.refusal(review, "pushed", "new-base", stacked=stacked) is not None
 
 
-@pytest.mark.parametrize("change", ["missing", "changed"])
+@pytest.mark.parametrize("change", ["missing", "changed", "reordered"])
 def test_rebased_review_refuses_a_missing_or_changed_reviewed_commit(
     stacked_review, change
 ):
-    """Every reviewed commit must reappear with the same edits."""
+    """Every reviewed commit must reappear with the same edits, in the same order."""
     module, review, commits, diffs, _ = stacked_review
     if change == "missing":
         commits["pushed"] = ["p1", "fix"]
+    elif change == "reordered":
+        # `fix` changes the whole diff, so only the commit-by-commit match can refuse.
+        commits["pushed"] = ["p2", "p1", "fix"]
     else:
         diffs["p2"] = {"check.py": ("M", "100644", "100644", b"other\n")}
         commits["pushed"] = ["p1", "p2", "fix"]
