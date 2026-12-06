@@ -69,6 +69,7 @@ from ge_api.routers import (
     judges,
     leaderboard_model_groups,
     live,
+    mcp_catalog,
     observability,
     orgs,
     owned_run_deletion,
@@ -617,6 +618,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
     if (
         existing_private_read
         or path.startswith("/harnesses")
+        # Signed-in reads, like the harness source pages beside them.
+        or path == "/mcp-catalog"
+        or path.startswith("/mcp-catalog/")
         or path == "/health/whoami"
         or any(
             path == prefix or path.startswith(f"{prefix}/")
@@ -771,6 +775,10 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(blog_comments.router)
     app.include_router(agents.router)
     app.include_router(harnesses.router)
+    # Review asked for a create_app test of this line; the pre-push contracts-openapi
+    # check (export_openapi.py --check) already fails when openapi.json's mcp-catalog
+    # operations go missing from this app.
+    app.include_router(mcp_catalog.router)
     app.include_router(bundles.router)
     app.include_router(uploads.router)
     app.include_router(tasks.router)

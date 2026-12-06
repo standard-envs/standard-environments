@@ -1,0 +1,213 @@
+"""The MCP server catalogue: every signed-in user reads it; an admin pushes a server."""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
+from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, Storage
+from ge_api.routers.source_admission import source_slot, uploaded_archive
+from ge_api.routers.source_responses import ARCHIVE_BODY, FILE_BODY, file_response
+from ge_api.services.harness_sources import SourceTree
+from ge_api.services.harness_versions import (
+    StoredArchive,
+    archive_bytes,
+    version_files,
+)
+from ge_api.services.harness_workers import source_thread
+from ge_api.services.mcp_catalog import (
+    README,
+    CatalogEntry,
+    ingest_server,
+    shallowest,
+)
+from ge_core.harness_package import unpack
+
+router = APIRouter(prefix="/mcp-catalog", tags=["mcp-catalog"])
+
+
+class McpServerRead(BaseModel):
+    """One catalogue server, as the list and the detail return it."""
+
+    model_config = ConfigDict(from_attributes=True)
+    slug: str
+    name: str
+    group: str = Field(validation_alias="group_name")
+    language: str
+    transport: str
+    upstream: str | None
+    version_or_pin: str | None
+    tool_count: int | None
+    #: Null means the index does not know.
+    needs_credentials: bool | None
+    description: str | None
+    tool_names: list[str]
+    license: str | None
+    digest: str
+    updated_at: datetime
+
+
+async def _server(session: DbSession, slug: str) -> McpCatalogServer:
+    """The catalogue row for *slug*, or 404."""
+    row = await session.get(McpCatalogServer, slug)
+    if row is None:
+        raise HTTPException(404, "MCP server not found")
+    return row
+
+
+@router.get("", response_model=list[McpServerRead])
+async def mcp_servers(
+    _principal: CurrentUser, session: DbSession
+) -> list[McpCatalogServer]:
+    """Every catalogue server, ordered by slug."""
+    return list(
+        await session.scalars(
+            sa.select(McpCatalogServer).order_by(McpCatalogServer.slug)
+        )
+    )
+
+
+@router.get("/{slug}", response_model=McpServerRead)
+async def mcp_server(
+    _principal: CurrentUser, session: DbSession, slug: str
+) -> McpCatalogServer:
+    """One catalogue server."""
+    return await _server(session, slug)
+
+
+@router.get(
+    "/{slug}/tree", response_model=SourceTree, dependencies=[Depends(source_slot)]
+)
+async def mcp_tree(
+    _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
+) -> SourceTree:
+    """The current source's files, for the browser the harness pages use."""
+    row = await _server(session, slug)
+    files = await version_files(storage, row)
+    readme = shallowest(files, README)
+    return SourceTree(
+        kind="mcp",
+        repository=row.slug,
+        revision=row.digest,
+        paths=sorted(files),
+        entrypoints=[readme] if readme else [],
+        view="original",
+        sizes={path: len(content) for path, content in files.items()},
+    )
+
+
+@router.get(
+    "/{slug}/file",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=FILE_BODY,
+)
+async def mcp_file(
+    _principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    slug: str,
+    path: str,
+    revision: str | None = None,
+    raw: bool = False,
+) -> Response:
+    """Preview or download one file of the current source, or of a *revision* the
+    server held before, so a saved link keeps reading the bytes it named."""
+    row = await _server(session, slug)
+    archive: StoredArchive | None = row
+    if revision is not None and revision != row.digest:
+        archive = await session.get(McpCatalogVersion, (slug, revision))
+    if archive is None:
+        raise HTTPException(404, "MCP server revision not found")
+    return file_response(await version_files(storage, archive), path, raw)
+
+
+@router.get(
+    "/{slug}/archive",
+    dependencies=[Depends(source_slot)],
+    response_class=Response,
+    responses=ARCHIVE_BODY,
+)
+async def mcp_archive(
+    _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
+) -> Response:
+    """Download the current source archive."""
+    row = await _server(session, slug)
+    return Response(
+        await archive_bytes(storage, row),
+        media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="{row.slug}.tar.gz"'},
+    )
+
+
+@router.head(
+    "/{slug}/archive", dependencies=[Depends(source_slot)], response_class=Response
+)
+async def mcp_archive_head(
+    _principal: CurrentUser, session: DbSession, storage: Storage, slug: str
+) -> Response:
+    """The download's checks and headers without its body."""
+    response = await mcp_archive(_principal, session, storage, slug)
+    response.body = b""
+    return response
+
+
+@router.post(
+    "/servers",
+    response_model=McpServerRead,
+    status_code=201,
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/gzip": {"schema": {"type": "string", "format": "binary"}}
+            },
+            "required": True,
+        }
+    },
+)
+async def push_mcp_server(
+    principal: Admin,
+    session: DbSession,
+    storage: Storage,
+    request: Request,
+    services: CoreServices,
+    name: str = Query(min_length=1),
+    group: str = Query(min_length=1),
+    language: str = Query(min_length=1),
+    transport: str = Query(min_length=1),
+    upstream: str | None = None,
+    version_or_pin: str | None = None,
+    tool_count: int | None = Query(default=None, ge=0),
+    needs_credentials: bool | None = None,
+) -> McpCatalogServer:
+    """Store one server's gzip source archive through the sync's own ingest."""
+    entry = CatalogEntry(
+        name=name,
+        group=group,
+        language=language,
+        transport=transport,
+        upstream=upstream,
+        version_or_pin=version_or_pin,
+        tool_count=tool_count,
+        needs_credentials=needs_credentials,
+    )
+    async with uploaded_archive(request, principal.user_id) as content:
+        try:
+            files = await source_thread(unpack, content)
+            await ingest_server(
+                session,
+                storage,
+                entry,
+                files,
+                platform_key_prefix=services.settings.identity.api_key_prefix,
+            )
+        except (ValueError, UnicodeError) as exc:
+            raise HTTPException(422, str(exc)) from exc
+    # The upsert bypassed the identity map, which keeps loaded rows past commit.
+    row = await session.get(McpCatalogServer, entry.slug, populate_existing=True)
+    assert row is not None
+    return row

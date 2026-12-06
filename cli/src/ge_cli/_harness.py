@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 import subprocess
 import tomllib
 from pathlib import Path
@@ -12,26 +10,21 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-import pathspec
 import typer
 
 # CLI commands deliberately share this internal login and error-handling module.
 from ge_cli import COMMAND, _push
 from ge_core.harness_package import (
-    MAX_FILES,
-    MAX_UNPACKED,
     HarnessManifest,
-    SourceFiles,
     is_exact_commit,
+    local_files,
     manifest,
     pack,
     repository_name,
-    safe_path,
     scan_source,
     unpack,
 )
 from ge_core.repo_manifest import DEFAULT_MANIFEST_PATH, manifest_candidates
-from ge_core.secret_scan import secret_name
 
 app = typer.Typer(
     help="Explore, modify and upload harness source.", no_args_is_help=True
@@ -61,70 +54,6 @@ class Harness(BaseAgent):
         """Run the native harness and record its result in context."""
         raise NotImplementedError("Connect your native harness here")
 '''
-
-
-def git_ignored(root: Path, path: Path, *, directory: bool = False) -> bool:
-    """Apply ancestor ignore rules before entering a directory or publishing a file."""
-    excluded = False
-    for parent in dict.fromkeys([root, *reversed(path.parent.parents), path.parent]):
-        if not parent.is_relative_to(root):
-            continue
-        ignore = parent / ".gitignore"
-        if ignore.is_file():
-            spec = pathspec.GitIgnoreSpec.from_lines(ignore.read_text().splitlines())
-            relative = path.relative_to(parent).as_posix() + ("/" if directory else "")
-            match = spec.check_file(relative)
-            if match.include is not None:
-                excluded = match.include
-    return excluded
-
-
-def local_files(root: Path) -> SourceFiles:
-    """Collect regular source files, skipping links and ignored local files."""
-    root = root.resolve()
-    files = SourceFiles()
-    total = 0
-    ignored = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"}
-
-    def refuse_traversal_error(error: OSError) -> None:
-        """Never publish a partial tree when a source directory cannot be read."""
-        raise error
-
-    for directory, directories, filenames in os.walk(
-        root, followlinks=False, onerror=refuse_traversal_error
-    ):
-        current = Path(directory)
-        directories[:] = [
-            name
-            for name in directories
-            if name not in ignored
-            and not (current / name).is_symlink()
-            and not git_ignored(root, current / name, directory=True)
-        ]
-        for name in filenames:
-            file = current / name
-            if name in ignored or any(
-                part.startswith(".env") and secret_name(part)
-                for part in file.relative_to(root).parts
-            ):
-                continue
-            metadata = file.lstat()
-            if stat.S_ISLNK(metadata.st_mode):
-                continue
-            relative = safe_path(file.relative_to(root).as_posix())
-            if git_ignored(root, file):
-                continue
-            if not stat.S_ISREG(metadata.st_mode):
-                raise ValueError(f"Harness source is not a regular file: {relative}")
-            total += metadata.st_size
-            if total > MAX_UNPACKED or len(files) >= MAX_FILES:
-                raise ValueError(
-                    "Harness tree exceeds expanded size or file count limit"
-                )
-            files[relative] = file.read_bytes()
-            if metadata.st_mode & 0o111:
-                files.executables.add(relative)
-    return files
 
 
 @app.command("init")

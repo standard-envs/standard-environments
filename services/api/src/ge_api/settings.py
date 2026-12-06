@@ -137,6 +137,9 @@ class ApiSettings(BaseSettings):
     #: persisted in a definition, workflow argument, manifest, or API response.
     dataset_catalog_root: Path = Path.home() / "HDD14TB/datasets/harbor-datasets"
     dataset_envelope_root: Path = Path.home() / "HDD14TB/envelopes"
+    #: The folder holding the MCP server catalogue's `index.tsv`, which
+    #: `ge-ingest mcp-catalog-sync` reads; unset, the command needs `--root`.
+    mcp_catalog_index_root: Path | None = None
     #: Where `HarborDatasetImporter` materialises its per-import snapshot copy of
     #: every task tree. Defaults next to the envelopes on the same big disk:
     #: `tempfile.mkdtemp()`'s default lands on /tmp, a 62 GiB user-quota'd tmpfs

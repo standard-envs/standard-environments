@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from typing import Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -136,12 +137,32 @@ async def owned(
     return row
 
 
-async def version_files(storage: ObjectStorage, row: HarnessVersion) -> SourceFiles:
-    """Verify a CAS archive before using its files."""
+class StoredArchive(Protocol):
+    """A row naming one source archive in CAS by digest and size."""
 
-    def read() -> SourceFiles:
+    @property
+    def digest(self) -> str:
+        """The archive's `sha256:` digest."""
+        ...
+
+    @property
+    def size_bytes(self) -> int:
+        """The archive's compressed length."""
+        ...
+
+
+async def archive_bytes(storage: ObjectStorage, row: StoredArchive) -> bytes:
+    """Read an archive through the store reader, which checks size and digest."""
+
+    def read() -> bytes:
         """The synchronous store reader checks both size and content digest."""
         with storage.open_reader(row.digest, expected_size=row.size_bytes) as handle:
-            return unpack(handle.read())
+            return handle.read()
 
     return await source_thread(read)
+
+
+async def version_files(storage: ObjectStorage, row: StoredArchive) -> SourceFiles:
+    """Verify a CAS archive before using its files."""
+    data = await archive_bytes(storage, row)
+    return await source_thread(unpack, data)

@@ -50,6 +50,8 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src/data/traces-client.ts` reads the four GET operations, so they are `page-read`; the six mutations stay `write`. The scan matches path literals regardless of method, so it also lists that file under the mutations that share a read's path, which the client never sends. Since STA-284-DROP (2026-12-05) `web/src/data/traces-client.ts` also drives the five `/uploads` session routes (`POST /uploads`, `GET /uploads/{session_id}/targets`, `PUT /uploads/{session_id}/files/{ordinal}`, `POST /uploads/{session_id}/finalize`, `DELETE /uploads/{session_id}`), moving `GET /uploads/{session_id}/targets` from `api-read` to `page-read`. [Trace data model](trace-data.md)
 
+STA-473 (2026-12-05) adds seven operations tagged `mcp-catalog`: the list, detail and tree reads are `api-read`, the file and archive reads `file-or-stream`, and the admin push `POST /mcp-catalog/servers` is `write`. No `web/src/data` file calls them yet, so their `files` are empty until the MCP page (STA-312 M3) reads them. [MCP server catalogue](mcp-catalog.md)
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

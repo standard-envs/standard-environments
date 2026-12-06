@@ -326,12 +326,110 @@ def test_local_files_refuses_special_files_before_reading(
 
         read = Mock(side_effect=guarded_read)
         monkeypatch.setattr(Path, "read_bytes", lambda path: read(path))
+        original_open = os.open
+
+        def guarded_open(path, *args, **kwargs):
+            """Fail immediately if code opens the special entry by descriptor."""
+            if os.path.basename(os.fspath(path)) == "special":
+                raise AssertionError("Special file was opened")
+            return original_open(path, *args, **kwargs)
+
+        opened = Mock(side_effect=guarded_open)
+        monkeypatch.setattr(os, "open", opened)
         if ignored:
             assert "special" not in _harness.local_files(tmp_path)
         else:
-            with pytest.raises(ValueError, match="not a regular file: special"):
+            with pytest.raises(
+                ValueError, match="^Source path is not a regular file: special$"
+            ):
                 _harness.local_files(tmp_path)
         assert all(call.args[0] != special for call in read.call_args_list)
+        assert all(
+            os.path.basename(os.fspath(call.args[0])) != "special"
+            for call in opened.call_args_list
+        )
+
+
+def _swap_before_read(monkeypatch, target, replace):
+    """Run *replace* once, between the collector's checks of *target* and its read."""
+    from ge_core import harness_package
+
+    checked = harness_package.git_ignored
+
+    def swap(root, path, directory=False):
+        """The last check before the read: swap the entry, then answer as before."""
+        if path == target and not directory:
+            replace()
+        return checked(root, path, directory=directory)
+
+    monkeypatch.setattr(harness_package, "git_ignored", swap)
+
+
+def test_local_files_refuses_a_file_swapped_for_a_link_after_its_checks(
+    tmp_path, monkeypatch
+):
+    """A link swapped in after the checks never sends a read outside the tree."""
+    source, secret = tmp_path / "source", tmp_path / "secret"
+    source.mkdir()
+    secret.write_bytes(b"outside\n")
+    (source / "main.py").write_bytes(b"inside\n")
+
+    def replace():
+        """Swap the checked file for a link to a file outside the tree."""
+        (source / "main.py").unlink()
+        (source / "main.py").symlink_to(secret)
+
+    _swap_before_read(monkeypatch, source / "main.py", replace)
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: main.py$"
+    ):
+        _harness.local_files(source)
+
+
+def test_local_files_refuses_a_file_that_grows_after_its_checks(tmp_path, monkeypatch):
+    """A file growing in place after its size is charged never reads past that size."""
+    (tmp_path / "main.py").write_bytes(b"inside\n")
+
+    def grow():
+        """Append to the checked file, keeping its inode."""
+        with (tmp_path / "main.py").open("ab") as handle:
+            handle.write(b"x" * 4096)
+
+    _swap_before_read(monkeypatch, tmp_path / "main.py", grow)
+    with pytest.raises(
+        ValueError, match="^Source path changed while collected: main.py$"
+    ):
+        _harness.local_files(tmp_path)
+
+
+def test_local_files_walks_by_path_where_the_platform_has_no_fwalk(
+    tmp_path, monkeypatch
+):
+    """Windows has no `os.fwalk`: collection walks by path and keeps its rules."""
+    import os
+
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "main.py").write_bytes(b"inside\n")
+    (tmp_path / "linked.py").symlink_to(tmp_path / "pkg" / "main.py")
+    monkeypatch.delattr(os, "fwalk")
+    assert dict(_harness.local_files(tmp_path)) == {"pkg/main.py": b"inside\n"}
+
+
+def test_local_files_reads_the_walked_folder_after_a_parent_swap(tmp_path, monkeypatch):
+    """A folder swapped for a link mid-walk still reads the folder the walk opened."""
+    source, outside = tmp_path / "source", tmp_path / "outside"
+    (source / "pkg").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "main.py").write_bytes(b"outside\n")
+    (source / "pkg" / "main.py").write_bytes(b"inside\n")
+
+    def replace():
+        """Move the walked folder aside and link its name to a folder outside."""
+        (source / "pkg").rename(tmp_path / "moved")
+        (source / "pkg").symlink_to(outside)
+
+    _swap_before_read(monkeypatch, source / "pkg" / "main.py", replace)
+    assert dict(_harness.local_files(source)) == {"pkg/main.py": b"inside\n"}
 
 
 def test_root_harness_registration_exposes_authoring_commands(tmp_path):
@@ -500,10 +598,11 @@ def test_local_files_propagates_directory_traversal_errors(
     (tmp_path / "main.py").write_text("from nested import helper\n")
     failure = OSError(error_code, "source traversal failed", str(blocked))
     scandir = os.scandir
+    blocked_stat = blocked.stat()
 
     def read_directory(path):
-        """Simulate a filesystem error while retaining real os.walk traversal."""
-        if os.fspath(path) == str(blocked):
+        """Simulate a filesystem error, by path or descriptor, in the real walk."""
+        if os.path.samestat(os.stat(path), blocked_stat):
             raise failure
         return scandir(path)
 
