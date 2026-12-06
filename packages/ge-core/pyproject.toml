@@ -83,9 +83,9 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    # Pinned at harbor-patches#126: the fork's patches replayed onto Harbor v0.28.0 (STA-377).
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@6d79379682fafda4f44d8aa4258c9f0de924006f",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@6d79379682fafda4f44d8aa4258c9f0de924006f#subdirectory=packages/rewardkit",
+    # Pinned at harbor-patches#127 (patched/v0.28.0): fix four agent install drifts (#126 base).
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@463b2365a3356bed0cef00eddc23f1dc290905a9",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@463b2365a3356bed0cef00eddc23f1dc290905a9#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     # The benchmark-builder eval worlds keep pydantic 2.13.4 on purpose: bundle.toml renders them as
