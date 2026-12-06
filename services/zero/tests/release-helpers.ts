@@ -18,7 +18,7 @@ export const hookTimeoutMs = 5000;
 /** Kill deadline for one release-script spawn. Hung scripts blocked node, then spun on as 13 orphans at 40% CPU (2026-12-06).
  * The dated incident stays: CLAUDE.md Code rule 12 requires one beside every cap. */
 export const scriptTimeoutMs = 10000;
-/** Exit status of the deadline wrapper after it kills a script, as runBash reports its own deadline.
+/** Exit status of the spawnScript and runBash wrappers after they kill a script at its deadline.
  * No release script or stub exits with it. */
 export const deadlineStatus = 124;
 
@@ -37,6 +37,9 @@ const GROUP_DEADLINE = 'use Time::HiRes qw(alarm); use IO::Select; my $t = shift
  * A killed script throws, with the spawn result as `result`, so a test cannot pass by reading only the state the script left. */
 export function spawnScript(args: string[], env: NodeJS.ProcessEnv, {timeoutMs = scriptTimeoutMs, input}: {timeoutMs?: number; input?: string} = {}) {
   const res = spawnSync('/usr/bin/perl', ['-e', GROUP_DEADLINE, String(timeoutMs / 1000), 'bash', ...args], {encoding: 'utf8', env, input});
+  // Review finding shown invalid: a script could exit 124 itself, but none in infra/zero or services/zero does (rg-checked 2026-12-06),
+  // and a collision fails loudly with the deadline error instead of passing. A marker on a third pipe adds wrapper code for a case
+  // no code has.
   if (res.status === deadlineStatus) throw Object.assign(new Error(`script outlived its ${timeoutMs} ms deadline`), {result: res});
   return res;
 }
@@ -74,9 +77,9 @@ const timer = setTimeout(/** Kill the process group when the deadline passes. */
   timedOut = true;
   killGroup();
 }, ms);
-child.on('close', /** Exit 124 when the deadline fired, otherwise the child status. */ code => {
+child.on('close', /** Exit the deadline status when the deadline fired, otherwise the child status. */ code => {
   clearTimeout(timer);
-  process.exit(timedOut ? 124 : (code ?? 1));
+  process.exit(timedOut ? ${deadlineStatus} : (code ?? 1));
 });
 `;
   return spawnSync(process.execPath, ['--input-type=module', '-e', wrapper, String(timeoutMs), 'bash', ...args],
