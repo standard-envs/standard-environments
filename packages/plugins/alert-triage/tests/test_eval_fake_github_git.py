@@ -248,9 +248,12 @@ def test_a_clone_answer_is_the_file_git_wrote_and_its_pack_is_never_held_in_memo
         assert sum(len(piece) for piece in iter(lambda: pack.read(1 << 20), b"")) == 16_000_000
 
 
-def test_a_git_that_writes_no_header_block_is_a_500_answer_and_still_logged(world, monkeypatch, tmp_path):
-    """Output with no blank line after its headers is not a CGI answer: a plain 500, with its log line."""
-    _stub_git(tmp_path, monkeypatch, "printf 'fatal: no header block here\\n'")
+@pytest.mark.parametrize("script", [r"printf 'fatal: no header block here\n'", r"printf '\r\ngarbage'"])
+def test_a_git_that_writes_no_usable_header_block_is_a_500_answer_and_still_logged(
+    world, monkeypatch, tmp_path, script
+):
+    """Output with no header line, or no blank line after them, is not a CGI answer: a plain 500, with its log line."""
+    _stub_git(tmp_path, monkeypatch, script)
 
     answer = _fetch(world)
 

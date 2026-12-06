@@ -253,13 +253,15 @@ class GithubGit:
         if level == "write":
             env["REMOTE_USER"] = "git"  # git's server takes a push only from a named user
         # A clone's pack is hundreds of MB: it stays in this file, returned open for the server to send and close.
+        # Review (headless, 2026-12-06), not changed: a raise after this line drops the file and CPython closes it at
+        # once (6,000 raises left the descriptor count flat). The sidecar sets no tmpfs, read-only root or memory limit.
         out = tempfile.TemporaryFile()  # noqa: SIM115
         done = subprocess.run(["git", "http-backend"], input=call.body, stdout=out, stderr=subprocess.DEVNULL, env=env)
         out.seek(0)
         lines = []
         while (line := out.readline()) not in (b"", b"\r\n"):
             lines.append(line.decode(errors="replace").removesuffix("\r\n").split(": ", 1))
-        if line == b"" or any(len(pair) != 2 for pair in lines):
+        if line == b"" or not lines or any(len(pair) != 2 for pair in lines):
             out.close()
             return Answer(500, b"git could not answer this request\n", TEXT)
         headers = dict(lines)

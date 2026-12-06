@@ -106,6 +106,8 @@ class _Handler(BaseHTTPRequestHandler):
             # Review (headless, 2026-11-15), not changed: a log that cannot be written still drops the
             # connection. Nothing a verifier reads is true after that, so the trial should fail loudly.
             answer, broken = router.failed(self.command, host, path, error), True
+        # Review (headless, 2026-12-06), not changed: a body with no file descriptor (`BytesIO`) drops the connection,
+        # as a body `json.dumps` cannot encode already did; `bytes` carries data held in memory.
         file = answer.body if hasattr(answer.body, "read") else None
         if file is not None:
             raw, length = b"", os.fstat(file.fileno()).st_size - file.tell()
