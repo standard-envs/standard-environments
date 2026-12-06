@@ -233,10 +233,12 @@ def stacked_review(rebased_review, monkeypatch):
         "refs/remotes/origin/other": set(),
     }
 
-    def review_diffs(_base, head):
-        """A range's diff merges its commits' diffs; a commit returns its own."""
+    def review_diffs(base, head):
+        """A range's diff merges its commits' diffs; a commit's own diff is against its
+        parent; any other base adds an edit naming that base, so a wrong range fails."""
         if head not in commits:
-            return diffs[head]
+            wider = {"range.py": ("M", "100644", "100644", patch("range.py", base))}
+            return diffs[head] if base == f"{head}^" else {**diffs[head], **wider}
         return {
             path: edit for name in commits[head] for path, edit in diffs[name].items()
         }
