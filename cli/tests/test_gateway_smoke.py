@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tomllib
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -20,8 +21,9 @@ from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.ports.runner import RunHandle, RunStatus
 
 
-@pytest.fixture(autouse=True)
-def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
+@contextmanager
+def scoped_gateway_key_stub(monkeypatch: pytest.MonkeyPatch):
+    """Stub LiteLLM scoped key lifecycle calls and assert cleanup on exit."""
     mint = AsyncMock(
         return_value=SimpleNamespace(
             secret=SecretStr("sk-test-scoped-smoke"),
@@ -51,6 +53,13 @@ def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
     else:
         revoke.assert_not_awaited()
         revoke_alias.assert_not_awaited()
+
+
+@pytest.fixture(autouse=True)
+def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
+    """Stub LiteLLM scoped key lifecycle calls for offline smoke tests."""
+    with scoped_gateway_key_stub(monkeypatch) as stub:
+        yield stub
 
 
 @pytest.fixture(scope="module")

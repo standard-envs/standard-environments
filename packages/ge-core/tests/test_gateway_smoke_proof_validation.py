@@ -162,6 +162,17 @@ def test_gateway_smoke_preserves_long_exception_type_name() -> None:
             },
             15,
         ),
+        (
+            {
+                "n_input_tokens": 0,
+                "n_output_tokens": 0,
+                "model_usage": {
+                    "first": {"prompt_tokens": 0, "completion_tokens": 0},
+                    "second": {"input_tokens": 11, "output_tokens": 4},
+                },
+            },
+            15,
+        ),
     ],
 )
 def test_trial_agent_tokens_counts_top_level_and_model_usage(

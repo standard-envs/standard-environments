@@ -6,11 +6,14 @@ import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
-from pydantic import SecretStr
-from test_gateway_smoke import _Runner, _settings, _trial_result
+from test_gateway_smoke import (
+    _Runner,
+    _settings,
+    _trial_result,
+    scoped_gateway_key_stub,
+)
 
 from ge_cli import _gateway_smoke
 from ge_core.adapters.litellm_proxy import GatewayUsage, LiteLlmProxyError
@@ -21,35 +24,8 @@ from ge_core.ports.gateway_route import GatewayProtocol
 @pytest.fixture(autouse=True)
 def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
     """Stub LiteLLM scoped key lifecycle calls for offline smoke validation tests."""
-    mint = AsyncMock(
-        return_value=SimpleNamespace(
-            secret=SecretStr("sk-test-scoped-smoke"),
-            token_id="test-scoped-token-id",
-        )
-    )
-    revoke = AsyncMock()
-    revoke_alias = AsyncMock()
-    key_usage = AsyncMock(return_value=None)
-    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "mint_scoped_key", mint)
-    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "revoke_virtual_key", revoke)
-    monkeypatch.setattr(
-        _gateway_smoke.LiteLlmProxyClient,
-        "revoke_virtual_key_alias",
-        revoke_alias,
-    )
-    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "key_usage", key_usage)
-    yield SimpleNamespace(
-        mint=mint,
-        revoke=revoke,
-        revoke_alias=revoke_alias,
-        key_usage=key_usage,
-    )
-    if mint.await_count:
-        mint.assert_awaited_once()
-        assert revoke.await_count + revoke_alias.await_count == 1
-    else:
-        revoke.assert_not_awaited()
-        revoke_alias.assert_not_awaited()
+    with scoped_gateway_key_stub(monkeypatch) as stub:
+        yield stub
 
 
 @pytest.fixture
