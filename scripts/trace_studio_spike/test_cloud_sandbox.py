@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import errno
 import json
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -466,13 +467,13 @@ async def test_inactive_dashboard_returns_failure_without_orphaning_a_response()
 
 @pytest.fixture
 def identity_boundary(monkeypatch):
-    """Model Linux identity syscalls without changing the test process identity."""
+    """Model the fixed image identity without changing the test process identity."""
     from types import SimpleNamespace
 
     state: dict[str, Any] = {
-        "uid": (0, 0, 0),
-        "gid": (0, 0, 0),
-        "groups": [0],
+        "uid": (65534,) * 3,
+        "gid": (65534,) * 3,
+        "groups": [],
         "events": [],
     }
     monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
@@ -484,64 +485,63 @@ def identity_boundary(monkeypatch):
     monkeypatch.setattr(sandbox.os, "getresgid", lambda: state["gid"], raising=False)
     monkeypatch.setattr(sandbox.os, "getgroups", lambda: state["groups"])
 
-    def setgroups(groups):
-        """Record supplementary group removal."""
-        state["events"].append("groups")
-        state["groups"] = groups
-
-    def setresgid(*ids):
-        """Record the complete GID transition."""
-        state["events"].append("gid")
-        state["gid"] = ids
-
-    def setresuid(*ids):
-        """Record the complete UID transition."""
-        state["events"].append("uid")
-        state["uid"] = ids
-
     def stat(path, **kwargs):
-        """Deny root credential traversal after drop and permit owned scratch HOME."""
+        """Model the absent-root image layout and owned scratch HOME."""
         path = str(path)
         state["events"].append(path)
         if path == sandbox.HOME:
             return SimpleNamespace(st_uid=65534, st_mode=0o40700)
-        if path.startswith("/root/") and state["uid"][0] != 0:
-            raise PermissionError("root-only credential path")
-        raise FileNotFoundError(path)
+        raise FileNotFoundError(errno.ENOENT, "absent", path)
 
-    monkeypatch.setattr(sandbox.os, "setgroups", setgroups)
-    monkeypatch.setattr(sandbox.os, "setresgid", setresgid, raising=False)
-    monkeypatch.setattr(sandbox.os, "setresuid", setresuid, raising=False)
+    state["privilege_changes"] = {}
+    for name in (
+        "setgroups",
+        "setgid",
+        "setegid",
+        "setregid",
+        "setresgid",
+        "setuid",
+        "seteuid",
+        "setreuid",
+        "setresuid",
+    ):
+        change = Mock(side_effect=AssertionError("Runtime privilege change forbidden."))
+        state["privilege_changes"][name] = change
+        monkeypatch.setattr(sandbox.os, name, change, raising=False)
     monkeypatch.setattr(sandbox.os, "listdir", Mock(return_value=["0", "1", "2", "8"]))
     monkeypatch.setattr(
         sandbox.os, "close", lambda fd: state["events"].append(("close", fd))
     )
     monkeypatch.setattr(sandbox.Path, "stat", stat)
+    monkeypatch.setattr(sandbox.Path, "lstat", stat)
     monkeypatch.setattr(sandbox.Path, "is_symlink", Mock(return_value=False))
     state["mkdir"] = Mock()
     monkeypatch.setattr(sandbox.Path, "mkdir", state["mkdir"])
     return state
 
 
-def test_fixed_boundary_checks_root_paths_before_dropping_and_full_probe_passes(
-    monkeypatch, identity_boundary, capsys
+@pytest.mark.parametrize("groups", [[], [65534]])
+def test_fixed_nonroot_boundary_checks_all_paths_and_full_probe_passes(
+    monkeypatch, identity_boundary, capsys, groups
 ):
-    """The actual probe dispatch does no input, HOME creation or network as root."""
+    """The image identity passes every actual absence predicate without changing IDs."""
     from io import StringIO
 
-    class DroppedInput(StringIO):
-        """Require complete privilege removal before parsing user input."""
+    identity_boundary["groups"] = groups
+
+    class NonrootInput(StringIO):
+        """Require the fixed image identity before parsing user input."""
 
         def read(self, *args):
             """Reject a privileged read."""
             assert identity_boundary["uid"] == (65534,) * 3
             assert identity_boundary["gid"] == (65534,) * 3
-            assert identity_boundary["groups"] == []
+            assert identity_boundary["groups"] == groups
             return super().read(*args)
 
     monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
     monkeypatch.setattr(sandbox.sys, "argv", [sandbox.MODULE, "probe"])
-    monkeypatch.setattr(sandbox.sys, "stdin", DroppedInput('{"relay_ip":"192.0.2.1"}'))
+    monkeypatch.setattr(sandbox.sys, "stdin", NonrootInput('{"relay_ip":"192.0.2.1"}'))
     denied = Mock(return_value=True)
     monkeypatch.setattr(sandbox, "_connection_denied", denied)
     sandbox._main()
@@ -549,12 +549,16 @@ def test_fixed_boundary_checks_root_paths_before_dropping_and_full_probe_passes(
         sandbox.PROOF_KEYS, True
     )
     events = identity_boundary["events"]
-    assert events.index(
-        "/root/.config/gcloud/application_default_credentials.json"
-    ) < events.index("uid")
-    assert events.index(
-        f"{sandbox.HOME}/.config/gcloud/application_default_credentials.json"
-    ) > events.index("uid")
+    for path in (
+        "/app/.env",
+        "/.env",
+        "/root/.config/gcloud/application_default_credentials.json",
+        "/var/run/secrets",
+        f"{sandbox.HOME}/.config/gcloud/application_default_credentials.json",
+    ):
+        assert path in events
+    for change in identity_boundary["privilege_changes"].values():
+        change.assert_not_called()
     assert ("close", 8) in events
     assert not any(("close", fd) in events for fd in (0, 1, 2))
     assert dict(sandbox.os.environ) == sandbox.CHILD_ENV
@@ -562,36 +566,35 @@ def test_fixed_boundary_checks_root_paths_before_dropping_and_full_probe_passes(
 
 
 @pytest.mark.parametrize(
-    "failure",
+    ("field", "identities"),
     [
-        "setgroups",
-        "setresgid",
-        "setresuid",
-        "ineffective",
-        "saved_uid",
-        "saved_gid",
-        "groups",
+        ("uid", (0, 0, 0)),
+        ("gid", (0, 0, 0)),
+        ("uid", (0, 65534, 65534)),
+        ("uid", (65534, 0, 65534)),
+        ("uid", (65534, 65534, 0)),
+        ("gid", (0, 65534, 65534)),
+        ("gid", (65534, 0, 65534)),
+        ("gid", (65534, 65534, 0)),
+        ("uid", (1234, 1234, 1234)),
+        ("gid", (1234, 1234, 1234)),
+        ("groups", [0]),
+        ("groups", [65534, 4]),
     ],
 )
-def test_failed_or_ineffective_drop_refuses(monkeypatch, identity_boundary, failure):
-    """A failed syscall or retained privileged identity never reaches user actions."""
+def test_unexpected_image_identity_refuses_without_runtime_privilege_change(
+    monkeypatch, identity_boundary, field, identities
+):
+    """Root or unexpected image IDs/groups refuse before credentials or user actions."""
     monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
-    if failure.startswith("set"):
-        monkeypatch.setattr(
-            sandbox.os, failure, Mock(side_effect=PermissionError("secret"))
-        )
-    elif failure == "ineffective":
-        monkeypatch.setattr(sandbox.os, "setresuid", Mock())
-    elif failure == "saved_uid":
-        monkeypatch.setattr(sandbox.os, "getresuid", lambda: (65534, 65534, 0))
-    elif failure == "saved_gid":
-        monkeypatch.setattr(sandbox.os, "getresgid", lambda: (65534, 65534, 0))
-    else:
-        monkeypatch.setattr(sandbox.os, "getgroups", lambda: [0])
-    with pytest.raises(sandbox.SandboxUnavailable) as error:
+    identity_boundary[field] = identities
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
         sandbox._enter_sandbox()
-    assert "secret" not in str(error.value)
+    assert refusal.value.stage == "identity_assert"
+    assert identity_boundary["events"] == []
     identity_boundary["mkdir"].assert_not_called()
+    for change in identity_boundary["privilege_changes"].values():
+        change.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -603,7 +606,7 @@ def test_boundary_refuses_credential_or_descriptor_failures(
 ):
     """Credential and descriptor failures refuse without reading values."""
     monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
-    original = sandbox.Path.stat
+    original = sandbox.Path.lstat
 
     def stat(path, **kwargs):
         """Simulate a present or inaccessible protected credential."""
@@ -614,7 +617,7 @@ def test_boundary_refuses_credential_or_descriptor_failures(
         return original(path, **kwargs)
 
     if failure in {"present", "inaccessible"}:
-        monkeypatch.setattr(sandbox.Path, "stat", stat)
+        monkeypatch.setattr(sandbox.Path, "lstat", stat)
     elif failure == "environment":
         sandbox.os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "secret"
     elif failure == "env_value":
@@ -693,9 +696,6 @@ def test_child_guard_refuses_identity_or_environment_leaks(
     ("stage", "target"),
     [
         ("credential_check", "_credential_absent"),
-        ("setgroups", "setgroups"),
-        ("setgid", "setresgid"),
-        ("setuid", "setresuid"),
         ("identity_assert", "getresuid"),
         ("env", "_environment_is_fixed"),
         ("fds", "listdir"),
@@ -897,3 +897,43 @@ async def test_ambiguous_start_cannot_delete_or_report_cleanup_confirmed(failure
     with pytest.raises(sandbox.SandboxUnavailable, match="ownership unconfirmed"):
         await fixture.close()
     assert runner.await_count == 1
+
+
+@pytest.mark.parametrize("number", [None, errno.EACCES, errno.ENOTDIR])
+def test_credential_absence_requires_actual_enoent(monkeypatch, number):
+    """Only a genuine missing-path errno proves credential absence."""
+    monkeypatch.setattr(
+        sandbox.Path, "lstat", Mock(side_effect=FileNotFoundError(number, "secret"))
+    )
+    with pytest.raises(FileNotFoundError):
+        sandbox._credential_absent(
+            "/root/.config/gcloud/application_default_credentials.json"
+        )
+
+
+@pytest.mark.parametrize("reader", ["getuid", "geteuid", "getgid", "getegid"])
+def test_real_effective_readers_must_match_saved_image_identity(
+    monkeypatch, identity_boundary, reader
+):
+    """Matching saved IDs cannot hide a root real or effective identity."""
+    monkeypatch.setattr(sandbox.os, "environ", dict(sandbox.CHILD_ENV))
+    monkeypatch.setattr(sandbox.os, reader, lambda: 0)
+    with pytest.raises(sandbox.SandboxIsolationRefused) as refusal:
+        sandbox._enter_sandbox()
+    assert refusal.value.stage == "identity_assert"
+    assert identity_boundary["events"] == []
+    for change in identity_boundary["privilege_changes"].values():
+        change.assert_not_called()
+
+
+def test_dangling_protected_credential_link_is_not_absent(monkeypatch):
+    """A dangling link remains a filesystem entry and must refuse admission."""
+    monkeypatch.setattr(
+        sandbox.Path,
+        "stat",
+        Mock(side_effect=FileNotFoundError(errno.ENOENT, "missing")),
+    )
+    monkeypatch.setattr(sandbox.Path, "lstat", Mock(return_value=Mock()))
+    assert not sandbox._credential_absent(
+        "/root/.config/gcloud/application_default_credentials.json"
+    )

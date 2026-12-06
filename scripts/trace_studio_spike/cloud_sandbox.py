@@ -42,6 +42,12 @@ MODULE = "scripts.trace_studio_spike.cloud_sandbox"
 ROOT = "/opt/trace-studio"
 HOME = "/tmp/trace-studio-home"
 SANDBOX_ID = 65534
+PROTECTED_CREDENTIAL_PATHS = (
+    "/app/.env",
+    "/.env",
+    "/root/.config/gcloud/application_default_credentials.json",
+    "/var/run/secrets",
+)
 DASHBOARD_ORIGIN = "http://127.0.0.1:9093"
 CHILD_ENV = {
     "HOME": HOME,
@@ -457,10 +463,12 @@ def _connection_denied(host: str, port: int) -> bool:
 
 
 def _credential_absent(path: str) -> bool:
-    """Check existence only; inaccessible credential paths remain a refusal."""
+    """Check entry existence only; inaccessible paths and dangling links refuse."""
     try:
-        Path(path).stat()
-    except FileNotFoundError:
+        Path(path).lstat()
+    except FileNotFoundError as error:
+        if error.errno != errno.ENOENT:
+            raise
         return True
     return False
 
@@ -475,7 +483,7 @@ def _environment_is_fixed() -> bool:
 
 
 def _assert_non_root() -> None:
-    """Require fixed real, effective and saved IDs, no groups, and the child env."""
+    """Require fixed real/effective/saved IDs, only the primary group, and child env."""
     with _refusal_stage("identity_assert"):
         if (
             os.getresuid() != (SANDBOX_ID,) * 3
@@ -484,7 +492,7 @@ def _assert_non_root() -> None:
                 identity != SANDBOX_ID
                 for identity in (os.getuid(), os.geteuid(), os.getgid(), os.getegid())
             )
-            or os.getgroups()
+            or set(os.getgroups()) - {SANDBOX_ID}
         ):
             raise SandboxUnavailable("Sandbox isolation proof failed.")
     with _refusal_stage("env"):
@@ -493,18 +501,10 @@ def _assert_non_root() -> None:
 
 
 def _enter_sandbox() -> None:
-    """Check protected credential absence, then irreversibly drop before any action."""
-    with _refusal_stage("env"):
-        if not _environment_is_fixed():
-            raise SandboxUnavailable("Sandbox isolation proof failed.")
+    """Require the fixed image identity before checking credentials or any action."""
+    _assert_non_root()
     with _refusal_stage("credential_check"):
-        credential_paths = (
-            "/app/.env",
-            "/.env",
-            "/root/.config/gcloud/application_default_credentials.json",
-            "/var/run/secrets",
-        )
-        if not all(_credential_absent(path) for path in credential_paths):
+        if not all(_credential_absent(path) for path in PROTECTED_CREDENTIAL_PATHS):
             raise SandboxUnavailable("Sandbox isolation proof failed.")
     with _refusal_stage("env"):
         os.environ.clear()
@@ -517,13 +517,6 @@ def _enter_sandbox() -> None:
                 except OSError as error:
                     if error.errno != errno.EBADF:
                         raise
-    with _refusal_stage("setgroups"):
-        os.setgroups([])
-    with _refusal_stage("setgid"):
-        os.setresgid(SANDBOX_ID, SANDBOX_ID, SANDBOX_ID)
-    with _refusal_stage("setuid"):
-        os.setresuid(SANDBOX_ID, SANDBOX_ID, SANDBOX_ID)
-    _assert_non_root()
     with _refusal_stage("home"):
         if not _credential_absent(
             f"{HOME}/.config/gcloud/application_default_credentials.json"
