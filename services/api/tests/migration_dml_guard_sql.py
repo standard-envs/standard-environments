@@ -37,6 +37,7 @@ ALWAYS_BOUNDED_METHODS = frozenset(
         "executescript",
         "bulk_insert_mappings",
         "bulk_update_mappings",
+        "to_sql",
     }
 )
 CHECKED_METHODS = ALWAYS_BOUNDED_METHODS | {
@@ -44,6 +45,7 @@ CHECKED_METHODS = ALWAYS_BOUNDED_METHODS | {
     "exec_driver_sql",
     "scalar",
     "scalars",
+    "_exec",
 }
 
 
@@ -89,13 +91,13 @@ _TOP_LEVEL_DML = re.compile(
     r"|VACUUM\s*\([^)]*\bFULL\b[^)]*\)"
     r"|CREATE\s+(?:MATERIALIZED\s+VIEW"
     r"|(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE)\b"
-    r".*\bAS\b\s*\(*\s*(?:SELECT|WITH|VALUES|TABLE)\b"
+    r".*\bAS\b\s*\(*\s*(?:SELECT|WITH|VALUES|TABLE|EXECUTE)\b"
     r"|ALTER\s+TABLE\b.*\bUSING\b"
     rf"|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})"
     rf"|VALUES\b.*{_FN_CALL_PAT}"
     r"|EXPLAIN\b.*\bANALYZE\b"
     r"|PREPARE\b|EXECUTE\b"
-    rf"|WITH\b.*\b(?:INSERT|UPDATE|DELETE|MERGE|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})))",
+    rf"|WITH\b.*\b(?:(?:INSERT|UPDATE|DELETE|MERGE)\b|SELECT\b.*(?:\bINTO\b|{_FN_CALL_PAT})))",
     re.IGNORECASE | re.DOTALL,
 )
 _DOLLAR_TAG = re.compile(r"\$(?:[^\W\d]\w*)?\$")
@@ -939,7 +941,12 @@ def attr_prefixes(target_prefix: str) -> tuple[str, ...]:
 
 def clear_attr_prefix(aliases: dict[str, str], target_prefix: str) -> None:
     """Drop attribute bindings anchored on `target_prefix` (name or subscript)."""
-    prefixes = attr_prefixes(target_prefix)
+    p = target_prefix
+    prefixes = (
+        *attr_prefixes(p),
+        f"meta:attr_clear:attr:{p}.",
+        f"meta:attr_clear:attr:{p}[",
+    )
     for key in [k for k in aliases if k.startswith(prefixes)]:
         aliases.pop(key, None)
 

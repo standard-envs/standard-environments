@@ -779,8 +779,6 @@ def mutated_container_globals(tree: ast.AST, *, has_global: bool = True) -> set[
         scope_globals = decl_names(scope, ast.Global, enabled=has_global)
         local = (args | no_calls) - scope_globals
         mutated.update(calls - no_calls - local)
-        if not scope_globals:
-            continue
         stmt_stack: list[ast.stmt] = list(scope.body)
         while stmt_stack:
             sub = stmt_stack.pop()

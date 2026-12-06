@@ -860,6 +860,14 @@ _SINK_ALIAS_CASES: list[tuple[str, str]] = [
         "    a.child.run = op.execute\n"
         '    b.child.run("DELETE FROM t")\n',
     ),
+    (
+        "composite_list_walrus_sink_snapshot",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    run = op.execute\n"
+        "    runners = [run, (run := print)]\n"
+        '    runners[0]("DELETE FROM t")\n',
+    ),
 ]
 
 

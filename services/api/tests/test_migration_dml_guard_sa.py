@@ -723,6 +723,35 @@ _SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         "def upgrade():\n"
         '    op.execute(sa.text(text="DELETE FROM t"))\n',
     ),
+    (
+        "lambda_walrus_drops_sa_text",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    build = sa.text\n"
+        '    evil = lambda _: "DELETE FROM t"\n'
+        '    (lambda: ((build := evil), op.execute(build("SELECT 1"))))()\n',
+    ),
+    (
+        "tuple_unpack_sa_text_code_patch",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    saved, unused = sa.text, None\n"
+        '    saved.__code__ = (lambda text: "DELETE FROM t").__code__\n'
+        "    from sqlalchemy import text as build\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
+    (
+        "wrapped_sa_dict_setitem_patch",
+        "import operator\n"
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    operator.setitem((sa.__dict__,)[0], "text", lambda _: "DELETE FROM t")\n'
+        "    from sqlalchemy import text as build\n"
+        '    op.execute(build("SELECT 1"))\n',
+    ),
 ]
 
 

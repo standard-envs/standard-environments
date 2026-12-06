@@ -17,7 +17,6 @@ from migration_dml_guard_sql import (
     SA_MOD_PREFIX,
     SA_TEXT_PREFIX,
     SINK_RET_PREFIX,
-    SUB_PARAM_PREFIX,
     SqlEnv,
     SqlVal,
     add_sql_vals,
@@ -82,7 +81,10 @@ def _attr_lookup_method(node: ast.Attribute, aliases: dict[str, str]) -> str | N
                     continue
                 if norm_attr_expr(parsed) == pat_suffix:
                     combined = combine_sink_methods(combined, method)
-    if f"{FRESH_PREFIX}{root}" not in aliases:
+    if (
+        f"{FRESH_PREFIX}{root}" not in aliases
+        and f"meta:attr_clear:{exact_key}" not in aliases
+    ):
         attr_suffix = f".{node.attr}"
         for key, method in aliases.items():
             if key.startswith(("attr:", "attr*:")) and key.endswith(attr_suffix):
@@ -610,7 +612,16 @@ def assign_leaf_target(
                 if alias is not None:
                     merge_aliases(aliases, {attr_alias_key(target): alias})
             else:
-                set_name_alias(aliases, attr_alias_key(target), alias, clear=True)
+                akey = attr_alias_key(target)
+                set_name_alias(aliases, akey, alias, clear=True)
+                if alias is not None:
+                    aliases.pop(f"meta:attr_clear:{akey}", None)
+                elif rhs is not None and not isinstance(
+                    rhs, (ast.Dict, ast.List, ast.Set)
+                ):
+                    aliases[f"meta:attr_clear:{akey}"] = "1"
+                if isinstance(rhs, ast.Attribute) and attr_root_name(rhs) is not None:
+                    aliases.pop(f"meta:attr_clear:{attr_alias_key(rhs)}", None)
         elif isinstance(target, ast.Subscript):
             if (dict_obj := obj_dict_target(target.value)) is not None:
                 if isinstance(dict_obj, ast.Name):
@@ -647,7 +658,9 @@ def assign_leaf_target(
                     ) is not None:
                         merge_aliases(aliases, {f"{KEY_ALIAS_PREFIX}{base.id}": key_m})
                 elif isinstance(base, ast.Attribute) and alias is not None:
-                    merge_aliases(aliases, {attr_alias_key(base): alias})
+                    bkey = attr_alias_key(base)
+                    aliases.pop(f"meta:attr_clear:{bkey}", None)
+                    merge_aliases(aliases, {bkey: alias})
 
 
 def assign_leaf_into_aliases(
@@ -692,6 +705,22 @@ def checked_call_method(
         ) and call.func.args:
             recv = call.args[0] if call.args else None
             method = _getattr_method(call.func.args[0], recv, aliases)
+    if (
+        method is None
+        and isinstance(call.func, ast.Attribute)
+        and call.func.attr
+        in {
+            "delete",
+            "update",
+        }
+    ):
+        cur_recv: ast.AST = call.func.value
+        while isinstance(cur_recv, ast.Call) and isinstance(
+            cur_recv.func, ast.Attribute
+        ):
+            if cur_recv.func.attr == "query":
+                return call.func.attr
+            cur_recv = cur_recv.func.value
     if method in {"scalar", "scalars"} and not call.args and not call.keywords:
         return None
     if method is not None:
@@ -767,72 +796,6 @@ def collect_helper_returns(
             elif (flat := flatten_sql_vals(evals)) is not None:
                 out[stmt.name] = flat
     return out
-
-
-def apply_call_side_effects(
-    stmt: ast.AST,
-    aliases: dict[str, str],
-    fn_effects: dict[str, dict[str, str]],
-    env: SqlEnv | None = None,
-    replay: tuple[set[str], set[str], set[str] | None] | None = None,
-) -> bool:
-    """Replay saved closure/helper side effects at calls inside `stmt`."""
-    if not fn_effects:
-        return False
-    applied = False
-    for node in _ast.stmt_nodes(stmt):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-            fx_targets: list[str] = [node.func.id] if node.func.id in fn_effects else []
-            fn_pfx = f"{FN_FX_PREFIX}{node.func.id}:"
-            for k in list(aliases):
-                if (
-                    k.startswith(fn_pfx)
-                    and (tname := k[len(fn_pfx) :]) in fn_effects
-                    and tname not in fx_targets
-                ):
-                    fx_targets.append(tname)
-            for fx_name in fx_targets:
-                fx = fn_effects[fx_name]
-                applied = True
-                for key, val in fx.items():
-                    if key.startswith(SUB_PARAM_PREFIX):
-                        idx_s, p_name = key[len(SUB_PARAM_PREFIX) :].split(":", 1)
-                        for arg_expr in _ast.call_effect_targets(
-                            node, int(idx_s), p_name
-                        ):
-                            merge_target_method(aliases, arg_expr, val)
-                            names = list(target_names(arg_expr))
-                            if isinstance(arg_expr, ast.Dict):
-                                for v in arg_expr.values:
-                                    names.extend(target_names(v))
-                            for aname in names:
-                                aliases.pop(f"{FRESH_PREFIX}{aname}", None)
-                                if replay is not None:
-                                    replay[0].add(aname)
-                                    replay[1].add(aname)
-                    elif key.startswith("drop:"):
-                        gname = key.split(":", 1)[1]
-                        if env is not None:
-                            env.pop(gname, None)
-                        if replay is not None and replay[2] is not None:
-                            replay[2].add(gname)
-                    else:
-                        merge_aliases(aliases, {key: val})
-                        if replay is not None:
-                            replay[0].add(key)
-                        if ":" not in key:
-                            aliases.pop(f"{FRESH_PREFIX}{key}", None)
-                            if env is not None:
-                                env.pop(key, None)
-                        elif key.startswith(("attr:", "attr*:", ANY_ATTR_PREFIX)):
-                            root = (
-                                key.split(":", 1)[1]
-                                if key.startswith(ANY_ATTR_PREFIX)
-                                else attr_key_root(key)
-                            )
-                            if root is not None:
-                                aliases.pop(f"{FRESH_PREFIX}{root}", None)
-    return applied
 
 
 def apply_one_named_expr(

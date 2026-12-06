@@ -60,6 +60,7 @@ _SQL_DML_CASES: list[tuple[str, str]] = [
     ("ctas_stmt", 'op.execute("CREATE TABLE copy_t AS SELECT * FROM src")'),
     ("ctas_no_space", 'op.execute("CREATE TABLE copy_t AS(SELECT * FROM src)")'),
     ("ctas_paren", 'op.execute("CREATE TABLE snapshot AS (SELECT * FROM tasks)")'),
+    ("ctas_as_execute", 'op.execute("CREATE TABLE copy_t AS EXECUTE big_select")'),
     (
         "ctas_global_temp",
         'op.execute("CREATE GLOBAL TEMP TABLE copy_t AS SELECT * FROM src")',
@@ -181,6 +182,9 @@ _BULK_AND_SINK_CASES: list[tuple[str, str]] = [
         'run = cur.executemany if bulk else cur.execute\n    run("SELECT %s", rows)',
     ),
     ("partial_sink", 'partial(op.execute, "DELETE FROM t")()'),
+    ("op_get_context_impl_exec", 'op.get_context().impl._exec("DELETE FROM t")'),
+    ("df_to_sql", 'df.to_sql("t", op.get_bind())'),
+    ("orm_session_query_delete", "Session(bind=op.get_bind()).query(object).delete()"),
 ]
 
 
@@ -448,6 +452,17 @@ _SAFE_ALIAS_AND_SCOPE_CASES: list[tuple[str, str]] = [
         '    for sql in ["SELECT 1", "SELECT 2"]:\n'
         "        op.execute(sql)\n",
     ),
+    (
+        "non_fresh_holder_overwrite_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    class Holder:\n        pass\n"
+        "    x = Holder()\n"
+        "    y = Holder()\n"
+        "    x.run = op.execute\n"
+        "    y.run = print\n"
+        '    y.run("DELETE FROM t")\n',
+    ),
 ]
 
 
@@ -603,6 +618,12 @@ _SAFE_SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         "    T = sa.text\n"
         '    op.execute(T("CREATE INDEX i ON t (x)"))\n',
     ),
+    (
+        "sa_text_keyword_arg_ddl_safe",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute(sa.text(text="CREATE INDEX i ON t (x)"))\n',
+    ),
 ]
 
 
@@ -643,6 +664,12 @@ _SAFE_SQL_SUBQUERY_CASES: list[tuple[str, str]] = [
         "from alembic import op\n"
         "def upgrade():\n"
         '    op.execute("SELECT archive_col$1 FROM t")\n',
+    ),
+    (
+        "with_keyword_prefix_cte_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    op.execute("WITH updated AS (SELECT 1) SELECT 1")\n',
     ),
 ]
 
@@ -688,3 +715,89 @@ def test_dml_guard_walrus_nested_ifs_linear(monkeypatch: pytest.MonkeyPatch) -> 
         f"{shallow_calls} calls at depth {shallow_depth} vs "
         f"{deep_calls} calls at depth {deep_depth}"
     )
+
+
+_CONTAINER_ESCAPE_CASES: list[tuple[str, str]] = [
+    (
+        "list_helper_append_escape_dml",
+        "from alembic import op\n"
+        'def add(xs):\n    xs.append("DELETE FROM t")\n'
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    add(stmts)\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "list_bound_method_append_escape_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    add = stmts.append\n"
+        '    add("DELETE FROM t")\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "list_closure_append_escape_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        '    def push():\n        stmts.append("DELETE FROM t")\n'
+        "    push()\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "nested_list_in_tuple_mutated_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    inner = ["SELECT 1"]\n'
+        "    outer = (inner,)\n"
+        '    inner[0] = "DELETE FROM t"\n'
+        "    for row in outer:\n"
+        "        for s in row:\n"
+        "            op.execute(s)\n",
+    ),
+    (
+        "module_list_subscript_no_global_dml",
+        "from alembic import op\n"
+        'STMTS = ["SELECT 1"]\n'
+        "def run():\n"
+        "    for s in STMTS:\n"
+        "        op.execute(s)\n"
+        "def upgrade():\n"
+        '    STMTS[0] = "DELETE FROM t"\n'
+        "    run()\n",
+    ),
+    (
+        "for_loop_self_subscript_mutation_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1", "SELECT 2"]\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n"
+        '        stmts[1] = "DELETE FROM t"\n',
+    ),
+    (
+        "for_loop_self_augassign_mutation_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n"
+        '        stmts += ["DELETE FROM t"]\n',
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "source"),
+    _CONTAINER_ESCAPE_CASES,
+    ids=[case[0] for case in _CONTAINER_ESCAPE_CASES],
+)
+def test_dml_guard_rejects_escaped_and_mutated_containers(
+    case_id: str, source: str
+) -> None:
+    """Escaped, aliased, module-mutated, and self-mutated lists fail closed."""
+    assert len(migration_dml_violations(source, "m.py")) == 1, case_id
