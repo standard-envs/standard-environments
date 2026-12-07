@@ -444,6 +444,22 @@ async def _resolve_app_locked(
 _LICENSE_FIELDS_NEUTRAL = {"license_expression": "UNKNOWN", "license_source": None}
 
 
+async def _resolve_source_published_at(
+    session: AsyncSession,
+    name: str,
+    source_published_at: datetime | None,
+) -> datetime | None:
+    """Return the manifest's source date, or the earliest non-null sibling date."""
+    if source_published_at is not None:
+        return source_published_at
+    return await session.scalar(
+        sa.select(sa.func.min(CanonicalDatasetPublication.source_published_at)).where(
+            CanonicalDatasetPublication.name == name,
+            CanonicalDatasetPublication.source_published_at.is_not(None),
+        )
+    )
+
+
 async def _classify_license_diff(
     storage: ObjectStorage,
     publication: CanonicalDatasetPublication,
@@ -1328,6 +1344,11 @@ class PostgresDatasetPublisher:
         session.add(dataset)
         await session.flush()
         revision = manifest.dataset.source_revision
+        source_published_at = await _resolve_source_published_at(
+            session,
+            manifest.dataset.name,
+            manifest.provenance.source_published_at,
+        )
         session.add(
             CanonicalDatasetPublication(
                 dataset_id=dataset.dataset_id,
@@ -1345,7 +1366,7 @@ class PostgresDatasetPublisher:
                 harbor_source_commit=manifest.harbor.source_commit,
                 source_upstream=manifest.provenance.upstream,
                 source_digest=manifest.provenance.source_digest,
-                source_published_at=manifest.provenance.source_published_at,
+                source_published_at=source_published_at,
                 license_expression=manifest.provenance.license_expression,
                 license_source=manifest.provenance.license_source,
                 notices=list(manifest.provenance.notices),

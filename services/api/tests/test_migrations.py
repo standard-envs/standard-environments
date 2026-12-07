@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
@@ -124,3 +125,48 @@ def test_authoring_migration_header_matches_the_executable_graph() -> None:
         f"migration {revision.revision} documents parent {documented_parent!r} "
         f"but down_revision is {revision.down_revision!r}"
     )
+
+
+def test_source_published_dates_backfill_migration_sql_and_dates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Migration propagates siblings, fills nulls, and guards UTC date corrections."""
+    from datetime import date
+    from importlib import util as importlib_util
+
+    import alembic.op
+
+    path = (
+        API_ROOT
+        / "migrations"
+        / "versions"
+        / "20261207_source_published_dates_backfill.py"
+    )
+    spec = importlib_util.spec_from_file_location("m_20261207_source_dates", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib_util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    first_names = [name for name, _ in module._FIRST_DATES]
+    corr_names = [name for name, _, _ in module._CORRECTIONS]
+    assert len(first_names) == len(set(first_names))
+    assert len(corr_names) == len(set(corr_names))
+    assert not (set(first_names) & set(corr_names))
+    for _, day in module._FIRST_DATES:
+        date.fromisoformat(day)
+    for _, old_day, new_day in module._CORRECTIONS:
+        assert date.fromisoformat(old_day) != date.fromisoformat(new_day)
+
+    executed: list[str] = []
+    monkeypatch.setattr(alembic.op, "execute", executed.append)
+    module.upgrade()
+    module.downgrade()
+
+    assert len(executed) == 3
+    assert "min(source_published_at)" in executed[0]
+    assert "p.source_published_at IS NULL" in executed[0]
+    assert "p.source_published_at IS NULL" in executed[1]
+    assert "AT TIME ZONE 'UTC'" in executed[2]
+    assert "dolphinbench/dolphinbench" in executed[2]
+    assert "swtbench/swtbench" in executed[2]
+    assert "terminal-bench-4/terminal-bench-4" in executed[2]

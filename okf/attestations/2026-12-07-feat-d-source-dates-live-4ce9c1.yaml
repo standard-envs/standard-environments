@@ -1,0 +1,14 @@
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "agent9/feat-d-source-dates-live"
+  at: "2026-12-07T14:28:32.649396Z"
+  kind: reread
+  status: pass
+  method: "Read the provenance row of Top-level fields against harbor_dataset_publish.py (_resolve_source_published_at, _publish_locked) and test_harbor_dataset_publish.py. The rest of the note was not re-read."
+  details: "Documented that PostgresDatasetPublisher._publish_locked inherits the earliest non-null sibling source_published_at when a republished manifest omits it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/feat-d-source-dates-live"
+  at: "2026-12-07T14:28:33.963434Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because harbor_dataset_publish.py changed. Searched security-threat-model.md for source_published, harbor_dataset_publish, and sibling; it cites harbor_dataset_publish.py only at implementation-dataset-publication / TM-28 and states no source-date inheritance claim. The note was not re-read."
+  details: "harbor_dataset_publish._publish_locked inherits the earliest non-null sibling source_published_at when a republished manifest omits it."
