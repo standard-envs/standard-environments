@@ -144,6 +144,10 @@ def source_agent_refusal(
                 continue
             kind = info.get("exception_type") if isinstance(info, Mapping) else None
             kind = kind if isinstance(kind, str) else None
+            # Review finding shown invalid: source_agent_refusal alone could admit
+            # a step with no agent_result and another carrying GRADING_ONLY_TYPES;
+            # Harbor never writes that (trial.py:812, multi_step.py:204), and
+            # callers check agent_outputs_recorded first (jobs.py:2533).
             if kind in GRADING_ONLY_TYPES:
                 step_blocks = step_blocks or not (
                     proof is not None or _record_proves_agent(step)

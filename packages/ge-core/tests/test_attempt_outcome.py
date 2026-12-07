@@ -2518,6 +2518,7 @@ def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
     )
     assert failure is not None
     assert failure.code == VERIFIER_NOT_SCORED
+    assert failure.retryable is False
     assert failure.message == (
         "batch grader did not score: JudgeCliStaleError: the judge cli is stale"
     )
@@ -2527,10 +2528,19 @@ def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
         exception_info={"exception_type": "JudgeCliStaleError"},
     )
     assert named is not None
+    assert named.retryable is False
     assert named.message == (
         "batch grader did not score: JudgeCliStaleError; "
         "its last output: ../tests/test_outputs.py ."
     )
+    rewardkit = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=None,
+        exception_info={"exception_type": "AddRewardkitDirError"},
+    )
+    assert rewardkit is not None
+    assert rewardkit.code == VERIFIER_NOT_SCORED
+    assert rewardkit.retryable is True
 
 
 def test_a_batch_grader_names_a_judge_credential_without_a_refusal_line() -> None:

@@ -468,10 +468,14 @@ Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES`, which extends
 `DownloadVerifierDirError`, `JudgeCliCheckFailedError`, `JudgeCliStaleError`,
 `RewardFileEmptyError`, `RewardFileNotFoundError`, `TaskImageBuildSetupError`,
 `VerifierOutputParseError`, `VerifierTimeoutError`, `VerifierTransportError`) is also
-reused by `regrade_policy.GRADING_ONLY_TYPES`, so single-step and step trials raising
-`JudgeCliStaleError`, `JudgeCliCheckFailedError`, or `AddRewardkitDirError` fail at the
-`verifier` stage as `verifier_not_scored`, and proved single-step and step source trials
-carrying them admit grading-only regrade (`source_agent_refusal`). The job is retryable
+reused by `regrade_policy.GRADING_ONLY_TYPES`, so single-step jobs failing through
+`job_demotion` fail at the `grader` stage and multi-step and Batch-attestation attempts
+fail in the `verifier` phase (`verifier_not_scored`) when raising
+`JudgeCliStaleError`, `JudgeCliCheckFailedError`, or `AddRewardkitDirError`. Proved
+single-step source trials and proved final-step failures whose `step_results` list matches
+every declared step in `task.toml` (`harbor_regrade_refusal`) admit grading-only regrade
+(`source_agent_refusal`); a multi-step failure on an earlier step stops remaining steps and
+still fails `harbor_regrade_refusal`. The job is retryable
 when a judge's reward error failed it or Harbor's error policy row for the exception says a
 retry can help (`grading_failure_is_retryable`): since issue 1863 a `VerifierTimeoutError` is
 not retried; Harbor 0.28's table also names `JudgeCliStaleError` and
@@ -742,7 +746,10 @@ Rules that keep it honest:
   message. The generic `batch grader did not score` stays when an incomplete
   grader printed nothing and the trial has no exception type, or the type is
   the agent's own exit. Otherwise that message is `batch grader did not score:`
-  plus the type and its recorded message.
+  plus the type and its recorded message, and both that blank-stdout path and the
+  last-line-with-exception path take `retryable` from Harbor's `retry_can_help` table
+  (so `JudgeCliStaleError`, `JudgeCliCheckFailedError`, and `VerifierTimeoutError` stay
+  non-retryable).
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

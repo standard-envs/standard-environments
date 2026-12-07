@@ -333,10 +333,8 @@ VERIFIER_ONLY_EXCEPTIONS = frozenset(
     }
 )
 
-#: Harbor exceptions raised at the grader stage, which name a verifier-phase failure.
-#: Review (1863, derive from Harbor): its causes name no stage. Only 4 of these are
-#: VERIFIER_FAILED at 0.25, 2 share SANDBOX_FAILED with agent setup, 3 have no row;
-#: 0.28 has no cause, so `test_error_policy.py` holds the four 0.25 rows here.
+#: Grader-stage exceptions (verifier-only set plus usage limits and RegradeError);
+#: hand-listed since Harbor's 0.28 error table names no stage (`test_error_policy.py`).
 GRADER_EXCEPTION_TYPES = VERIFIER_ONLY_EXCEPTIONS | {
     "ApiUsageLimitError",
     REGRADE_ERROR,
@@ -769,7 +767,8 @@ def _last_line_with_exception(
     return failure._replace(
         message=bounded_message(
             f"batch grader did not score: {body}; its last output: {last}"
-        )
+        ),
+        retryable=failure.retryable and retry_can_help(kind),
     )
 
 
@@ -806,7 +805,7 @@ def classify_grader_attestation(
             exception_detail(
                 kind.strip(), exception_info, prefix="batch grader did not score: "
             ),
-            True,
+            retry_can_help(kind),
         )
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
