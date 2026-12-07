@@ -399,8 +399,9 @@ def _single_step_trial(tmp_path: Path, error: Exception, agent: Any = None) -> A
 
     # Review finding shown invalid (no real Trial): Harbor's own trial tests build one
     # this way too, since a real one needs a task dir, an environment and a config;
-    # these are the attributes `_run_agent` and `_run_verifier` read on efd01db7.
+    # these are the attributes `_run_agent` and `_run_verifier` read on 41ce858c4c.
     trial = object.__new__(SingleStepTrial)
+    trial.agent_environment = SimpleNamespace(egress_policy_failed=False)
     trial.config = SimpleNamespace(
         verifier=SimpleNamespace(disable=False), override_error_policy={}
     )

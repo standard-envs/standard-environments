@@ -279,7 +279,10 @@ from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
     parse_reward_details,
 )
-from ge_core.harbor.reward_dimensions import collect_reward_dimensions
+from ge_core.harbor.reward_dimensions import (
+    collect_reward_dimensions,
+    is_fatal_egress_trial,
+)
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     invalid_reward_errors,
@@ -3426,7 +3429,8 @@ async def _ingest_rewards(
 
     # A failed attempt is authoritative about its own failure, so it clears a
     # prior scored reward map even when it carries no new rewards (166).
-    if attempt_failure is not None:
+    # A fatal egress failure similarly voids the whole sandbox and clears prior rows.
+    if attempt_failure is not None or is_fatal_egress_trial(trial_result):
         authoritative = True
     # Replace rather than merge only when a regrade produced an authoritative
     # scored/error map. Partial Harbor payloads are also re-ingested after

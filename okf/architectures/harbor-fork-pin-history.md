@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-06T03:58:00Z"
+timestamp: "2026-12-07T16:36:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -1071,3 +1071,21 @@ no transitive dependency versions change.
 - Verified on beast at GE `df0321eb31` (`72b7b9ba`, byte-identical tree to `463b2365`): all four
   gateway smokes passed with `reward 1.0` and `exception None` (`hermes`: `0/0` tokens, no-token
   adapter; `kimi-cli`: `35650/270` tokens; `openhands`: `13299/157` tokens; `trae-agent`: `9104/365` tokens).
+
+## 2026-12-07 pin move for agent token reporting and `patched/v0.28.0` #128–#134 (`F-agent-token-gap`)
+
+The pin moves from `463b2365` (`patched/v0.28.0`, `#127`) to `41ce858c4c04a070e1ca73137f81e3fb638b5004` (`patched/v0.28.0`, `harbor-patches#128`–`#134`, `F-agent-token-gap` / `STA-521`). `packages/ge-core/pyproject.toml`, `packages/ge-criteria/pyproject.toml`, and `uv.lock` update only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `41ce858c4c04a070e1ca73137f81e3fb638b5004`), with no transitive dependency version changes.
+
+- **`harbor-patches#128` (`38dad4d9f`, token & ATIF gaps across 6 agents):**
+  - **`swe-agent`**: reads `tokens_sent`, `tokens_received`, and `instance_cost` from `info.model_stats` with top-level `info` fallback, preserves `self.model_name`, and keeps missing/unknown metrics as `None`.
+  - **`hermes`**: falls back to top-level session totals (`input_tokens + cache_read_tokens + cache_write_tokens`, `output_tokens`, `cache_read_tokens`) when per-message `usage` is absent, preserves measured zero cache, leaves missing/partial/short-resumed metrics as `None`, propagates `n_cache_tokens`, and sets resume `model_usage`.
+  - **`mcode`**: parses `schemaVersion: 1` `mcode.jsonl` alongside legacy `type == "message"`, writes ATIF `trajectory.json`, guards usage-only logs with no steps, ignores empty `usage: {}` dicts, and preserves `None` when any usage record lacks uncached input or output.
+  - **`vibe`**: discovers unified sessions under `vibe-home/logs/session/unified/<id>/`, parses `journal/*.jsonl` steps and `listing-summary.json` / `projection-state.json` `tokenUsage`, and falls back to unified `tokenUsage` when journals produce no steps.
+  - **`aider`**: implements `populate_context_post_run` over `aider.chat.history.md` (with `aider.txt` fallback) for anchored `> Tokens:`/`> Cost:` metrics, writes ATIF `trajectory.json` without turning auth errors into agent steps, preserves measured zero cache, returns `None` when a resumed history is shorter or any token block lacks `Cost:`, and tracks resume deltas across `# aider chat started at ` blocks.
+  - **`openclaw`**: parses `--json` envelopes followed by trailing log lines (ignoring truncated fragments and log objects), defaults `compat.supportsUsageInStreaming=true` on custom `baseUrl` OpenAI-completions entries, preserves measured zero cache and `None` for missing/partial usage, and records `usage.cost.total` only when `totalOrigin == "provider-billed"`.
+  - **`build_single_model_usage`**: returns `{}` when `n_input_tokens` or `n_output_tokens` is `None`.
+- **`harbor-patches#132` (`3b5881a75`)**: sets `LITELLM_MODE=PRODUCTION`.
+- **`harbor-patches#131` (`bc392f458`) & `#133` (`a3e9a8906`)**: `claude-code` step total fallback and unknown resumed Claude cost (`None`).
+- **`harbor-patches#129` (`12e03d30f`, fatal egress policy):** adds `EgressPolicyFatalError` to `NEVER_RETRY_EXCEPTIONS`, clears `verifier_result` on trial-level fatal egress failure, and exits `MultiStepTrial._run_step` early. GE's shared helper `is_fatal_egress_trial` (`packages/ge-core/src/ge_core/harbor/reward_dimensions.py`) feeds both `collect_reward_dimensions` and `results._ingest_rewards` (`services/api/src/ge_api/services/results.py`), failing closed (`{}, False`, with `authoritative=True` deletion of prior `TrialReward` rows) whenever `EgressPolicyFatalError` appears in either root `exception_info` or any `step_results` entry.
+- **`harbor-patches#130` (`228d954c7`) & `#134` (`41ce858c4`, confined host I/O & verifier reward decode):** confines host log/verifier I/O and raises `VerifierOutputParseError` when a reward text or JSON file contains non-UTF-8 bytes, which GE classifies as `grader` / `verifier_not_scored` (`retry_can_help == False`, `reward_counts == False`).
+- **GE test contract updates:** `packages/ge-core/tests/test_harbor_pin_refusals.py` (`_single_step_trial` sets `agent_environment.egress_policy_failed = False`), `packages/ge-core/tests/test_harbor_pin_artifacts.py` + `test_attempt_outcome.py` (non-UTF-8 `VerifierOutputParseError` pin & outcome contracts), `packages/ge-core/tests/test_reward_dimensions.py`, and `services/api/tests/test_agent_scoring_ingest.py`.

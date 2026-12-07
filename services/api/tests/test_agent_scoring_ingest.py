@@ -202,10 +202,126 @@ async def test_ingest_fails_a_split_runs_non_zero_agent_exit_for_every_agent(
     assert stored["harbor_payload"].get("_ge_attempt_outcome") == "failed"
 
 
+@pytest.mark.parametrize(
+    ("trial_exception", "step2_exception", "verifier_result", "expected_exception"),
+    [
+        (
+            {
+                "exception_type": "EgressPolicyFatalError",
+                "exception_message": "egress policy failed",
+            },
+            None,
+            None,
+            "EgressPolicyFatalError",
+        ),
+        (
+            None,
+            {
+                "exception_type": "EgressPolicyFatalError",
+                "exception_message": "egress policy failed",
+            },
+            {"rewards": {"reward": 1.0}},
+            None,
+        ),
+    ],
+)
+async def test_ingest_voids_step_rewards_on_fatal_egress_error(
+    monkeypatch: pytest.MonkeyPatch,
+    trial_exception: dict[str, str] | None,
+    step2_exception: dict[str, str] | None,
+    verifier_result: dict[str, Any] | None,
+    expected_exception: str | None,
+) -> None:
+    """EgressPolicyFatalError voids step rewards and deletes old rows on ingest."""
+    finished = "2026-12-07T16:00:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "agent_info": {"name": "claude-code", "version": "1.0.0", "model_info": None},
+        "exception_info": trial_exception,
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {"n_input_tokens": 100, "n_output_tokens": 50},
+        "verifier_result": verifier_result,
+        "step_results": [
+            {
+                "step_name": "step1",
+                "agent_execution": {"finished_at": finished},
+                "agent_result": {"n_input_tokens": 100, "n_output_tokens": 50},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+                "exception_info": None,
+            },
+            {
+                "step_name": "step2",
+                "agent_execution": {"finished_at": finished},
+                "agent_result": {"n_input_tokens": 10, "n_output_tokens": 5},
+                "verifier_result": None,
+                "exception_info": step2_exception,
+            },
+        ],
+        "reward_valid": False,
+    }
+
+    deletes: list[str] = []
+    stored, rewards = await _capture_grade(
+        monkeypatch, payload, results._TrialEvidence(), deletes=deletes
+    )
+
+    assert stored["exception_type"] == expected_exception
+    assert rewards == []
+    assert "trial_rewards" in deletes
+
+
+async def test_ingest_rewards_deletes_prior_rows_on_step_only_fatal_egress() -> None:
+    """Step-only EgressPolicyFatalError triggers DELETE of prior TrialReward rows."""
+    trial_id = uuid4()
+    deletes: list[str] = []
+    inserts: list[str] = []
+
+    async def execute(statement: Any) -> Mock:
+        if isinstance(statement, sa.Delete) and statement.table.name == "trial_rewards":
+            params = statement.compile(dialect=postgresql.dialect()).params
+            assert str(params["trial_id_1"]) == str(trial_id)
+            deletes.append(statement.table.name)
+        if isinstance(statement, sa.Insert) and statement.table.name == "trial_rewards":
+            inserts.append(statement.table.name)
+        return Mock()
+
+    writer: Any = SimpleNamespace(execute=AsyncMock(side_effect=execute))
+    payload = {
+        "exception_info": None,
+        "verifier_result": {"rewards": {"reward": 1.0}},
+        "step_results": [
+            {
+                "step_name": "step1",
+                "verifier_result": {"rewards": {"reward": 1.0}},
+                "exception_info": None,
+            },
+            {
+                "step_name": "step2",
+                "verifier_result": None,
+                "exception_info": {
+                    "exception_type": "EgressPolicyFatalError",
+                    "exception_message": "egress policy failed",
+                },
+            },
+        ],
+    }
+
+    written = await results._ingest_rewards(
+        writer, trial_id, payload, reward_errors=None
+    )
+
+    assert written == 0
+    assert deletes == ["trial_rewards"]
+    assert inserts == []
+
+
 async def _capture_grade(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],
     evidence: results._TrialEvidence,
+    *,
+    deletes: list[str] | None = None,
 ) -> tuple[dict[str, Any], list[tuple[str, float | None, str]]]:
     """Run live ingest through its PostgreSQL reward writes against a mocked session."""
 
@@ -222,7 +338,15 @@ async def _capture_grade(
         return stored["credential_source"]
 
     async def execute(statement: Any) -> Mock:
-        """Capture the actual reward insert values, if ingest generates one."""
+        """Capture reward delete and insert statements, if ingest generates them."""
+        if (
+            deletes is not None
+            and isinstance(statement, sa.Delete)
+            and statement.table.name == "trial_rewards"
+        ):
+            params = statement.compile(dialect=postgresql.dialect()).params
+            assert str(params["trial_id_1"]) == payload["id"]
+            deletes.append(statement.table.name)
         if isinstance(statement, sa.Insert) and statement.table.name == "trial_rewards":
             params = statement.compile(dialect=postgresql.dialect()).params
             assert str(params["trial_id_m0"]) == payload["id"]

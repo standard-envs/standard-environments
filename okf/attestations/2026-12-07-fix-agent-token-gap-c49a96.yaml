@@ -1,0 +1,49 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:26:27.868029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/temporal-orchestration.md for EgressPolicy, reward_dimensions, _ingest_rewards, step_results, and VerifierOutputParseError (zero matches). Named only because okf/architectures/dataset-loading-pipeline.md is listed as a source; rest of note not reread."
+  details: "No temporal-orchestration text affected by EgressPolicyFatalError step-reward voiding in dataset-loading-pipeline.md."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:35:10.871600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected full git diff origin/main.. -- uv.lock (only harbor and harbor-rewardkit git revisions moved 463b2365 -> 41ce858c, with zero transitive package or sha256 changes) and searched these six notes for harbor, 463b2365, 41ce858c, EgressPolicy, VerifierOutputParse, reward_dimensions, and is_fatal_egress_trial (the 2026-12-06 ge-verifier historical pin mention in pydantic-2142-cves-2026-12-06.md and compose_networks/egress-sidecar mentions in aikido notes do not describe the changed Harbor pin or reward voiding). Rest of notes not reread."
+  details: "uv.lock only updated harbor and harbor-rewardkit git revisions from 463b2365 to 41ce858c; no transitive dependency or pydantic versions changed."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:35:10.871600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected full git diff origin/main.. -- uv.lock (only harbor and harbor-rewardkit git revisions moved 463b2365 -> 41ce858c, with zero transitive package or sha256 changes) and searched these six notes for harbor, 463b2365, 41ce858c, EgressPolicy, VerifierOutputParse, reward_dimensions, and is_fatal_egress_trial (the 2026-12-06 ge-verifier historical pin mention in pydantic-2142-cves-2026-12-06.md and compose_networks/egress-sidecar mentions in aikido notes do not describe the changed Harbor pin or reward voiding). Rest of notes not reread."
+  details: "uv.lock only updated harbor and harbor-rewardkit git revisions from 463b2365 to 41ce858c; no transitive dependency or pydantic versions changed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:35:10.871600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected full git diff origin/main.. -- uv.lock (only harbor and harbor-rewardkit git revisions moved 463b2365 -> 41ce858c, with zero transitive package or sha256 changes) and searched these six notes for harbor, 463b2365, 41ce858c, EgressPolicy, VerifierOutputParse, reward_dimensions, and is_fatal_egress_trial (the 2026-12-06 ge-verifier historical pin mention in pydantic-2142-cves-2026-12-06.md and compose_networks/egress-sidecar mentions in aikido notes do not describe the changed Harbor pin or reward voiding). Rest of notes not reread."
+  details: "uv.lock only updated harbor and harbor-rewardkit git revisions from 463b2365 to 41ce858c; no transitive dependency or pydantic versions changed."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:35:10.871600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected full git diff origin/main.. -- uv.lock (only harbor and harbor-rewardkit git revisions moved 463b2365 -> 41ce858c, with zero transitive package or sha256 changes) and searched these six notes for harbor, 463b2365, 41ce858c, EgressPolicy, VerifierOutputParse, reward_dimensions, and is_fatal_egress_trial (the 2026-12-06 ge-verifier historical pin mention in pydantic-2142-cves-2026-12-06.md and compose_networks/egress-sidecar mentions in aikido notes do not describe the changed Harbor pin or reward voiding). Rest of notes not reread."
+  details: "uv.lock only updated harbor and harbor-rewardkit git revisions from 463b2365 to 41ce858c; no transitive dependency or pydantic versions changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:35:10.871600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected full git diff origin/main.. -- uv.lock (only harbor and harbor-rewardkit git revisions moved 463b2365 -> 41ce858c, with zero transitive package or sha256 changes) and searched these six notes for harbor, 463b2365, 41ce858c, EgressPolicy, VerifierOutputParse, reward_dimensions, and is_fatal_egress_trial (the 2026-12-06 ge-verifier historical pin mention in pydantic-2142-cves-2026-12-06.md and compose_networks/egress-sidecar mentions in aikido notes do not describe the changed Harbor pin or reward voiding). Rest of notes not reread."
+  details: "uv.lock only updated harbor and harbor-rewardkit git revisions from 463b2365 to 41ce858c; no transitive dependency or pydantic versions changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:35:10.871600Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: inspected full git diff origin/main.. -- uv.lock (only harbor and harbor-rewardkit git revisions moved 463b2365 -> 41ce858c, with zero transitive package or sha256 changes) and searched these six notes for harbor, 463b2365, 41ce858c, EgressPolicy, VerifierOutputParse, reward_dimensions, and is_fatal_egress_trial (the 2026-12-06 ge-verifier historical pin mention in pydantic-2142-cves-2026-12-06.md and compose_networks/egress-sidecar mentions in aikido notes do not describe the changed Harbor pin or reward voiding). Rest of notes not reread."
+  details: "uv.lock only updated harbor and harbor-rewardkit git revisions from 463b2365 to 41ce858c; no transitive dependency or pydantic versions changed."

@@ -819,3 +819,41 @@ async def test_the_pin_still_copies_a_folder_whole_when_the_pack_fails_otherwise
     ]
     assert len(whole) == 1
     assert {entry.source: entry.status for entry in manifest.entries}["/app"] == "ok"
+
+
+@pytest.mark.parametrize("filename", ["reward.txt", "reward.json"])
+def test_the_pin_turns_non_utf8_reward_files_into_verifier_output_parse_error(
+    tmp_path: Path, filename: str
+) -> None:
+    """Non-UTF-8 verifier outputs raise VerifierOutputParseError (#134) and GE treats
+    that error as a non-retryable, uncounted verifier failure."""
+    from harbor.models.task.task import Task
+    from harbor.models.trial.paths import TrialPaths
+    from harbor.verifier.verifier import Verifier, VerifierOutputParseError
+
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        grading_exception_reason,
+    )
+    from ge_core.harbor.error_policy import retry_can_help, reward_counts
+
+    task_dir = _write_task(tmp_path)
+    paths = TrialPaths(trial_dir=tmp_path / "trial")
+    paths.mkdir()
+    (paths.verifier_dir / filename).write_bytes(b"\xff\xfe\x00invalid-utf8")
+    verifier = Verifier(
+        task=Task(task_dir),
+        trial_paths=paths,
+        environment=_unmounted_environment(),
+    )
+
+    with pytest.raises(VerifierOutputParseError):
+        if filename.endswith(".json"):
+            verifier._parse_reward_json()
+        else:
+            verifier._parse_reward_text()
+
+    name = VerifierOutputParseError.__name__
+    assert grading_exception_reason(name) == VERIFIER_NOT_SCORED
+    assert retry_can_help(name) is False
+    assert reward_counts(name) is False

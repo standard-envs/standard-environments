@@ -83,9 +83,9 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    # Pinned at harbor-patches#127 (patched/v0.28.0): fix four agent install drifts (#126 base).
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@463b2365a3356bed0cef00eddc23f1dc290905a9",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@463b2365a3356bed0cef00eddc23f1dc290905a9#subdirectory=packages/rewardkit",
+    # Pinned at harbor-patches#128..#134 (patched/v0.28.0): agent tokens/ATIF, fatal egress policy, LiteLLM PRODUCTION, unknown Claude cost, and confined log/verifier I/O.
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@41ce858c4c04a070e1ca73137f81e3fb638b5004",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@41ce858c4c04a070e1ca73137f81e3fb638b5004#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pathspec==1.1.1",
