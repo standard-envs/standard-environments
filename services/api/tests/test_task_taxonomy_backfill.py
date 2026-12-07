@@ -131,13 +131,23 @@ async def test_large_resume_exclusion_uses_one_postgres_array_bind(
     assert compiled.params["controlled_taxonomy_excluded_task_ids"] == list(excluded)
 
 
-@pytest.mark.parametrize("change", ["late", "renamed", "removed"])
+@pytest.mark.parametrize("change", ["late", "renamed", "digest_changed", "removed"])
 async def test_apply_labels_only_the_tasks_its_lock_took(
     tmp_path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     """Only the exact prepared membership may write, even for a locked task."""
-    locked = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
-    late = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
+    locked = SimpleNamespace(
+        task_id=uuid4(), digest=_digest("a"), domain=None, category=None
+    )
+    late = SimpleNamespace(
+        task_id=uuid4(), digest=_digest("b"), domain=None, category=None
+    )
+    replaced = SimpleNamespace(
+        task_id=locked.task_id,
+        digest=_digest("replacement"),
+        domain=None,
+        category=None,
+    )
     definition = SimpleNamespace(
         catalog_dataset_id="d",
         manifest_path=PurePosixPath("d/dataset.toml"),
@@ -158,30 +168,41 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
         "extract_taxonomy",
         lambda *args: ExtractedTaxonomy(domain=found, category=found),
     )
-    monkeypatch.setattr(
-        task_taxonomy_backfill,
-        "resolve_taxonomy",
-        AsyncMock(return_value=ResolvedTaxonomy("math", "proof", ())),
-    )
+    resolve = AsyncMock(return_value=ResolvedTaxonomy("math", "proof", ()))
+    monkeypatch.setattr(task_taxonomy_backfill, "resolve_taxonomy", resolve)
     lock = AsyncMock()
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
     dataset_id = uuid4()
     membership = SimpleNamespace(
-        dataset_id=dataset_id, source_task_id="a", task_digest=_digest("a")
+        dataset_id=dataset_id,
+        source_task_id="a",
+        task_id=locked.task_id,
+        task_digest=locked.digest,
     )
     late_membership = SimpleNamespace(
-        dataset_id=dataset_id, source_task_id="b", task_digest=_digest("b")
+        dataset_id=dataset_id,
+        source_task_id="b",
+        task_id=late.task_id,
+        task_digest=late.digest,
     )
     before, after = MagicMock(), MagicMock()
     before.all.return_value = [(membership, locked)]
     renamed = SimpleNamespace(
         dataset_id=dataset_id,
         source_task_id="renamed",
+        task_id=locked.task_id,
         task_digest=membership.task_digest,
+    )
+    changed_digest = SimpleNamespace(
+        dataset_id=dataset_id,
+        source_task_id=membership.source_task_id,
+        task_id=replaced.task_id,
+        task_digest=replaced.digest,
     )
     after.all.return_value = {
         "late": [(membership, locked), (late_membership, late)],
         "renamed": [(renamed, locked)],
+        "digest_changed": [(changed_digest, replaced)],
         "removed": [],
     }[change]
     session = SimpleNamespace(
@@ -197,9 +218,13 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
         ("math", "proof") if change == "late" else (None, None)
     )
     assert (late.domain, late.category) == (None, None)
+    assert (replaced.domain, replaced.category) == (None, None)
+    if change != "late":
+        resolve.assert_not_awaited()
     assert (report.changed, report.skipped) == {
         "late": (2, 1),
         "renamed": (0, 1),
+        "digest_changed": (0, 1),
         "removed": (0, 0),
     }[change]
     assert report.to_dict()["skipped"] == (0 if change == "removed" else 1)
