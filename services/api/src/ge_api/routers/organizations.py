@@ -174,7 +174,7 @@ async def accept_organization_invitation(
 ) -> OrganizationRead:
     """Join with the email WorkOS says is verified now, not one stored or in a token."""
     try:
-        await organizations.check_invitation(session, invitation_id)
+        await organizations.check_invitation(session, principal.user_id, invitation_id)
     except OrganizationNotFound as exc:
         raise _refused(exc) from exc
     subject = await organizations.identity_subject(

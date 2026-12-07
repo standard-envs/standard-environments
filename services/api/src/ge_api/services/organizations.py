@@ -45,6 +45,14 @@ def _membership(organization_id: UUID, user_id: str) -> tuple[Any, ...]:
     )
 
 
+def _sent_to(user_id: str) -> tuple[Any, ...]:
+    """The conditions that pick the invitations to one user's stored email."""
+    return (
+        OrganizationInvitation.email == sa.func.lower(User.email),
+        User.user_id == user_id,
+    )
+
+
 def _organizations_of(user_id: str) -> sa.Select[Any]:
     """Each organization the user is in, with their role."""
     return (
@@ -135,8 +143,7 @@ async def list_organizations(session: AsyncSession, user_id: str) -> Organizatio
             Organization,
             Organization.organization_id == OrganizationInvitation.organization_id,
         )
-        .join(User, sa.func.lower(User.email) == OrganizationInvitation.email)
-        .where(User.user_id == user_id)
+        .join(User, sa.and_(*_sent_to(user_id)))
         .order_by(OrganizationInvitation.created_at)
     )
     return OrganizationsRead(
@@ -274,9 +281,13 @@ async def revoke_invitation(
         raise OrganizationNotFound("no such invitation")
 
 
-async def check_invitation(session: AsyncSession, invitation_id: UUID) -> None:
-    """Refuse an id no pending invitation has, so it costs no WorkOS request."""
-    pending = sa.exists().where(OrganizationInvitation.invitation_id == invitation_id)
+async def check_invitation(
+    session: AsyncSession, user_id: str, invitation_id: UUID
+) -> None:
+    """Refuse an invitation not sent to the caller, so it costs no WorkOS request."""
+    pending = sa.exists().where(
+        OrganizationInvitation.invitation_id == invitation_id, *_sent_to(user_id)
+    )
     if not await session.scalar(sa.select(pending)):
         raise OrganizationNotFound("no such invitation")
 

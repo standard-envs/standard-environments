@@ -415,6 +415,42 @@ async def test_an_invitation_that_does_not_exist_never_reaches_workos() -> None:
     workos.get.assert_not_awaited()
 
 
+async def test_an_invitation_to_someone_else_never_reaches_workos() -> None:
+    """A real invitation to another email is a 404 that costs no WorkOS request."""
+
+    def stored(statement: Any) -> Any:
+        """The invitation is pending, and its email is not the caller's."""
+        query = statement.compile()
+        if "organization_invitations" not in str(query):
+            return "user_ann"
+        mine = "lower(users.email)" in str(query) and "ann" in query.params.values()
+        return not mine
+
+    session = AsyncMock()
+    session.scalar.side_effect = stored
+    workos = MagicMock(provider="oidc:workos", get=AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as refusal:
+        await routes.accept_organization_invitation(
+            INVITATION, session, _person(), workos
+        )
+
+    assert refusal.value.status_code == 404
+    workos.get.assert_not_awaited()
+
+
+async def test_the_list_and_accept_pick_the_same_invitations() -> None:
+    """In both, an invitation is the caller's when it is to their stored email."""
+    session = AsyncMock()
+
+    await organizations.list_organizations(session, "ann")
+    await organizations.check_invitation(session, "ann", INVITATION)
+
+    to_ann = "invitations.email = lower(users.email) AND users.user_id = 'ann'"
+    for read in (session.execute.await_args, session.scalar.await_args):
+        assert to_ann in _sql(read.args[0])
+
+
 @pytest.mark.parametrize("route", routes.router.routes, ids=lambda each: each.name)
 def test_every_route_takes_a_browser_session(route: Any) -> None:
     """An API key cannot read or change who is in an organization."""
