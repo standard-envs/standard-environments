@@ -90,19 +90,35 @@ def _docker_net_ids() -> set[str]:
     return set(out.splitlines()) if out else set()
 
 
-def _prime_docker_nft_tables() -> None:
-    """Create and remove one internal bridge so Docker finishes one-time nft init."""
+def _prime_docker_nft_tables(image: str) -> None:
+    """Run one tiny bridged container so Docker finishes one-time `ip raw` nft init."""
     name = "ge-team-nft-prime"
     subprocess.run(
-        ["docker", "network", "create", "--internal", name],
+        ["docker", "network", "create", "--driver", "bridge", name],
         capture_output=True,
         check=False,
     )
-    subprocess.run(
-        ["docker", "network", "rm", name],
-        capture_output=True,
-        check=False,
-    )
+    try:
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                name,
+                "--entrypoint",
+                "/bin/true",
+                image,
+            ],
+            capture_output=True,
+            check=False,
+        )
+    finally:
+        subprocess.run(
+            ["docker", "network", "rm", name],
+            capture_output=True,
+            check=False,
+        )
 
 
 def _host_network_fingerprint() -> dict[str, dict[str, Any]]:
@@ -267,7 +283,7 @@ def main() -> int:
     from bespokelabs.sandbox import NetworkPolicy, SandboxClient
 
     checks: list[CheckResult] = []
-    _prime_docker_nft_tables()
+    _prime_docker_nft_tables(args.image)
     bridge_gw = _docker_bridge_gateway()
     host_server, host_port = _start_host_listener("HOST_PROBE_OK")
     before_containers = _docker_ps_ids()
