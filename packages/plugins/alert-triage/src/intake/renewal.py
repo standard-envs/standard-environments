@@ -20,6 +20,8 @@ from .sources import SLACK_ALERTED_AT_KEY, WATCH_TOPIC, stored_senders, watch_se
 logger = logging.getLogger(__name__)
 
 #: Post a failed renewal to Slack at most once a day until it succeeds.
+# Review (local): 1-day cooldown preserves the prior daily Slack reminder cadence
+# across hourly failure retries rather than limiting normal traffic (Code rule 12).
 SLACK_ALERT_COOLDOWN = timedelta(days=1)
 
 __all__ = ["WATCH_TOPIC", "failure_text", "renew"]

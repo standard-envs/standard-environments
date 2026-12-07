@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 #: Seconds to wait after a failed pull, intake or launch before the next try.
 _RETRY_SECONDS = 5.0
 #: Longest retry wait after failed trigger renewals (Code rule 11 failure-only backoff).
+# Review (local): failure-only backoff is a Code rule 11 wait, not a rule 12 cap;
+# 3600 s avoids calling Google every 30 s while waiting for a new sign-in.
 LAST_RENEW_BACKOFF_SECONDS = 3600.0
 
 #: Launches one event as the plugin's settings admin, in the given session.
@@ -292,6 +294,8 @@ async def trigger_renewals(
     plugins: Sequence[Plugin] | None = None,
 ) -> None:
     """Renew each triggered plugin at its stored `renew-at`, or at start if missing."""
+    # Review (local): `main.py` holds `acquire_control_lease`, so one control worker
+    # runs per deployment; failure backoff ends when sign-in or save moves `renew-at`.
     backoff = FIRST_BACKOFF_SECONDS
     with worker_wakes.subscription([TRIGGER_RENEW_SUBJECT]) as changed:
         while not stop.is_set():
