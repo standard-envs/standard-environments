@@ -96,6 +96,13 @@ resource "google_sql_database_instance" "this" {
       value = "600000"
     }
 
+    # STA-399 (2026-12-04): VibeLife publish taxonomy INSERT hit 30s lock_timeout with no holder
+    # recorded; log waits longer than deadlock_timeout (1s) without restarting the instance.
+    database_flags {
+      name  = "log_lock_waits"
+      value = "on"
+    }
+
     dynamic "database_flags" {
       for_each = var.logical_decoding_enabled ? ["on"] : []
       content {

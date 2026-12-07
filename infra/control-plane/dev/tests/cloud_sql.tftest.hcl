@@ -56,6 +56,11 @@ run "dev_database_contract" {
   }
 
   assert {
+    condition     = module.ge_database.log_lock_waits == "on"
+    error_message = "GE dev must log lock waits exceeding deadlock_timeout."
+  }
+
+  assert {
     condition     = module.ge_database.database_collation == "en_US.UTF8"
     error_message = "GE dev must use the libc collation compatible with the local GE source database."
   }
