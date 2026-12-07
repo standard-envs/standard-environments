@@ -6,7 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import * as repoClient from "@/data/repo-sources-client";
 import type { RepoImport } from "@/data/repo-sources-client";
 import { IdentityProvider } from "@/lib/identity";
-import { clearPendingWrites, PENDING_WRITE_MS, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
+import { clearPendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import type { ZeroRepoImport } from "@/lib/zero-reads";
 
@@ -44,7 +44,6 @@ vi.mock("@/lib/live-events", async (importOriginal) => {
 import {
   RepoImportCell,
   markRepoImportWrite,
-  repoImportsWriteKey,
   useRepoImports,
 } from "./repo-imports";
 
@@ -198,37 +197,52 @@ it("updates running import progress live from replica and invalidates tasks/sour
   expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["repo-sources", "alice"] });
 });
 
-it("overlays a started import and clears as soon as the replica delivers it, without affecting sibling sets", /** Verify markRepoImportWrite clears on id presence even after replica progress and scopes by manifestPath. */ () => {
-  vi.useFakeTimers();
-  markRepoImportWrite("alice", SOURCE_ID, "se.toml", PAGE_IMPORT);
-  const { result, rerender } = renderHook(
-    /** Observe pending writes for the started set. */ ({ rows }) =>
-      usePendingWrites<RepoImport[] | undefined>(repoImportsWriteKey("alice", SOURCE_ID, "se.toml"), rows),
-    { initialProps: { rows: [] as ZeroRepoImport[] } },
-  );
-  expect(result.current).toHaveLength(1);
-  // Replica delivers the import already progressed to done: overlay must clear, keeping replica state.
-  const progressed: ZeroRepoImport = { ...ZERO_IMPORT, state: "done", finishedAt: FINISHED_AT };
-  rerender({ rows: [progressed] });
-  expect(result.current).toHaveLength(0);
+it("overlays a started import in useRepoImports until replication, falls back after expiry, and isolates sibling sets", /** Exercise useRepoImports directly for pending-write overlay, clear-on-replica, expired fallback, and sibling isolation. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const fetchSpy = vi.spyOn(repoClient, "fetchRepoImports").mockResolvedValue([PAGE_IMPORT]);
+    const { Wrapper } = makeWrapper();
+    replica.imports = [];
+    markRepoImportWrite("alice", SOURCE_ID, "se.toml", PAGE_IMPORT);
 
-  // The all-sets (*) key also holds the started import so legacy null-path views see it immediately.
-  const allSets = renderHook(
-    /** Observe pending writes on the all-sets key. */ ({ rows }) =>
-      usePendingWrites<RepoImport[] | undefined>(repoImportsWriteKey("alice", SOURCE_ID, null), rows),
-    { initialProps: { rows: [] as ZeroRepoImport[] } },
-  );
-  expect(allSets.result.current).toHaveLength(1);
-  allSets.rerender({ rows: [progressed] });
-  expect(allSets.result.current).toHaveLength(0);
+    const { result, rerender } = renderHook(() => useRepoImports(SOURCE_ID, "se.toml"), { wrapper: Wrapper });
+    expect(result.current.data).toEqual([PAGE_IMPORT]);
+    expect(fetchSpy).not.toHaveBeenCalled();
 
-  // A started import on se.toml must not expire a sibling eval set's write key.
-  markRepoImportWrite("alice", SOURCE_ID, "se.toml", PAGE_IMPORT);
-  act(/** Advance past pending-write expiry. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
-  const sibling = renderHook(
-    /** Observe expiry on another eval set of the same source. */ () =>
-      useWriteExpired(repoImportsWriteKey("alice", SOURCE_ID, "evals/se.toml"), []),
-  );
-  expect(sibling.result.current).toBe(false);
-  vi.useRealTimers();
+    // All-sets (*) views also display the started import immediately until replication.
+    const allSets = renderHook(() => useRepoImports(SOURCE_ID, null), { wrapper: Wrapper });
+    expect(allSets.result.current.data).toEqual([PAGE_IMPORT]);
+
+    // Replica delivers the import already progressed to done: overlay clears and replica state shows.
+    const progressed: ZeroRepoImport = { ...ZERO_IMPORT, state: "done", finishedAt: FINISHED_AT };
+    replica.imports = [progressed];
+    rerender();
+    allSets.rerender();
+    expect(result.current.data?.[0]?.state).toBe("done");
+    expect(result.current.data?.[0]?.finished_at).toBe(new Date(FINISHED_AT).toISOString());
+    expect(allSets.result.current.data?.[0]?.state).toBe("done");
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // If a started import never replicates before PENDING_WRITE_MS, REST + SSE take over for that set alone.
+    replica.imports = [];
+    const secondImport: RepoImport = { ...PAGE_IMPORT, import_id: "33333333-3333-4333-8333-333333333333" };
+    fetchSpy.mockResolvedValue([secondImport]);
+    markRepoImportWrite("alice", SOURCE_ID, "se.toml", secondImport);
+    rerender();
+    expect(result.current.data).toEqual([secondImport]);
+
+    const sibling = renderHook(() => useRepoImports(SOURCE_ID, "evals/se.toml"), { wrapper: Wrapper });
+    replica.liveCalls = [];
+    await act(/** Advance past pending-write expiry. */ async () => {
+      await vi.advanceTimersByTimeAsync(PENDING_WRITE_MS + 50);
+    });
+    rerender();
+    sibling.rerender();
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledWith(SOURCE_ID, "se.toml", expect.anything()));
+    expect(replica.liveCalls.some(/** Expired se.toml subscribes to repo_imports SSE. */ (subjects) => subjects.includes("repo_imports:alice"))).toBe(true);
+    expect(fetchSpy).not.toHaveBeenCalledWith(SOURCE_ID, "evals/se.toml", expect.anything());
+    expect(sibling.result.current.data).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

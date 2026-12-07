@@ -723,7 +723,7 @@ export function useZeroRepoImports(
   const validPath = manifestPath === null || (manifestPath.length >= 1 && manifestPath.length <= 255);
   const key = validSource && validPath ? JSON.stringify([validSource, manifestPath]) : undefined;
   return useZeroRows<ZeroRepoImport>(key, openRepoImports, pickRepoImport, enabled && key !== undefined, {
-    emptyIsAnswer: true, read: "repoSources.imports",
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "repoSources.imports",
   });
 }
 

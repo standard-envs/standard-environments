@@ -67,12 +67,10 @@ export function markRepoImportWrite(
       repoImportsWriteKey(userId, sourceId, path),
       {
         subject: `import:${item.import_id}`,
-        apply: /** Put the started import first without exceeding the UI window. */ (rows) => [
-          item,
-          ...(rows ?? []).filter(
-            /** Drop any earlier copy of the same import. */ (each) => each.import_id !== item.import_id,
-          ),
-        ].slice(0, REPO_IMPORTS_WINDOW),
+        apply: /** Prepend the started import only while absent so fresher REST or replica progress is never overwritten. */ (rows) =>
+          (rows ?? []).some(/** Keep the server's newer copy once present. */ (each) => each.import_id === item.import_id)
+            ? rows
+            : [item, ...(rows ?? [])].slice(0, REPO_IMPORTS_WINDOW),
         matches: /** Match by import id alone so replica progress is never overwritten. */ (replica) =>
           Array.isArray(replica)
           && replica.some(
