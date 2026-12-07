@@ -28,7 +28,11 @@ from ge_core.credential_channel import (
     read_role_credential_channel,
 )
 from ge_core.harbor.reward_errors import collect_reward_errors
-from ge_core.harbor.safe_read import entry_present, read_confined_text
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    entry_present,
+    read_confined_text,
+)
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -299,7 +303,25 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     rather than hard-coding a path. It never borrows a reward from an older
     successful trial when the latest trial produced only an error sidecar.
     """
-    trial = trial_dir or resolve_trial_dir(job_dir)
+    base = job_dir.resolve()
+    if trial_dir is not None:
+        if trial_dir == job_dir:
+            trial = base
+        elif trial_dir.is_relative_to(job_dir):
+            trial = base / trial_dir.relative_to(job_dir)
+        else:
+            trial = trial_dir
+    else:
+        trial = resolve_trial_dir(base)
+    read_root = base if trial.is_relative_to(base) else trial
+    trial_result = trial / "result.json"
+    if entry_present(trial_result):
+        try:
+            read_confined_text(trial_result, root=read_root, encoding="utf-8")
+        except ConfinedReadRefusedError as exc:
+            raise InvalidRewardFile(f"cannot trust {trial_result.name}: {exc}") from exc
+        except OSError:
+            pass
     direct = trial / "verifier" / "reward.json"
     candidates = (
         [direct]
@@ -311,7 +333,7 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
 
     path = candidates[0]
     try:
-        data = json.loads(read_confined_text(path, root=trial, encoding="utf-8"))
+        data = json.loads(read_confined_text(path, root=read_root, encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise InvalidRewardFile(f"cannot read {path.name}: {exc}") from exc
     if not isinstance(data, dict):
@@ -334,7 +356,15 @@ def read_reward_errors(
     job_dir: Path, *, trial_dir: Path | None = None
 ) -> dict[str, dict[str, object]]:
     """Collect every reward-error sidecar belonging to the newest trial."""
-    trial = trial_dir or resolve_trial_dir(job_dir)
+    base = job_dir.resolve()
+    if trial_dir is not None:
+        trial = (
+            base / trial_dir.relative_to(job_dir)
+            if trial_dir.is_relative_to(job_dir)
+            else trial_dir
+        )
+    else:
+        trial = resolve_trial_dir(base)
     return collect_reward_errors(trial)
 
 
@@ -349,35 +379,53 @@ _TRIAL_RESULT_KEYS = frozenset(
 )
 
 
+_NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
+
+
 def resolve_trial_dir(job_dir: Path) -> Path:
     """Resolve the newest completed Harbor trial before reading its artifacts."""
-    trials = resolve_trial_dirs(job_dir)
-    if trials:
-        return trials[0]
+    base = job_dir.resolve()
+    for result_path in _newest_first(base.rglob("result.json")):
+        relative = result_path.relative_to(base)
+        if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):
+            continue
+        try:
+            payload = json.loads(
+                read_confined_text(result_path, root=base, encoding="utf-8")
+            )
+        except ConfinedReadRefusedError:
+            # Keep a refused result.json as the selection boundary so read_reward
+            # fails closed instead of falling back to an older trial or raw reward.
+            return result_path.parent
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
+            return result_path.parent
 
     # Unit fixtures and interrupted Harbor versions may lack a result document.
     # In that compatibility case only, anchor to the newest verifier artifact.
     artifacts = _newest_first(
         [
-            *job_dir.rglob("reward.json"),
-            *job_dir.rglob("reward-errors.json"),
+            *base.rglob("reward.json"),
+            *base.rglob("reward-errors.json"),
         ]
     )
     if artifacts:
-        return _trial_dir_for(artifacts[0], job_dir)
-    return job_dir
+        return _trial_dir_for(artifacts[0], base)
+    return base
 
 
 def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
     """Resolve completed Harbor trial roots, newest first."""
+    base = job_dir.resolve()
     trials: list[Path] = []
-    for result_path in _newest_first(job_dir.rglob("result.json")):
-        relative = result_path.relative_to(job_dir)
-        if "steps" in relative.parts or "verifier" in relative.parts:
+    for result_path in _newest_first(base.rglob("result.json")):
+        relative = result_path.relative_to(base)
+        if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):
             continue
         try:
             payload = json.loads(
-                read_confined_text(result_path, root=job_dir, encoding="utf-8")
+                read_confined_text(result_path, root=base, encoding="utf-8")
             )
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue

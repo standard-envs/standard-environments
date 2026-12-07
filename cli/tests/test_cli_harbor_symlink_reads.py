@@ -12,7 +12,13 @@ import pytest
 
 from ge_cli._gate import _trial_exception
 from ge_cli._gateway_smoke import record_job
-from ge_cli._harbor import InvalidRewardFile, read_reward, resolve_trial_dirs
+from ge_cli._harbor import (
+    InvalidRewardFile,
+    read_reward,
+    read_reward_errors,
+    resolve_trial_dir,
+    resolve_trial_dirs,
+)
 
 
 class _HangTimeout(BaseException):
@@ -105,10 +111,17 @@ def test_cli_resolve_trial_dirs_and_trial_exception_ignore_symlinked_result(
     )
 
     job_dir = tmp_path / "job"
-    (job_dir / "t1").mkdir(parents=True)
+    (job_dir / "t1" / "verifier").mkdir(parents=True)
     (job_dir / "t1" / "result.json").symlink_to(secret_result)
+    (job_dir / "t1" / "verifier" / "reward.json").write_text(
+        '{"s": 1.0}', encoding="utf-8"
+    )
     assert resolve_trial_dirs(job_dir) == ()
-    assert _trial_exception(job_dir / "t1") is None
+    assert resolve_trial_dir(job_dir) == job_dir / "t1"
+    thrown = _trial_exception(job_dir / "t1")
+    assert thrown is not None
+    assert thrown.exception_type == "InvalidResultFile"
+    assert "leaked" not in thrown.detail
 
 
 def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_result(
@@ -171,6 +184,7 @@ def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_resul
     assert "t1/agent/pipe.txt" in provenance
     assert secret_key not in provenance
     assert "[redacted-gateway-key]" in provenance
+    assert "``t1/agent/leak-[redacted-gateway-key]\\n`bad`.txt``" in provenance
 
     # A symlink in the place of trial-level result.json still fails with ValueError.
     job2 = tmp_path / "job2"
@@ -187,3 +201,117 @@ def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_resul
     with pytest.raises(ValueError, match="non-regular result.json"):
         record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
     assert not rec2.exists()
+
+
+def test_read_reward_does_not_borrow_older_trial_when_newest_result_is_symlink(
+    tmp_path: Path,
+) -> None:
+    """Refusing a newest symlinked result.json must not borrow an older reward."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_result = outside / "result.json"
+    secret_result.write_text(
+        json.dumps(
+            {"trial_name": "leaked", "verifier_result": {"rewards": {"s": 1.0}}}
+        ),
+        encoding="utf-8",
+    )
+
+    job_dir = tmp_path / "job"
+    old_trial = job_dir / "t_old"
+    (old_trial / "verifier").mkdir(parents=True)
+    old_result = old_trial / "result.json"
+    old_result.write_text(
+        json.dumps({"trial_name": "t_old", "verifier_result": {"rewards": {"s": 1.0}}}),
+        encoding="utf-8",
+    )
+    (old_trial / "verifier" / "reward.json").write_text('{"s": 1.0}', encoding="utf-8")
+    os.utime(old_result, (1_700_000_000, 1_700_000_000))
+
+    new_trial = job_dir / "t_new"
+    (new_trial / "verifier").mkdir(parents=True)
+    new_result = new_trial / "result.json"
+    new_result.symlink_to(secret_result)
+    (new_trial / "verifier" / "reward-errors.json").write_text(
+        json.dumps(
+            {
+                "s": {
+                    "status": "errored",
+                    "kind": "judge",
+                    "error": "judge failed",
+                    "attempts": 1,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    os.utime(new_result, (1_700_000_100, 1_700_000_100), follow_symlinks=False)
+
+    assert resolve_trial_dir(job_dir) == new_trial
+    with pytest.raises(InvalidRewardFile):
+        read_reward(job_dir)
+    assert "s" in read_reward_errors(job_dir)
+
+    # Even if the refused newest trial ALSO has its own regular reward.json,
+    # read_reward must fail closed instead of returning a passing reward.
+    (new_trial / "verifier" / "reward.json").write_text('{"s": 1.0}', encoding="utf-8")
+    with pytest.raises(InvalidRewardFile):
+        read_reward(job_dir)
+
+    # A refused result.json directly under job_dir must not be skipped either.
+    job_direct = tmp_path / "job_direct"
+    (job_direct / "t_old" / "verifier").mkdir(parents=True)
+    direct_old_res = job_direct / "t_old" / "result.json"
+    direct_old_res.write_text(
+        json.dumps({"trial_name": "t_old", "verifier_result": {"rewards": {"s": 1.0}}}),
+        encoding="utf-8",
+    )
+    (job_direct / "t_old" / "verifier" / "reward.json").write_text(
+        '{"s": 1.0}', encoding="utf-8"
+    )
+    os.utime(direct_old_res, (1_700_000_000, 1_700_000_000))
+    direct_link = job_direct / "result.json"
+    direct_link.symlink_to(secret_result)
+    os.utime(direct_link, (1_700_000_200, 1_700_000_200), follow_symlinks=False)
+    assert resolve_trial_dir(job_direct) == job_direct.resolve()
+    with pytest.raises(InvalidRewardFile):
+        read_reward(job_direct)
+
+
+def test_operator_linked_job_folder_still_reads_normally(tmp_path: Path) -> None:
+    """An operator-chosen symlink to a real job folder must still read normally."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    real_job = tmp_path / "real_job"
+    trial = real_job / "t1"
+    (trial / "verifier").mkdir(parents=True)
+    (trial / "result.json").write_text(
+        json.dumps(
+            {
+                "id": "1",
+                "trial_name": "t1",
+                "started_at": "2026-12-07T00:00:00Z",
+                "verifier_result": {"rewards": {"score": 1.0}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    (trial / "verifier" / "reward.json").write_text('{"score": 1.0}', encoding="utf-8")
+
+    linked_job = tmp_path / "latest"
+    linked_job.symlink_to(real_job)
+
+    assert resolve_trial_dir(linked_job) == trial.resolve()
+    assert resolve_trial_dirs(linked_job) == (trial.resolve(),)
+    assert read_reward(linked_job) == {"score": 1.0}
+    assert (
+        _trial_exception(resolve_trial_dir(linked_job), root=linked_job.resolve())
+        is None
+    )
+    rec = tmp_path / "rec_linked"
+    dest = record_job(linked_job, record_dir=rec, tag="linked", proof_note="ok")
+    assert (dest / "t1" / "result.json").is_file()

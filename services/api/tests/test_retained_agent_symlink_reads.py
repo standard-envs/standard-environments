@@ -9,14 +9,18 @@ from pathlib import Path
 
 import pytest
 
-from ge_api.services.results import _collect_reward_details, _read_lock_digest
+from ge_api.services.results import (
+    _collect_reward_details,
+    _read_lock_digest,
+    _read_trial_results,
+)
 from ge_api.services.retained_agent_metadata import (
     _atif_document,
     _atif_documents,
-    _open_retained_session,
     _steps_without_agent,
     collect_retained_agent_metrics,
 )
+from ge_core.harbor.safe_read import open_confined_text
 
 
 class _HangTimeout(BaseException):
@@ -90,7 +94,7 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
 
     sess_link = agent1 / "s.jsonl"
     sess_link.symlink_to(secret_session)
-    with pytest.raises(OSError), _open_retained_session(sess_link):
+    with pytest.raises(OSError), open_confined_text(sess_link):
         pass
 
     sess_fifo = agent1 / "pipe.jsonl"
@@ -98,10 +102,10 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
 
     def _open_fifo() -> None:
         """Assert opening a FIFO retained session raises OSError."""
-        with pytest.raises(OSError), _open_retained_session(sess_fifo):
+        with pytest.raises(OSError), open_confined_text(sess_fifo):
             pass
 
-    _with_alarm(2, "_open_retained_session hung on FIFO", _open_fifo)
+    _with_alarm(2, "open_confined_text hung on FIFO", _open_fifo)
 
 
 def test_symlinked_step_keeps_coverage_incomplete_and_does_not_fallback(
@@ -175,3 +179,47 @@ def test_results_ingest_helpers_refuse_symlinks(tmp_path: Path) -> None:
 
     assert _collect_reward_details(trial) == {}
     assert _read_lock_digest(trial / "lock.json") is None
+
+    # Ingestion refuses a symlinked per-trial directory pointing outside the job root.
+    outside_trial = tmp_path / "outside_trial"
+    outside_trial.mkdir()
+    (outside_trial / "result.json").write_text(
+        json.dumps(
+            {
+                "id": "leaked-trial",
+                "task_name": "task-a",
+                "trial_name": "task-a__leaked",
+                "agent_info": {"name": "codex", "model_info": {"name": "m"}},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    job_root = tmp_path / "job_root"
+    job_root.mkdir()
+    (job_root / "task-a__leaked").symlink_to(outside_trial)
+
+    ingested = _read_trial_results(job_root)
+    assert ingested.candidates == []
+    assert ingested.unreadable == 1
+
+    # An operator-linked job folder itself still ingests normally.
+    real_job = tmp_path / "real_job_ok"
+    (real_job / "task-a__good").mkdir(parents=True)
+    (real_job / "task-a__good" / "result.json").write_text(
+        json.dumps(
+            {
+                "id": "good-trial",
+                "task_name": "task-a",
+                "trial_name": "task-a__good",
+                "agent_info": {"name": "codex", "model_info": {"name": "m"}},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    linked_job = tmp_path / "latest_job"
+    linked_job.symlink_to(real_job)
+    ok_ingested = _read_trial_results(linked_job)
+    assert len(ok_ingested.candidates) == 1
+    assert ok_ingested.unreadable == 0

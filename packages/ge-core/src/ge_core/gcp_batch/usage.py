@@ -98,16 +98,15 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
 def verifier_timeouts(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose result.json records a verifier timeout;
     an unreadable result counts as none."""
+    root = job_output.resolve()
     found = 0
     # Review note (PR 1374): Harbor writes result.json only as `TrialResult` JSON
     # (trial.py, `model_dump_json`), an object whose `exception_info` is an object or
     # null, so a scalar or list here is no shape Harbor produces.
-    for result in job_output.glob("*/result.json"):
+    for result in root.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
             info = (
-                json.loads(read_confined_text(result, root=job_output)).get(
-                    "exception_info"
-                )
+                json.loads(read_confined_text(result, root=root)).get("exception_info")
                 or {}
             )
             found += info.get("exception_type") == "VerifierTimeoutError"
@@ -117,11 +116,12 @@ def verifier_timeouts(job_output: Path) -> int:
 def agent_output_counts(job_output: Path) -> tuple[int, int]:
     """Trials under Harbor's *job_output* with a result.json, and those recording no
     agent output (`agent_outputs_recorded`); an unreadable one is only a trial."""
+    root = job_output.resolve()
     trials = without = 0
-    for result in job_output.glob("*/result.json"):
+    for result in root.glob("*/result.json"):
         trials += 1
         with contextlib.suppress(OSError, ValueError):
-            recorded = json.loads(read_confined_text(result, root=job_output))
+            recorded = json.loads(read_confined_text(result, root=root))
             without += isinstance(recorded, Mapping) and not agent_outputs_recorded(
                 recorded
             )
@@ -131,10 +131,11 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
 def failed_collection_count(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose agent finished without an exception but
     whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
+    root = job_output.resolve()
     found = 0
-    for result in job_output.glob("*/result.json"):
+    for result in root.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
-            recorded = json.loads(read_confined_text(result, root=job_output))
+            recorded = json.loads(read_confined_text(result, root=root))
             # Review finding shown invalid: only the split agent phase reads this count
             # (`_collection_lost_every_gradable_trial`), and that phase runs with its
             # verifier disabled (`_agent_config`), so no verifier exception reaches it.

@@ -34,7 +34,7 @@ from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
-from ge_core.harbor.safe_read import read_confined_text
+from ge_core.harbor.safe_read import ConfinedReadRefusedError, read_confined_text
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.task import (
     RUNG_TARGETS,
@@ -319,8 +319,9 @@ def run_rung(
             judge_env_file=judge_env_file,
         )
 
-        trial_dir = _harbor.resolve_trial_dir(jobs_dir)
-        thrown = _trial_exception(trial_dir)
+        jobs_root = jobs_dir.resolve()
+        trial_dir = _harbor.resolve_trial_dir(jobs_root)
+        thrown = _trial_exception(trial_dir, root=jobs_root)
         if thrown is not None:
             return RungResult(
                 rung=rung,
@@ -411,7 +412,9 @@ def run_rung(
             )
 
 
-def _trial_exception(trial_dir: Path) -> TrialException | None:
+def _trial_exception(
+    trial_dir: Path, *, root: Path | None = None
+) -> TrialException | None:
     """The exception type Harbor recorded on the trial, if it recorded one.
 
     Harbor writes one `result.json` per trial directory with an
@@ -421,8 +424,16 @@ def _trial_exception(trial_dir: Path) -> TrialException | None:
     every one of them as a missing reward file.
     """
     path = trial_dir / "result.json"
+    read_root = (
+        root if root is not None and trial_dir.is_relative_to(root) else trial_dir
+    )
     try:
-        payload = json.loads(read_confined_text(path, root=trial_dir, encoding="utf-8"))
+        payload = json.loads(read_confined_text(path, root=read_root, encoding="utf-8"))
+    except ConfinedReadRefusedError as exc:
+        return TrialException(
+            exception_type="InvalidResultFile",
+            detail=f"refused non-regular result.json: {exc}",
+        )
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):

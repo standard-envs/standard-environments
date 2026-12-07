@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import io
 import json
 import os
 import signal
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.gcp_batch.usage import verifier_timeouts
-from ge_core.harbor import batch_evidence
+from ge_core.harbor import batch_evidence, safe_read
 from ge_core.harbor.attempt_outcome import (
     collect_agent_final_message,
     collect_agent_model_call_evidence,
@@ -309,8 +310,10 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
         is None
     )
 
-    # Bind a Unix domain socket in a short /tmp dir (AF_UNIX 108-byte limit).
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ge-sock-") as sock_tmp:
+    # Bind a Unix domain socket under ~/.cache/ge-sock (short path, <=108 bytes).
+    sock_base = Path.home() / ".cache" / "ge-sock"
+    sock_base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=sock_base, prefix="s-") as sock_tmp:
         sock_root = Path(sock_tmp)
         sock_path = sock_root / "s.sock"
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -343,3 +346,99 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
     (job_out / "t1").mkdir(parents=True)
     (job_out / "t1" / "result.json").symlink_to(secret)
     assert verifier_timeouts(job_out) == 0
+
+    # Operator-linked job_output still reads regular trials normally.
+    real_out = tmp_path / "real_job_out"
+    (real_out / "t1").mkdir(parents=True)
+    (real_out / "t1" / "result.json").write_text(
+        json.dumps({"exception_info": {"exception_type": "VerifierTimeoutError"}}),
+        encoding="utf-8",
+    )
+    linked_out = tmp_path / "latest_out"
+    linked_out.symlink_to(real_out)
+    assert verifier_timeouts(linked_out) == 1
+
+
+def test_path_subclass_overriding_read_methods_cannot_bypass_confinement(
+    tmp_path: Path,
+) -> None:
+    """A Path subclass overriding read_text/read_bytes still hits confined open."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    _, secret = _outside(tmp_path, "host.txt", "HOST-ONLY\n")
+    root = tmp_path / "confined"
+    root.mkdir()
+    link = root / "reward.json"
+    link.symlink_to(secret)
+
+    class SubPath(type(root)):
+        """Path subclass that delegates read_text and read_bytes to super()."""
+
+        def read_text(self, *args, **kwargs):
+            """Delegate text reads to Path.read_text."""
+            return super().read_text(*args, **kwargs)
+
+        def read_bytes(self):
+            """Delegate byte reads to Path.read_bytes."""
+            return super().read_bytes()
+
+    for cls in (Path, SubPath):
+        with pytest.raises(ConfinedReadRefusedError):
+            read_confined_text(cls(link), root=cls(root))
+        with pytest.raises(ConfinedReadRefusedError):
+            read_confined_bytes(cls(link), root=cls(root))
+
+    # A symlinked root directory itself is also refused by O_NOFOLLOW.
+    outside_dir = secret.parent
+    linked_root = tmp_path / "linked_trial_root"
+    linked_root.symlink_to(outside_dir)
+    with pytest.raises(ConfinedReadRefusedError):
+        read_confined_text(linked_root / "host.txt", root=linked_root)
+
+
+def test_non_posix_fallback_and_traversable_taskpath_support(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Non-POSIX fallback confines reads and non-Path Traversables open normally."""
+    root = tmp_path / "winroot"
+    (root / "sub").mkdir(parents=True)
+    good = root / "sub" / "ok.txt"
+    good.write_text("hello", encoding="utf-8")
+
+    monkeypatch.setattr(safe_read, "_USE_POSIX_DIR_FD", False)
+    assert read_confined_text(good, root=root) == "hello"
+    assert read_confined_bytes(good, root=root) == b"hello"
+    with pytest.raises(IsADirectoryError):
+        read_confined_text(root / "sub", root=root)
+    if os.name == "posix":
+        _, secret = _outside(tmp_path, "win-secret.txt", "SECRET")
+        link = root / "sub" / "link.txt"
+        link.symlink_to(secret)
+        with pytest.raises(ConfinedReadRefusedError):
+            read_confined_text(link, root=root)
+
+    class _MemoryTraversable:
+        """Minimal Traversable-like TaskPath backed by in-memory bytes."""
+
+        def is_file(self) -> bool:
+            """Report presence like Traversable.is_file."""
+            return True
+
+        def open(
+            self,
+            mode: str = "r",
+            *,
+            encoding: str | None = None,
+            errors: str | None = None,
+        ):
+            """Return an in-memory binary or text stream."""
+            del encoding, errors
+            if "b" in mode:
+                return io.BytesIO(b"traversable")
+            return io.StringIO("traversable")
+
+    mem = _MemoryTraversable()
+    assert safe_read.entry_present(mem) is True  # type: ignore[arg-type]
+    assert read_confined_text(mem) == "traversable"  # type: ignore[arg-type]
+    assert read_confined_bytes(mem) == b"traversable"  # type: ignore[arg-type]

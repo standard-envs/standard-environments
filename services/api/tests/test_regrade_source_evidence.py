@@ -9,18 +9,12 @@ import pytest
 
 
 def test_a_lock_read_outage_propagates_instead_of_reading_as_absent(
-    tmp_path,
+    tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only a missing, malformed or non-object lock reads as no digest; any other read
     error propagates, so ingest retries instead of storing an errored grade."""
+    from ge_api.services import results
     from ge_api.services.results import _read_lock_digest
-
-    class Dropped(type(tmp_path)):
-        """A tree path whose reads fail as a dropped storage connection does."""
-
-        def read_text(self, *args, **kwargs):
-            """Fail the read."""
-            raise ConnectionError("tree store connection dropped")
 
     lock = tmp_path / "lock.json"
     assert _read_lock_digest(lock) is None
@@ -30,8 +24,14 @@ def test_a_lock_read_outage_propagates_instead_of_reading_as_absent(
     digest = "sha256:" + "a" * 64
     lock.write_text(json.dumps({"task": {"digest": digest}}))
     assert _read_lock_digest(lock) == digest
+
+    def _dropped(*_args, **_kwargs) -> str:
+        """Fail the read as a dropped storage connection does."""
+        raise ConnectionError("tree store connection dropped")
+
+    monkeypatch.setattr(results, "read_confined_text", _dropped)
     with pytest.raises(ConnectionError):
-        _read_lock_digest(Dropped(lock))
+        _read_lock_digest(lock)
 
 
 def test_a_multi_trial_sources_gateway_usage_proves_nothing() -> None:

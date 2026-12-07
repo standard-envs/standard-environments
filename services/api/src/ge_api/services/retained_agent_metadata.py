@@ -6,11 +6,10 @@ import json
 import os
 import re
 from collections.abc import Generator, Iterable, Iterator, Mapping
-from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, TextIO, cast
+from typing import Any, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_core.harbor.launch_options import provider_row_for_harness
@@ -144,9 +143,8 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
         return []
     if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
         return []
-    # Keep symlinked step directories in the expected list so complete_metrics
-    # sees incomplete coverage rather than summing only the unlinked subset or
-    # falling back to root agent/; readers still refuse to traverse them.
+    # Keep linked step dirs so complete_metrics sees incomplete coverage and
+    # never falls back to root agent/; readers still refuse to traverse them.
     steps = [
         path
         for path in sorted(entries)
@@ -199,13 +197,6 @@ def _retained_session_paths(
     finally:
         for entries in pending:
             entries.close()
-
-
-@contextmanager
-def _open_retained_session(path: TaskPath) -> Iterator[TextIO]:
-    """Reject local special files and symlinks without blocking on a raced FIFO."""
-    with open_confined_text(path, encoding="utf-8") as stream:
-        yield stream
 
 
 def _local_agent_dir_is_linked(agent_dir: TaskPath) -> bool:
@@ -294,7 +285,7 @@ def _session_metrics(
                     invalid_usage = True
                     break
                 budget.remaining_bytes -= size
-            with _open_retained_session(path) as session:
+            with open_confined_text(path, encoding="utf-8") as session:
                 if not isinstance(path, ManifestPath):
                     size = os.fstat(session.fileno()).st_size
                     if size > budget.remaining_bytes:

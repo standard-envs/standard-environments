@@ -103,9 +103,10 @@ def batch_job_dir[P: TaskPath](output_dir: P) -> P | None:
 
 def read_batch_handle(job_dir: TaskPath) -> GcpBatchHandle | None:
     """The GCP Batch handle a job dir records, or None (other provider, unreadable)."""
+    resolved = job_dir.resolve() if isinstance(job_dir, Path) else job_dir
     try:
         return parse_batch_handle(
-            read_confined_text(job_dir / _HANDLE_FILE, root=job_dir)
+            read_confined_text(resolved / _HANDLE_FILE, root=resolved)
         )
     except (OSError, ValueError):
         return None
@@ -606,7 +607,11 @@ def inspect_batch_runs(
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Classify the grader-phase trials of one Batch run; *expected_task_digests*
     (the task versions the job configured) bind each grader's task."""
-    output = Path(output_dir) if isinstance(output_dir, str) else output_dir
+    output: TaskPath = (
+        Path(output_dir).resolve()
+        if isinstance(output_dir, (str, Path))
+        else output_dir
+    )
     ids = tuple(dict.fromkeys(trial_ids))
     job_dir = batch_job_dir(output)
     handle = read_batch_handle(job_dir) if job_dir is not None else None

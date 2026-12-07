@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import stat
 from collections.abc import Sequence
@@ -32,6 +33,7 @@ from ge_core.harbor.harness_registry import (
 from ge_core.harbor.safe_read import (
     ConfinedReadRefusedError,
     open_confined_bytes,
+    read_confined_bytes,
     read_confined_text,
 )
 from ge_core.models.model_shapes import is_self_hosted_judge_route
@@ -216,13 +218,19 @@ def _reject_non_regular_trial_results(job_dir: Path) -> None:
             )
 
 
-def _format_provenance_entry(name: str, secrets: Sequence[str]) -> str:
-    """Redact any secret from an agent-chosen path and escape it for Markdown."""
+def _format_provenance_code_span(name: str, secrets: Sequence[str]) -> str:
+    """Redact secrets, escape control chars, and wrap in a CommonMark code span."""
     redacted = name
     for secret in secrets:
         if secret:
             redacted = redacted.replace(secret, _REDACTED)
-    return redacted.encode("unicode_escape").decode("ascii").replace("`", "\\`")
+    escaped = redacted.encode("unicode_escape").decode("ascii")
+    fence = "`" * (
+        max((len(m.group(0)) for m in re.finditer(r"`+", escaped)), default=0) + 1
+    )
+    if escaped.startswith(("`", " ")) or escaped.endswith(("`", " ")):
+        return f"{fence} {escaped} {fence}"
+    return f"{fence}{escaped}{fence}"
 
 
 def record_job(
@@ -235,12 +243,15 @@ def record_job(
 ) -> Path:
     """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``
     without the credential channels and with every *secret* redacted."""
-    _reject_non_regular_trial_results(job_dir)
-    trials = resolve_trial_dirs(job_dir)
+    resolved_job_dir = job_dir.resolve()
+    _reject_non_regular_trial_results(resolved_job_dir)
+    trials = resolve_trial_dirs(resolved_job_dir)
     starts = []
     for trial in trials:
         payload = json.loads(
-            read_confined_text(trial / "result.json", root=job_dir, encoding="utf-8")
+            read_confined_text(
+                trial / "result.json", root=resolved_job_dir, encoding="utf-8"
+            )
         )
         stamp = payload.get("started_at") or payload.get("finished_at")
         if stamp:
@@ -249,7 +260,7 @@ def record_job(
     dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
     if dest.exists():
         raise ValueError(f"gateway smoke record already exists: {dest}")
-    skipped = _copy_regular_tree(job_dir, dest)
+    skipped = _copy_regular_tree(resolved_job_dir, dest)
     dropped = _scrub_secrets(dest, secrets)
     lines = [
         "# Provenance",
@@ -261,7 +272,9 @@ def record_job(
     ]
     for trial in sorted(trials):
         payload = json.loads(
-            read_confined_text(trial / "result.json", root=job_dir, encoding="utf-8")
+            read_confined_text(
+                trial / "result.json", root=resolved_job_dir, encoding="utf-8"
+            )
         )
         agent = payload.get("agent_info") or {}
         model = (agent.get("model_info") or {}).get("name")
@@ -274,11 +287,11 @@ def record_job(
             f"rewards {rewards}, exception {payload.get('exception_info')}"
         )
     for name in dropped:
-        entry = _format_provenance_entry(name, secrets)
-        lines.append(f"- Dropped (held gateway key material): `{entry}`")
+        entry = _format_provenance_code_span(name, secrets)
+        lines.append(f"- Dropped (held gateway key material): {entry}")
     for name in skipped:
-        entry = _format_provenance_entry(name, secrets)
-        lines.append(f"- Skipped (symlink or non-regular entry): `{entry}`")
+        entry = _format_provenance_code_span(name, secrets)
+        lines.append(f"- Skipped (symlink or non-regular entry): {entry}")
     (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return dest
 
@@ -404,10 +417,12 @@ async def run_gateway_smoke(
                 f"gateway smoke failed: {handle.error or handle.status.value}"
             )
         await runner.collect(handle)
-        trials = resolve_trial_dirs(handle.output_dir)
+        output_dir = handle.output_dir.resolve()
+        _reject_non_regular_trial_results(output_dir)
+        trials = resolve_trial_dirs(output_dir)
         if len(trials) != 1:
             raise ValueError(f"gateway smoke produced {len(trials)} trial results")
-        result_bytes = (trials[0] / "result.json").read_bytes()
+        result_bytes = read_confined_bytes(trials[0] / "result.json", root=output_dir)
         proof = gateway_smoke_proof_from_trial_result(
             result_bytes,
             harness=harness,
