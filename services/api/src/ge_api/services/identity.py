@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -28,6 +29,7 @@ from ge_api.services.account_profile import (
     write_account_profile,
 )
 from ge_api.services.identity_lifecycle import identity_lock, lock_user_identities
+from ge_api.services.workos_http import WorkOSUnavailable
 from ge_api.services.workos_users import WorkOSUser, WorkOSUsers
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import (
@@ -38,6 +40,14 @@ from ge_core.ports.identity import (
     Principal,
     Role,
 )
+
+
+class ProfileRefreshOutcome(StrEnum):
+    """Result of refreshing an existing account's profile from WorkOS."""
+
+    SKIPPED = "skipped"
+    APPLIED = "applied"
+    STALE_EMAIL = "stale_email"
 
 
 def tombstoned(user_id: sa.ColumnExpressionArgument[str]) -> sa.Exists:
@@ -483,7 +493,9 @@ class DatabasePrincipalRepository:
                 )
             )
         recovered = 0
+        failure: WorkOSUnavailable | None = None
         for subject in subjects:
+            claimed_at = datetime.now(UTC)
             async with self._sessions() as session, session.begin():
                 row = await session.get(Identity, (provider, subject))
                 stored = await session.get(User, row.user_id) if row else None
@@ -491,13 +503,30 @@ class DatabasePrincipalRepository:
                     continue
                 user_id, lookup_email = stored.user_id, stored.email
                 if not await claim_profile_lookup(
-                    session, provider, subject, datetime.now(UTC)
+                    session, provider, subject, claimed_at
                 ):
                     continue
             # Serial and unbounded on purpose: on 2026-10-26 production had 4
             # identities and 0 due, each asked at most once per 5-minute cooldown
             # with a 2 s deadline, so the pass cannot hold up deletion polling.
-            profile = await self._workos_users.get(provider, subject)
+            try:
+                profile = await self._workos_users.get(
+                    provider, subject, raise_on_error=True
+                )
+            except WorkOSUnavailable as exc:
+                async with self._sessions() as session, session.begin():
+                    await session.execute(
+                        sa.update(Identity)
+                        .where(
+                            Identity.provider == provider,
+                            Identity.subject == subject,
+                            Identity.profile_lookup_at == claimed_at,
+                        )
+                        .values(profile_lookup_at=None)
+                    )
+                if failure is None:
+                    failure = exc
+                continue
             if profile is None:
                 continue
             async with self._sessions() as session, session.begin():
@@ -510,37 +539,47 @@ class DatabasePrincipalRepository:
                     token_email=None,
                     lookup_email=lookup_email,
                 )
+        if failure is not None:
+            raise failure
         return recovered
 
-    async def refresh_existing_profile(self, provider: str, subject: str) -> bool:
+    async def refresh_existing_profile(
+        self, provider: str, subject: str
+    ) -> ProfileRefreshOutcome:
         """Refresh an existing active mapping from WorkOS; never create or resurrect."""
         if self._workos_users is None:
-            return False
+            return ProfileRefreshOutcome.SKIPPED
         async with self._sessions() as session:
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
-                return False
+                return ProfileRefreshOutcome.SKIPPED
             row = await session.get(Identity, (provider, subject))
             stored = await session.get(User, row.user_id) if row is not None else None
             if stored is None:
-                return False
+                return ProfileRefreshOutcome.SKIPPED
             user_id, lookup_email = stored.user_id, stored.email
         profile = await self._workos_users.get(provider, subject, raise_on_error=True)
         if profile is None:
-            return False
+            return ProfileRefreshOutcome.SKIPPED
         async with self._sessions() as session, session.begin():
             await identity_lock(session, f"{provider}\n{subject}")
             if await session.get(IdentityDeletion, (provider, subject)) is not None:
-                return False
+                return ProfileRefreshOutcome.SKIPPED
             current = await session.get(Identity, (provider, subject))
             if current is None or current.user_id != user_id:
-                return False
-            return await apply_workos_profile(
+                return ProfileRefreshOutcome.SKIPPED
+            current_user = await session.get(User, user_id, populate_existing=True)
+            if current_user is None:
+                return ProfileRefreshOutcome.SKIPPED
+            if current_user.email not in (lookup_email, profile.email):
+                return ProfileRefreshOutcome.STALE_EMAIL
+            await apply_workos_profile(
                 session,
                 user_id,
                 profile,
                 token_email=None,
                 lookup_email=lookup_email,
             )
+            return ProfileRefreshOutcome.APPLIED
 
     async def principal_for_identity(
         self, provider: str, subject: str, *, session_id: str | None = None

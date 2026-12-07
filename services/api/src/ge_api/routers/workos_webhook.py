@@ -14,7 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.deps import ApiConfig, CoreServices
-from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity import (
+    DatabasePrincipalRepository,
+    ProfileRefreshOutcome,
+)
 from ge_api.services.identity_lifecycle import (
     IdentityLifecycle,
     SessionRevokedEvent,
@@ -122,7 +125,9 @@ async def _refresh_user_profile(hint: _Hint) -> int:
         hint.sessions,
         workos_users=WorkOSUsers(hint.api_key, hint.provider, transport=hint.transport),
     )
-    await repository.refresh_existing_profile(hint.provider, event.data.id)
+    outcome = await repository.refresh_existing_profile(hint.provider, event.data.id)
+    if outcome is ProfileRefreshOutcome.STALE_EMAIL:
+        return status.HTTP_503_SERVICE_UNAVAILABLE
     return status.HTTP_200_OK
 
 

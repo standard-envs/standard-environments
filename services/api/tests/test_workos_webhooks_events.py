@@ -26,6 +26,7 @@ from ge_api.db.tables.identity import (
 )
 from ge_api.routers.workos_webhook import workos_webhook
 from ge_api.services import identity as identity_service
+from ge_api.services import identity_sync
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import IdentityLifecycle
 from ge_api.services.identity_sync import InvitationSnapshotStale, sync_identities
@@ -35,7 +36,9 @@ from ge_api.services.invitation_expiry import (
 )
 from ge_api.services.people import store_invitation
 from ge_api.services.worker_wakes import worker_wakes
+from ge_api.services.workos_http import WorkOSUnavailable
 from ge_api.services.workos_invitations import Invitation
+from ge_api.services.workos_users import WorkOSUsers
 from ge_core.config import IdentitySettings
 
 IDENTITY = IdentitySettings(
@@ -129,17 +132,17 @@ async def test_user_updated_webhook_refreshes_existing_account_with_pre_fetch_em
                 "lookup_email": lookup_email,
             }
         )
+        user.email = profile.email
         return True
 
     def respond(request: httpx.Request) -> httpx.Response:
-        """Simulate a concurrent email change during the WorkOS lookup."""
+        """Serve the authoritative WorkOS user profile."""
         assert request.url.path == "/user_management/users/user_alice"
-        user.email = "newer-signin@example.com"
         return httpx.Response(
             200,
             json={
                 "id": "user_alice",
-                "email": "stale-workos@example.com",
+                "email": "workos-updated@example.com",
                 "first_name": "Alice",
                 "last_name": "Updated",
             },
@@ -164,7 +167,7 @@ async def test_user_updated_webhook_refreshes_existing_account_with_pre_fetch_em
     assert applied == [
         {
             "user_id": "ge-alice",
-            "email": "stale-workos@example.com",
+            "email": "workos-updated@example.com",
             "first_name": "Alice",
             "token_email": None,
             "lookup_email": "old@example.com",
@@ -256,15 +259,22 @@ async def test_user_updated_rejects_malformed_body() -> None:
     assert caught.value.status_code == 400
 
 
-async def test_user_updated_guards_email_update_on_prefetch_email(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("concurrent_email", "expected_status"),
+    [
+        ("changed-during-fetch@example.com", 503),
+        ("workos-new@example.com", 200),
+    ],
+)
+async def test_user_updated_guards_email_update_and_retries_on_concurrent_change(
+    monkeypatch: pytest.MonkeyPatch, concurrent_email: str, expected_status: int
 ) -> None:
-    """`apply_workos_profile` binds the pre-fetch `User.email` in its CASE guard."""
+    """Moved email writes nothing and returns 503; equal email returns 200."""
     session = MagicMock()
     user_row = SimpleNamespace(user_id="ge-alice", email="old@example.com")
 
     async def get(model, _key, **_kwargs):
-        """Return existing identity and pre-fetch email."""
+        """Return existing identity and current user row."""
         if model is Identity:
             return SimpleNamespace(user_id="ge-alice")
         if model is User:
@@ -285,7 +295,7 @@ async def test_user_updated_guards_email_update_on_prefetch_email(
 
     def respond(_request: httpx.Request) -> httpx.Response:
         """Simulate a concurrent email write while the WorkOS fetch is in flight."""
-        user_row.email = "changed-during-fetch@example.com"
+        user_row.email = concurrent_email
         return httpx.Response(
             200,
             json={
@@ -306,12 +316,158 @@ async def test_user_updated_guards_email_update_on_prefetch_email(
 
     response = await workos_webhook(request, api, services)
 
-    assert response.status_code == 200
-    assert len(compiled_queries) == 1
-    sql, params = compiled_queries[0]
-    assert "IS NOT DISTINCT FROM" in sql
-    assert "old@example.com" in params.values()
-    assert "changed-during-fetch@example.com" not in params.values()
+    assert response.status_code == expected_status
+    if expected_status == 503:
+        assert compiled_queries == []
+    else:
+        assert len(compiled_queries) == 1
+        sql, params = compiled_queries[0]
+        assert "IS NOT DISTINCT FROM" in sql
+        assert "old@example.com" in params.values()
+
+
+async def test_recover_missing_profiles_releases_failed_claim_and_continues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """503 releases its claim, fills other subjects, and raises; 404 does not raise."""
+    users = {
+        "ge-alice": SimpleNamespace(
+            user_id="ge-alice", email="a@example.com", first_name=None, last_name="A"
+        ),
+        "ge-bob": SimpleNamespace(
+            user_id="ge-bob", email="b@example.com", first_name=None, last_name="B"
+        ),
+        "ge-carol": SimpleNamespace(
+            user_id="ge-carol", email="c@example.com", first_name=None, last_name="C"
+        ),
+    }
+    identities = {
+        (PROVIDER, "user_alice"): SimpleNamespace(user_id="ge-alice"),
+        (PROVIDER, "user_bob"): SimpleNamespace(user_id="ge-bob"),
+        (PROVIDER, "user_carol"): SimpleNamespace(user_id="ge-carol"),
+    }
+    session = MagicMock()
+    session.scalars = AsyncMock(return_value=["user_alice", "user_bob", "user_carol"])
+
+    async def get(model, key, **_kwargs):
+        """Return test identity and user rows."""
+        if model is Identity:
+            return identities.get(key)
+        if model is User:
+            return users.get(key)
+        return None
+
+    released: list[tuple[str, dict[str, object]]] = []
+
+    async def execute(stmt):
+        """Capture UPDATE statements releasing failed lookup claims."""
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        released.append((str(compiled), dict(compiled.params)))
+        return SimpleNamespace()
+
+    session.get = AsyncMock(side_effect=get)
+    session.execute = AsyncMock(side_effect=execute)
+    sessions = _session_holder(session)
+    applied: list[str] = []
+    claimed: dict[str, datetime] = {}
+
+    async def fake_claim(_session, _provider, subject, now):
+        """Record each claimed subject and timestamp."""
+        claimed[subject] = now
+        return True
+
+    async def fake_apply(_session, user_id, _profile, **_kw):
+        """Record which users had profiles applied."""
+        applied.append(user_id)
+        return True
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Fail Alice (503), 404 Carol, succeed Bob."""
+        if request.url.path.endswith("/user_alice"):
+            return httpx.Response(503, json={})
+        if request.url.path.endswith("/user_carol"):
+            return httpx.Response(404, json={})
+        return httpx.Response(
+            200,
+            json={
+                "id": "user_bob",
+                "email": "b@example.com",
+                "first_name": "Bob",
+                "last_name": "B",
+            },
+        )
+
+    monkeypatch.setattr(identity_service, "claim_profile_lookup", fake_claim)
+    monkeypatch.setattr(identity_service, "apply_workos_profile", fake_apply)
+    repo = DatabasePrincipalRepository(
+        sessions,
+        workos_users=WorkOSUsers(
+            API_KEY, PROVIDER, transport=httpx.MockTransport(respond)
+        ),
+    )
+
+    with pytest.raises(WorkOSUnavailable):
+        await repo.recover_missing_profiles()
+
+    assert applied == ["ge-bob"]
+    assert len(released) == 1
+    sql, params = released[0]
+    assert "UPDATE identities SET profile_lookup_at=" in sql
+    assert "user_alice" in params.values()
+    assert claimed["user_alice"] in params.values()
+
+    released.clear()
+    session.scalars = AsyncMock(return_value=["user_carol"])
+    assert await repo.recover_missing_profiles() == 0
+    assert released == []
+
+
+async def test_sync_identities_persists_cursor_before_raising_profile_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`sync_identities` runs invitations and stores cursor before raising."""
+    state = PeopleDirectoryState(
+        state_id="directory",
+        owner_key="audience:owner",
+        invitation_epoch=1,
+        snapshot_issued=0,
+        snapshot_stored=0,
+        interval_seconds=300,
+        configured=True,
+    )
+    session = MagicMock()
+    session.get = AsyncMock(
+        side_effect=lambda model, *_a, **_k: (
+            state if model is PeopleDirectoryState else None
+        )
+    )
+    session.execute = AsyncMock()
+    sessions = _session_holder(session)
+    drain_mock = AsyncMock(return_value=0)
+    revocations_mock = AsyncMock(return_value=0)
+    pending_mock = AsyncMock(return_value=[INVITE])
+    monkeypatch.setattr(IdentityLifecycle, "drain", drain_mock)
+    monkeypatch.setattr(IdentityLifecycle, "drain_revocations", revocations_mock)
+    monkeypatch.setattr(
+        DatabasePrincipalRepository,
+        "recover_missing_profiles",
+        AsyncMock(side_effect=WorkOSUnavailable("users 503")),
+    )
+    store_mock = AsyncMock(return_value=identity_sync.InvitationSnapshotOutcome.STORED)
+    monkeypatch.setattr(identity_sync, "store_directory_state", store_mock)
+
+    with pytest.raises(WorkOSUnavailable):
+        await sync_identities(
+            sessions,
+            IDENTITY,
+            API_KEY,
+            invitations=SimpleNamespace(pending=pending_mock),
+        )
+
+    drain_mock.assert_awaited_once()
+    revocations_mock.assert_awaited_once()
+    pending_mock.assert_awaited_once()
+    store_mock.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

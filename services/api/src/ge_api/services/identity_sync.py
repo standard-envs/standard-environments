@@ -14,6 +14,7 @@ from ge_api.services.people import (
     begin_invitation_snapshot,
     store_directory_state,
 )
+from ge_api.services.workos_http import WorkOSUnavailable
 from ge_api.services.workos_invitations import (
     InvitationRefused,
     InvitationsUnavailable,
@@ -94,7 +95,16 @@ async def sync_identities(
     repository = DatabasePrincipalRepository(
         sessions, workos_users=WorkOSUsers(api_key, provider)
     )
-    filled = await repository.recover_missing_profiles()
+    profile_error: WorkOSUnavailable | None = None
+    filled = 0
+    try:
+        filled = await repository.recover_missing_profiles()
+    except WorkOSUnavailable as exc:
+        logger.warning(
+            "identity sync failed to recover profiles after %s",
+            type(exc).__name__,
+        )
+        profile_error = exc
     pending = None
     captured = None
     token = None
@@ -123,6 +133,8 @@ async def sync_identities(
             replace_epoch=captured,
             snapshot_token=token,
         )
+    if profile_error is not None:
+        raise profile_error
     if invitation_error is not None:
         raise invitation_error
     if outcome is InvitationSnapshotOutcome.EPOCH_MOVED:
