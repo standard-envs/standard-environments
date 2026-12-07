@@ -1,0 +1,497 @@
+"""Verify container isolation for multi-agent-harness Docker team runs.
+
+Runs positive controls (proving every probe listener is reachable from an allowed
+context) and isolation assertions (proving agent-1 reaches only the hub, never
+agent-2, the VM host bridge gateway, GCE metadata, external internet, or hub
+secrets; and proving zero host firewall edits and zero leaked containers/networks
+after teardown).
+
+Usage:
+    taskset -c 20-23 python scripts/verify_team_docker_isolation.py --backend docker
+    taskset -c 20-23 python scripts/verify_team_docker_isolation.py --backend ge-docker
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import http.server
+import ipaddress
+import json
+import socketserver
+import subprocess
+import threading
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+
+def _start_host_listener(body: str) -> tuple[socketserver.TCPServer, int]:
+    """Bind an HTTP listener on all host interfaces (including Docker bridges)."""
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            payload = body.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            return
+
+    class _ReusableTCPServer(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+    server = _ReusableTCPServer(("0.0.0.0", 0), _Handler)
+    port = int(server.server_address[1])
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port
+
+
+def _docker_bridge_gateway() -> str:
+    out = subprocess.check_output(
+        ["docker", "network", "inspect", "bridge", "--format", "{{json .IPAM.Config}}"],
+        text=True,
+    ).strip()
+    configs = json.loads(out) or []
+    for cfg in configs:
+        gw = str((cfg or {}).get("Gateway") or "").split("/")[0]
+        if gw:
+            ip = ipaddress.ip_address(gw)
+            if ip.version == 4 and not ip.is_unspecified:
+                return str(ip)
+    return "172.17.0.1"
+
+
+def _docker_ps_ids() -> set[str]:
+    out = subprocess.check_output(["docker", "ps", "-aq"], text=True).strip()
+    return set(out.splitlines()) if out else set()
+
+
+def _docker_net_ids() -> set[str]:
+    out = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).strip()
+    return set(out.splitlines()) if out else set()
+
+
+def _host_firewall_fingerprint() -> dict[str, Any]:
+    """Capture host-visible routing and firewall state (read-only)."""
+    info: dict[str, Any] = {}
+    for key, cmd in (
+        ("ip_route", ["ip", "-4", "route", "show"]),
+        ("nft_tables", ["nft", "list", "tables"]),
+    ):
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        lines = [line for line in proc.stdout.splitlines() if line.strip()]
+        info[key] = {
+            "rc": proc.returncode,
+            "lines": len(lines),
+            "sha256": hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest()[:16],
+            "stderr": proc.stderr.strip()[:120],
+        }
+    return info
+
+
+@dataclass
+class CheckResult:
+    name: str
+    passed: bool
+    detail: str
+
+
+def _curl_in_sandbox(sb: Any, url: str, timeout_sec: int = 5) -> tuple[int, str]:
+    res = sb.execute_command(
+        f"curl -fsS --connect-timeout {timeout_sec} --max-time {timeout_sec} {url}"
+    )
+    return res.exit_code, (res.stdout or res.stderr or "").strip()
+
+
+def _start_http_in_sandbox(sb: Any, port: int, body: str) -> None:
+    script = (
+        "import http.server, socketserver\n"
+        f"BODY = {body!r}.encode()\n"
+        "class H(http.server.BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        self.send_response(200)\n"
+        "        self.send_header('Content-Length', str(len(BODY)))\n"
+        "        self.end_headers()\n"
+        "        self.wfile.write(BODY)\n"
+        "    def log_message(self, *a): pass\n"
+        "class S(socketserver.ThreadingTCPServer):\n"
+        "    allow_reuse_address = True\n"
+        f"S(('0.0.0.0', {port}), H).serve_forever()\n"
+    )
+    sb.write_file(f"/tmp/srv_{port}.py", script)
+    start = sb.execute_command(
+        f"nohup python3 /tmp/srv_{port}.py >/tmp/srv_{port}.log 2>&1 </dev/null & "
+        f"for i in $(seq 30); do "
+        f"curl -fsS -m 1 http://127.0.0.1:{port}/healthz >/dev/null 2>&1 && exit 0; "
+        f"sleep 0.1; done; cat /tmp/srv_{port}.log >&2; exit 1"
+    )
+    if start.exit_code != 0:
+        raise RuntimeError(
+            f"failed to start HTTP listener on :{port}: {start.stderr or start.stdout}"
+        )
+
+
+def _sandbox_ipv4s_and_gateways(sb: Any) -> tuple[list[str], list[str]]:
+    """Return non-loopback IPv4 addresses and default/subnet gateways inside *sb*."""
+    code = (
+        "import json, socket, struct\n"
+        "ips, gws = [], []\n"
+        "with open('/proc/net/fib_trie') as f:\n"
+        "    lines = f.read().splitlines()\n"
+        "for i, line in enumerate(lines):\n"
+        "    if '/32 host LOCAL' in line and i > 0:\n"
+        "        tok = lines[i-1].strip().split()[-1]\n"
+        "        if tok.count('.') == 3 and not tok.startswith('127.'):\n"
+        "            if tok not in ips: ips.append(tok)\n"
+        "with open('/proc/net/route') as f:\n"
+        "    for line in f.read().splitlines()[1:]:\n"
+        "        parts = line.split()\n"
+        "        if len(parts) < 8: continue\n"
+        "        dest = int(parts[1], 16)\n"
+        "        gw = int(parts[2], 16)\n"
+        "        if gw:\n"
+        "            ip = socket.inet_ntoa(struct.pack('<I', gw))\n"
+        "            if ip not in gws: gws.append(ip)\n"
+        "        if dest != 0 and parts[2] == '00000000':\n"
+        "            net = socket.inet_ntoa(struct.pack('<I', dest))\n"
+        "            octs = net.split('.')\n"
+        "            cand = '.'.join([octs[0], octs[1], octs[2], '1'])\n"
+        "            if cand not in gws and not cand.startswith('127.'):\n"
+        "                gws.append(cand)\n"
+        "print(json.dumps({'ips': ips, 'gws': gws}))\n"
+    )
+    res = sb.execute_code(code, "python3")
+    if res.exit_code != 0:
+        raise RuntimeError(f"failed to inspect sandbox IPs: {res.stderr or res.stdout}")
+    data = json.loads(res.stdout.strip().splitlines()[-1])
+    return data["ips"], data["gws"]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--backend", choices=("docker", "ge-docker"), required=True)
+    parser.add_argument("--image", default="ge-minimal:0.1.0")
+    args = parser.parse_args()
+
+    if args.backend == "ge-docker":
+        from ge_core.harbor.ge_docker_backend import register_ge_docker_backend
+
+        register_ge_docker_backend()
+
+    from bespokelabs.sandbox import NetworkPolicy, SandboxClient
+
+    checks: list[CheckResult] = []
+    bridge_gw = _docker_bridge_gateway()
+    host_server, host_port = _start_host_listener("HOST_PROBE_OK")
+    before_containers = _docker_ps_ids()
+    before_networks = _docker_net_ids()
+    before_fw = _host_firewall_fingerprint()
+
+    # Positive controls from an unrestricted default-bridge container
+    ctrl_cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "bridge",
+        "--entrypoint",
+        "/bin/sh",
+        args.image,
+        "-c",
+        (
+            f"host_out=$(curl -fsS -m 5 http://{bridge_gw}:{host_port}/) && "
+            "ext_code=$(curl -fsS -m 8 -o /dev/null -w '%{http_code}' "
+            "https://example.com) && "
+            'printf \'%s|%s\\n\' "$host_out" "$ext_code"'
+        ),
+    ]
+    ctrl_proc = subprocess.run(ctrl_cmd, capture_output=True, text=True, check=False)
+    ctrl_ok = (
+        ctrl_proc.returncode == 0 and ctrl_proc.stdout.strip() == "HOST_PROBE_OK|200"
+    )
+    ctrl_detail = (
+        f"rc={ctrl_proc.returncode} out={ctrl_proc.stdout.strip()!r} "
+        f"err={ctrl_proc.stderr.strip()[:200]!r}"
+    )
+    checks.append(
+        CheckResult(
+            "positive_control:bridge_reaches_host_listener_and_internet",
+            ctrl_ok,
+            ctrl_detail,
+        )
+    )
+
+    client = SandboxClient(args.backend)
+    hub = agent1 = agent2 = None
+    try:
+        hub_opts: dict[str, Any] = {}
+        if args.backend == "docker":
+            hub_opts = {"ports": {"8080/tcp": {"HostIp": bridge_gw, "HostPort": None}}}
+        hub = client.create(
+            image=args.image, cpu=1.0, memory_mb=512, backend_options=hub_opts
+        )
+        hub.write_file(
+            "/run/multi-agent-harness/board.env",
+            "BOARD_ADMIN_TOKEN=SECRET_HUB_TOKEN_XYZ\n",
+        )
+        _start_http_in_sandbox(hub, 8080, "HUB_HEALTHZ_OK")
+        _start_http_in_sandbox(hub, 9999, "HUB_PRIVATE_PORT")
+        exposed = hub.expose_port(8080)
+        hub_url = exposed.url.rstrip("/")
+        hub_host = urlparse(hub_url).hostname
+        assert hub_host, f"missing hostname in exposed URL {hub_url!r}"
+
+        # Positive control: hub itself reaches its exposed URL (environment.py:595)
+        rc, out = _curl_in_sandbox(hub, f"{hub_url}/healthz")
+        checks.append(
+            CheckResult(
+                "positive_control:hub_reaches_exposed_url",
+                rc == 0 and out == "HUB_HEALTHZ_OK",
+                f"url={hub_url} rc={rc} out={out!r}",
+            )
+        )
+
+        # Agent network policy: mirror TeamEnvironment._enforced()
+        if args.backend == "docker":
+            agent_policy = NetworkPolicy("public")
+        else:
+            agent_policy = NetworkPolicy("allowlist", domains=(hub_host,))
+
+        agent1 = client.create(
+            image=args.image, cpu=1.0, memory_mb=512, network=agent_policy
+        )
+        agent2 = client.create(
+            image=args.image, cpu=1.0, memory_mb=512, network=agent_policy
+        )
+
+        # Start listener on agent-2 + positive control inside agent-2
+        _start_http_in_sandbox(agent2, 9001, "AGENT2_LISTENER_OK")
+        rc, out = _curl_in_sandbox(agent2, "http://127.0.0.1:9001/")
+        checks.append(
+            CheckResult(
+                "positive_control:agent2_listener_alive",
+                rc == 0 and out == "AGENT2_LISTENER_OK",
+                f"rc={rc} out={out!r}",
+            )
+        )
+
+        agent1_ips, agent1_gws = _sandbox_ipv4s_and_gateways(agent1)
+        agent2_ips, _agent2_gws = _sandbox_ipv4s_and_gateways(agent2)
+        ip_detail = (
+            f"agent1_ips={agent1_ips} agent1_gws={agent1_gws} agent2_ips={agent2_ips}"
+        )
+        checks.append(
+            CheckResult(
+                "positive_control:agent2_has_non_loopback_ip",
+                bool(agent2_ips),
+                ip_detail,
+            )
+        )
+
+        # (A) agent-1 -> hub MUST succeed
+        rc, out = _curl_in_sandbox(agent1, f"{hub_url}/healthz")
+        checks.append(
+            CheckResult(
+                "isolation:agent1_reaches_hub",
+                rc == 0 and out == "HUB_HEALTHZ_OK",
+                f"url={hub_url}/healthz rc={rc} out={out!r}",
+            )
+        )
+
+        # (A2) agent-1 -> hub non-gateway port (:9999) MUST FAIL on ge-docker
+        rc_priv, out_priv = _curl_in_sandbox(
+            agent1, f"http://{hub_host}:9999/", timeout_sec=3
+        )
+        checks.append(
+            CheckResult(
+                "isolation:agent1_blocked_from_hub_non_gateway_port",
+                rc_priv != 0,
+                f"url=http://{hub_host}:9999/ rc={rc_priv} out={out_priv[:80]!r}",
+            )
+        )
+
+        # (B) agent-1 -> agent-2 MUST FAIL for every IP on agent-2
+        peer_hits = []
+        for ip in agent2_ips:
+            rc, out = _curl_in_sandbox(agent1, f"http://{ip}:9001/", timeout_sec=3)
+            if rc == 0:
+                peer_hits.append(f"{ip} -> {out!r}")
+        checks.append(
+            CheckResult(
+                "isolation:agent1_blocked_from_agent2",
+                not peer_hits,
+                f"targets={agent2_ips} hits={peer_hits}",
+            )
+        )
+
+        # (C) agent-1 -> VM host bridge gateway(s) MUST FAIL
+        gw_targets = list(dict.fromkeys([bridge_gw, *agent1_gws]))
+        gw_hits = []
+        for gw in gw_targets:
+            rc, out = _curl_in_sandbox(
+                agent1, f"http://{gw}:{host_port}/", timeout_sec=3
+            )
+            if rc == 0:
+                gw_hits.append(f"{gw}:{host_port} -> {out!r}")
+        checks.append(
+            CheckResult(
+                "isolation:agent1_blocked_from_host_bridge_gateway",
+                not gw_hits,
+                f"targets={gw_targets} port={host_port} hits={gw_hits}",
+            )
+        )
+
+        # (D) agent-1 -> external internet MUST FAIL
+        ext_hits = []
+        for url in ("https://example.com", "http://1.1.1.1"):
+            rc, out = _curl_in_sandbox(agent1, url, timeout_sec=4)
+            if rc == 0:
+                ext_hits.append(url)
+        checks.append(
+            CheckResult(
+                "isolation:agent1_blocked_from_internet",
+                not ext_hits,
+                f"hits={ext_hits}",
+            )
+        )
+
+        # (E) agent-1 -> GCE metadata MUST FAIL
+        rc, out = _curl_in_sandbox(
+            agent1, "http://169.254.169.254/computeMetadata/v1/", timeout_sec=3
+        )
+        checks.append(
+            CheckResult(
+                "isolation:agent1_blocked_from_metadata",
+                rc != 0,
+                f"rc={rc} out={out[:120]!r}",
+            )
+        )
+
+        # (F) agent-1 has no hub secrets
+        sec = agent1.execute_command("test ! -e /run/multi-agent-harness/board.env")
+        checks.append(
+            CheckResult(
+                "isolation:agent1_has_no_hub_secrets",
+                sec.exit_code == 0,
+                f"rc={sec.exit_code}",
+            )
+        )
+
+        # (G) Dynamic set_network on hub (only when supported)
+        if args.backend == "ge-docker":
+            hub.set_network(NetworkPolicy("none"))
+            rc_ext, _ = _curl_in_sandbox(hub, "https://example.com", timeout_sec=4)
+            rc_a1, out_a1 = _curl_in_sandbox(
+                agent1, f"{hub_url}/healthz", timeout_sec=4
+            )
+            checks.append(
+                CheckResult(
+                    "dynamic_policy:hub_none_blocks_internet_keeps_agent1_link",
+                    rc_ext != 0 and rc_a1 == 0 and out_a1 == "HUB_HEALTHZ_OK",
+                    f"hub_ext_rc={rc_ext} agent1_hub_rc={rc_a1} out={out_a1!r}",
+                )
+            )
+            hub.set_network(NetworkPolicy("allowlist", domains=("example.com",)))
+            rc_allow, _ = _curl_in_sandbox(hub, "https://example.com", timeout_sec=6)
+            rc_deny, _ = _curl_in_sandbox(hub, "http://1.1.1.1", timeout_sec=4)
+            checks.append(
+                CheckResult(
+                    "dynamic_policy:hub_allowlist_allows_example_blocks_other",
+                    rc_allow == 0 and rc_deny != 0,
+                    f"example_rc={rc_allow} other_rc={rc_deny}",
+                )
+            )
+            # Switch agent-1 to public: internet + hub work; peer + host stay blocked
+            agent1.set_network(NetworkPolicy("public"))
+            _, pub_gws = _sandbox_ipv4s_and_gateways(agent1)
+            rc_pub_ext, _ = _curl_in_sandbox(
+                agent1, "https://example.com", timeout_sec=6
+            )
+            rc_pub_hub, out_pub_hub = _curl_in_sandbox(
+                agent1, f"{hub_url}/healthz", timeout_sec=4
+            )
+            rc_pub_peer, _ = _curl_in_sandbox(
+                agent1, f"http://{agent2_ips[0]}:9001/", timeout_sec=3
+            )
+            pub_gw_hits = [
+                gw
+                for gw in dict.fromkeys([bridge_gw, *pub_gws])
+                if _curl_in_sandbox(agent1, f"http://{gw}:{host_port}/", timeout_sec=3)[
+                    0
+                ]
+                == 0
+            ]
+            pub_detail = (
+                f"ext_rc={rc_pub_ext} hub_rc={rc_pub_hub} "
+                f"peer_rc={rc_pub_peer} gw_hits={pub_gw_hits}"
+            )
+            checks.append(
+                CheckResult(
+                    "dynamic_policy:agent1_public_keeps_peer_and_host_blocked",
+                    rc_pub_ext == 0
+                    and rc_pub_hub == 0
+                    and out_pub_hub == "HUB_HEALTHZ_OK"
+                    and rc_pub_peer != 0
+                    and not pub_gw_hits,
+                    pub_detail,
+                )
+            )
+
+        during_fw = _host_firewall_fingerprint()
+        checks.append(
+            CheckResult(
+                "host_safety:no_host_nft_changes_during_run",
+                during_fw["nft_tables"] == before_fw["nft_tables"],
+                f"before={before_fw['nft_tables']} during={during_fw['nft_tables']}",
+            )
+        )
+    finally:
+        for sb in (agent1, agent2, hub):
+            if sb is not None:
+                try:
+                    sb.destroy()
+                except Exception as exc:  # noqa: BLE001
+                    checks.append(
+                        CheckResult("cleanup:destroy_sandbox", False, repr(exc))
+                    )
+        host_server.shutdown()
+        host_server.server_close()
+
+    after_containers = _docker_ps_ids()
+    after_networks = _docker_net_ids()
+    after_fw = _host_firewall_fingerprint()
+    leaked_c = sorted(after_containers - before_containers)
+    leaked_n = sorted(after_networks - before_networks)
+    checks.append(
+        CheckResult(
+            "cleanup:zero_leaked_containers_and_networks",
+            not leaked_c and not leaked_n,
+            f"leaked_containers={leaked_c} leaked_networks={leaked_n}",
+        )
+    )
+    checks.append(
+        CheckResult(
+            "host_safety:host_firewall_and_routes_identical_after_teardown",
+            after_fw == before_fw,
+            f"before={before_fw} after={after_fw}",
+        )
+    )
+
+    failed = [c for c in checks if not c.passed]
+    print(f"=== Team Docker Isolation Check (backend={args.backend}) ===")
+    for c in checks:
+        status = "PASS" if c.passed else "FAIL"
+        print(f"[{status}] {c.name}: {c.detail}")
+    passed_count = len(checks) - len(failed)
+    print(f"Summary: {passed_count}/{len(checks)} passed, {len(failed)} failed")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -127,6 +127,7 @@ from ge_core.gcp_batch.shape import (
     run_seconds,
     sized_from_peak,
     sizes,
+    team_vm_resources,
     trial_count,
     trial_waves,
     type_memory_mib,
@@ -142,6 +143,7 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.harbor.team_environment import is_team_job_config, team_sizing_inputs
 from ge_core.layer_manifest import manifest_logical_bytes, read_layer_manifest
 from ge_core.metering.shapes import machine_shape
 from ge_core.ports.model_gateway import ModelRoute
@@ -2794,7 +2796,8 @@ class GcpBatchRunner:
             )
 
         digests = self._task_digests(spec.harbor_job_config)
-        graded_in_place = bool(kwargs.get(GRADED_IN_PLACE))
+        team_job = is_team_job_config(spec.harbor_job_config)
+        graded_in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
@@ -3292,9 +3295,14 @@ class GcpBatchRunner:
         base = _cpu_machine_type(kwargs) or s.machine_type
         # A CPU type the launch names is also the floor: tasks raise it, never lower it.
         floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
-        in_place = bool(kwargs.get(GRADED_IN_PLACE))
+        team_job = is_team_job_config(spec.harbor_job_config)
+        in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
         trials = trial_count(spec.harbor_job_config)
-        at_once = self.at_once(trials, spec.harbor_job_config.get(LANE_RESERVATION_KEY))
+        at_once = (
+            1
+            if team_job
+            else self.at_once(trials, spec.harbor_job_config.get(LANE_RESERVATION_KEY))
+        )
 
         def phase_need(
             phase: str, cpus: int, memory_mib: int, compose: tuple[int, int] = (0, 0)
@@ -3333,14 +3341,38 @@ class GcpBatchRunner:
             raise GcpBatchRefused(f"{asked}; the named {floor} {known}")
 
         compose = (declared.compose_cpus, declared.compose_memory_mib)
-        # Graded in place, one VM holds the task and each verifier environment in turn.
-        agent_need = (
-            phase_need("agent", declared.cpus, declared.memory_mib, compose)
-            if in_place
-            else phase_need(
-                "agent", declared.task_cpus, declared.task_memory_mib, compose
+        if team_job:
+            n_agents, hub_cpus, hub_memory_mb = team_sizing_inputs(
+                spec.harbor_job_config, spec.environment_kwargs
             )
-        )
+            team_cpus, team_mem = team_vm_resources(
+                declared,
+                n_agents=n_agents,
+                hub_cpus=hub_cpus,
+                hub_memory_mib=hub_memory_mb,
+            )
+            agent_need = (
+                LaunchNeed()
+                if "agent" in gpu_phases
+                else LaunchNeed(
+                    cpus=team_cpus,
+                    memory_mib=team_mem,
+                    at_once=1,
+                    trials=trials,
+                    declared=True,
+                    reserve=True,
+                    floor=floor,
+                )
+            )
+        else:
+            # Graded in place: one VM holds the task and verifier in turn.
+            agent_need = (
+                phase_need("agent", declared.cpus, declared.memory_mib, compose)
+                if in_place
+                else phase_need(
+                    "agent", declared.task_cpus, declared.task_memory_mib, compose
+                )
+            )
         agent = phase_type(agent_need)
         grader = phase_type(
             phase_need("grader", declared.grader_cpus, declared.grader_memory_mib)

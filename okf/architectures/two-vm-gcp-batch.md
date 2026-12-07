@@ -65,6 +65,9 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/batch_evidence.py"
   - "images/batch-runner/Dockerfile"
   - "scripts/build_batch_runner_image.py"
+  - "packages/ge-core/src/ge_core/harbor/ge_docker_backend.py"
+  - "packages/ge-core/src/ge_core/harbor/team_environment.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/shape.py"
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/benchmark-onboarding.md"
   - "docs/implementation/central-image-registry.md"
@@ -1237,3 +1240,10 @@ operator CLI (`ge-api gcpbatch reconcile`, which keeps default `live_only=False`
 ## Skill2Env (removed)
 
 Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-authoring.md)), and no phase runner uses the Batch adapter for it. `GcpBatchRunner.client_channels()`, which shared the estate's client bundle with such runners, stays and only tests call it.
+
+## Multi-Sandbox Team Runner (`ge-docker`, 2026-12-07, STA-571)
+
+Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=True`, `at_once=1`) so the shared verifier grades the hub's team repository and board state directly. The batch-runner image stages pinned `bespokelabs-sandbox` (`a96416dd5b86`, `--no-deps`), `docker==7.1.0` (locked in `uv.lock`), the pinned `multi-agent-harness` checkout (`dbec43ff757c`, `harness/` at `/opt/ge/multi-agent-harness` via `.pth` so `hubruntime.build_wheel()` reads `pyproject.toml` unmodified), and a pre-baked hub runtime archive (`/opt/ge/hub-runtime.tar` carrying SHA-256-verified `uv 0.11.28`, managed Python 3.12, and the `hub-constraints.txt` venv). `GeDockerSession.expose_port()` extracts `/opt/ge/hub-runtime.tar` into the hub container before `TeamEnvironment._install_runtime()` runs, eliminating runtime downloads from `astral.sh` and PyPI.
+
+1. **Isolation (`ge_core.harbor.ge_docker_backend`):** `GeTeamEnvironment` registers `ge-docker` in `bespokelabs.sandbox.backends.BACKENDS` inside the Harbor subprocess and delegates unmodified to `multi_agent_harness.harbor.environment:TeamEnvironment` with `backend="ge-docker"` and `hub_size_at="start"`. Each hub and agent container shares its own network namespace with a pre-staged `harbor-egress-sidecar` (`sidecar_local_name()`) while dropping `NET_ADMIN`/`NET_RAW` on the workload container. Each agent attaches to the hub over its own `--internal` Docker bridge (`ge-team-link-<id>`), reaches only the hub gateway port (`:8080`, enforced by an in-netns `nft` table `ge_team_hub_port`), and is blocked from peer agents, VM host bridge gateways (`!gateway` in `network-policy bypass`), GCE metadata (`169.254.169.254`), and unapproved internet hosts. All packet rules live inside container network namespaces; the host firewall is never modified, and removing the containers removes all rules. Command execution uses blocking `docker exec` (no polling).
+2. **VM sizing (`ge_core.gcp_batch.shape.team_vm_resources`):** Team jobs size the VM to `n_agents * agent_cpus + hub_cpus` and `n_agents * agent_memory_mib + hub_memory_mib + HOST_RESERVE_MIB` (`2048 MiB`, with `1` vCPU / `2048 MiB` defaults per container when `task.toml` omits `[environment]` limits), always at `at_once=1`.

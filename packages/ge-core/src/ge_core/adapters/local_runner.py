@@ -96,6 +96,14 @@ from ge_core.harbor.task_env import (
     job_required_host_vars,
     verifier_fills,
 )
+from ge_core.harbor.team_environment import (
+    TEAM_AGENT_IMPORT_PATH,
+    TEAM_AGENT_NAME,
+    TEAM_ENVIRONMENT_IMPORT_PATH,
+    admit_team_agent_kwargs,
+    is_team_job_config,
+    team_environment_kwargs,
+)
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
@@ -656,36 +664,45 @@ class LocalHarborRunner:
             if not _flat_scalar_mapping(agent.get("kwargs")):
                 raise UnsafeModelRoute("Harbor agent kwargs must be flat scalars")
             if agent.get("kwargs"):
-                version = _admit_harness_version(agent["name"], agent["kwargs"])
-                other, continuation = split_continuation_kwargs(
-                    agent["name"], agent["kwargs"]
-                )
-                # Declared, policy-admitted options reach Harbor (2026-09-14), plus
-                # the continuation row's exact shape when the job recorded it, and
-                # the run's sampling for an agent whose row takes it.
-                try:
-                    other, sampling = split_sampling_kwargs(agent["name"], other)
-                    agent["kwargs"] = {
-                        **admit_launch_options(agent["name"], other),
-                        **sampling,
-                    }
-                    if continuation:
-                        if agent["name"] not in _continuation_applied(config):
-                            raise LaunchOptionRefused(
-                                f"{agent['name']} continuation is not recorded"
+                if agent["name"] == TEAM_AGENT_NAME:
+                    try:
+                        agent["kwargs"] = admit_team_agent_kwargs(agent["kwargs"])
+                    except ValueError as exc:
+                        raise UnsafeModelRoute(str(exc)) from exc
+                else:
+                    version = _admit_harness_version(agent["name"], agent["kwargs"])
+                    other, continuation = split_continuation_kwargs(
+                        agent["name"], agent["kwargs"]
+                    )
+                    # Declared, policy-admitted options reach Harbor (2026-09-14), plus
+                    # the continuation row's exact shape when the job recorded it, and
+                    # the run's sampling for an agent whose row takes it.
+                    try:
+                        other, sampling = split_sampling_kwargs(agent["name"], other)
+                        agent["kwargs"] = {
+                            **admit_launch_options(agent["name"], other),
+                            **sampling,
+                        }
+                        if continuation:
+                            if agent["name"] not in _continuation_applied(config):
+                                raise LaunchOptionRefused(
+                                    f"{agent['name']} continuation is not recorded"
+                                )
+                            agent["kwargs"].update(
+                                admit_continuation_kwargs(agent["name"], continuation)
                             )
-                        agent["kwargs"].update(
-                            admit_continuation_kwargs(agent["name"], continuation)
-                        )
-                except LaunchOptionRefused as exc:
-                    raise UnsafeModelRoute(str(exc)) from exc
-                agent["kwargs"].update(version)
+                    except LaunchOptionRefused as exc:
+                        raise UnsafeModelRoute(str(exc)) from exc
+                    agent["kwargs"].update(version)
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
-            binding = custom_agent_binding(agent["name"])
-            if binding is not None:
-                load_custom_agent_class(binding)
-                agent["import_path"] = binding.import_path
+            if agent["name"] == TEAM_AGENT_NAME:
+                agent["import_path"] = TEAM_AGENT_IMPORT_PATH
+            else:
+                binding = custom_agent_binding(agent["name"])
+                if binding is not None:
+                    load_custom_agent_class(binding)
+                    agent["import_path"] = binding.import_path
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
@@ -697,15 +714,22 @@ class LocalHarborRunner:
             self._source_image_builds
             or "source_build_images" in spec.environment_kwargs
         )
-        environment["import_path"] = (
-            "ge_core.harbor.source_environment:SourceDockerEnvironment"
-            if source_image_builds
-            else (
-                "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
-                if environment["type"] == "docker"
-                else None
+        team_job = is_team_job_config(config)
+        if team_job:
+            environment["import_path"] = TEAM_ENVIRONMENT_IMPORT_PATH
+            environment["kwargs"] = team_environment_kwargs(
+                environment.get("kwargs") or {}
             )
-        )
+        else:
+            environment["import_path"] = (
+                "ge_core.harbor.source_environment:SourceDockerEnvironment"
+                if source_image_builds
+                else (
+                    "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+                    if environment["type"] == "docker"
+                    else None
+                )
+            )
         setup_hosts = list(environment.get("extra_allowed_hosts") or [])
         model_hosts: set[str] = set()
         # Harbor applies these hosts only to allowlist and no-network tasks, whether
@@ -743,7 +767,7 @@ class LocalHarborRunner:
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],
             }
-        if source_image_builds:
+        if not team_job and source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {
@@ -756,12 +780,16 @@ class LocalHarborRunner:
                     self._source_build_registry_token_path
                 ),
             }
-        elif environment["type"] == "docker" and (
-            aliases := {
-                alias: ref
-                for alias, ref in frozen_images(spec.environment_kwargs).items()
-                if alias != ref
-            }
+        elif (
+            not team_job
+            and environment["type"] == "docker"
+            and (
+                aliases := {
+                    alias: ref
+                    for alias, ref in frozen_images(spec.environment_kwargs).items()
+                    if alias != ref
+                }
+            )
         ):
             # The daemon is shared: builds and services read the digest, never the tag.
             # Review (Codex, PR 666) asked that admission also find aliases in files
@@ -770,7 +798,7 @@ class LocalHarborRunner:
             # to pin, and no published compose file carries a tag.
             environment["import_path"] = _PINNED_ENVIRONMENT
             environment["kwargs"] = {"frozen_images": aliases}
-        if environment["import_path"] is not None:
+        if not team_job and environment["import_path"] is not None:
             requested = HarborEnvironmentConfig.model_validate(environment)
             # Pinned Harbor rejects SSH on imports before building Docker; our adapter
             # restores the factory's request (stream or record) after that check.
@@ -783,7 +811,9 @@ class LocalHarborRunner:
                 "auto_mounting": True,
             }
         config["environment"] = environment
-        if self._n_concurrent_trials is not None:
+        if team_job:
+            config["n_concurrent_trials"] = 1
+        elif self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 

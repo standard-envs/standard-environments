@@ -306,6 +306,35 @@ def phase_seconds(
 #: Memory a one-trial VM keeps beside the task for Docker, the runner, the egress
 #: sidecar and image builds: an assumption until measured host use replaces it.
 HOST_RESERVE_MIB = 2048
+#: Default per-container size when a team task omits `[environment]` cpus/memory_mb.
+DEFAULT_TEAM_CONTAINER_CPUS = 1
+DEFAULT_TEAM_CONTAINER_MEMORY_MIB = 2048
+
+
+def team_vm_resources(
+    task: DeclaredTask,
+    *,
+    n_agents: int,
+    hub_cpus: int | None = None,
+    hub_memory_mib: int | None = None,
+) -> tuple[int, int]:
+    """Sum `(vcpus, memory_mib)` for `n_agents` agent containers plus one hub.
+
+    Caller adds `HOST_RESERVE_MIB` via `sized_for(..., at_once=1, reserve=True)`.
+    """
+    if n_agents < 1:
+        raise ValueError(f"n_agents must be >= 1, got {n_agents}")
+    agent_cpus = task.task_cpus or task.cpus or DEFAULT_TEAM_CONTAINER_CPUS
+    agent_mem = (
+        task.task_memory_mib or task.memory_mib or DEFAULT_TEAM_CONTAINER_MEMORY_MIB
+    )
+    eff_hub_cpus = hub_cpus if hub_cpus and hub_cpus > 0 else agent_cpus
+    eff_hub_mem = hub_memory_mib if hub_memory_mib and hub_memory_mib > 0 else agent_mem
+    return (
+        n_agents * agent_cpus + eff_hub_cpus,
+        n_agents * agent_mem + eff_hub_mem,
+    )
+
 
 #: Trials Harbor runs at once when a job sets no `n_concurrent_trials` (`JobConfig`).
 HARBOR_CONCURRENT_TRIALS = 4

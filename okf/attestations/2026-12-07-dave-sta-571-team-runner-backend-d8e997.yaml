@@ -1,0 +1,21 @@
+- note: "okf/architectures/lane-contract.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T16:07:46.567222Z"
+  kind: reread
+  status: pass
+  method: "Read the new Multi-sandbox team runs section against local_runner.py, team_environment.py, ge_docker_backend.py, and gcp_batch_runner.py; verified 17/17 Docker isolation probes and mocked unit tests."
+  details: "Documented team-agent ge-docker multi-sandbox team runner on gcpbatch and docker dev lanes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T16:07:49.454269Z"
+  kind: reread
+  status: pass
+  method: "Read the new Multi-Sandbox Team Runner section against ge_docker_backend.py, team_environment.py, shape.py, gcp_batch_runner.py, images/batch-runner/Dockerfile, and scripts/build_batch_runner_image.py; verified 17/17 Docker isolation probes and 169 unit tests."
+  details: "Documented ge-docker netns sidecar isolation, per-agent --internal links, batch-runner toolchain staging, and team VM sizing."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T16:18:41.846951Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated Multi-Sandbox Team Runner section covering pre-baked /opt/ge/hub-runtime.tar seeding in Dockerfile and ge_docker_backend._seed_hub_runtime; verified tests and uv offline check."
+  details: "Added pre-baked hub runtime archive details to avoid runtime astral.sh/PyPI downloads."
