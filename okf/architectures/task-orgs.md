@@ -49,8 +49,8 @@ covers:
   - "services/api/src/ge_api/routers/orgs.py"
   - "services/api/src/ge_api/db/tables/orgs.py"
   - "services/api/migrations/versions/20261010_orgs.py"
-  - "web/src/app/(app)/settings/organizations.tsx"
-  - "web/src/app/(app)/settings/organizations.test.tsx"
+  - "web/src/app/(app)/settings/task-orgs.tsx"
+  - "web/src/app/(app)/settings/task-orgs.test.tsx"
   - "web/src/data/orgs-client.ts"
   - "web/src/data/orgs-hooks.ts"
 ---
@@ -95,7 +95,9 @@ A user is a member of an org through either of these:
 
 GitHub's `/user/installations` lists every installation the user can reach: the Organization's members, and also outside collaborators on any one of its repositories. So a GitHub link admits both. Connecting GitHub under Settings › Repositories records the grant, and a reconnect refreshes it and marks the org list stale in the browser. After a GitHub App reinstall, which keeps the login but changes the installation, the owner unlinks and links again. The link keys on the installation id, not the login. Logins can be renamed and reused, and a new org under an old login gets a different installation. Someone who leaves the GitHub org stops counting once their grant is 30 days old.
 
-## Settings › Organizations
+## Settings › Task orgs
+
+The tab's section id is `task-orgs` (`settings-sections.ts`) and its label is Task orgs, which leaves the Organizations name for billing organizations. `settings?section=organizations` still opens it until the billing tab ships (`SECTION_ALIASES`). Its in-app guide keeps the slug `settings-organizations`, because a new slug would add a second page beside the seeded one. The guide's title, text and target keys (`settings-task-orgs*`) change when an operator next runs Update and publish.
 
 `/orgs` backs the section. All routes need the contributor role. Changes also need a browser session: an API key is refused (403, "this change takes a signed-in browser session, not an API key"), because membership outlives the key (TM-01). Only an owner changes an org (otherwise 409); an org the caller is not in is a 404:
 

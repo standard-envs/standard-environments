@@ -1,0 +1,35 @@
+- note: "okf/architectures/organizations.md"
+  by: "agent2/sta-65-e"
+  at: "2026-12-07T17:27:31.829369Z"
+  kind: reread
+  status: pass
+  method: "Read the Rollout boundary paragraph against settings-sections.ts (the task-orgs row and the SECTION_ALIASES entry) and its test. The rest of the note was read but not checked against code in this change."
+  details: "The Rollout boundary paragraph now says the task-org tab is Settings \u2192 Task orgs (section id task-orgs) and that settings?section=organizations still opens it until the billing tab ships."
+- note: "okf/architectures/task-orgs.md"
+  by: "agent2/sta-65-e"
+  at: "2026-12-07T17:27:32.944477Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against settings-sections.ts, settings-surface.tsx, docs-targets.ts, docs_seed/settings-organizations.json and docs_seed.py (_known_slugs, update_guides slug lookup). The covers paths were checked against git mv. The rest of the note was not re-read."
+  details: "The Settings section is retitled Task orgs and gains a paragraph on the section id, the old URL, and why the guide keeps its slug; the covers paths follow the renamed component and test."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent2/sta-65-e"
+  at: "2026-12-07T17:28:14.071314Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for organizations, task org, task-orgs, settings-organizations, settings?section and Create an org. No hit. The rest of the note was not read."
+  details: "Named because docs_seed/credentials.json and docs_seed/settings-organizations.json changed (title, text and target keys of the task orgs guide)."
+- note: "okf/architectures/task-qa.md"
+  by: "agent2/sta-65-e"
+  at: "2026-12-07T17:28:16.787490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for organizations, task-orgs, settingsSectionFrom, SECTION_ALIASES and settings?section. The only hits are its two covers entries for these files. The rest of the note was not read."
+  details: "Named because settings-sections.ts and settings-surface.tsx changed (the organizations row became task-orgs and gained a retired-id alias)."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agent2/sta-65-e"
+  at: "2026-12-07T17:28:18.668884Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for organizations, task-orgs, settings-organizations and settings?section. Read lines 132-144, which say the reader ignores a binding whose key is not in DOCS_TARGETS and reveals a settings?section target by pushing its URL; both still hold. The rest of the note was not read."
+  details: "Named because docs-targets.ts and docs-reader.test.tsx changed (three settings-organizations target keys became settings-task-orgs)."

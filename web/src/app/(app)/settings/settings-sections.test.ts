@@ -43,12 +43,16 @@ describe("settings sections", () => {
     expect(activity).toMatchObject({ label: "Activity", audience: "owner" });
   });
 
-  it("shows Organizations only to accounts that can write, since its routes need it", () => {
-    const orgs = SETTINGS_SECTIONS.find((section) => section.id === "organizations");
-    expect(orgs?.audience).toBe("write");
+  it("shows Task orgs only to accounts that can write, since its routes need it", () => {
+    const orgs = SETTINGS_SECTIONS.find((section) => section.id === "task-orgs");
+    expect(orgs).toMatchObject({ label: "Task orgs", audience: "write" });
     expect(sectionVisibleTo("write", { isAdmin: false, isOwner: false, canWrite: false })).toBe(false);
     expect(sectionVisibleTo("write", { isAdmin: false, isOwner: false, canWrite: true })).toBe(true);
   });
+});
+
+it("opens Task orgs from the old organizations link", () => {
+  expect(settingsSectionFrom("organizations")).toBe("task-orgs");
 });
 
 it("sends a retired Private skill revisions link to the default section", () => {

@@ -19,7 +19,7 @@ function resetChanges(changes: ReturnType<typeof useOrgChanges>) {
 }
 
 /** The orgs the user publishes tasks under: claim one, manage members, link GitHub. */
-export function Organizations() {
+export function TaskOrgs() {
   const { identity } = useIdentity();
   const { canWrite } = capabilitiesFor(identity);
   const orgs = useOrgs(identity.userId);
@@ -54,7 +54,7 @@ export function Organizations() {
       </p>
 
       {canWrite ? (
-        <section data-docs-target="settings-organizations-create" tabIndex={-1} className="surface-card space-y-3 p-4">
+        <section data-docs-target="settings-task-orgs-create" tabIndex={-1} className="surface-card space-y-3 p-4">
           <h2 className="text-[12.5px] font-medium">Create an org</h2>
           <div className="flex flex-wrap items-end gap-4 text-[12px]">
             <label className="grid gap-1">
@@ -109,7 +109,7 @@ export function Organizations() {
         </section>
       ) : null}
 
-      <section data-docs-target="settings-organizations-members" tabIndex={-1} className="space-y-3">
+      <section data-docs-target="settings-task-orgs-members" tabIndex={-1} className="space-y-3">
         {orgs.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
         {orgs.data && orgs.data.orgs.length === 0 ? (
           <p className="text-[11.5px] text-faint">

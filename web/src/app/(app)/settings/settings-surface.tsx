@@ -35,7 +35,7 @@ import { GatewayCallRecords } from "./gateway-call-records";
 import { Plugins } from "./plugins";
 import { People } from "./people";
 import { Profile } from "./profile";
-import { Organizations } from "./organizations";
+import { TaskOrgs } from "./task-orgs";
 import { Repositories } from "./repositories";
 import {
   SETTINGS_SECTIONS,
@@ -57,7 +57,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
     </>
   ),
   repositories: () => <Repositories />,
-  organizations: () => <Organizations />,
+  "task-orgs": () => <TaskOrgs />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
   plugins: () => <Plugins />,

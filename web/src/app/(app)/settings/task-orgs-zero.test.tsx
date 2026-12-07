@@ -10,7 +10,7 @@ import type { ZeroGithubGrant, ZeroOrg } from "@/lib/zero-reads";
 import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 
-import { Organizations } from "./organizations";
+import { TaskOrgs } from "./task-orgs";
 
 /** The replica's org answers this test holds, set per case. */
 const replica = vi.hoisted(/** The replica's org answers this test holds, set per case. */ () => ({
@@ -45,7 +45,7 @@ const IDENTITY = { ...identityStore.PRESETS.contributor, email: "me@example.test
 function page(client: QueryClient) {
   return (
     <QueryClientProvider client={client}>
-      <IdentityProvider initialIdentity={IDENTITY}><Organizations /></IdentityProvider>
+      <IdentityProvider initialIdentity={IDENTITY}><TaskOrgs /></IdentityProvider>
     </QueryClientProvider>
   );
 }

@@ -7,7 +7,7 @@ export const SETTINGS_SECTIONS = [
   { id: "credentials", label: "Credentials", audience: "all" },
   { id: "api-keys", label: "API keys", audience: "all" },
   { id: "repositories", label: "Repositories", audience: "all" },
-  { id: "organizations", label: "Organizations", audience: "write" },
+  { id: "task-orgs", label: "Task orgs", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
   { id: "plugins", label: "Plugins", audience: "all" },
@@ -20,9 +20,14 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 export const DEFAULT_SETTINGS_SECTION: SettingsSection = "credentials";
 
+/** Retired section ids that open a current section, one row each; drop a row when a live section takes its id. */
+const SECTION_ALIASES = new Map<string | undefined, SettingsSection>([["organizations", "task-orgs"]]);
+
+/** The section a URL's `section` names, following a retired id to its current one. */
 export function settingsSectionFrom(requested: string | undefined): SettingsSection {
+  const id = SECTION_ALIASES.get(requested) ?? requested;
   return (
-    SETTINGS_SECTIONS.find((section) => section.id === requested)?.id ??
+    SETTINGS_SECTIONS.find((section) => section.id === id)?.id ??
     DEFAULT_SETTINGS_SECTION
   );
 }
