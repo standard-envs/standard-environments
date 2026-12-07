@@ -562,6 +562,31 @@ it("waits for a change after a Model rows refusal", /** An HTTP refusal stays vi
   expect(reads.pages).toHaveLength(before + 2);
 });
 
+/** Run *change*, then let React Query's batched notification draw it. */
+const drawn = (change: () => Promise<unknown>) => act(/** Flush the notification too. */ async () => {
+  await change();
+  await new Promise(/** Yield one task. */ (resolve) => setTimeout(resolve));
+});
+
+it("keeps refused Model rows hidden through an outage and a cache write", /** Only a REST answer may bring back rows the server refused. */ async () => {
+  const { rename, original } = modelRowsResponses();
+  const client = await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await waitFor(/** Wait for the page before refusing it. */ () => expect(shownModelRow("Early window")).toBeInTheDocument());
+  const { queryKey } = client.getQueryCache().getAll().find(/** Select the Model rows read. */ (query) => query.queryKey.at(-1) === "analyze-rows")!;
+
+  for (const status of [403, 503]) {
+    rename(/** Refuse the page, then fail without an answer. */ () => { throw new CustomBenchmarkRequestError("No answer", status); });
+    await drawn(/** Read the page again. */ () => client.refetchQueries({ queryKey }));
+    expect(shownModelRow("Early window"), `ANALYZE_MODEL_ROWS_${status}`).toBeNull();
+  }
+  await drawn(/** Write rows no server answered. */ async () => { client.setQueryData(queryKey, original); });
+  expect(shownModelRow("Early window"), "ANALYZE_MODEL_ROWS_CACHE_WRITE").toBeNull();
+
+  rename();
+  await act(/** Let the server answer. */ () => client.refetchQueries({ queryKey }));
+  await waitFor(/** Wait for the allowed rows. */ () => expect(shownModelRow(RENAMED_MODEL)).toBeInTheDocument());
+});
+
 it("keeps the viewed Model row report open when another group is renamed", /** The report belongs to the row whose analysis was opened. */ async () => {
   const { rename } = modelRowsResponses();
   await openLiveModelRows("custom", RECIPIENT_DEFINITION);

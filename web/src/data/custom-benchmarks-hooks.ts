@@ -1,5 +1,5 @@
 import type { Role } from "@/contracts";
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { accessFailure, ownAccessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { type QueryClient, type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -661,9 +661,11 @@ function useCustomBenchmarkRestFallback({
     query.data !== undefined &&
     (latchedRefusal === undefined || latestDataOrder > latchedRefusal.refusalOrder);
   const recordedRefusal = zeroDataPresent && !confirmedSuccess ? latchedRefusal : undefined;
+  // Review finding (an identity change leaves Zero's rows up) shown invalid: a changed identity
+  // gets a new query client, and only another read's refusal leaves the 401 stand-in.
   const postZeroRefused =
     zeroDataPresent &&
-    ((query.isError && accessFailure(query.error) && errorOrder > activeSnapshotOrder) ||
+    ((query.isError && ownAccessFailure(query.error) && errorOrder > activeSnapshotOrder) ||
       recordedRefusal !== undefined);
   const restDataPostZero = matchingRestState?.dataPostZero;
   const restZeroAccessKey = matchingRestState?.dataZeroAccessKey ?? "";
@@ -677,7 +679,7 @@ function useCustomBenchmarkRestFallback({
         /** Keep refusal and detail override metadata synchronized with the settled QueryCache state. */
         (current) => {
           const hasActiveAccessError =
-            query.isError && accessFailure(query.error) && errorOrder > activeSnapshotOrder;
+            query.isError && ownAccessFailure(query.error) && errorOrder > activeSnapshotOrder;
           const nextRefusal = resolveNextRefusal(
             current?.refusal,
             accessKey,

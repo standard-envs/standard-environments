@@ -37,6 +37,12 @@ export type GroupOwnerClient = {
 /** A dataset's group route. */
 const datasetGroups = (datasetId: string) => `/datasets/${encodeURIComponent(datasetId)}/leaderboard/groups`;
 
+/** What one refusal hides of an owner's Standard comparison: its group list, or one group's page at every order and offset. */
+export const groupScopes = {
+  summary: (ownerKey: readonly unknown[]) => [...ownerKey, "groups-summary"],
+  page: (ownerKey: readonly unknown[], groupId: string | null, partitionId: string | null) => [...ownerKey, { groupId, partitionId }],
+};
+
 /** Every kind of group owner; a new kind is one row here, not a branch in the bar or editor. */
 export const GROUP_OWNERS: Record<GroupOwnerKind, GroupOwnerClient> = {
   custom: {

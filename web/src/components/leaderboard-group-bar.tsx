@@ -3,18 +3,18 @@
 import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { useBenchmarkQuery } from "@/lib/benchmark-query";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
-import { groupChangedAt, pageReadResult, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
+import { groupChangedAt, hiddenResult, pageReadResult, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
-import { GROUP_OWNERS, type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+import { GROUP_OWNERS, groupScopes, type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGroups } from "@/data/custom-benchmark-leaderboard";
 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
@@ -37,7 +37,6 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   keepComparisonFocus?: boolean;
 }) {
   const queryClient = useQueryClient();
-  useObserveQueryRefusals();
   const owner = GROUP_OWNERS[ownerKind];
   const ownerKey = owner.key(devUserId, benchmarkId);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -85,13 +84,14 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);
   // Read beside the Zero page, not before it: the selector fills a moment after the table appears.
-  const summaryKey = [...ownerKey, "groups-summary", ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
-  const groupsQuery = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
+  const summaryScope = groupScopes.summary(ownerKey);
+  const summaryKey = [...summaryScope, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
+  const summaryRead = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
     placeholderData: /** Retain the prior summary only for this owner when not access-refused. */ (previous, previousQuery) =>
-      partialMatchKey(previousQuery?.queryKey ?? [], [...ownerKey, "groups-summary"]) &&
+      partialMatchKey(previousQuery?.queryKey ?? [], summaryScope) &&
       !isQueryAccessRefused(previousQuery) &&
-      !isQueryScopeAccessRefused(queryClient, { queryKey: [...ownerKey, "groups-summary"] })
+      !isQueryScopeAccessRefused(queryClient, { queryKey: summaryScope })
         ? previous
         : undefined,
     queryFn: /** Load visible comparison metadata. */ ({ signal }) => owner.summary(benchmarkId, signal),
@@ -108,7 +108,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
     summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),
   ], summaryKey);
-  const summaryRefusal = accessFailure(groupsQuery.error) ? groupsQuery.error : null;
+  const summaryRefused = useQueryScopeAccessRefused(summaryScope);
+  const groupsQuery = summaryRefused ? hiddenResult<Awaited<ReturnType<typeof owner.summary>>>(summaryRead) : summaryRead;
+  useReadRefusedAgain(enabled && summaryRefused, summaryRead, live.row);
   // Same key, read again: a new key starts pending, and the page read gated on it refetches each time it settles.
   useRefreshComparisonMetadata(enabled ? changedAt : 0, summaryKey);
   useLayoutEffect(/** Retire pending editor loads when the grant changes or this view closes. */ () => {
@@ -206,7 +208,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }
   }
 
-  const effectiveGroupId = groupId ?? groupsQuery.data?.groups[0]?.group_id ?? null;
+  const ownerScope = JSON.stringify(ownerKey), listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
+  const [first, setFirst] = useState<{ owner: string; id: string | null }>();
+  if (listedFirst !== undefined && (first?.owner !== ownerScope || first.id !== listedFirst)) setFirst({ owner: ownerScope, id: listedFirst });
+  // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only
+  // while the list is hidden, and the list's next answer replaces it.
+  // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
+  const effectiveGroupId = groupId ?? (first?.owner === ownerScope ? first.id : null);
+  const pageScope = groupScopes.page(ownerKey, effectiveGroupId, partitionId);
+  const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
   const fullScope = JSON.stringify([devUserId, benchmarkId, ownerKind, effectiveGroupId, partitionId, revision, offset, sortKey, live.row?.pageId]);
@@ -220,8 +230,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter };
   const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
   const [unsettledAsked, setUnsettledAsked] = useState("");
-  const restEnabled = enabled && !summaryRefusal && navigationRestored && (groupId !== null || !groupsQuery.isPending)
-    && (needsFullPage || !live.page) && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : live.fallbackReady)
+  // Only a REST read shows a refused page again, so it runs whatever Zero holds and, once its group is known, whatever the list answers.
+  const restEnabled = enabled && (!summaryRefused || (pageRefused && effectiveGroupId !== null)) && navigationRestored && (effectiveGroupId !== null || !groupsQuery.isPending)
+    && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
     && (!owner.groupRequired || effectiveGroupId !== null);
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.
@@ -241,7 +252,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       return !needsFullPage &&
         partialMatchKey(previousQuery?.queryKey ?? [], comparisonPrefix) &&
         !isQueryAccessRefused(previousQuery) &&
-        !isQueryScopeAccessRefused(queryClient, { queryKey: comparisonPrefix })
+        !isQueryScopeAccessRefused(queryClient, { queryKey: pageScope })
         ? previous
         : undefined;
     },
@@ -255,24 +266,27 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     });
     return /** Discard a queued latch for the old view. */ () => {active = false;};
   }, [unsettledFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
-  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage);
+  useReadRefusedAgain(pageRefused && restEnabled, restQuery, live.row);
+  useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage && !pageRefused);
   useLiveSubjects([
     restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
   ], restKey);
-  const maskedRest = maskRefusedQueryResult(queryClient, restKey, restQuery);
-  const result = pageReadResult(maskedRest, needsFullPage || maskedRest !== restQuery ? undefined : live.page, freshAfter, live.updatedAt);
-  const query = summaryRefusal ? {
-    ...result, data: undefined, error: summaryRefusal, status: "error", isError: true,
-    isPending: false, isSuccess: false, isPlaceholderData: false, isLoadingError: true, isRefetchError: false,
-    isLoading: false, isInitialLoading: false,
-  } as const : result;
+  // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
+  // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
+  const query = summaryRefused ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
+    : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
-  const groupSettings = summaryRefusal ? undefined : groupsQuery.data;
+  /** Read the list again and, once it answers, the page refused beside it. */
+  const retryList = async () => {
+    const list = await summaryRead.refetch();
+    if (list.isSuccess && pageRefused && restEnabled) await restQuery.refetch({ cancelRefetch: false });
+  };
+  const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}
-    {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void groupsQuery.refetch()}>Retry groups</button></p>}
+    {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void retryList()}>Retry groups</button></p>}
     {groupSettings && <>
       {groupId !== null && !selectedGroup && <p role="status">The linked group is not available. <button onClick={/** Recover a removed or unseen group by clearing both selectors. */ () => chooseComparison(null)}>Show available groups</button></p>}
       {groupSettings.groups.length === 0 && <p role="status">No run group yet. Create one from runs that have already finished to see this benchmark&apos;s statistics.</p>}
@@ -303,8 +317,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  const retry = summaryRefusal ? groupsQuery.refetch : query.refetch;
-  return { settings, query, groupsQuery, retry, summaryRefusal, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, groupsQuery, retry: summaryRefused ? retryList : query.refetch, summaryRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

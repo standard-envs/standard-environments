@@ -11,7 +11,7 @@ import type { BenchmarkSource } from "@/data/run-groups-client";
 import { useIdentity } from "@/lib/identity";
 import { replaceUrl } from "@/lib/url-view";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 const STATE_LABEL: Record<IssueState, string> = { open: "Open", resolved: "Resolved", dismissed: "Dismissed" };
 
@@ -101,7 +101,7 @@ export function AnalyzeIssues({ source, reports, canRefine = false }: { source: 
   // *canRefine*: this viewer may open Task QA on the benchmark, as its owner or an admin.
   const refinable = canRefine && source.kind === "custom";
   const issuesOptions = issuesQuery(identity.userId, source, reports.map((report) => `${report.analysisId}:${report.status}`).join(), queryClient);
-  const listed = useQuery(issuesOptions);
+  const listed = maskRefusedQueryResult(queryClient, issuesOptions.queryKey, useQuery(issuesOptions));
   const issues = listed.data ?? [];
   // A report's findings are recorded after it reads ready, a dismissal moves its issue's row, and a deleted report takes its
   // issues: the projection and each of those writes notify the benchmark's one subject, which outlives the raising report.

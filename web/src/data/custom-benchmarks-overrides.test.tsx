@@ -3,6 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { BenchmarkSession } from "@/lib/benchmark-session";
 import * as identityStore from "@/lib/identity-store";
 import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
@@ -213,6 +214,35 @@ it("masks Zero header immediately when the cache provider marks the detail query
   hook.rerender();
   expect(hook.result.current.data?.name).toBe("Zero Secret");
   expect(hook.result.current.data?.canEdit).toBe(false);
+});
+
+it("keeps the Zero header through another benchmark's 403, then hides it on its own", /** Verify the session-wide purge is not read as this benchmark's refusal. */ async () => {
+  const benchmarkId = "5d0c1e2f-0000-4000-8000-00000000c0de";
+  const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(forbidden);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Purge benchmark reads the way the signed-in app does. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}><BenchmarkSession>{children}</BenchmarkSession></QueryClientProvider>;
+  }
+
+  zeroBenchmarkMock.value = zeroCustomBenchmark({ ownerId: "other-owner", name: "Still Shared" });
+  const hook = renderHook(/** Render the benchmark Zero serves. */ () => useCustomBenchmark("viewer-1", benchmarkId, 0), { wrapper: Wrapper });
+  const detail = client.getQueryCache().find({ queryKey: customBenchmarkKeys.detail("viewer-1", benchmarkId), exact: true });
+
+  await act(/** Refuse a different benchmark. */ async () => {
+    await client.fetchQuery({ queryKey: customBenchmarkKeys.detail("viewer-1", "another"), queryFn: /** Answer 403. */ () => Promise.reject(forbidden) }).catch(/** Expected. */ () => {});
+  });
+  await waitFor(/** The purge reached this benchmark's read. */ () => expect(detail?.state.error).toMatchObject({ status: 401, purged: true }));
+  hook.rerender();
+  expect(hook.result.current.data?.name).toBe("Still Shared");
+  expect(hook.result.current.error).toBeNull();
+
+  await act(/** Refuse this benchmark itself. */ async () => {
+    await hook.result.current.refetch();
+  });
+  await waitFor(/** Its own refusal hides it. */ () => expect(hook.result.current.data).toBeUndefined());
+  expect(hook.result.current.error).toBe(forbidden);
 });
 
 it("keeps an active Zero row visible on mount even when QueryCache holds an older 404 error", /** Verify pre-existing QueryCache refusal on mount precedes initial Zero snapshot. */ () => {

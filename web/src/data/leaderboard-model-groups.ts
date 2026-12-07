@@ -52,6 +52,12 @@ export function modelGroupKey(ownerKind: GroupOwnerKind, userId: string, ownerId
   return [...GROUP_OWNERS[ownerKind].key(userId, ownerId), "model-groups", audience];
 }
 
+/** What one refusal hides of a model setup: its saved groups, or its page at every order and offset. */
+export const modelGroupScopes = {
+  summary: (ownerKey: readonly unknown[]) => [...ownerKey, "summary"],
+  page: (ownerKey: readonly unknown[]) => [...ownerKey, "page"],
+};
+
 /** Name a copy no other group uses, compared as the API compares names, within its 200 characters. */
 export function duplicateGroupName(name: string, groups: readonly { name: string }[]) {
   const taken = new Set(groups.map(/** Normalize each saved name. */ (group) => group.name.trim().toLowerCase()));

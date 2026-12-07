@@ -2727,4 +2727,6 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   refusal (persisted across subsequent `503` retries via `observeQueryCacheRefusals`,
   `isQueryAccessRefused`, and `isQueryScopeAccessRefused`, and checked on both the
   status and REST queries before rendering) so refused boards or older pick reports
-  never render across source, calculation-time, retry, or pick changes.
+  never render across source, calculation-time, retry, or pick changes. The Model
+  rows (`benchmark-analyze.tsx`) and the issue list (`analyze-issues.tsx`) hide on their
+  own read's refusal too (2026-12-07, STA-417).

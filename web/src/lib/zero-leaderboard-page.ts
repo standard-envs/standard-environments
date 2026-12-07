@@ -7,10 +7,12 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
 import { afterCurrentQueryReads } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, type FallbackReason } from "@/lib/page-reads";
+import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
 import { useRestHold, useZeroNoClientReason, useZeroSlow, useZeroWait } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
@@ -317,7 +319,8 @@ export function useRefreshComparisonMetadata(changedAt: number, summaryKey: Quer
       // Review finding (restore the later cached summary) shown invalid: a browser receipt time
       // cannot prove metadata is current. Mark just this summary stale for one read on enable.
       summaryQuery.invalidate();
-    } else {
+    // `useReadRefusedAgain` reads a refused summary again, once.
+    } else if (!isQueryAccessRefused(summaryQuery)) {
       const activeSummary = { ...summaryFilter, type: "active" } as const;
       void afterCurrentQueryReads(client, activeSummary, /** Update the active summary without invalidating the browser cache. */ async () => {
         if (active) await client.refetchQueries(activeSummary, { cancelRefetch: false });
@@ -333,13 +336,35 @@ export function useRefreshComparisonMetadata(changedAt: number, summaryKey: Quer
   }, [changedAt, client, keys]);
 }
 
-/** Overlay a ready stored page without persisting it or exposing a pre-revocation REST result. */
-export function pageReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updatedAt = 0): UseQueryResult<T, Error> {
+// Review finding (a row already there at mount asks nothing) shown invalid: the read was refused while
+// Zero held that row, so asking again repeats it. A row that leaves and returns counts as delivered.
+/** Read a hidden scope again when Zero's row appears or changes version. A query the server did not refuse
+ *  itself (it had answered, or a purge cleared it) is also read once when its scope hides. */
+export function useReadRefusedAgain(refused: boolean, query: UseQueryResult<unknown, Error>, row: { pageId: string } | undefined): void {
+  const { refetch, fetchStatus, isSuccess, error } = query;
+  const version = row?.pageId;
+  const seen = useRef(version);
+  useEffect(/** Ask once for each hide and each delivered row. */ () => {
+    const delivered = version !== undefined && version !== seen.current;
+    seen.current = version;
+    const unasked = fetchStatus === "idle" && (isSuccess || isPurged(error));
+    if (refused && (unasked || delivered)) void refetch({ cancelRefetch: false });
+  }, [refused, version, fetchStatus, isSuccess, error, refetch]);
+}
+
+/** A read with nothing to show: its error, else pending until REST answers it. */
+export function hiddenResult<T>(query: UseQueryResult<unknown, Error>): UseQueryResult<T, Error> {
+  const hidden = { ...query, data: undefined, isSuccess: false, isPlaceholderData: false, isRefetchError: false };
+  return (query.isError ? { ...hidden, isLoadingError: true } : { ...hidden, status: "pending", isPending: true, isError: false, error: null,
+    isLoadingError: false, isRefetching: false, isLoading: query.isFetching, isInitialLoading: query.isFetching }) as unknown as UseQueryResult<T, Error>;
+}
+
+/** Overlay a ready stored page without persisting it or exposing a pre-revocation or refused REST result. */
+export function pageReadResult<T>(query: UseQueryResult<T, Error>, data: T | undefined, freshAfter: number, updatedAt = 0, refused = false): UseQueryResult<T, Error> {
+  if (refused) return hiddenResult(query);
   if (data !== undefined) return { ...query, data, error: null, status: "success", isError: false, isPending: false, isSuccess: true,
     isLoading: false, isInitialLoading: false, isLoadingError: false, isRefetchError: false, isRefetching: false,
     isFetching: false, fetchStatus: "idle", isPaused: false, isPlaceholderData: false, dataUpdatedAt: updatedAt } as UseQueryResult<T, Error>;
-  if (freshAfter > 0 && query.isPlaceholderData) return { ...query, data: undefined, status: "pending", isSuccess: false,
-    isPending: true, isError: false, error: null, isPlaceholderData: false, isRefetchError: false, isLoadingError: false,
-    isRefetching: false, isLoading: query.isFetching, isInitialLoading: query.isFetching } as UseQueryResult<T, Error>;
+  if (freshAfter > 0 && query.isPlaceholderData) return hiddenResult(query);
   return query;
 }

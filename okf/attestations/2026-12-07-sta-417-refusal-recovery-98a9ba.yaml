@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-417"
+  at: "2026-12-07T18:13:24.188280Z"
+  kind: reread
+  status: pass
+  method: "Read the Browser benchmark reads section against benchmark-query.ts and benchmark-session.tsx. The rest of the note was not read."
+  details: "accessFailure is still the shared 401/403/404 rule and what a purge clears is unchanged; a purge now replaces an earlier stand-in."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-417"
+  at: "2026-12-07T18:13:25.317008Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section; checked its sentences on a refused group summary, withheld placeholder rows and revocation against leaderboard-group-bar.tsx and zero-leaderboard-page.ts. The rest of the note was not checked."
+  details: "Try again still reads a refused summary before the scores; the refusal rule itself is in zero-display-sync.md."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-417"
+  at: "2026-12-07T18:13:26.417906Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched it for refusals and the changed files, and read its comparison-refusal paragraph. The rest of the note was not read."
+  details: "A campaign keeps its own refusals in campaigns-hooks.ts, which does not use zero-revocation-gate.ts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-417"
+  at: "2026-12-07T18:13:27.610020Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed. Searched it for live events, refusals and the changed files. The rest of the note was not read."
+  details: "It cites live-events.md for the docs subjects; the change there is about benchmark refusals."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-417"
+  at: "2026-12-07T18:13:28.720334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched it for refusals, revocation and the changed files. The rest of the note was not read."
+  details: "It records a 2026-10-20 backend measurement and describes no browser refusal rule."
