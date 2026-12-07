@@ -53,8 +53,16 @@ def _sent_to(user_id: str) -> tuple[Any, ...]:
     )
 
 
-def _organizations_of(user_id: str) -> sa.Select[Any]:
-    """Each organization the user is in, with their role."""
+def _organizations_of(user_id: str, *, internal: bool = False) -> sa.Select[Any]:
+    """Each organization the user is in, with their role.
+
+    *internal* alone decides whether the internal one is listed, not a member row."""
+    usable = sa.and_(
+        Organization.kind != OrganizationKind.INTERNAL,
+        OrganizationMember.role.is_not(None),
+    )
+    if internal:
+        usable = sa.or_(usable, Organization.kind == OrganizationKind.INTERNAL)
     return (
         sa.select(
             Organization.organization_id,
@@ -62,11 +70,21 @@ def _organizations_of(user_id: str) -> sa.Select[Any]:
             Organization.kind,
             OrganizationMember.role,
         )
-        .join(
+        .outerjoin(
             OrganizationMember,
-            OrganizationMember.organization_id == Organization.organization_id,
+            sa.and_(
+                OrganizationMember.organization_id == Organization.organization_id,
+                OrganizationMember.user_id == user_id,
+            ),
         )
-        .where(OrganizationMember.user_id == user_id)
+        .where(usable)
+    )
+
+
+def _kind(organization_id: UUID) -> sa.Select[tuple[OrganizationKind]]:
+    """The read of one organization's kind."""
+    return sa.select(Organization.kind).where(
+        Organization.organization_id == organization_id
     )
 
 
@@ -85,9 +103,7 @@ async def _shared_role(
     """The caller's role in a shared organization; *lock* keeps its row until commit.
 
     The lock comes first, so of two changes at once the second reads the first's."""
-    kind = sa.select(Organization.kind).where(
-        Organization.organization_id == organization_id
-    )
+    kind = _kind(organization_id)
     if lock:
         # NO KEY UPDATE, which does not block the foreign key check of a launch.
         kind = kind.with_for_update(key_share=True)
@@ -124,10 +140,12 @@ async def _keep_an_owner(
         raise OrganizationRefused("the organization needs at least one owner")
 
 
-async def list_organizations(session: AsyncSession, user_id: str) -> OrganizationsRead:
+async def list_organizations(
+    session: AsyncSession, user_id: str, *, internal: bool
+) -> OrganizationsRead:
     """The caller's organizations, and the invitations sent to their email."""
     mine = await session.execute(
-        _organizations_of(user_id).order_by(
+        _organizations_of(user_id, internal=internal).order_by(
             Organization.created_at, Organization.organization_id
         )
     )
@@ -183,8 +201,12 @@ async def create_organization(
 async def list_members(
     session: AsyncSession, user_id: str, organization_id: UUID
 ) -> OrganizationMembersRead:
-    """Who is in an organization the caller belongs to, and who is invited."""
-    if await _role(session, user_id, organization_id) is None:
+    """Who is in an organization the caller belongs to, and who is invited.
+
+    Never the internal one, since a role change does not update its member rows."""
+    kind = await session.scalar(_kind(organization_id))
+    role = await _role(session, user_id, organization_id)
+    if kind is OrganizationKind.INTERNAL or role is None:
         raise OrganizationNotFound("no such organization")
     members = await session.execute(
         sa.select(User.user_id, User.display_name, OrganizationMember.role)

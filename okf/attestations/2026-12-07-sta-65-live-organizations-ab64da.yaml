@@ -1,0 +1,98 @@
+- note: "okf/architectures/organizations.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:40:59.411884Z"
+  kind: reread
+  status: pass
+  method: "Read the note's body against services/organizations.py, routers/organizations.py, services/zero/src/queries.ts, schema.ts and permissions.ts. The publication and live updates have run on no database."
+  details: "STA-65: the Zero queries for organizations, members and invitations, and the internal organization going by role in both REST reads."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:00.492775Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on server_reads, the published users columns, the People directory and organization invitations against services/zero/src/publication.ts, permissions.ts, handler.ts and queries.ts and services/zero/publication.json. The rest of each note was not re-read."
+  details: "STA-65: three organization tables are published, and the query server reads the viewer's own email."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:00.492775Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on server_reads, the published users columns, the People directory and organization invitations against services/zero/src/publication.ts, permissions.ts, handler.ts and queries.ts and services/zero/publication.json. The rest of each note was not re-read."
+  details: "STA-65: three organization tables are published, and the query server reads the viewer's own email."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-65-live-organizations"
+  at: "2026-12-07T19:41:01.567978Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for the /organizations routes, OrganizationRead, the organization tables, billing organizations, server_reads, zero-reads and users.email; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."

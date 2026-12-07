@@ -11,10 +11,10 @@ export function readerClient(url: string, deadlineMs = HELD_DEADLINE_MS): postgr
   return postgres(url, {connection: {statement_timeout: deadlineMs}});
 }
 
-/** Read each list and role by primary key from the upstream database, where the API's triggers keep the list current. */
+/** Read each list, role and email by primary key from the upstream database, where the API's triggers keep the list current. */
 export function permissionsReader(sql: postgres.Sql): PermissionsReader {
-  return async (/** Read the account's stored list and role. */ userId) => {
-    const rows = await sql<{permissions: string[]; role: string}[]>`SELECT permissions, role FROM public.users WHERE user_id = ${userId}`;
-    return {keys: rows[0]?.permissions ?? [], role: rows[0]?.role ?? ''};
+  return async (/** Read the account's stored list, role and lower-cased email. */ userId) => {
+    const rows = await sql<{permissions: string[]; role: string; email: string | null}[]>`SELECT permissions, role, lower(email) AS email FROM public.users WHERE user_id = ${userId}`;
+    return {keys: rows[0]?.permissions ?? [], role: rows[0]?.role ?? '', email: rows[0]?.email ?? null};
   };
 }

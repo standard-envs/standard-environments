@@ -74,6 +74,10 @@ const ZeroListChangedContext = createContext<number | undefined>(undefined);
 export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const userId = identity.userId;
+  // Invitations store their email in lower case.
+  // Review findings left as is. It cannot arrive late and restart the client: the server sends it with `userId`. Dropping the match
+  // because `users.email` may differ would list other people's invitations, which `billingOrganizations.detail` syncs.
+  const email = identity.email?.toLowerCase();
   const cacheURL = process.env.NEXT_PUBLIC_GE_ZERO_URL;
   const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean; cause?: FallbackReason; keyPrefix?: string }>({ generation: 0 });
   const generation = connection.generation;
@@ -183,7 +187,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         else {
           const { Zero } = await import("@rocicorp/zero");
           if (!current()) return;
-          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: token, cacheURL, kvStore: "mem",
+          const created: Zero<Schema> = new Zero<Schema>({ schema, userID: userId, context: { userId, email }, auth: token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
           zero = created;
           setConnection({ generation, userId, zero, revokedAt, keyPrefix });
@@ -210,7 +214,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       unwatch?.();
       if (zero) void zero.close();
     };
-  }, [cacheURL, userId, generation, revokedAt]);
+  }, [cacheURL, userId, email, generation, revokedAt]);
   const mine = connection.userId === userId;
   const starting = !!cacheURL && !!userId && revokedAt === undefined && !(mine && (connection.zero || connection.failed));
   // Why there is no client, beside `starting`: the build has no URL, the client was revoked, or its last start or refresh failed.

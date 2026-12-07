@@ -27,9 +27,10 @@ def test_the_servers_own_read_is_granted_from_the_committed_list() -> None:
     so the list read is granted from that file and from nowhere else."""
     committed = zero_publication.load_document()
     assert committed["server_reads"] == [
-        {"table": "users", "columns": ["user_id", "permissions", "role"]}
+        {"table": "users", "columns": ["user_id", "permissions", "role", "email"]}
     ]
-    grant = 'GRANT SELECT ("user_id", "permissions", "role") ON "users" TO "zero"'
+    columns = '"user_id", "permissions", "role", "email"'
+    grant = f'GRANT SELECT ({columns}) ON "users" TO "zero"'
     assert grant in zero_publication.grant_statements(committed, "zero")
     unlisted = {**committed, "server_reads": []}
     assert grant not in zero_publication.grant_statements(unlisted, "zero")

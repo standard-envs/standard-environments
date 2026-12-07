@@ -19046,7 +19046,7 @@
         "type": "object"
       },
       "OrganizationRead": {
-        "description": "A billing organization the caller belongs to, and their role in it.",
+        "description": "A billing organization the caller can use, and their role in it.\n\nThe role is null for an admin or dev with no member row in the internal one.",
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/OrganizationKind"
@@ -19061,7 +19061,14 @@
             "type": "string"
           },
           "role": {
-            "$ref": "#/components/schemas/OrganizationRole"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrganizationRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

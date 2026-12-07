@@ -215,6 +215,34 @@ def _sql(statement: Any) -> str:
     return " ".join(str(compiled).split())
 
 
+@pytest.mark.parametrize("role", list(Role))
+async def test_the_internal_organization_is_listed_by_role(role: Role) -> None:
+    """A dev needs no member row, and one left from before a demotion shows nothing."""
+    session = AsyncMock()
+    session.execute.return_value = []
+
+    await routes.read_organizations(session, _person(role))
+
+    sql = _sql(session.execute.await_args_list[0].args[0])
+    joined = "organization_members.user_id = 'ann' WHERE "
+    member = (
+        "organizations.kind != 'internal' AND organization_members.role IS NOT NULL"
+    )
+    by_role = " OR organizations.kind = 'internal'"
+    assert joined + member in sql
+    assert (joined + member + by_role in sql) is (role in (Role.ADMIN, Role.DEV))
+
+
+async def test_nobody_lists_the_internal_organizations_members() -> None:
+    """Its member rows are not kept current, so they do not say who is in it."""
+    books = _Books(OrganizationKind.INTERNAL, ann=OWNER)
+
+    with pytest.raises(organizations.OrganizationNotFound):
+        await _request(
+            books, lambda s: organizations.list_members(s, "ann", ORGANIZATION)
+        )
+
+
 async def test_an_owner_who_cannot_sign_in_does_not_count() -> None:
     """The remaining owner must be active and not deleted at the provider."""
     session = AsyncMock()
@@ -443,7 +471,7 @@ async def test_the_list_and_accept_pick_the_same_invitations() -> None:
     """In both, an invitation is the caller's when it is to their stored email."""
     session = AsyncMock()
 
-    await organizations.list_organizations(session, "ann")
+    await organizations.list_organizations(session, "ann", internal=False)
     await organizations.check_invitation(session, "ann", INVITATION)
 
     to_ann = "invitations.email = lower(users.email) AND users.user_id = 'ann'"

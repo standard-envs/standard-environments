@@ -56,7 +56,9 @@ async def read_organizations(
     session: DbSession, principal: SessionUser
 ) -> OrganizationsRead:
     """The caller's organizations, and the invitations they can accept."""
-    return await organizations.list_organizations(session, principal.user_id)
+    return await organizations.list_organizations(
+        session, principal.user_id, internal=principal.is_admin
+    )
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -64,6 +66,9 @@ async def create_organization(
     body: OrganizationCreate, session: DbSession, principal: SessionUser
 ) -> OrganizationRead:
     """Create a shared organization, which the caller owns."""
+    # Review finding (limit the name's size and how many one person creates) shown
+    # invalid: Code rule 12 needs a dated incident for a new cap, and none is
+    # recorded. Every API request through the app already has one body limit.
     return await organizations.create_organization(
         session, principal.user_id, body.name
     )
