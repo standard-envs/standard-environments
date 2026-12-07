@@ -102,7 +102,7 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
   };
 }
 
-/** Delete the replica when the published tables changed since it was built; zero-cache then copies afresh. */
+/** Delete the replica when the published tables changed since it was built; its new epoch makes zero-cache copy afresh. */
 export async function reconcileReplica(replicaFile: string, current: string): Promise<'kept' | 'reset'> {
   const marker = join(dirname(replicaFile), FINGERPRINT_FILE);
   const recorded = await readFile(marker, 'utf8').then(text => text.trim(), () => undefined);

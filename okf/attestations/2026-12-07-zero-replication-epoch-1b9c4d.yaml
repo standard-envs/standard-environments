@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/zero-replication-epoch"
+  at: "2026-12-07T21:52:41.482153Z"
+  kind: reread
+  status: pass
+  method: "Read the Publication notifications paragraphs, the generation and marker paragraph and Release swaps against services/zero/src/launcher.ts, config.ts and publication-fingerprint.ts and the pinned Zero 1.12.0's change-source-init.js, replication-slots.js and shard.js, and ran the fork, restart and killed-copy cases on a private Zero 1.12.0 and Postgres 16. The rest of the note was not reread."
+  details: "The launcher passes the publication generation to zero-cache as its replication epoch, so a publication change copies afresh."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/zero-replication-epoch"
+  at: "2026-12-07T21:52:42.528821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for epoch, replica, fingerprint, generation, launcher and publication; no passage rests on what changed. The notes were not re-read."
+  details: "zero-display-sync.md, which both depend on, now describes the replication epoch."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/zero-replication-epoch"
+  at: "2026-12-07T21:52:42.528821Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for epoch, replica, fingerprint, generation, launcher and publication; no passage rests on what changed. The notes were not re-read."
+  details: "zero-display-sync.md, which both depend on, now describes the replication epoch."

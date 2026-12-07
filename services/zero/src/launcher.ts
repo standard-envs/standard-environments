@@ -2,7 +2,7 @@ import {spawn} from 'node:child_process';
 import {chmod, mkdir, rm} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {cloudSqlEnvironment, cloudSqlIpType, queryServerPort, replicaDirectory, zeroEnvironment} from './config.ts';
+import {cloudSqlEnvironment, cloudSqlIpType, epochEnvironment, queryServerPort, replicaDirectory, zeroEnvironment} from './config.ts';
 import {stopChildren} from './processes.ts';
 import {makeOperatorDirectory} from './operator-directory.ts';
 import {Connector} from '@google-cloud/cloud-sql-connector';
@@ -74,6 +74,7 @@ async function main(): Promise<void> {
     throw error;
   }
   if (stopping) return;
+  Object.assign(env, epochEnvironment(published));
   if (await reconcileReplica(replicaFile, published) === 'reset') console.log(`published tables changed: replica ${replicaFile} deleted, zero-cache will copy afresh`);
   if (stopping) return;
   const root = dirname(dirname(fileURLToPath(import.meta.url)));
