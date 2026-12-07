@@ -7,7 +7,7 @@ import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
 import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
-import { queries, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
+import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
@@ -705,10 +705,11 @@ export type ZeroRepoImport = {
   state: string; reason?: string | null; createdAt: number; finishedAt?: number | null;
   tasks: ZeroRepoImportTask[];
 };
-/** Open one repository's newest 20 imports with their folders, live. */
+export { REPO_IMPORTS_WINDOW };
+/** Open one repository's newest imports with their folders, live. */
 const openRepoImports = (zero: Zero<Schema>, key: string): FileView => {
   const [sourceId, manifestPath] = JSON.parse(key) as [string, string | null];
-  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: 20 }), { ttl: 60 }) as FileView;
+  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: REPO_IMPORTS_WINDOW }), { ttl: 60 }) as FileView;
 };
 /** Copy each import's related task folders while the replica view is live. */
 const pickRepoImport = (row: ZeroRepoImport): ZeroRepoImport => ({ ...row, tasks: [...(row.tasks ?? [])] });

@@ -93,11 +93,13 @@ const campaignArgs = z.object({campaignId: z.uuid()});
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** One custom benchmark header, by id. */
 const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
+/** Default window of newest repository imports the UI reads and overlays. */
+export const REPO_IMPORTS_WINDOW = 20;
 /** One repository's import history, optionally narrowed to one canonical eval-set manifest path. */
 const repoImportsArgs = z.object({
   sourceId: lowerUuid,
   manifestPath: z.string().min(1).max(255).nullable().default(null),
-  limit: z.number().int().min(1).max(50).default(20),
+  limit: z.number().int().min(1).max(50).default(REPO_IMPORTS_WINDOW),
 }).strict();
 /** One billing organization, by id. */
 const billingOrganizationArgs = z.object({organizationId: lowerUuid}).strict();

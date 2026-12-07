@@ -318,9 +318,6 @@ function IdentityTasksPage({
           step = "its import did not start";
           const started = await startRepoImport(sourceId, setPath);
           markRepoImportWrite(identity.userId, sourceId, setPath, started);
-          if (started.manifest_path !== setPath) {
-            markRepoImportWrite(identity.userId, sourceId, started.manifest_path, started);
-          }
           // The benchmark page then sees it running and rereads its members on finish.
           queryClient.setQueryData(
             repoImportKeys.setImports(identity.userId, sourceId, setPath),

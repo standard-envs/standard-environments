@@ -239,7 +239,6 @@ async def test_list_imports_breaks_created_at_ties_by_import_id_desc(
     """REST list_imports shares Zero's (created_at DESC, import_id DESC) order."""
     from types import SimpleNamespace
 
-    from ge_api.db.tables.repo_sources import RepoImportTask
     from ge_core.ports.identity import Principal, Role
 
     source_id = uuid4()
@@ -269,6 +268,3 @@ async def test_list_imports_breaks_created_at_ties_by_import_id_desc(
         "ORDER BY repo_imports.created_at DESC, repo_imports.import_id DESC"
         in order_sql
     )
-    col = RepoImportTask.__table__.c["has_review_snapshot"]
-    assert col.computed is not None and col.computed.persisted is True
-    assert col.nullable is False

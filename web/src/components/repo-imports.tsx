@@ -27,6 +27,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { addPendingWrite, applyPending, onPendingWritesCleared, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
+  REPO_IMPORTS_WINDOW,
   useZeroRepoImports,
   useZeroRepoSources,
   type ZeroRepoImport,
@@ -53,31 +54,34 @@ export const repoImportsWriteKey = (
   manifestPath: string | null,
 ) => `repo-imports:${userId}:${sourceId}:${manifestPath ?? "*"}`;
 
-/** Hold a newly started import over the replica until its row arrives. */
+/** Hold a newly started import over every affected eval-set and all-sets replica key. */
 export function markRepoImportWrite(
   userId: string,
   sourceId: string,
   manifestPath: string | null,
   item: RepoImport,
 ): void {
-  addPendingWrite<RepoImport[] | undefined>(
-    repoImportsWriteKey(userId, sourceId, manifestPath),
-    {
-      subject: `import:${item.import_id}`,
-      apply: /** Put the started import first without exceeding the 20-row window. */ (rows) => [
-        item,
-        ...(rows ?? []).filter(
-          /** Drop any earlier copy of the same import. */ (each) => each.import_id !== item.import_id,
-        ),
-      ].slice(0, 20),
-      matches: /** Match by import id alone so replica progress is never overwritten. */ (replica) =>
-        Array.isArray(replica)
-        && replica.some(
-          /** Match this started import row. */ (row) =>
-            !!row && typeof row === "object" && (row as { importId?: string }).importId === item.import_id,
-        ),
-    },
-  );
+  const keys = new Set<string | null>([manifestPath, item.manifest_path, null]);
+  for (const path of keys) {
+    addPendingWrite<RepoImport[] | undefined>(
+      repoImportsWriteKey(userId, sourceId, path),
+      {
+        subject: `import:${item.import_id}`,
+        apply: /** Put the started import first without exceeding the UI window. */ (rows) => [
+          item,
+          ...(rows ?? []).filter(
+            /** Drop any earlier copy of the same import. */ (each) => each.import_id !== item.import_id,
+          ),
+        ].slice(0, REPO_IMPORTS_WINDOW),
+        matches: /** Match by import id alone so replica progress is never overwritten. */ (replica) =>
+          Array.isArray(replica)
+          && replica.some(
+            /** Match this started import row. */ (row) =>
+              !!row && typeof row === "object" && (row as { importId?: string }).importId === item.import_id,
+          ),
+      },
+    );
+  }
 }
 
 /** The latest kind marked for each repository subject, per account. */
@@ -381,9 +385,6 @@ export function useStartImport(
     mutationFn: () => startRepoImport(sourceId, manifestPath),
     onSuccess: /** Hold the started import until Zero delivers it, then notify the caller. */ (item) => {
       markRepoImportWrite(identity.userId, sourceId, manifestPath, item);
-      if (item.manifest_path !== manifestPath) {
-        markRepoImportWrite(identity.userId, sourceId, item.manifest_path, item);
-      }
       onStarted?.(item);
     },
     onSettled: async () => {

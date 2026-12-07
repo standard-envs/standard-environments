@@ -10,11 +10,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Derive has_review_snapshot in PostgreSQL so every writer stays consistent."""
-    # Migrate runs before Deploy, so a non-generated column would miss old-API writes.
+    """Stored generated column so old-API writes between Migrate and Deploy stay in sync
+    (75 repo_imports rows; repo_import_tasks itself was not measured in production)."""
     # Rewrites repo_import_tasks under ACCESS EXCLUSIVE (2 s bounded lock wait);
-    # accepted on 75 repo_imports rows and the 42,038-row run_list_parts ~0.6 s
-    # precedent (repo_import_tasks itself was not measured in production).
+    # accepted on the 42,038-row run_list_parts ~0.6 s precedent (20261126).
     op.execute(
         "ALTER TABLE repo_import_tasks "
         "ADD COLUMN has_review_snapshot boolean "

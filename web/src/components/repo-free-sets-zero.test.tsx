@@ -10,6 +10,7 @@ import { useFreeRepoSets } from "./repo-imports";
 const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | undefined }));
 
 vi.mock("@/lib/zero-reads", () => ({
+  REPO_IMPORTS_WINDOW: 20,
   useZeroRepoSources: /** The rows this test holds. */ () => replica.sources,
   useZeroRepoImports: /** Unused here; leave imports on REST. */ () => undefined,
 }));

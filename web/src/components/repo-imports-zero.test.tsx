@@ -18,6 +18,7 @@ const replica = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/zero-reads", () => ({
+  REPO_IMPORTS_WINDOW: 20,
   useZeroRepoSources: /** Unused here; stay on REST if called. */ () => undefined,
   useZeroRepoImports: /** Return per-key or default replica import rows. */ (
     sourceId: string,
@@ -210,6 +211,16 @@ it("overlays a started import and clears as soon as the replica delivers it, wit
   const progressed: ZeroRepoImport = { ...ZERO_IMPORT, state: "done", finishedAt: FINISHED_AT };
   rerender({ rows: [progressed] });
   expect(result.current).toHaveLength(0);
+
+  // The all-sets (*) key also holds the started import so legacy null-path views see it immediately.
+  const allSets = renderHook(
+    /** Observe pending writes on the all-sets key. */ ({ rows }) =>
+      usePendingWrites<RepoImport[] | undefined>(repoImportsWriteKey("alice", SOURCE_ID, null), rows),
+    { initialProps: { rows: [] as ZeroRepoImport[] } },
+  );
+  expect(allSets.result.current).toHaveLength(1);
+  allSets.rerender({ rows: [progressed] });
+  expect(allSets.result.current).toHaveLength(0);
 
   // A started import on se.toml must not expire a sibling eval set's write key.
   markRepoImportWrite("alice", SOURCE_ID, "se.toml", PAGE_IMPORT);
