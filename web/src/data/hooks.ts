@@ -1,6 +1,6 @@
 "use client";
 
-import { useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
@@ -78,6 +78,7 @@ import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
 import { classifyDatasetFilters, datasetFacetsFromZero } from "./dataset-facets-zero";
+import { taskFacetsFromGroups } from "./task-facets-zero";
 import { useDatasetRestFallback } from "./dataset-zero-fallback";
 import {
   datasetCollectionFromZero,
@@ -952,26 +953,30 @@ export function useTaxonomyFacets(
   });
 }
 
-/** Read a benchmark's filter counts while its Tasks view is active. */
+/** Domain or category counts for one benchmark: Zero's groups when they are complete, else `GET /tasks/facets`.
+ *  A pending replica keeps the filters hidden; the derived corpus has no member rows and stays on REST. */
 export function useBenchmarkTaxonomyFacets(
   datasetId: string,
   field: datasetApi.TaxonomyField,
   devUserId: string,
   enabled = true,
 ) {
-  return useQuery({
+  const derived = datasetId === datasetApi.DERIVED_CORPUS_ID;
+  const ask = Boolean(datasetId) && enabled && !derived ? { datasetId, field } : undefined;
+  const zero = useZeroTaskFacets(ask, ask !== undefined);
+  const groups = Array.isArray(zero) ? zero : undefined;
+  const facets = useMemo(() => (groups === undefined ? undefined : taskFacetsFromGroups(field, groups)), [field, groups]);
+  const rest = useQuery({
     queryKey: queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId),
-    enabled,
-    queryFn: ({ signal }) =>
-      datasetApi.fetchBenchmarkTaxonomyFacets(
-        datasetId,
-        field,
-        signal,
-      ),
+    enabled: enabled && (derived || zero === undefined || isZeroRevoked(zero)),
+    queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal),
     // Same rationale as the corpus taxonomy facets: this reads the benchmark's
     // own membership, so it is worth holding onto between visits.
     staleTime: 5 * 60_000,
   });
+  if (facets !== undefined) return { ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, status: "success" as const };
+  if (zero === ZERO_PENDING) return { ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, status: "pending" as const };
+  return rest;
 }
 
 

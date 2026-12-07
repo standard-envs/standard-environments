@@ -16,6 +16,7 @@ import type { RepoSnapshot } from "@/data/repo-sources-client";
 import type { StoredAttemptDocument, StoredMarkup, StoredMonthIndexEntry, StoredUsageMonth } from "@/data/compute-usage-stored";
 import type { DatasetPipelineDefinition, DatasetPipelineRun, DatasetPipelinePage, PipelinePageRequest } from "@/data/dataset-pipeline-client";
 import type { RunReadiness } from "@/data/dataset-client";
+import type { TaskFacetGroup } from "@/data/task-facets-zero";
 import type { Role } from "@/contracts";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
@@ -1011,6 +1012,27 @@ export function useZeroCanonicalMemberPage(query: ZeroCanonicalMemberQuery | und
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
   return useZeroPendingDeadline(result, deadlineKey, false, "canonicalBenchmarks.tasks");
+}
+/** Open the grouped domain or category counts for one benchmark. */
+const openTaskFacets = (zero: Zero<Schema>, key: string): FileView => {
+  const query = JSON.parse(key) as { datasetId: string; field: "domain" | "category" };
+  return zero.materialize(queries.canonicalBenchmarks.taskFacets(query), { ttl: 60 }) as FileView;
+};
+/** Copy one group so the next replica event cannot change a count already shown. */
+const pickTaskFacetGroup = (row: TaskFacetGroup): TaskFacetGroup => ({
+  count: row.count, domain: row.domain ?? null, category: row.category ?? null,
+});
+/** Domain or category counts for one benchmark from the replica, with REST left to answer when it cannot. */
+export function useZeroTaskFacets(
+  query: { datasetId: string; field: "domain" | "category" } | undefined,
+  enabled: boolean,
+): TaskFacetGroup[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const key = query === undefined ? undefined : JSON.stringify(query);
+  const deadlineKey = useDeadlineKey(key);
+  const { answer } = useZeroRowsAnswer(key, deadlineKey, openTaskFacets, pickTaskFacetGroup, enabled, {
+    emptyIsAnswer: true, read: "canonicalBenchmarks.taskFacets",
+  });
+  return useZeroPendingDeadline(answer, deadlineKey, false, "canonicalBenchmarks.taskFacets");
 }
 /** One keyset custom benchmark member page from Zero, falling back to REST when absent. */
 export function useZeroCustomMemberPage(

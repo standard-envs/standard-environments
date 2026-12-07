@@ -599,7 +599,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
     {name: 'datasets.facets', args: {}}, {name: 'datasets.facetState', args: {}},
     {name: 'datasets.viewerOnlyFacetMemberCount', args: {}},
-    {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}}];
+    {name: 'canonicalBenchmarks.tasks', args: {datasetId: taskId, limit: 50}}, {name: 'canonicalBenchmarks.taskCount', args: {datasetId: taskId}},
+    {name: 'canonicalBenchmarks.taskFacets', args: {datasetId: taskId, field: 'domain'}}];
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
