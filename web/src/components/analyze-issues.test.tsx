@@ -120,6 +120,31 @@ it("lists the verdict trail with its evidence and run", async () => {
   expect(screen.getByText(/run 22222222/, { selector: "span" })).toBeInTheDocument();
 });
 
+/** Run *change*, then let React Query's batched notification draw it. */
+const drawn = (change: () => Promise<unknown>) => act(async () => { await change(); await new Promise((resolve) => setTimeout(resolve)); });
+
+it.each([401, 403, 404])("keeps refused issues hidden after a %i through an outage and a cache write, until REST answers", async (status) => {
+  let answer = () => Response.json([wire()]);
+  vi.stubGlobal("fetch", vi.fn(async () => answer()));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(panel(client));
+  expect(await screen.findByRole("heading", { name: /Issues/ })).toBeInTheDocument();
+  const { queryKey } = client.getQueryCache().getAll().find((query) => query.state.data !== undefined)!;
+  const issues = client.getQueryData(queryKey);
+
+  answer = () => Response.json({ detail: "Access refused" }, { status });
+  await drawn(() => client.refetchQueries({ queryKey }));
+  expect(screen.queryByRole("heading", { name: /Issues/ })).toBeNull();
+  answer = () => Response.json({ detail: "Unavailable" }, { status: 503 });
+  await drawn(() => client.refetchQueries({ queryKey }));
+  await drawn(async () => { client.setQueryData(queryKey, issues); });
+  expect(screen.queryByRole("heading", { name: /Issues/ })).toBeNull();
+
+  answer = () => Response.json([wire()]);
+  await drawn(() => client.refetchQueries({ queryKey }));
+  expect(await screen.findByRole("heading", { name: /Issues/ })).toBeInTheDocument();
+});
+
 it("needs a reason to dismiss, and posts it", async () => {
   const posted = serve(wire());
   const user = userEvent.setup();

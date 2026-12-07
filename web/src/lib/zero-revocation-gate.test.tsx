@@ -9,6 +9,7 @@ import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
 import { useCustomBenchmarkMemberCounts, useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
 
 const zeroMocks = vi.hoisted(/** Create hoisted Zero member mocks for revocation gate tests. */ () => ({
   canonicalPage: vi.fn(),
@@ -1105,4 +1106,39 @@ it("serializes and fences overlapping revocation sweeps so a superseded sweep ca
   expect(client.getQueryData(corpusTasksKey("alice", query))).toMatchObject({
     items: [expect.objectContaining({ name: "post-2000-authorized" })],
   });
+});
+
+/** Answer one real read of *queryKey*: rows, or a refusal with *status*. */
+async function answered(client: QueryClient, queryKey: readonly unknown[], status = 200) {
+  await client.fetchQuery({ queryKey, staleTime: 0, retry: false, queryFn: /** Resolve or refuse. */ async () => {
+    if (status !== 200) throw new customApi.CustomBenchmarkRequestError("Answered", status);
+    return { rows: [queryKey.at(-1)] };
+  } }).catch(/** A refusal is the answer. */ () => undefined);
+}
+
+it("keeps a refused read and its scope refused through a cache write, until a read is answered", async () => {
+  const client = new QueryClient();
+  observeQueryCacheRefusals(client);
+  const scope = ["refused-scope", "alice"], key = [...scope, "p1"];
+  await answered(client, key, 403);
+  client.setQueryData(key, { rows: ["written"] });
+  expect(isQueryAccessRefused(client.getQueryCache().find({ queryKey: key }))).toBe(true);
+  expect(isQueryScopeAccessRefused(client, { queryKey: scope })).toBe(true);
+
+  await answered(client, key);
+  expect(isQueryAccessRefused(client.getQueryCache().find({ queryKey: key }))).toBe(false);
+  expect(isQueryScopeAccessRefused(client, { queryKey: scope })).toBe(false);
+});
+
+it("keeps a scope refused when its refusing read is collected, until nothing of it is cached", async () => {
+  const client = new QueryClient();
+  observeQueryCacheRefusals(client);
+  const scope = ["collected-scope", "alice"], older = [...scope, "p1"], refusing = [...scope, "p2"];
+  await answered(client, older);
+  await answered(client, refusing, 404);
+  client.removeQueries({ queryKey: refusing });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scope })).toBe(true);
+
+  client.removeQueries({ queryKey: older });
+  expect(isQueryScopeAccessRefused(client, { queryKey: scope })).toBe(false);
 });

@@ -272,7 +272,7 @@ it("joins a superseding sweep when an older sweep rejects and handles latest-swe
 
 it("persists 403 refusals across 503 retries for improvementIssuesQuery via observeQueryCacheRefusals", /** QueryCache refusal tracking stops 403->503 issues from leaking as placeholderData on key change. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
-  const stop = observeQueryCacheRefusals(client);
+  observeQueryCacheRefusals(client);
   const source = { kind: "custom" as const, id: "bench-1" };
   const fetchSpy = vi
     .spyOn(datasetApi, "datasetJson")
@@ -327,7 +327,7 @@ it("persists 403 refusals across 503 retries for improvementIssuesQuery via obse
     await waitFor(/** Confirm second reports key started fetching. */ () => expect(fetchSpy).toHaveBeenCalledTimes(4));
     expect(screen.getByTestId("issues")).toHaveTextContent("placeholder:false|count:0");
   } finally {
-    stop();
+    client.clear();
   }
 });
 
@@ -556,9 +556,9 @@ it("clears AnalyzeBoard kept state immediately when an in-flight older revision 
   );
 });
 
-it("suppresses all older cached Analyze reports when any matching report entry for the run was refused", /** Picking C after Pick B was 403-refused returns undefined instead of falling back to Pick A. */ () => {
+it("suppresses all older cached Analyze reports when any matching report entry for the run was refused", /** Picking C after Pick B was 403-refused returns undefined instead of falling back to Pick A. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const stop = observeQueryCacheRefusals(client);
+  observeQueryCacheRefusals(client);
   try {
     const keyA = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-a", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
     const keyB = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-b", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
@@ -577,7 +577,7 @@ it("suppresses all older cached Analyze reports when any matching report entry f
 
     // Even after another pick succeeds (clearing scope refusal), Pick B's own refused entry stays excluded.
     const keyC = analyzeReportKey("alice", "run-1", "ws", { picked: "pick-c", trialIds: "t1", freshAfter: 0, comparisonScope: "s" });
-    client.setQueryData(keyC, { ready: { analysisId: "c1" } });
+    await client.fetchQuery({ queryKey: keyC, queryFn: /** Answer the third pick. */ async () => ({ ready: { analysisId: "c1" } }) });
     expect(isQueryScopeAccessRefused(client, { queryKey: prefix })).toBe(false);
     expect(isQueryAccessRefused(queryB)).toBe(true);
     const nonRefused = client
@@ -586,7 +586,7 @@ it("suppresses all older cached Analyze reports when any matching report entry f
       .filter(/** Exclude individually refused report entries. */ (entry) => entry.state.data !== undefined && !isQueryAccessRefused(entry));
     expect(nonRefused.map(/** Extract analysis ids from eligible entries. */ (e) => (e.state.data as { ready: { analysisId: string } }).ready.analysisId)).toEqual(["a1", "c1"]);
   } finally {
-    stop();
+    client.clear();
   }
 });
 
@@ -722,9 +722,9 @@ it("suppresses Page A placeholder when uncached Page B is 403-refused before mov
   });
 });
 
-it("does not reopen a refused scope on invalidateQueries, recovers on a newer unobserved success, and masks refused same-key results", /** Invalidation never clears a scope refusal, strictly newer unobserved success does, and maskRefusedQueryResult clears refused data. */ async () => {
+it("does not reopen a refused scope on invalidateQueries, recovers on a newer REST success, and masks refused same-key results", /** Invalidation never clears a scope refusal, a later REST success does, and maskRefusedQueryResult clears refused data. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const stop = observeQueryCacheRefusals(client);
+  observeQueryCacheRefusals(client);
   const scopePrefix = ["scope-test", "alice"] as const;
   const keyA = [...scopePrefix, "a"] as const;
   const keyB = [...scopePrefix, "b"] as const;
@@ -754,21 +754,18 @@ it("does not reopen a refused scope on invalidateQueries, recovers on a newer un
   });
   expect(masked.data).toBeUndefined();
 
-  // Stopping the observer and updating an already-observed query A with a strictly newer success clears scope refusal.
-  stop();
-  client.setQueryData(keyA, { rows: ["a2"] }, { updatedAt: refusedAt + 50 });
+  // A later REST success of query A clears the scope refusal.
+  await client.fetchQuery({ queryKey: keyA, queryFn: /** Answer A again. */ async () => ({ rows: ["a2"] }) });
   expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
 
   // A new query C succeeding after a fresh refusal also clears scope refusal.
-  const stop2 = observeQueryCacheRefusals(client);
   queryB.setState({
     status: "error",
     error: new CustomBenchmarkRequestError("Forbidden", 403),
     errorUpdatedAt: refusedAt + 60,
   });
   expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(true);
-  stop2();
-  client.setQueryData(keyC, { rows: ["c"] }, { updatedAt: refusedAt + 100 });
+  await client.fetchQuery({ queryKey: keyC, queryFn: /** Answer C. */ async () => ({ rows: ["c"] }) });
   expect(isQueryScopeAccessRefused(client, { queryKey: scopePrefix })).toBe(false);
 });
 

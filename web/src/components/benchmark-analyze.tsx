@@ -598,11 +598,11 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
-  const modelPage = useQuery({
+  const modelPage = maskRefusedQueryResult(client, modelPageKey, useQuery({
     queryKey: modelPageKey,
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
     enabled: modelRows, refetchOnWindowFocus: false,
-  });
+  }));
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
   // parts change or its built board first arrives while status still says Building.
@@ -937,7 +937,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
 
       <Button variant="ghost" onClick={/** Refresh histories and retry the read that owns a visible Standard refusal. */ async () => {
         setRefreshes((n) => n + 1);
-        void (showsStandardComparison && group.summaryRefusal ? group.retry : list.refetch)();
+        void (showsStandardComparison && group.summaryRefused ? group.retry : list.refetch)();
         void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });
         if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) });
         else if (modelMetrics) void client.invalidateQueries({ queryKey: [...analyzeBoardKey(identity.userId ?? "", source.id), ...boardSourceKey(modelSource)] });

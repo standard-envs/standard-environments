@@ -1,5 +1,5 @@
 import type { Role } from "@/contracts";
-import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
+import { accessFailure, ownAccessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { type QueryClient, type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -663,7 +663,7 @@ function useCustomBenchmarkRestFallback({
   const recordedRefusal = zeroDataPresent && !confirmedSuccess ? latchedRefusal : undefined;
   const postZeroRefused =
     zeroDataPresent &&
-    ((query.isError && accessFailure(query.error) && errorOrder > activeSnapshotOrder) ||
+    ((query.isError && ownAccessFailure(query.error) && errorOrder > activeSnapshotOrder) ||
       recordedRefusal !== undefined);
   const restDataPostZero = matchingRestState?.dataPostZero;
   const restZeroAccessKey = matchingRestState?.dataZeroAccessKey ?? "";
@@ -677,7 +677,7 @@ function useCustomBenchmarkRestFallback({
         /** Keep refusal and detail override metadata synchronized with the settled QueryCache state. */
         (current) => {
           const hasActiveAccessError =
-            query.isError && accessFailure(query.error) && errorOrder > activeSnapshotOrder;
+            query.isError && ownAccessFailure(query.error) && errorOrder > activeSnapshotOrder;
           const nextRefusal = resolveNextRefusal(
             current?.refusal,
             accessKey,

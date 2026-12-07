@@ -207,9 +207,14 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   A 401, a 5xx or a network
   failure keeps the rows, because a refreshed token or the next read brings them back. When
   a benchmark refusal clears results after a 401, 403 or 404, it gives a query with no error
-  of its own a stand-in marked `purged`. The stand-in is not a refusal, so
-  that query is asked again. Only a query a page has mounted is retried: an error left under a
-  key the viewer paged away from is skipped, so it cannot keep the page's other reads repeating.
+  of its own a stand-in marked `purged`. A later refusal replaces that stand-in with a new
+  one, so its reader sees that the read was cleared again (2026-12-07, STA-417), and leaves a
+  query's own server error in place. The stand-in is not a refusal, so
+  that query is asked again. A custom benchmark's page keeps the header Zero serves through
+  the 401 stand-in, which a 401 or 403 on any benchmark leaves on all of them; the 404 one,
+  left only on the benchmark that answered 404, still hides it (2026-12-07, STA-417). Only a
+  query a page has mounted is retried: an error left under a key the viewer paged away from
+  is skipped, so it cannot keep the page's other reads repeating.
   A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden
   wait. Showing the tab re-reads the subscriptions whose subjects changed, once, and retries
   the other failed queries.
