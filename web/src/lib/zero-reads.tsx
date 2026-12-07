@@ -267,16 +267,16 @@ function useRestUntilZero<Answer>(key: string, { answer, reason }: { answer: Ans
 }
 
 /** A display read that REST answers once its replica has been silent past the deadline. */
-function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
+function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
   const key = useDeadlineKey(resourceKey);
-  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read), key, false, read);
+  return useZeroPendingDeadline(useZeroDisplayAnswer(key, resourceKey, materialize, enabled, read, fallbackOnDisconnect), key, false, read);
 }
 
 /** Bind display snapshots and revocation markers to one viewer-and-resource key and replica lifecycle. */
-function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string) {
+function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const wait = useZeroWait(zero);
+  const { wait, connected } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
@@ -305,6 +305,8 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
     const current = snapshot?.zero === zero && snapshot.key === key;
+    // An event-backed fallback reads REST while the replica is disconnected, as a list's does.
+    if (fallbackOnDisconnect && current && snapshot.row && !connected) return { answer: undefined, reason: "not-answering" };
     // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
     if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
@@ -507,7 +509,7 @@ export function useZeroReceivedInvitations(enabled: boolean): ZeroReceivedInvita
 /** One billing organization's members and pending invitations, live; REST answers when the replica cannot. */
 export function useZeroOrganizationDetail(organizationId: string | undefined, enabled: boolean): ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: 60 }), [organizationId]);
-  return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail") as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+  return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail", true) as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
 /** One account as the owner reads it. Email is on this row, not on `people.names`. */

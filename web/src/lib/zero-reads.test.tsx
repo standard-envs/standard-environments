@@ -4,14 +4,16 @@ import { useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources } from "./zero-reads";
+import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
 vi.mock("../../../services/zero/src/schema", async () => (await import("./zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", /** Name the Vault query alongside the shared mocked query builders. */ async () => {
   const { queriesModule } = await import("./zero-reads.test-support");
-  return { queries: { ...queriesModule.queries, vault: {
+  return { queries: { ...queriesModule.queries, billingOrganizations: {
+    detail: vi.fn(/** Identify the organization detail query. */ (args) => ({ billingDetail: args })),
+  }, vault: {
     credentials: vi.fn(/** Identify the owner credential query. */ (args) => ({ vaultCredentials: args })),
     endpoints: vi.fn(/** Identify the owner endpoint query. */ (args) => ({ vaultEndpoints: args })),
   }, plugins: {
@@ -161,6 +163,24 @@ it("keeps a display row through a re-sync's partial answer, and takes a complete
   expect(screen.getByTestId("trial")).toHaveTextContent("r1");
   act(() => sync.listeners[0](undefined, "complete"));
   expect(screen.getByTestId("trial")).toHaveTextContent("zeroReadRevokedAt");
+});
+
+it("reads REST for an organization's members once the replica disconnects, and takes its row back on reconnect", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the organization row the replica serves, or "rest" when REST is to answer. */
+  function Probe() {
+    const detail = useZeroOrganizationDetail("acme", true);
+    return <span data-testid="detail">{detail === undefined ? "rest" : detail === ZERO_PENDING ? "pending" : JSON.stringify(detail)}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]({ organizationId: "acme", name: "Acme" }, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("Acme");
+  act(() => connectTo("disconnected", "offline"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  act(() => connectTo("connected"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("Acme");
 });
 
 it("returns a board's parts once they arrive complete, and a revocation when they go", async () => {

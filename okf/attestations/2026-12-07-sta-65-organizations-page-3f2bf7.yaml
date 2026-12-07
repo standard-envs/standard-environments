@@ -82,3 +82,10 @@
   status: pass
   method: "Read the STA-65, STA-473 and STA-280 paragraphs (lines 49-57) and the classification rules at line 32, then checked the added sentence against the regenerated web/rest-inventory.json (the eight /organizations rows now list src/data/organizations-client.ts, the two GETs are page-read) and against the REST-enabled condition in organizations-hooks.ts. The rest of the note was not read."
   details: "STA-65-F: the eight organizations operations are now called by organizations-client.ts; the two reads are page-read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:53:10.000000Z"
+  kind: reread
+  status: pass
+  method: "Reread the three passages changed after the review (the error-line sentence, the Reads sentence on the members read and the Writes sentence on expiry and supersession) against organizations.tsx lines 26-27 and 110, organizations-hooks.ts (shownRows, rowFor, moved) and zero-reads.tsx (useZeroOrganizationDetail, useZeroDisplayAnswer). The rest of the note was not read again."
+  details: "STA-65-F: a card's failed members read shows on that card; the members read falls back to REST while the replica is disconnected; an expired write's answer stays until REST answers and ends only on its own row's change."

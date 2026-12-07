@@ -17,7 +17,7 @@ import {
   type BillingRole,
 } from "./organizations-client";
 
-import { addPendingWrite, applyPending, nextWriteSequence, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
+import { addPendingWrite, applyPending, nextWriteSequence, useExpiredWrites, usePendingWrites, type PendingWrite } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
 import {
@@ -42,8 +42,28 @@ const membersKey = (organizationId: string) => `billing-members:${organizationId
 /** A stored role as the page's role, or null for none. */
 const roleOf = (role: string | undefined): BillingRole | null => (role === "owner" || role === "member" ? role : null);
 
-/** Whether the replica's answer now differs from the first one seen after a write, which ends that write's REST fallback. */
-const moved = (previous: unknown, replica: unknown) => JSON.stringify(previous) !== JSON.stringify(replica);
+/** The replica's row for a write's subject (`org:`, `role:`, `invitation:` or `member:` and an id), or null when it lists none. */
+function rowFor(replica: unknown, subject: string): unknown {
+  const split = subject.indexOf(":");
+  const kind = subject.slice(0, split);
+  const id = subject.slice(split + 1);
+  if (kind === "invitation") return (replica as BillingMembers | undefined)?.invitations.find(/** The invitation named. */ (each) => each.invitationId === id) ?? null;
+  if (kind === "member") return (replica as BillingMembers | undefined)?.members.find(/** The member named. */ (each) => each.userId === id) ?? null;
+  return (replica as BillingOrganizations | undefined)?.organizations.find(/** The organization named. */ (each) => each.organizationId === id) ?? null;
+}
+
+/** Whether the replica's row for *subject* now differs from the first one seen after a write, which ends that write's REST fallback. */
+const moved = (subject: string) => (previous: unknown, replica: unknown) =>
+  replica !== undefined && JSON.stringify(rowFor(previous, subject)) !== JSON.stringify(rowFor(replica, subject));
+
+/** The rows shown: the replica's, or REST's once a write outlives its shot, with the live writes and the expired ones REST has not yet outranked laid over them. */
+function shownRows<T>(replica: T | undefined, rest: { isSuccess: boolean; isFetching: boolean; data?: T },
+  held: readonly PendingWrite<T | undefined>[], writes: readonly PendingWrite<T | undefined>[]): T | undefined {
+  const fresh = rest.isSuccess && !rest.isFetching ? rest.data : undefined;
+  const base = held.length ? (fresh ?? replica ?? rest.data) : (replica ?? rest.data);
+  // An expired write's answer stays until REST answers, so the rows never drop back to the stale replica while it reads.
+  return applyPending(base, held.length && fresh === undefined ? [...held, ...writes] : writes);
+}
 
 /** The page's organizations from the replica: the viewer's own member row decides the role. */
 export function billingFromZero(
@@ -89,16 +109,15 @@ export function useBillingOrganizations(userId: string, email?: string | null) {
   const zeroPending = enabled && [usable, received].some(/** Any read still starting. */ (rows) => rows === ZERO_PENDING);
   const replica = fromZero ? billingFromZero(usable, received, userId) : undefined;
   // A write's answer is shown instead of the replica's rows until the replica lists it; after its one shot, REST answers.
-  const expired = useWriteExpired(listKey(userId), replica);
+  const held = useExpiredWrites<BillingOrganizations | undefined>(listKey(userId), replica);
+  const expired = held.length > 0;
   const writes = usePendingWrites<BillingOrganizations | undefined>(listKey(userId), replica);
   const rest = useQuery({
     queryKey: billingOrganizationKeys.own(userId),
     queryFn: /** REST answers when the replica cannot or a write outlives its one shot. */ ({ signal }) => fetchBillingOrganizations(signal),
     enabled: enabled && ((!fromZero && !zeroPending) || expired),
   });
-  const fresh = rest.isSuccess && !rest.isFetching ? rest.data : undefined;
-  const base = expired ? (fresh ?? replica ?? rest.data) : (replica ?? rest.data);
-  const data = applyPending(base, writes);
+  const data = shownRows(replica, rest, held, writes);
   return expired
     ? { ...rest, data }
     : { ...rest, ...(fromZero ? zeroQueryStatus(true, rest) : zeroQueryStatus(false, rest, zeroPending)), data };
@@ -110,16 +129,15 @@ export function useBillingMembers(organizationId: string, enabled: boolean) {
   const fromZero = isRow(detail);
   const zeroPending = enabled && detail === ZERO_PENDING;
   const replica = isRow(detail) ? membersFromZero(detail) : undefined;
-  const expired = useWriteExpired(membersKey(organizationId), replica);
+  const held = useExpiredWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
+  const expired = held.length > 0;
   const writes = usePendingWrites<BillingMembers | undefined>(membersKey(organizationId), replica);
   const rest = useQuery({
     queryKey: billingOrganizationKeys.members(organizationId),
     queryFn: /** REST answers when the replica cannot or a write outlives its one shot. */ ({ signal }) => fetchBillingMembers(organizationId, signal),
     enabled: enabled && ((!fromZero && !zeroPending) || expired),
   });
-  const fresh = rest.isSuccess && !rest.isFetching ? rest.data : undefined;
-  const base = expired ? (fresh ?? replica ?? rest.data) : (replica ?? rest.data);
-  const data = applyPending(base, writes);
+  const data = shownRows(replica, rest, held, writes);
   return expired
     ? { ...rest, data }
     : { ...rest, ...(fromZero ? zeroQueryStatus(true, rest) : zeroQueryStatus(false, rest, zeroPending)), data };
@@ -127,7 +145,7 @@ export function useBillingMembers(organizationId: string, enabled: boolean) {
 
 /** Keep one answered write over the rows shown until the replica reflects it or its one shot ends. */
 function remember<T>(key: string, subject: string, sequence: number | undefined, apply: (base: T) => T, matches: (replica: unknown) => boolean) {
-  addPendingWrite<T>(key, { subject, sequence, apply, matches, supersedes: moved });
+  addPendingWrite<T>(key, { subject, sequence, apply, matches, supersedes: moved(subject) });
 }
 
 /** The organizations with *org* added (or replaced) and, for an accepted invitation, that invitation dropped. */

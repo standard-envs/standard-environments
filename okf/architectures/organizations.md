@@ -280,8 +280,8 @@ the viewer's role.
 A create form sits above the cards, and an Invitations to you list with Accept appears
 when the viewer's stored email has any. The page offers only what the viewer's role
 permits, and the API still decides each change: a refusal (409, 403, 503) shows its
-`detail` in one red line, a message several failed reads and writes share shows once, and typed
-text stays in place. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
+`detail` in one red line, a message that several failed list reads and writes share shows once
+there, a card's own failed members read shows on that card, and typed text stays in place. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
 (its own slug, because `settings-organizations` is still the Task orgs guide), and its
 target keys are `settings-organizations`, `-create`, `-invitations` and `-members`.
 
@@ -289,15 +289,20 @@ target keys are `settings-organizations`, `-create`, `-invitations` and `-member
 (the viewer's role is their own member row) with `.received`, and each shared card's
 `useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
 `GET /organizations/{id}/members`) answers only when no replica does, and again once, a
-single `PENDING_WRITE_MS` after a write the replica has not shown. Nothing re-reads on a
-timer. The browser opens `usable` and `received` only when the identity carries an email.
+single `PENDING_WRITE_MS` after a write the replica has not shown. A card's members read
+also goes to REST while the replica is disconnected, as the list reads do, and takes the
+replica's row back on reconnect. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
 Local `dev_header` sign-in has none, so there the list (organizations and invitations) reads
 `GET /organizations`, and each card's members still read Zero.
 
 **Writes** go to the `/organizations` routes. Each answer stays over the replica's rows
 until the replica shows it (create, accept, invite, withdraw, role change, remove or
 leave), then the page refreshes the read once. A removal counts as shown only when a replica
-row lacks the item, so while REST answers it stays gone until its one shot ends.
+row lacks the item, so while REST answers it stays gone until its one shot ends. When the shot
+ends first, REST rereads and the answer stays on screen until that read returns; the
+fallback then ends only when the replica shows the write or its own row for the member,
+invitation or organization the write names changes, so a change to another row does not
+end it.
 
 Accepting needs an email WorkOS has verified, and local sign-in is `dev_header`, so a local
 run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
