@@ -25,6 +25,7 @@ from ge_api.services.plugin_events import (
 )
 from ge_api.services.plugin_sources import observe_sources
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
     load_renew,
     load_sign_in,
     load_sources,
@@ -161,7 +162,11 @@ async def _finish(
         if renew is not None:
             seen = renew_at_value(context.state)
             result = await asyncio.to_thread(renew, context)
-            await store_renewal_state(session, name, result.state, seen)
+            kept = dict(result.state)
+            if result.error is not None:
+                # The worker retries on the new sign-in now, not at the old deadline.
+                kept[RENEW_AT_KEY] = datetime.now(UTC).isoformat()
+            await store_renewal_state(session, name, kept, seen)
             await session.commit()
             if result.error is not None:
                 raise result.error

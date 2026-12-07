@@ -65,6 +65,8 @@ def renew(context: TriggerContext) -> RenewResult:
             if not _slack_told_recently(context.state, now) and _tell_slack(
                 secrets, settings.slack_channel, failure_text(error, settings.sign_in_url)
             ):
+                # Review: "a stale failure restores the marker" was shown invalid: that
+                # failure also makes the watch due now, and a success then clears it.
                 state[SLACK_ALERTED_AT_KEY] = now.isoformat()
             return RenewResult(state=state, error=error)
     return RenewResult(state=watch_state(context.state, expires_at - RENEW_LEAD))

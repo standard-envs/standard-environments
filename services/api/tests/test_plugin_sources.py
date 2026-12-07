@@ -530,7 +530,7 @@ async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
     monkeypatch, renew_state: dict[str, str], error: Exception | None
 ) -> None:
     """Sign-in stores how every renewal ended, against the `renew-at` it started from,
-    commits it and renders 502 on error."""
+    and commits it; a failed one is due now and renders 502."""
     now = datetime.now(UTC)
     seen = "2026-12-06T00:00:00+00:00"
     session = MagicMock()
@@ -570,13 +570,17 @@ async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
         "state",
     )
 
+    stored = dict(store.await_args.args[2])
     assert steps.mock_calls[-2:] == [
-        call.store(session, _FOUND.name, renew_state, seen),
+        call.store(session, _FOUND.name, stored, seen),
         call.commit(),
     ]
     assert result.status_code == (502 if error else 200)
     if error:
+        due = datetime.fromisoformat(stored.pop(RENEW_AT_KEY))
+        assert now <= due <= datetime.now(UTC)
         assert b"watch refused" in result.body
+    assert stored == renew_state
 
 
 def test_source_display_migration_has_one_head_and_matches_the_orm(monkeypatch) -> None:
