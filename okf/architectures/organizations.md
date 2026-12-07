@@ -149,5 +149,6 @@ can itemize by user name.
 No request body accepts `organization_id` yet (ID-01 holds). Step 3 adds
 `/organizations` management routes, the launch chooser, organization-visible
 runs in v1, Settings → Compute usage grouping by organization, per-user invoice
-line items, and disambiguation of the existing `settings?section=organizations`
-tab for task orgs.
+line items, and a billing Settings tab at `settings?section=organizations`. That
+URL still opens the task-org tab, now named Settings → Task orgs (section id
+`task-orgs`, `okf/architectures/task-orgs.md`), until the billing tab ships.

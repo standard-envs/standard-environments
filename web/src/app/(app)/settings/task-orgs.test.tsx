@@ -10,7 +10,7 @@ import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 
-import { Organizations } from "./organizations";
+import { TaskOrgs } from "./task-orgs";
 
 /** A fetch response stub with the given JSON body and status. */
 function response(payload: unknown, status = 200): Response {
@@ -36,7 +36,7 @@ function open() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return { ui: <QueryClientProvider client={client}><Organizations /></QueryClientProvider>, client };
+  return { ui: <QueryClientProvider client={client}><TaskOrgs /></QueryClientProvider>, client };
 }
 
 /** Renders the section in a fresh query client with retries off. */
@@ -52,7 +52,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Organizations", () => {
+describe("TaskOrgs", () => {
   it("creates an org from its name and display name", async () => {
     const fetchMock = vi
       .fn()
@@ -227,17 +227,17 @@ const MARK_STATES = queryMarkStates({
   serve,
   open,
   key: orgKeys.own(ME),
-  url: "/settings?section=organizations",
+  url: "/settings?section=task-orgs",
   loaded: () => screen.findByRole("article", { name: "Org general-environments" }),
   failed: () => screen.findByRole("alert"),
 });
 
-it("has an arrangement for every settings-organizations row of the mark table", () => {
-  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-organizations").map((row) => row.state).sort());
+it("has an arrangement for every settings-task-orgs row of the mark table", () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("settings-task-orgs").map((row) => row.state).sort());
 });
 
-it.each(markCases("settings-organizations"))("sends $marks page_load with $state", async ({ state, marks }) => {
-  visitFresh("/settings?section=organizations");
+it.each(markCases("settings-task-orgs"))("sends $marks page_load with $state", async ({ state, marks }) => {
+  visitFresh("/settings?section=task-orgs");
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);

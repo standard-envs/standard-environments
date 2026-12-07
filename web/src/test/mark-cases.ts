@@ -87,7 +87,7 @@ export const MARK_CASES: MarkCase[] = [
   ...queryRows("settings-api-keys", [0, 1, 0, 1]),
   ...queryRows("settings-activity", [0, 1, 0, 1]),
   ...queryRows("settings-people", [0, 1, 0, 1]),
-  ...queryRows("settings-organizations", [0, 1, 0, 1]),
+  ...queryRows("settings-task-orgs", [0, 1, 0, 1]),
   ...queryRows("settings-profile", [0, 1, 0, 1]),
   ...queryRows("settings-repositories", [0, 1, 0, 1]),
   ...queryRows("community-index", [0, 1, 0, 1]),

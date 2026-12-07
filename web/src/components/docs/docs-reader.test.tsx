@@ -448,8 +448,8 @@ it("resolves the nearest lower-level parent heading target and falls back from w
       { key: "settings", block_id: "h1-root" },
       { key: "settings-api-keys", block_id: "h2-keys" },
       { key: "settings-api-keys-create", block_id: "h3-create" },
-      { key: "settings-organizations", block_id: "h2-orgs" },
-      { key: "settings-organizations-members", block_id: "h3-members" },
+      { key: "settings-task-orgs", block_id: "h2-orgs" },
+      { key: "settings-task-orgs-members", block_id: "h3-members" },
       { key: "settings-plugins", block_id: "h2-plugins" },
     ],
   };
