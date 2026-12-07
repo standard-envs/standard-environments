@@ -9,9 +9,9 @@ import {KEYED_QUERIES, queries} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 import {access, handleRequest, signedToken} from './access.ts';
 
-type Name = 'plugins.sharedRuns' | 'plugins.conversations';
+type Name = 'plugins.runs' | 'plugins.conversations';
 type HistoryRow = Row<typeof schema.tables.pluginHistoryRuns> | Row<typeof schema.tables.pluginHistoryConversations>;
-const NAMES: Name[] = ['plugins.sharedRuns', 'plugins.conversations'];
+const NAMES: Name[] = ['plugins.runs', 'plugins.conversations'];
 const PLUGIN = 'run-analysis';
 const EARLY = '2026-12-03T12:00:00.123001Z', LATE = '2026-12-03T12:00:00.123999Z';
 const FILES = [{index: 0, path: 'agent/native.jsonl', format: 'native', atif_status: null, size_bytes: 42}];
@@ -34,7 +34,7 @@ class MockDelegate extends QueryDelegateBase {
       const rows: HistoryRow[] = [];
       for (let n = 1; n <= count + 1; n++) {
         const shared = {plugin: n > count ? 'other-plugin' : PLUGIN, createdAt: n === early ? EARLY : LATE, status: 'succeeded', model: 'model'};
-        rows.push(name === 'pluginHistoryRuns' ? {...shared, analysisId: id(n), targetKind: 'task', producer: `${PLUGIN}@1`}
+        rows.push(name === 'pluginHistoryRuns' ? {...shared, analysisId: id(n), targetKind: 'task', producer: `${PLUGIN}@1`, ownerId: null}
           : {...shared, sessionId: id(n), ownerId: 'other-owner', agent: 'codex', files: FILES});
       }
       source.pushAdds(rows);
@@ -45,9 +45,9 @@ class MockDelegate extends QueryDelegateBase {
   getSource(name: string): MemorySource | undefined { return this.sources.get(name); }
 }
 
-/** Execute a registered history query with a stored viewer role. */
-async function answer(delegate: MockDelegate, name: Name, args: object = {plugin: PLUGIN}, role?: string): Promise<HistoryRow[]> {
-  return delegate.run(mustGetQuery(queries, name).fn({args: args as never, ctx: {userId: 'reader', keys: ['audience:public', 'audience:evidence'], role}}) as never) as Promise<HistoryRow[]>;
+/** Execute a registered history query with a stored viewer role and optional user id. */
+async function answer(delegate: MockDelegate, name: Name, args: object = {plugin: PLUGIN}, role?: string, userId = 'reader'): Promise<HistoryRow[]> {
+  return delegate.run(mustGetQuery(queries, name).fn({args: args as never, ctx: {userId, keys: ['audience:public', 'audience:evidence'], role}}) as never) as Promise<HistoryRow[]>;
 }
 /** Transform a history request through the real token and stored-access handler. */
 async function request(name: Name, args: object, role: string, claims: Record<string, unknown> = {}): Promise<Response> {
@@ -124,8 +124,30 @@ test('history publication exposes only approved summary columns and no scoped so
   const publication = JSON.parse(readFileSync(new URL('../publication.json', import.meta.url), 'utf8'));
   const columns = /** Find a published table's columns. */ (name: string): string[] | undefined =>
     publication.tables.find(/** Match the upstream table. */ (entry: {table: string}) => entry.table === name)?.columns;
-  assert.deepEqual(columns('plugin_history_runs'), ['analysis_id', 'created_at', 'model', 'plugin', 'producer', 'status', 'target_kind']);
+  assert.deepEqual(columns('plugin_history_runs'), ['analysis_id', 'created_at', 'model', 'owner_id', 'plugin', 'producer', 'status', 'target_kind']);
   assert.deepEqual(columns('plugin_history_conversations'), ['agent', 'created_at', 'files', 'model', 'owner_id', 'plugin', 'session_id', 'status']);
   for (const name of ['pluginHistoryRuns', 'pluginHistoryConversations'] as const) assert.equal(schema.tables[name].columns.createdAt.type, 'string');
   for (const name of ['analyses', 'task_qa_sessions', 'skill2env_generations']) assert.equal(columns(name), undefined);
+});
+
+test('plugins.runs shows owner_id rows only to their owning admin and shared rows to every admin', /** Verify owner_id isolation between two admins and denial for non-admin owners. */ async () => {
+  const delegate = new MockDelegate(1);
+  const source = delegate.getSource('pluginHistoryRuns');
+  assert.ok(source);
+  const ownedByA = id(10);
+  const ownedByB = id(11);
+  source.pushAdds([
+    {analysisId: ownedByA, plugin: PLUGIN, createdAt: LATE, targetKind: 'refinement', status: 'ready', producer: `${PLUGIN}@1`, model: 'm', ownerId: 'admin-a'},
+    {analysisId: ownedByB, plugin: PLUGIN, createdAt: LATE, targetKind: 'task', status: 'ready', producer: `${PLUGIN}@1`, model: 'm', ownerId: 'admin-b'},
+  ]);
+  // admin-a sees own row plus shared row (id(1)), never admin-b's row.
+  assert.deepEqual((await answer(delegate, 'plugins.runs', {plugin: PLUGIN}, 'admin', 'admin-a')).map(rowId), [ownedByA, id(1)]);
+  // admin-b (as dev) sees own row plus shared row, never admin-a's row.
+  assert.deepEqual((await answer(delegate, 'plugins.runs', {plugin: PLUGIN}, 'dev', 'admin-b')).map(rowId), [ownedByB, id(1)]);
+  // Third admin sees only the shared row.
+  assert.deepEqual((await answer(delegate, 'plugins.runs', {plugin: PLUGIN}, 'admin', 'admin-c')).map(rowId), [id(1)]);
+  // A non-admin still receives zero rows even for a row carrying their own owner_id.
+  assert.deepEqual(await answer(delegate, 'plugins.runs', {plugin: PLUGIN}, 'contributor', 'admin-a'), []);
+  // Client evaluation (role omitted) keeps shared and own rows synced by the server.
+  assert.deepEqual((await answer(delegate, 'plugins.runs', {plugin: PLUGIN}, undefined, 'admin-a')).map(rowId), [ownedByA, id(1)]);
 });

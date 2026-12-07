@@ -165,3 +165,41 @@ def test_migration_keeps_shared_run_eligibility_and_projection_descriptors(
         "model",
         "files",
     ]
+
+
+def test_owner_id_migration_adds_column_and_keeps_four_exclusions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR A adds nullable owner_id, watches submitted_by, and keeps exclusions."""
+    migration = (
+        Path(__file__).parents[1]
+        / "migrations/versions/20261207_plugin_history_runs_owner_id.py"
+    )
+    up_fn = run_path(str(migration))["upgrade"]
+    down_fn = run_path(str(migration))["downgrade"]
+    up_ops, down_ops = MagicMock(), MagicMock()
+    monkeypatch.setitem(up_fn.__globals__, "op", up_ops)
+    monkeypatch.setitem(down_fn.__globals__, "op", down_ops)
+    up_fn()
+    down_fn()
+
+    added_table, added_col = up_ops.add_column.call_args.args
+    assert added_table == "plugin_history_runs"
+    assert added_col.name == "owner_id"
+    assert added_col.nullable is True
+
+    up_sql = " ".join(_statements(up_ops))
+    owner_scoped = (
+        "a.owner_only OR a.target_kind = 'refinement' OR a.skill_overlay_id IS NOT NULL"
+    )
+    assert f"CASE WHEN {owner_scoped} THEN a.submitted_by ELSE NULL END" in up_sql
+    assert "AND NOT a.owner_only" in up_sql
+    assert "AND a.target_kind NOT IN ('comparison', 'refinement')" in up_sql
+    assert "AND a.skill_overlay_id IS NULL" in up_sql
+    assert f"AND (NOT ({owner_scoped}) OR a.submitted_by IS NOT NULL)" in up_sql
+    assert "submitted_by" in up_sql
+
+    down_sql = " ".join(_statements(down_ops))
+    assert "CREATE OR REPLACE FUNCTION plugin_history_run_sync()" in down_sql
+    assert "CASE WHEN a.owner_only" not in down_sql
+    down_ops.drop_column.assert_called_once_with("plugin_history_runs", "owner_id")

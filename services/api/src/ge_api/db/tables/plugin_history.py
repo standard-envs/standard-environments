@@ -30,6 +30,8 @@ class PluginHistoryRun(Base):
     status: Mapped[str] = mapped_column(sa.Text)
     producer: Mapped[str] = mapped_column(sa.Text)
     model: Mapped[str | None] = mapped_column(sa.Text)
+    #: NULL for shared runs visible to every admin; submitter id for owner-only runs.
+    owner_id: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class PluginHistoryConversation(Base):
