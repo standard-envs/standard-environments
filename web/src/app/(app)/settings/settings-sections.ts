@@ -20,7 +20,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number]["id"];
 
 export const DEFAULT_SETTINGS_SECTION: SettingsSection = "credentials";
 
-/** Retired section ids that open a current section, one row each. */
+/** Retired section ids that open a current section, one row each; drop a row when a live section takes its id. */
 const SECTION_ALIASES = new Map<string | undefined, SettingsSection>([["organizations", "task-orgs"]]);
 
 /** The section a URL's `section` names, following a retired id to its current one. */
