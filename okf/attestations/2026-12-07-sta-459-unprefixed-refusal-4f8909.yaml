@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Named because runs.json changed again. Searched the Failure traces sentence: it still describes the verifier-log download, not the stored wording. The rest of the note was not read."
   details: "The stored wording change is in run-outcome-classification.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T06:13:38.008572Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence join only. The extra spaces before When none of were removed. The rest of the note was not reread."
+  details: "Cosmetic. The stored-failure sentences are unchanged."

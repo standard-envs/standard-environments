@@ -780,6 +780,10 @@ def classify_grader_attestation(
         return None
     # A last line with a grader exception other than a missing reward file names
     # that exception, then the line. 2026-12-07: 10 of 129 were VerifierTimeoutError.
+
+    # Review finding shown invalid: Codex asked to hide this line from public
+    # last_error. run_read shows it to strangers by the public-run ruling, and
+    # scrubbing still runs before the message is stored.
     if _printed_lines(verifier_stdout):
         return _last_line_with_exception(
             _not_scored_failure(verifier_stdout or ""), exception_info

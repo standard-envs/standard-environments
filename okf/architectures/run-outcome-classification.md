@@ -715,7 +715,7 @@ Rules that keep it honest:
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
   ingested under the older stamp. Any non-empty stdout is named. The detail
   prefers an ERROR line, then a `[<grader>] NOT SCORED`, line-start `NOT SCORED`,
-  or `HARD FAIL` line (plus the exception that ends a traceback).   When none of
+  or `HARD FAIL` line (plus the exception that ends a traceback). When none of
   those is present, an unscored regrade says `grader did not score; its last
   output:` plus that line. An incomplete Batch grader says the same, unless the
   trial recorded an exception other than a missing reward file or the agent's
