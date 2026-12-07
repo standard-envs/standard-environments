@@ -197,9 +197,20 @@ def test_owner_id_migration_adds_column_and_keeps_four_exclusions(
     assert "AND a.target_kind NOT IN ('comparison', 'refinement')" in up_sql
     assert "AND a.skill_overlay_id IS NULL" in up_sql
     assert f"AND (NOT ({owner_scoped}) OR a.submitted_by IS NOT NULL)" in up_sql
-    assert "submitted_by" in up_sql
+    assert (
+        "CREATE TRIGGER plugin_history_run_sync AFTER INSERT OR DELETE OR UPDATE OF "
+        "analysis_id, producer, agent, owner_only, submitted_by, target_kind, "
+        "skill_overlay_id, created_at, status, model ON analyses FOR EACH ROW "
+        "EXECUTE FUNCTION plugin_history_run_sync()"
+    ) in up_sql
 
     down_sql = " ".join(_statements(down_ops))
     assert "CREATE OR REPLACE FUNCTION plugin_history_run_sync()" in down_sql
     assert "CASE WHEN a.owner_only" not in down_sql
+    assert (
+        "CREATE TRIGGER plugin_history_run_sync AFTER INSERT OR DELETE OR UPDATE OF "
+        "analysis_id, producer, agent, owner_only, target_kind, skill_overlay_id, "
+        "created_at, status, model ON analyses FOR EACH ROW "
+        "EXECUTE FUNCTION plugin_history_run_sync()"
+    ) in down_sql
     down_ops.drop_column.assert_called_once_with("plugin_history_runs", "owner_id")
