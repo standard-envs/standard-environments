@@ -10,6 +10,8 @@ from typing import Any
 
 LIVE_CHANNEL = "ge_live_changes"
 QUEUE_CHANNEL = "ge_worker_queues"
+#: A dispatcher notice ends in its deployment; one that ends here is every one's.
+DISPATCHER_SUBJECT = "queue:dispatcher:"
 
 
 async def wait_for_change(

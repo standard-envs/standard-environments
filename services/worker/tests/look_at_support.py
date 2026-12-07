@@ -4,7 +4,6 @@ dispatcher pass wakes due rows and clears only the look it delivered."""
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any
@@ -14,8 +13,6 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from temporalio.service import RPCError, RPCStatusCode
 
-from ge_api.db.background import drain_beside
-from ge_api.db.session import set_dispatcher_waker
 from ge_api.db.tables import JobSubmission
 from ge_core.ports.runner import RunStatus
 
@@ -120,20 +117,3 @@ class _Client:
             raise RPCError("unavailable", RPCStatusCode.UNAVAILABLE, b"")
         if (callback := self.during.pop(workflow_id, None)) is not None:
             await callback()
-
-
-@asynccontextmanager
-async def _passes() -> AsyncIterator[list[str]]:
-    """The dispatcher passes asked for inside the block, drained before it ends."""
-    asked: list[str] = []
-
-    async def waker() -> None:
-        """Record one dispatcher pass."""
-        asked.append("pass")
-
-    set_dispatcher_waker(waker)
-    try:
-        yield asked
-        await drain_beside()
-    finally:
-        set_dispatcher_waker(None)

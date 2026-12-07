@@ -192,9 +192,9 @@ def test_a_row_is_due_exactly_once_per_period_and_a_late_tick_loses_none() -> No
 
 
 def test_every_default_row_runs_at_least_as_often_as_before() -> None:
-    """The shared 30 s nudge tick still runs every registry row by its cadence."""
+    """The shared tick, its finest row, still runs every registry row by its cadence."""
     seconds = tick(ALL_ROWS).total_seconds()
-    assert seconds == 30.0
+    assert seconds == 300.0
     cadence = {row.method: row.every.total_seconds() for row in ALL_ROWS}
     request = reconcile_input(ALL_ROWS, "prod", 120.0)
     for row in request.rows:
@@ -212,7 +212,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert "close_usage_attempts" not in ticks
     assert "refresh_credentials" not in ticks
     assert "sync_harness_releases" not in ticks
-    assert ticks["collect_orphaned_secrets"] == 20160
+    assert ticks["collect_orphaned_secrets"] == 2016
     assert "sync_workos_identities" not in ticks
 
 
@@ -225,25 +225,28 @@ def test_batch_status_sweep_schedule_is_removed() -> None:
     assert rows["remote-lane-reconcile"].every == timedelta(minutes=5)
 
 
-def test_the_dispatcher_nudge_is_a_signal_every_tick_not_a_registry_row() -> None:
-    """The 30 s reconcile tick sends its own dispatcher nudge without a child row."""
+@pytest.mark.parametrize("identity_every", [timedelta(minutes=5), timedelta(minutes=1)])
+def test_the_dispatcher_wake_is_a_signal_each_reconcile_not_a_registry_row(
+    identity_every: timedelta,
+) -> None:
+    """The loop signals the dispatcher once per reconcile period with no child row, also
+    when a finer row makes it tick more often."""
+    rows = housekeeping(WorkerSettings(), identity_sync=identity_every)
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}
-    request = reconcile_input(ALL_ROWS, "prod", 120.0, "job-dispatcher.prod")
-    assert (request.dispatcher_id, request.wake_every_ticks) == (
-        "job-dispatcher.prod",
-        1,
-    )
+    request = reconcile_input(rows, "prod", 120.0, "job-dispatcher.prod")
+    assert request.dispatcher_id == "job-dispatcher.prod"
+    assert request.tick_seconds == identity_every.total_seconds()
     start = datetime(2026, 11, 7, tzinfo=UTC)
     woken = [
-        slot
-        for slot in range(12)
+        minute
+        for minute in range(30)
         if wake_due(
             request,
-            start + timedelta(seconds=30 * slot),
-            start + timedelta(seconds=30 * (slot + 1)),
+            start + timedelta(minutes=minute),
+            start + timedelta(minutes=minute + 1),
         )
     ]
-    assert len(woken) == 12 and woken[1] - woken[0] == 1
+    assert woken == [4, 9, 14, 19, 24, 29]
     quiet = reconcile_input(ALL_ROWS, "prod", 120.0)
     assert not wake_due(quiet, start, start + timedelta(hours=1))
 
@@ -499,7 +502,7 @@ async def _events(count: int) -> list[str]:
 async def test_the_loop_signals_a_running_dispatcher_and_starts_no_child(
     temporal,
 ) -> None:
-    """The nudge is one signal on each due tick: no `HousekeepingWorkflow` child is
+    """The wake is one signal on each due tick: no `HousekeepingWorkflow` child is
     started for it."""
     request = _input(dispatcher_id=f"job-dispatcher-{uuid4()}")
     await _dispatcher(temporal, request)
@@ -513,7 +516,7 @@ async def test_the_loop_revives_a_dispatcher_that_is_gone_through_the_wake_row(
     temporal,
 ) -> None:
     """A signal to a missing dispatcher fails `not found`; the isolated wake row then
-    starts it, as the 30 s row did before."""
+    starts it."""
     request = _input(dispatcher_id=f"job-dispatcher-{uuid4()}")
     async with _running(temporal, request):
         await asyncio.sleep(3.5)

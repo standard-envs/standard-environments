@@ -18,11 +18,10 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from datetime import datetime
-from functools import cache
 from typing import Any, Final
 from uuid import UUID
 
-from sqlalchemy import event, inspect, text
+from sqlalchemy import event, func, inspect, select, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -32,9 +31,9 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import Session, SessionTransaction
 
-from ge_api.db.background import run_beside
 from ge_api.db.cloud_sql import CloudSqlCreator
 from ge_api.performance import TimedAsyncAdaptedQueuePool
+from ge_api.services.worker_wakes import DISPATCHER_SUBJECT, QUEUE_CHANNEL
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.scrubber import scrub
 
@@ -43,7 +42,6 @@ logger = logging.getLogger(__name__)
 _engine: AsyncEngine | None = None
 _cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
-_waker: Callable[[], Awaitable[None]] | None = None
 _WAKE_KEY = "ge_wake_job_dispatcher"
 _FAILED_KEY = "ge_failed_job_lines"
 _RUN_WRITE_FENCE_KEY = "ge_dataset_run_write_fence"
@@ -56,21 +54,9 @@ def schedule_run_write_fence(
     session.sync_session.info[_RUN_WRITE_FENCE_KEY] = fence
 
 
-def set_dispatcher_waker(waker: Callable[[], Awaitable[None]] | None) -> None:
-    """The process's `wake` signal to the job dispatcher; None turns it off."""
-    global _waker
-    _waker = waker
-
-
 def wake_dispatcher_on_commit(session: Session) -> None:
-    """Ask for a dispatcher pass after this commit, for a change no job row shows."""
+    """Ask for a dispatcher pass with this commit, for a change its triggers miss."""
     session.info[_WAKE_KEY] = True
-
-
-def wake_dispatcher() -> None:
-    """Ask for a dispatcher pass now, after a commit made outside a session."""
-    if _waker is not None:
-        run_beside(_waker, "job dispatcher wake")
 
 
 #: The jobs of runs a cancel may end in this transaction; its commit asks.
@@ -81,39 +67,6 @@ def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
     """Ask as `ask_after_retry_decisions` does for these *jobs* when this transaction
     commits, once its caller holds every row lock it takes and no board mark yet."""
     session.sync_session.info.setdefault(SETTLED_KEY, set()).update(jobs)
-
-
-@cache
-def dispatch_wakes() -> dict[type, frozenset[str]]:
-    """The tables the job dispatcher starts workflows for, each with the columns whose
-    change it acts on; a new row always counts. A new workflow kind is one row."""
-    from ge_api.db.tables import Analysis, JobSubmission, TraceGroup
-    from ge_api.db.tables.task_qa import TaskQaSession
-
-    return {
-        JobSubmission: frozenset(
-            {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
-        ),
-        Analysis: frozenset({"status"}),
-        TaskQaSession: frozenset({"status"}),
-        TraceGroup: frozenset({"status"}),
-    }
-
-
-@event.listens_for(Session, "after_flush")
-def _note_job_changes(session: Session, _context: Any) -> None:
-    """Ask for a dispatcher pass after commit when a row it serves is added or moved."""
-    wakes = dispatch_wakes()
-    for row in (*session.new, *session.dirty):
-        columns = wakes.get(type(row))
-        if columns is None:
-            continue
-        state = inspect(row)
-        if row in session.new or any(
-            state.attrs[name].history.has_changes() for name in columns
-        ):
-            session.info[_WAKE_KEY] = True
-            return
 
 
 @event.listens_for(Session, "after_flush")
@@ -151,8 +104,8 @@ def _note_job_failures(session: Session, _context: Any) -> None:
 
 
 @event.listens_for(Session, "after_rollback")
-def _forget_job_changes(session: Session) -> None:
-    """A rolled-back transaction changed no job rows, so it wakes nothing."""
+def _forget_dispatcher_wake(session: Session) -> None:
+    """A rolled-back transaction gave the dispatcher no work, so it wakes nothing."""
     # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
     if session.get_nested_transaction() is None:
         session.info.pop(_WAKE_KEY, None)
@@ -215,6 +168,14 @@ def _ask_listings(session: Session) -> None:
     ask_listings_on_commit(session)
 
 
+@event.listens_for(Session, "before_commit")
+def _notify_dispatcher(session: Session) -> None:
+    """Send an asked dispatcher wake, which Postgres delivers only if this commits."""
+    # A released savepoint also fires before_commit: the wake waits for the outermost.
+    if session.get_nested_transaction() is None and session.info.pop(_WAKE_KEY, False):
+        session.execute(select(func.pg_notify(QUEUE_CHANNEL, DISPATCHER_SUBJECT)))
+
+
 @event.listens_for(Session, "after_commit")
 def _log_score_drain_timings(session: Session) -> None:
     """Release savepoint measurements, logging drain commit windows on root commit."""
@@ -245,16 +206,6 @@ def _log_job_failures(session: Session) -> None:
     for lines in session.info.pop(_FAILED_KEY).values():
         for line in lines.values():
             logger.warning("%s", line)
-
-
-@event.listens_for(Session, "after_commit")
-def _wake_after_commit(session: Session) -> None:
-    """The row is the outbox: a lost wake costs one dispatcher fallback pass."""
-    # A released savepoint also fires after_commit: the wake waits for the outermost.
-    if session.get_nested_transaction() is not None:
-        return
-    if session.info.pop(_WAKE_KEY, False):
-        wake_dispatcher()
 
 
 @event.listens_for(Session, "after_commit")

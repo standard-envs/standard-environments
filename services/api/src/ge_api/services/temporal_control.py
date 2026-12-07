@@ -491,13 +491,6 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             start_signal="ask",
         )
 
-    async def wake_dispatcher(self) -> None:
-        """Ask the job dispatcher for a pass now (a row was added or changed)."""
-        client = await self._client()
-        await client.get_workflow_handle(self._settings.dispatcher_workflow_id).signal(
-            "wake"
-        )
-
 
 _CLIENTS: dict[str, TemporalDatasetWorkflowClient] = {}
 

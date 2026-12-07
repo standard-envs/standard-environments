@@ -99,8 +99,7 @@ def mock_preflight_dependencies(monkeypatch: pytest.MonkeyPatch) -> None:
     from ge_api.services import credentials as service
 
     monkeypatch.setattr(service, "_mark_chats_on", AsyncMock(return_value=False))
-    monkeypatch.setattr(service, "_cut_runs", AsyncMock(return_value=False))
-    monkeypatch.setattr(service, "wake_dispatcher", MagicMock())
+    monkeypatch.setattr(service, "_cut_runs", AsyncMock())
     monkeypatch.setattr(service, "start_gateway_cleanup", MagicMock())
 
 

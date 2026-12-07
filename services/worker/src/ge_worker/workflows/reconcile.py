@@ -50,7 +50,7 @@ def due_rows(
 
 
 def wake_due(request: ReconcileInput, last: datetime, now: datetime) -> bool:
-    """Whether the dispatcher's nudge period was crossed since *last*."""
+    """Whether the dispatcher's wake period was crossed since *last*."""
     return bool(request.dispatcher_id) and crossed(
         request.wake_every_ticks, last, now, request.tick_seconds
     )

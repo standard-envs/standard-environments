@@ -431,7 +431,7 @@ async def _backfill_expiry(
     store_credential_display(existing)
     await session.flush()
     # A live conversation on this sign-in waits with no deadline, so a wake has it read
-    # this expiry; the CLI sets no waker, so there the reconcile's nudge brings it.
+    # this expiry.
     if await mark_expiring_sessions(session, credential_id=existing.credential_id):
         wake_dispatcher_on_commit(session.sync_session)
     return True
