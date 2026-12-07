@@ -290,8 +290,9 @@ target keys are `settings-organizations`, `-create`, `-invitations` and `-member
 `useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
 `GET /organizations/{id}/members`) answers only when no replica does, and again once, a
 single `PENDING_WRITE_MS` after a write the replica has not shown. A card's members read
-also goes to REST while the replica is disconnected, as the list reads do, and takes the
-replica's row back on reconnect. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
+also goes to REST while the replica is disconnected and through the reconnect's re-sync, as
+the list reads do, and takes the replica's row back once the new connection answers
+completely. Nothing re-reads on a timer. The browser opens `usable` and `received` only when the identity carries an email.
 Local `dev_header` sign-in has none, so there the list (organizations and invitations) reads
 `GET /organizations`, and each card's members still read Zero.
 

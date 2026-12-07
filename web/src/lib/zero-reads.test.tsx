@@ -165,7 +165,7 @@ it("keeps a display row through a re-sync's partial answer, and takes a complete
   expect(screen.getByTestId("trial")).toHaveTextContent("zeroReadRevokedAt");
 });
 
-it("reads REST for an organization's members once the replica disconnects, and takes its row back on reconnect", async () => {
+it("reads REST for an organization's members once the replica disconnects, and until the reconnect's re-sync completes", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
   /** Show the organization row the replica serves, or "rest" when REST is to answer. */
@@ -180,7 +180,12 @@ it("reads REST for an organization's members once the replica disconnects, and t
   act(() => connectTo("disconnected", "offline"));
   expect(screen.getByTestId("detail")).toHaveTextContent("rest");
   act(() => connectTo("connected"));
-  expect(screen.getByTestId("detail")).toHaveTextContent("Acme");
+  expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  act(() => sync.listeners[1]({ organizationId: "acme", name: "Acme old" }, "unknown"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("rest");
+  act(() => sync.listeners[1]({ organizationId: "acme", name: "Acme new" }, "complete"));
+  expect(screen.getByTestId("detail")).toHaveTextContent("Acme new");
 });
 
 it("returns a board's parts once they arrive complete, and a revocation when they go", async () => {

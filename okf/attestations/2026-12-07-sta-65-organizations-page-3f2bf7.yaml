@@ -89,3 +89,17 @@
   status: pass
   method: "Reread the three passages changed after the review (the error-line sentence, the Reads sentence on the members read and the Writes sentence on expiry and supersession) against organizations.tsx lines 26-27 and 110, organizations-hooks.ts (shownRows, rowFor, moved) and zero-reads.tsx (useZeroOrganizationDetail, useZeroDisplayAnswer). The rest of the note was not read again."
   details: "STA-65-F: a card's failed members read shows on that card; the members read falls back to REST while the replica is disconnected; an expired write's answer stays until REST answers and ends only on its own row's change."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T23:31:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Reread the Billing organizations paragraph (line 659) against organizations-hooks.ts (shownRows, rowFor, moved), pending-writes.ts (useExpiredWrites) and zero-reads.tsx (useZeroDisplay, useZeroDisplayAnswer, useZeroOrganizationDetail, useZeroRowsAnswer's epoch handling). The rest of the note was not read."
+  details: "STA-65-F: an expired write's answer stays until REST answers; the members read opts into fallbackOnDisconnect, subscribing only while connected and stamping snapshots with the connection epoch."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T23:31:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Reread the Reads sentence on the members read after the epoch change against zero-reads.tsx (useZeroDisplayAnswer settle and listener) and its test. The rest of the note was not read again."
+  details: "STA-65-F: the members read goes to REST while disconnected and through the reconnect's re-sync, and takes the replica's row back once the new connection answers completely."

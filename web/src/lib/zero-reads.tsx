@@ -276,11 +276,14 @@ function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zer
 function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean, read?: string, fallbackOnDisconnect = false) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const { wait, connected } = useZeroConnectionWait(zero);
+  const { wait, connected, epoch } = useZeroConnectionWait(zero);
   const noClient = useZeroNoClientReason();
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
+  // An event-backed fallback subscribes per connection, as a list's does, so no earlier connection's row reads as current.
+  const resync = fallbackOnDisconnect ? epoch : 0;
+  const open = !fallbackOnDisconnect || connected;
+  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; epoch: number; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
-    if (!zero || !enabled || !resourceKey) return;
+    if (!zero || !enabled || !resourceKey || !open) return;
     const view = materialize(zero);
     let active = true;
     let hadRow = false;
@@ -293,11 +296,13 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
       setSnapshot((previous) => {
         // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
         if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
-        return { zero, key, row, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
+        // A new connection's partial answer leaves the earlier connection's row, which REST outranks, until its complete one.
+        if (!complete && previous?.zero === zero && previous.key === key && previous.row && previous.epoch !== resync) return previous;
+        return { zero, key, row, epoch: resync, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
-  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
+  }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt, open, resync]);
   /** The answer, and why REST is to give it when it is. */
   const settle = (): { answer: unknown; reason?: FallbackReason } => {
     if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: revokedReason(resourceKey) };
@@ -305,8 +310,8 @@ function useZeroDisplayAnswer(key: string, resourceKey: string | undefined, mate
     if (!enabled || !resourceKey) return { answer: undefined };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
     const current = snapshot?.zero === zero && snapshot.key === key;
-    // An event-backed fallback reads REST while the replica is disconnected, as a list's does.
-    if (fallbackOnDisconnect && current && snapshot.row && !connected) return { answer: undefined, reason: "not-answering" };
+    // An event-backed fallback reads REST while disconnected and through the new connection's re-sync, as a list's does.
+    if (fallbackOnDisconnect && current && snapshot.row && (!connected || snapshot.epoch !== resync)) return { answer: undefined, reason: "not-answering" };
     // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
     if (current && (snapshot.row || snapshot.complete)) return { answer: snapshot.row, reason: snapshot.row ? undefined : "no-row" };
     return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
