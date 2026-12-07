@@ -1399,8 +1399,8 @@ readiness and viewer-specific fork facts from Zero. It uses user-specific count
 overrides before evidence overrides before the signed-in baseline and selects only
 runnable members, including off-page rows. An unavailable, revoked or incomplete
 replica falls back to `GET /custom-benchmarks/{id}/tasks`; the revocation gate masks
-cached REST rows until a fresh read confirms access. The page no longer prewarms
-member documents or calls the counts POST. The API route stays for older open clients. `useMembersRefreshOnSettle`
+cached REST rows until a fresh read confirms access. The page no longer opens
+`customBenchmarks.memberDocuments` or calls the counts POST; that query stays published for tabs still running an earlier bundle. The API route stays for older open clients. `useMembersRefreshOnSettle`
 invalidates the REST member fallback when run groups settle. The Task QA picker
 (`web/src/components/task-qa/refinement.tsx`) pages custom members from `useZeroCustomMemberPage`
 with REST fallback. Since 2026-12-04 (STA-374 A1) each member row also stores its family's run and

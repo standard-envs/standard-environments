@@ -22,14 +22,11 @@ import { useIdentity } from "@/lib/identity";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import {
   openCountedKeysetPage,
-  openCustomMemberDocuments,
   openCustomMemberList,
   openCustomMemberPage,
-  pickCustomMemberDocument,
   pickCustomMemberList,
   pickCustomMemberPage,
   type ZeroCustomMember,
-  type ZeroCustomMemberDocumentRow,
   type ZeroCustomMemberList,
   type ZeroCustomMemberPage,
   type ZeroCustomMemberQuery,
@@ -49,7 +46,6 @@ export type {
   ZeroBenchmarkFacetCount,
   ZeroBenchmarkFacetPair,
   ZeroCustomMember,
-  ZeroCustomMemberDocumentRow,
   ZeroCustomMemberList,
   ZeroCustomMemberPage,
   ZeroCustomMemberQuery,
@@ -1042,17 +1038,6 @@ export function useZeroCustomMemberList(
   return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
 }
 /** Sync visible-page custom member task documents (`state = 'ready'`, v1) through Zero. */
-export function useZeroCustomMemberDocuments(
-  benchmarkId: string | undefined,
-  taskIds: readonly string[],
-  enabled: boolean,
-): ZeroCustomMemberDocumentRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  const key = benchmarkId && taskIds.length > 0 ? JSON.stringify({ benchmarkId, taskIds }) : undefined;
-  return useZeroRows<ZeroCustomMemberDocumentRow>(
-    key, openCustomMemberDocuments, pickCustomMemberDocument, enabled && key !== undefined,
-    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.memberDocuments" },
-  );
-}
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */

@@ -1,4 +1,4 @@
-import type { Row, Zero } from "@rocicorp/zero";
+import type { Zero } from "@rocicorp/zero";
 
 import { MAX_MEMBER_PAGE_SIZE, queries } from "../../../services/zero/src/queries";
 import type { Schema } from "../../../services/zero/src/schema";
@@ -19,11 +19,6 @@ export type ZeroCustomMember = {
   runKeys?: readonly { key: string }[];
   viewerCounts?: readonly ZeroCanonicalViewerCount[];
   forkFacts?: ZeroCanonicalForkFact | null;
-};
-
-/** One custom member row with its ready v1 task display document. */
-export type ZeroCustomMemberDocumentRow = ZeroCustomMember & {
-  document?: Row<Schema["tables"]["taskDisplay"]> | null;
 };
 
 /** One complete custom benchmark member page, with its exact total and next ordinal cursor. */
@@ -229,15 +224,4 @@ export const pickCustomMemberList = (list: ZeroCustomMemberList): ZeroCustomMemb
       ) } : {}),
     } } : {}),
   })),
-});
-
-/** Open visible-page custom member task documents in the local Zero replica. */
-export function openCustomMemberDocuments(zero: Zero<Schema>, key: string): FileView {
-  const query = JSON.parse(key) as { benchmarkId: string; taskIds: string[] };
-  return zero.materialize(queries.customBenchmarks.memberDocuments(query), { ttl: 60 }) as FileView;
-}
-
-/** Clone a member document row before the view updates. */
-export const pickCustomMemberDocument = (row: ZeroCustomMemberDocumentRow): ZeroCustomMemberDocumentRow => ({
-  ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
 });

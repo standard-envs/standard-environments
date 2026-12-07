@@ -14,7 +14,6 @@ const zeroMocks = vi.hoisted(/** Create hoisted Zero read mocks for counts tests
   memberList: vi.fn<
     (benchmarkId?: string, enabled?: boolean) => ZeroCustomMemberList | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined
   >(),
-  memberDocuments: vi.fn(),
   benchmark: vi.fn(),
   community: vi.fn(),
   personNames: vi.fn(),
@@ -64,7 +63,6 @@ vi.mock("@/lib/zero-reads", /** Mock Zero custom member hooks for counts tests. 
     useZeroCustomBenchmark: /** Return mocked benchmark row. */ () => zeroMocks.benchmark(),
     useZeroCommunityBenchmarks: /** Return mocked community list. */ () => zeroMocks.community(),
     useZeroCustomMemberList: /** Forward member list calls to mock. */ (...args: unknown[]) => zeroMocks.memberList(...(args as [])),
-    useZeroCustomMemberDocuments: /** Forward member documents calls to mock. */ (...args: unknown[]) => zeroMocks.memberDocuments(...args),
     useZeroPersonNames: /** Return mocked person names. */ () => zeroMocks.personNames(),
   };
 });
@@ -147,7 +145,6 @@ function renderWithQuery(
 beforeEach(/** Reset mocks before each counts cache test. */ () => {
   vi.restoreAllMocks();
   zeroMocks.memberList.mockReset();
-  zeroMocks.memberDocuments.mockReset();
   zeroMocks.benchmark.mockReturnValue(undefined);
   zeroMocks.community.mockReturnValue(undefined);
   zeroMocks.personNames.mockReturnValue({ rows: [{ userId: "acme", displayName: "Acme Corp", role: "contributor" }], held: false });
@@ -182,7 +179,6 @@ it("uses complete Zero facts without requesting counts or warming task documents
 
   await waitFor(/** Wait for the member to render. */ () => expect(screen.getByText("Alpha Task")).toBeTruthy());
   expect(counts.mock.calls.filter(/** Count only removed endpoint calls. */ ([url]) => String(url).includes("/tasks/counts"))).toHaveLength(0);
-  expect(zeroMocks.memberDocuments).not.toHaveBeenCalled();
   expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled();
 });
 

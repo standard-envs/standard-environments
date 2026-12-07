@@ -55,17 +55,14 @@ export function useCustomBenchmarkMembers(
   devUserId: string,
   benchmarkId: string,
   enabled = true,
-  forceRest = false,
 ) {
-  const zero = useZeroCustomMemberList(benchmarkId, enabled && !forceRest);
+  const zero = useZeroCustomMemberList(benchmarkId, enabled);
   const zeroRevoked = isZeroRevoked(zero);
   const providerRevokedAt = useZeroReadRevokedAt();
   const revokedAt = zeroRevoked ? zero.zeroReadRevokedAt : undefined;
   const zeroList =
-    !forceRest && zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked
-      ? zero
-      : undefined;
-  const zeroPending = !forceRest && zero === ZERO_PENDING;
+    zero !== undefined && zero !== ZERO_PENDING && !zeroRevoked ? zero : undefined;
+  const zeroPending = zero === ZERO_PENDING;
   const zeroMembers = useMemo(
     /** Map only complete viewer-specific facts from the same replica answer. */
     () => {
@@ -76,10 +73,14 @@ export function useCustomBenchmarkMembers(
     [devUserId, zeroList],
   );
   const zeroIncomplete = zeroList !== undefined && zeroMembers === undefined;
-  const zeroKey =
-    zeroMembers === undefined
-      ? undefined
-      : JSON.stringify([devUserId, benchmarkId, zeroList?.total, zeroMembers]);
+  const zeroKey = useMemo(
+    /** Keep the retained-row identity stable while the same member facts re-render. */
+    () =>
+      zeroMembers === undefined
+        ? undefined
+        : JSON.stringify([devUserId, benchmarkId, zeroList?.total, zeroMembers]),
+    [devUserId, benchmarkId, zeroList?.total, zeroMembers],
+  );
   // Retain settled Zero rows across tab hides and non-access REST fallback until fresh REST settles.
   const [retainedZero, setRetainedZero] = useState<{
     key: string;
@@ -95,7 +96,7 @@ export function useCustomBenchmarkMembers(
       : undefined;
   const queryClient = useQueryClient();
   const membersKey = customBenchmarkKeys.members(devUserId, benchmarkId);
-  const restEnabled = enabled && (forceRest || zero === undefined || zeroRevoked || zeroIncomplete);
+  const restEnabled = enabled && (zero === undefined || zeroRevoked || zeroIncomplete);
   const revocationResetting = useZeroRevocationReset(membersKey, revokedAt);
   const revocationActive = zeroRevoked || providerRevokedAt !== undefined || revocationResetting;
   const rest = useQuery({
@@ -124,7 +125,7 @@ export function useCustomBenchmarkMembers(
     rest,
   });
   const restDataUpdateCount = queryClient.getQueryState(membersKey)?.dataUpdateCount ?? 0;
-  const restFallbackActive = forceRest || (enabled && (zero === undefined || zeroIncomplete));
+  const restFallbackActive = enabled && (zero === undefined || zeroIncomplete);
   const restFreshSinceZero =
     sameRetainedEntry === undefined
       ? rest.data !== undefined
@@ -160,7 +161,7 @@ export function useCustomBenchmarkMembers(
   }
   const sameRetained = sameRetainedEntry?.members;
   const activeZeroMembers =
-    zeroMembers ?? (!enabled && !forceRest && !revocationActive ? sameRetained : undefined);
+    zeroMembers ?? (!enabled && !revocationActive ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
     return {
       ...rest,

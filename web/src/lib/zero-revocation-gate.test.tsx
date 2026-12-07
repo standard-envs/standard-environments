@@ -881,7 +881,7 @@ it("keeps placeholderData masked under provider-only revocation until a real pos
   );
 });
 
-it("clears retainedZero on provider revocation during forceRest so stale Zero rows neither leak nor strand fresh REST", /** Provider revocation during forceRest clears retained Zero rows while pending and displays the recreated Query's first 200. */ async () => {
+it("clears retainedZero when Zero goes absent during provider revocation so stale Zero rows neither leak nor strand fresh REST", /** Provider revocation with an absent replica clears retained Zero rows while pending and displays the recreated Query's first 200. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
   // Populate cached REST members once so the initial Query has dataUpdateCount === 1.
   client.setQueryData(customBenchmarkKeys.members("alice", BENCHMARK_ID), makeCustomMemberPage("pre-zero-rest").items);
@@ -928,9 +928,9 @@ it("clears retainedZero on provider revocation during forceRest so stale Zero ro
     () => new Promise((resolve) => { resolveFreshRest = resolve; }),
   );
 
-  /** Render custom benchmark members state across Zero and forceRest transitions. */
-  function Probe({ forceRest }: { readonly forceRest: boolean }) {
-    const members = useCustomBenchmarkMembers("alice", BENCHMARK_ID, true, forceRest);
+  /** Render custom benchmark members state across Zero and REST fallback transitions. */
+  function Probe() {
+    const members = useCustomBenchmarkMembers("alice", BENCHMARK_ID, true);
     return (
       <span data-testid="state">{`pending:${members.isPending}|fallbackPending:${members.restFallbackPending}|names:${members.data?.map(/** Select task name. */ (m) => m.task.name).join(",") ?? ""}`}</span>
     );
@@ -938,17 +938,17 @@ it("clears retainedZero on provider revocation during forceRest so stale Zero ro
 
   const { rerender } = render(
     <QueryClientProvider client={client}>
-      <Probe forceRest={false} />
+      <Probe />
     </QueryClientProvider>,
   );
   expect(screen.getByTestId("state")).toHaveTextContent("pending:false|fallbackPending:false|names:zero-retained-member");
 
-  // Force a REST read while provider revocation fires.
+  // Drop the replica and fire provider revocation: the fallback REST read is the only source left.
   zeroMocks.customList.mockReturnValue(undefined);
   zeroMocks.providerRevokedAt.mockReturnValue(Date.now());
   rerender(
     <QueryClientProvider client={client}>
-      <Probe forceRest={true} />
+      <Probe />
     </QueryClientProvider>,
   );
 
