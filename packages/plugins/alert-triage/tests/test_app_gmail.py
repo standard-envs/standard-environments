@@ -177,10 +177,11 @@ def test_a_watch_is_kept_and_starts_at_the_mailboxes_current_history_id(wired):
     wired.fake.deliver(mail("m1"), [SOURCE])
     with wired.client() as gmail:
         label_id = gmail.label_id(SOURCE)
-        started = gmail.watch("projects/proj/topics/alert-triage-gmail", [label_id])
+        started, expires_at = gmail.watch("projects/proj/topics/alert-triage-gmail", [label_id])
         address = gmail.address()
 
     assert started == wired.fake.state()["history_id"] == 1001 and address == "alerts@example.com"
+    assert expires_at == datetime.fromtimestamp(NOW + 7 * 24 * 3600, UTC)
     assert wired.fake.state()["watch"] == {
         "topicName": "projects/proj/topics/alert-triage-gmail",
         "labelIds": [label_id],

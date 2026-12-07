@@ -13,6 +13,7 @@ from sqlalchemy.dialects import postgresql
 from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
 from ge_api.services import plugin_events
 from ge_api.services.plugin_events import (
+    TRIGGER_RENEW_SUBJECT,
     event_launcher,
     launch_event,
     load_issue_records,
@@ -20,7 +21,13 @@ from ge_api.services.plugin_events import (
     store_trigger_state,
 )
 from ge_api.services.plugin_runs import PluginRunRefused
-from ge_core.plugin_trigger import IssueRecord, StateEntry, TriggerEvent
+from ge_api.services.worker_wakes import QUEUE_CHANNEL
+from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    IssueRecord,
+    StateEntry,
+    TriggerEvent,
+)
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="admin", role=Role.ADMIN)
@@ -103,6 +110,23 @@ async def test_stored_state_is_one_write_per_value() -> None:
         ("review", "last_seen", "1"),
         ("review", "cursor", "2"),
     ]
+
+
+async def test_storing_renew_at_notifies_the_renewal_consumer() -> None:
+    """Writing `renew-at` emits a transaction-scoped `pg_notify` on `QUEUE_CHANNEL`."""
+    session = AsyncMock()
+
+    await store_trigger_state(
+        session, "alerts", {RENEW_AT_KEY: "2026-12-08T00:00:00+00:00"}
+    )
+
+    assert session.execute.await_count == 2
+    notify = (
+        session.execute.await_args_list[1]
+        .args[0]
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert f"pg_notify('{QUEUE_CHANNEL}', '{TRIGGER_RENEW_SUBJECT}')" in str(notify)
 
 
 async def test_loaded_state_is_each_value_with_when_it_was_written() -> None:

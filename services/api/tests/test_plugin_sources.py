@@ -25,6 +25,8 @@ from ge_api.routers import plugin_sign_in as sign_in_router
 from ge_api.routers import plugin_sources as router
 from ge_api.services import plugin_sources
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    RenewResult,
     SourceCheck,
     SourceRow,
     SourcesFunctions,
@@ -504,6 +506,60 @@ async def test_consent_refresh_requires_verified_provider_success(
     if case == "success":
         assert observe.await_args.args[2:] == (_FOUND, functions)
     assert "credential-canary" not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failed", [False, True])
+async def test_sign_in_stores_renew_state_and_shows_error_on_failure(
+    monkeypatch, failed: bool
+) -> None:
+    """Sign-in persists `renew`'s returned state either way and renders 502 on error."""
+    session = MagicMock()
+    session.get = AsyncMock(
+        return_value=SimpleNamespace(updated_at=datetime.now(UTC), value="admin")
+    )
+    session.delete = AsyncMock()
+    session.commit = AsyncMock()
+    stored: list[tuple[str, dict[str, str]]] = []
+
+    async def fake_store(_session, name: str, values: dict[str, str]) -> None:
+        """Record state writes without hitting Postgres."""
+        stored.append((name, dict(values)))
+
+    monkeypatch.setattr(sign_in_router, "_found", lambda name, which: _FOUND)
+    monkeypatch.setattr(sign_in_router, "plugin_context", AsyncMock())
+    monkeypatch.setattr(sign_in_router, "store_trigger_state", fake_store)
+    monkeypatch.setattr(
+        sign_in_router, "load_sign_in", lambda found, which: (MagicMock(), MagicMock())
+    )
+    renew_state = (
+        {"renew-slack-alerted-at": "2026-12-07T12:00:00+00:00"}
+        if failed
+        else {RENEW_AT_KEY: "2026-12-11T12:00:00+00:00"}
+    )
+    renew_fn = MagicMock(
+        return_value=RenewResult(
+            state=renew_state,
+            error=RuntimeError("watch refused") if failed else None,
+        )
+    )
+    monkeypatch.setattr(sign_in_router, "load_renew", lambda found: renew_fn)
+    monkeypatch.setattr(sign_in_router, "load_sources", lambda found: None)
+
+    result = await sign_in_router._finish(
+        _FOUND.name,
+        "gmail",
+        SimpleNamespace(user_id="admin"),
+        session,
+        MagicMock(),
+        "code",
+        "state",
+    )
+
+    assert stored == [(_FOUND.name, renew_state)]
+    assert result.status_code == (502 if failed else 200)
+    if failed:
+        assert b"watch refused" in result.body
 
 
 def test_source_display_migration_has_one_head_and_matches_the_orm(monkeypatch) -> None:

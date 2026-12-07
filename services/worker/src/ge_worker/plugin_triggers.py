@@ -8,22 +8,31 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import Analysis
+from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS
 from ge_api.services.plugin_events import (
+    TRIGGER_RENEW_SUBJECT,
     event_launcher,
     load_issue_records,
     load_trigger_state,
     store_trigger_state,
 )
 from ge_api.services.plugin_runs import PluginRunRefused
+from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
     Intake,
+    Renew,
+    RenewResult,
+    StateEntry,
     TriggerContext,
     TriggerEvent,
     TriggerMessage,
@@ -42,6 +51,8 @@ logger = logging.getLogger(__name__)
 # (a fault, or the wait a rate-limited source asked for in `TriggerBatch.retry_after`).
 #: Seconds to wait after a failed pull, intake or launch before the next try.
 _RETRY_SECONDS = 5.0
+#: Longest retry wait after failed trigger renewals (Code rule 11 failure-only backoff).
+LAST_RENEW_BACKOFF_SECONDS = 3600.0
 
 #: Launches one event as the plugin's settings admin, in the given session.
 Launch = Callable[[AsyncSession, str, TriggerEvent], Awaitable[Analysis]]
@@ -189,14 +200,118 @@ async def build_trigger_consumer(
     )
 
 
+async def _run_plugin_renew(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    item: Plugin,
+    renew: Renew,
+    project: str,
+    token: Callable[[], str],
+    state: Mapping[str, StateEntry],
+) -> RenewResult:
+    """Invoke *renew* in a thread and store any returned state regardless of failure."""
+    result = await asyncio.to_thread(
+        renew, TriggerContext(item.name, project, state, token)
+    )
+    if result.state:
+        async with sessionmaker() as session:
+            await store_trigger_state(session, item.name, result.state)
+            await session.commit()
+    return result
+
+
+def _parse_renew_at(state: Mapping[str, StateEntry]) -> datetime | None:
+    """The UTC deadline stored under `renew-at`, or None when missing or invalid."""
+    entry = state.get(RENEW_AT_KEY)
+    if entry is None or not entry.value:
+        return None
+    try:
+        due = datetime.fromisoformat(entry.value)
+    except ValueError:
+        return None
+    return due.replace(tzinfo=UTC) if due.tzinfo is None else due
+
+
+async def _renew_step(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    *,
+    project: str,
+    token: Callable[[], str],
+    plugins: Sequence[Plugin] | None = None,
+) -> tuple[float | None, bool]:
+    """Renew every due plugin once and return `(delay_seconds, any_failed)`."""
+    earliest: datetime | None = None
+    failed = False
+    for item in triggered_plugins() if plugins is None else plugins:
+        renew = load_renew(item)
+        if renew is None:
+            continue
+        try:
+            async with sessionmaker() as session:
+                state = await load_trigger_state(session, item.name)
+                now = await database_now(session)
+            due_at = _parse_renew_at(state)
+            if due_at is not None and due_at > now:
+                earliest = due_at if earliest is None else min(earliest, due_at)
+                continue
+            result = await _run_plugin_renew(
+                sessionmaker, item, renew, project, token, state
+            )
+            if result.error is not None:
+                raise result.error
+            next_due = _parse_renew_at(
+                {key: StateEntry(val, now) for key, val in result.state.items()}
+            )
+            if next_due is None or next_due <= now:
+                raise ValueError(f"{item.name} renew returned no future {RENEW_AT_KEY}")
+            earliest = next_due if earliest is None else min(earliest, next_due)
+        except Exception as exc:  # noqa: BLE001 -- the other plugins still renew
+            logger.warning("%s trigger renew failed: %s", item.name, scrub(str(exc)))
+            failed = True
+    if failed or earliest is None:
+        return None, failed
+    async with sessionmaker() as session:
+        now = await database_now(session)
+    return max(0.0, (earliest - now).total_seconds()), False
+
+
+async def trigger_renewals(
+    factory: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    *,
+    project: str,
+    token: Callable[[], str],
+    plugins: Sequence[Plugin] | None = None,
+) -> None:
+    """Renew each triggered plugin at its stored `renew-at`, or at start if missing."""
+    backoff = FIRST_BACKOFF_SECONDS
+    with worker_wakes.subscription([TRIGGER_RENEW_SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            delay: float | None = None
+            failed = False
+            if worker_wakes.available:
+                try:
+                    delay, failed = await _renew_step(
+                        factory, project=project, token=token, plugins=plugins
+                    )
+                except Exception:  # noqa: BLE001 -- retry on unexpected fault
+                    logger.exception("plugin trigger renewal pass failed")
+                    failed = True
+            if failed:
+                await wait_for_change(changed, stop, backoff)
+                backoff = min(LAST_RENEW_BACKOFF_SECONDS, backoff * 2)
+                continue
+            backoff = FIRST_BACKOFF_SECONDS
+            await wait_for_change(changed, stop, delay)
+
+
 async def renew_triggers(
     sessionmaker: async_sessionmaker[AsyncSession],
     project: str,
     token: Callable[[], str],
     plugins: Sequence[Plugin] | None = None,
 ) -> int:
-    """One daily keepalive pass: call each triggered plugin's `renew` on its stored
-    state; every plugin is tried, then the first failure fails the pass so it shows."""
+    """One keepalive pass for open housekeeping runs; stores state, raises on error."""
     renewed, failed = 0, None
     for item in triggered_plugins() if plugins is None else plugins:
         try:
@@ -206,9 +321,11 @@ async def renew_triggers(
                 continue
             async with sessionmaker() as session:
                 state = await load_trigger_state(session, item.name)
-            await asyncio.to_thread(
-                renew, TriggerContext(item.name, project, state, token)
+            result = await _run_plugin_renew(
+                sessionmaker, item, renew, project, token, state
             )
+            if result.error is not None:
+                raise result.error
         except Exception as exc:  # noqa: BLE001 -- the other plugins still renew
             logger.warning("%s trigger renew failed: %s", item.name, scrub(str(exc)))
             failed = failed or exc

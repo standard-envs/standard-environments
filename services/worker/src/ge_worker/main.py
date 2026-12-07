@@ -65,7 +65,7 @@ from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
-from ge_core.plugin_trigger import TriggerEvent
+from ge_core.plugin_trigger import TriggerEvent, lazy_worker_token
 from ge_core.process_logging import configure_process_logging, start_cpu_line
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_core.runner_contract import worker_runner_contract_digest
@@ -90,7 +90,7 @@ from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.local_supervisors import start_local_supervisors
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
-from ge_worker.plugin_triggers import build_trigger_consumer
+from ge_worker.plugin_triggers import build_trigger_consumer, trigger_renewals
 from ge_worker.repo_imports import RepoImportActivities
 from ge_worker.schedules import ensure_reconcile
 from ge_worker.schema_gate import (
@@ -882,6 +882,25 @@ async def serve(settings: WorkerSettings) -> None:
                 if triggers is not None
                 else None
             )
+            trigger_renewal_task = (
+                asyncio.create_task(
+                    trigger_renewals(
+                        sessionmaker,
+                        stop,
+                        project=settings.plugin_trigger_project,
+                        token=lazy_worker_token(
+                            getattr(
+                                getattr(services.settings, "gcpbatch", None),
+                                "worker_service_account",
+                                None,
+                            )
+                            or ""
+                        ),
+                    )
+                )
+                if "control" in queues and settings.plugin_trigger_project
+                else None
+            )
             # One pass per start: score changes an older release or a migration left
             # queued, and failed projections a new release may now project.
             score_leftovers = (
@@ -1010,6 +1029,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),
                     ("gateway call records", record_work),
+                    ("plugin trigger renewals", trigger_renewal_task),
                 )
                 if task is not None
             }

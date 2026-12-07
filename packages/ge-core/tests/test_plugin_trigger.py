@@ -9,6 +9,8 @@ import pytest
 from test_run_plugins import _write_plugin
 
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    RenewResult,
     SlackPress,
     StateEntry,
     TriggerBatch,
@@ -176,7 +178,7 @@ def test_a_deployment_pulls_its_own_subscription() -> None:
 def test_a_trigger_may_name_a_renew_function_its_lease_keepalive(
     tmp_path: Path,
 ) -> None:
-    """A source whose watch expires names `renew`; the worker calls it daily."""
+    """A source whose watch expires names `renew`, returning `RenewResult`."""
     folder = _triggered(
         tmp_path,
         trigger=TRIGGER.replace('ingest"\n', 'ingest"\nrenew = "src/intake:renew"\n'),
@@ -185,14 +187,17 @@ def test_a_trigger_may_name_a_renew_function_its_lease_keepalive(
     intake.write_text(
         intake.read_text()
         + "\n\ndef renew(context):\n"
-        + '    """Answer with the plugin the call was made for."""\n'
-        + "    return context.plugin\n"
+        + '    """Return state naming the plugin under `renew-at`."""\n'
+        + "    from ge_core.plugin_trigger import RENEW_AT_KEY, RenewResult\n\n"
+        + "    return RenewResult(state={RENEW_AT_KEY: context.plugin})\n"
     )
     found = plugin("alerts", tmp_path)
     renew = load_renew(found)
 
     assert renew is not None
-    assert renew(TriggerContext("alerts", "p", {}, lambda: "t")) == "alerts"
+    assert renew(TriggerContext("alerts", "p", {}, lambda: "t")) == RenewResult(
+        state={RENEW_AT_KEY: "alerts"}
+    )
 
 
 def test_a_trigger_with_no_renew_has_none(tmp_path: Path) -> None:

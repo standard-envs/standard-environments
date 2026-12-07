@@ -508,9 +508,7 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
     assert len({row.schedule_id for row in rows}) == len(rows)
     for row in rows:
         assert row.kind and row.reason.strip(), row.schedule_id
-    assert {"remote-lane-reconcile", "plugin-trigger-renew", "secret-gc"} <= {
-        row.schedule_id for row in rows
-    }
+    assert {"remote-lane-reconcile", "secret-gc"} <= {row.schedule_id for row in rows}
     assert "workos-identity" not in {row.schedule_id for row in rows}
     assert "harness-release-sync" not in {row.schedule_id for row in rows}
 
@@ -583,6 +581,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         "orphan-reconcile",
         "review-runner-relaunch",
         "usage-close",
+        "plugin-trigger-renew",
         "workos-identity",
     }.isdisjoint({row.schedule_id for row in _every_row()})
     assert "one unconditional row and two settings-gated rows" in note
@@ -738,19 +737,17 @@ def test_the_worker_closes_attempts_and_never_runs_the_billing_passes() -> None:
     assert inspect.iscoroutinefunction(JobService.close_usage_attempts)
 
 
-def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:
-    """Nothing called Gmail's watch, so it lapsed after 7 days and intake went quiet;
-    a deployment pulling triggers renews them daily, and one pulling none skips it."""
+def test_no_row_renews_plugin_triggers_on_a_daily_timer() -> None:
+    """`plugin-trigger-renew` retired into `trigger_renewals`; `JobService` keeps
+    `renew_plugin_triggers` callable for open housekeeping histories."""
     rows = {
         row.schedule_id: row
         for row in housekeeping(WorkerSettings(plugin_trigger_project="proj-1"))
     }
 
-    assert rows["plugin-trigger-renew"].every == timedelta(days=1)
-    assert rows["plugin-trigger-renew"].method == "renew_plugin_triggers"
-    assert "plugin-trigger-renew" not in {
-        row.schedule_id for row in housekeeping(WorkerSettings())
-    }
+    assert "plugin-trigger-renew" not in rows
+    assert "renew_plugin_triggers" not in {row.method for row in rows.values()}
+    assert inspect.iscoroutinefunction(JobService.renew_plugin_triggers)
 
 
 def test_no_row_wakes_the_usage_display_or_listing_consumer_on_a_clock() -> None:

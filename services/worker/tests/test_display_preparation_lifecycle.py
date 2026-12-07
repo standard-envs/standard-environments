@@ -1333,6 +1333,58 @@ async def test_cli_consumer_exit_stops_worker(lifecycle, monkeypatch):
         await asyncio.wait_for(main.run(), 2)
 
 
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
+async def test_plugin_trigger_renewals_are_served_by_the_control_worker(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a control worker with a trigger project runs `trigger_renewals`."""
+    lifecycle.settings.serves = [scope]
+    lifecycle.settings.plugin_trigger_project = "proj-1"
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+
+    async def consume(factory, stop, *, project, token):
+        """Verify wired dependencies and wait until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        assert project == "proj-1"
+        assert callable(token)
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr(main, "build_trigger_consumer", AsyncMock(return_value=None))
+    monkeypatch.setattr(main, "trigger_renewals", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_plugin_trigger_renewal_consumer_exit_stops_worker(
+    lifecycle, monkeypatch
+):
+    """A dead plugin trigger renewal consumer stops the control worker."""
+    lifecycle.settings.plugin_trigger_project = "proj-1"
+    monkeypatch.setattr(main, "build_trigger_consumer", AsyncMock(return_value=None))
+    monkeypatch.setattr(main, "trigger_renewals", AsyncMock())
+    with pytest.raises(
+        WorkerFailFast, match="plugin trigger renewals consumer stopped"
+    ):
+        await asyncio.wait_for(main.run(), 2)
+
+
 @pytest.mark.parametrize(("scope", "starts"), [("host", True), ("control", False)])
 async def test_only_a_host_worker_runs_exited_supervisor_start_pass(
     lifecycle, monkeypatch, scope, starts

@@ -91,17 +91,6 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
             "relaunches lost review runners, and catches lost end events.",
         ),
     ]
-    if settings.plugin_trigger_project:
-        # A lease keepalive (Code rule 11): Gmail's watch lasts 7 days, renewed daily.
-        rows.append(
-            Sweep(
-                "plugin-trigger-renew",
-                timedelta(days=1),
-                "renew_plugin_triggers",
-                Kind.KNOWN_TIME,
-                "Gmail's watch lasts 7 days.",
-            )
-        )
     if settings.secret_gc_interval_seconds > 0:
         gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
         rows.append(

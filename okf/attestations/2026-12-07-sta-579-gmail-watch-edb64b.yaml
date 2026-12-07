@@ -1,0 +1,40 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:19:36.223477Z"
+  kind: reread
+  status: pass
+  method: "Read the Gmail watch, trigger renewal, and housekeeping registry passages against client.py, sources.py, renewal.py, plugin_trigger.py, plugin_events.py, plugin_sign_in.py, schedules.py, plugin_triggers.py, and main.py; the rest of each note was not re-read."
+  details: "STA-579: GmailClient.watch returns (history_id, expires_at); renew-at stored 3d before expiry on sign-in, source save, and renewal; store_trigger_state notifies QUEUE_CHANNEL; RenewResult + 1d Slack dedup; trigger_renewals deadline consumer with 1h backoff; plugin-trigger-renew removed from housekeeping (3 gated rows)."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:19:36.223477Z"
+  kind: reread
+  status: pass
+  method: "Read the Gmail watch, trigger renewal, and housekeeping registry passages against client.py, sources.py, renewal.py, plugin_trigger.py, plugin_events.py, plugin_sign_in.py, schedules.py, plugin_triggers.py, and main.py; the rest of each note was not re-read."
+  details: "STA-579: GmailClient.watch returns (history_id, expires_at); renew-at stored 3d before expiry on sign-in, source save, and renewal; store_trigger_state notifies QUEUE_CHANNEL; RenewResult + 1d Slack dedup; trigger_renewals deadline consumer with 1h backoff; plugin-trigger-renew removed from housekeeping (3 gated rows)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:19:36.223477Z"
+  kind: reread
+  status: pass
+  method: "Read the Gmail watch, trigger renewal, and housekeeping registry passages against client.py, sources.py, renewal.py, plugin_trigger.py, plugin_events.py, plugin_sign_in.py, schedules.py, plugin_triggers.py, and main.py; the rest of each note was not re-read."
+  details: "STA-579: GmailClient.watch returns (history_id, expires_at); renew-at stored 3d before expiry on sign-in, source save, and renewal; store_trigger_state notifies QUEUE_CHANNEL; RenewResult + 1d Slack dedup; trigger_renewals deadline consumer with 1h backoff; plugin-trigger-renew removed from housekeeping (3 gated rows)."
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:19:36.223477Z"
+  kind: reread
+  status: pass
+  method: "Read the Gmail watch, trigger renewal, and housekeeping registry passages against client.py, sources.py, renewal.py, plugin_trigger.py, plugin_events.py, plugin_sign_in.py, schedules.py, plugin_triggers.py, and main.py; the rest of each note was not re-read."
+  details: "STA-579: GmailClient.watch returns (history_id, expires_at); renew-at stored 3d before expiry on sign-in, source save, and renewal; store_trigger_state notifies QUEUE_CHANNEL; RenewResult + 1d Slack dedup; trigger_renewals deadline consumer with 1h backoff; plugin-trigger-renew removed from housekeeping (3 gated rows)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:19:37.369575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md and temporal-orchestration.md changed; searched both files for plugin-trigger, plugin_trigger, renew, trigger_renewals, RenewResult, and RENEW_AT_KEY with zero matches; not re-read otherwise."
+- note: "okf/architectures/capacity-model.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:19:37.369575Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact because live-events.md and temporal-orchestration.md changed; searched both files for plugin-trigger, plugin_trigger, renew, trigger_renewals, RenewResult, and RENEW_AT_KEY with zero matches; not re-read otherwise."

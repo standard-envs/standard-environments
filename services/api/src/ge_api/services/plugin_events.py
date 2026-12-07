@@ -24,10 +24,12 @@ from ge_api.services.plugin_runs import (
     parties_active,
 )
 from ge_api.services.run_group_retries import owner_principal
+from ge_api.services.worker_wakes import QUEUE_CHANNEL
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
     IssueRecord,
     StateEntry,
     TriggerContext,
@@ -35,6 +37,8 @@ from ge_core.plugin_trigger import (
     lazy_worker_token,
 )
 from ge_core.ports.identity import Principal
+
+TRIGGER_RENEW_SUBJECT = "queue:plugin-trigger-renew"
 
 
 async def event_launcher(
@@ -136,7 +140,7 @@ async def load_issue_records(
 async def store_trigger_state(
     session: AsyncSession, name: str, values: Mapping[str, str]
 ) -> None:
-    """Write *values* as *name*'s state, stamping each with now."""
+    """Write *values* as *name*'s state, notifying renewals when `renew-at` changes."""
     for key, value in values.items():
         stmt = insert(PluginTriggerState).values(plugin=name, key=key, value=value)
         await session.execute(
@@ -145,9 +149,14 @@ async def store_trigger_state(
                 set_={"value": value, "updated_at": sa.func.now()},
             )
         )
+    if RENEW_AT_KEY in values:
+        await session.execute(
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, TRIGGER_RENEW_SUBJECT))
+        )
 
 
 __all__ = [
+    "TRIGGER_RENEW_SUBJECT",
     "event_launcher",
     "launch_event",
     "load_issue_records",

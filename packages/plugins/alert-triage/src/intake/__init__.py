@@ -1,5 +1,5 @@
 """Alert triage's intake: a Gmail push notice becomes the verified alerts that start runs,
-and the daily renewal keeps Gmail's watch alive."""
+and scheduled renewal before expiry keeps Gmail's watch alive."""
 
 from .github_sign_in import finish_github_sign_in, github_sign_in_url
 from .ingest import ingest

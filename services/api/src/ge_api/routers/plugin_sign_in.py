@@ -154,7 +154,12 @@ async def _finish(
         await asyncio.to_thread(sign[1], context, code)
         renew = load_renew(found) if spec.renews else None
         if renew is not None:
-            await asyncio.to_thread(renew, context)
+            result = await asyncio.to_thread(renew, context)
+            if result.state:
+                await store_trigger_state(session, name, result.state)
+                await session.commit()
+            if result.error is not None:
+                raise result.error
     except Exception as error:  # noqa: BLE001 -- the admin reads why on the page
         why = escape(scrub(f"{type(error).__name__}: {error}"))
         return HTMLResponse(
