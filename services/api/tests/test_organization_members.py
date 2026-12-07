@@ -9,7 +9,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import UUID
 
 import pytest
@@ -302,6 +302,17 @@ async def test_only_a_verified_first_sign_in_joins(
     )
 
 
+def _workos_answer(session: AsyncMock, answer: object) -> AsyncMock:
+    """A WorkOS call that fails unless *session* had just released its connection."""
+
+    async def reply(*_: object) -> object:
+        """Answer, once the database connection is back in the pool."""
+        assert session.mock_calls[-1:] == [call.commit()]
+        return answer
+
+    return AsyncMock(side_effect=reply)
+
+
 def _person(role: Role = Role.CONTRIBUTOR) -> Principal:
     """The signed-in caller, ann."""
     return Principal(user_id="ann", role=role)
@@ -320,7 +331,8 @@ async def test_only_the_platform_owner_invites_an_email_with_no_account(
     role: Role, account: bool, pending: bool, code: int | None, sent: int
 ) -> None:
     """WorkOS emails only for the platform owner, and once; others get a 409."""
-    client, invited = MagicMock(send=AsyncMock()), AsyncMock()
+    session, invited = AsyncMock(), AsyncMock()
+    client = MagicMock(send=_workos_answer(session, MagicMock()))
     state = SimpleNamespace(workos_invitations=client)
     body = OrganizationInvitationCreate(email=" Eve@Example.com ", role=MEMBER)
 
@@ -337,7 +349,7 @@ async def test_only_the_platform_owner_invites_an_email_with_no_account(
             ORGANIZATION,
             body,
             SimpleNamespace(app=SimpleNamespace(state=state)),  # type: ignore[arg-type]
-            AsyncMock(),
+            session,
             _person(role),
             MagicMock(),
             MagicMock(),
@@ -366,9 +378,9 @@ async def test_accepting_needs_an_email_workos_verifies_now(
         if profile
         else None
     )
-    workos = MagicMock(provider="oidc:workos", get=AsyncMock(return_value=user))
     session = AsyncMock()
     session.scalar.return_value = "user_ann"
+    workos = MagicMock(provider="oidc:workos", get=_workos_answer(session, user))
     join = AsyncMock(return_value=joined)
 
     with (
@@ -384,6 +396,23 @@ async def test_accepting_needs_an_email_workos_verifies_now(
     assert [call.args[1:] for call in join.await_args_list] == (
         [("ann", "ann@example.com")] if code == 404 else []
     )
+
+
+async def test_an_invitation_that_does_not_exist_never_reaches_workos() -> None:
+    """A made-up invitation id is a 404 that costs no WorkOS request."""
+    session = AsyncMock()
+    session.scalar.side_effect = lambda statement: (
+        None if "organization_invitations" in str(statement) else "user_ann"
+    )
+    workos = MagicMock(provider="oidc:workos", get=AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as refusal:
+        await routes.accept_organization_invitation(
+            INVITATION, session, _person(), workos
+        )
+
+    assert refusal.value.status_code == 404
+    workos.get.assert_not_awaited()
 
 
 @pytest.mark.parametrize("route", routes.router.routes, ids=lambda each: each.name)

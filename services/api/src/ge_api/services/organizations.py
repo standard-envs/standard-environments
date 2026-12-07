@@ -274,6 +274,13 @@ async def revoke_invitation(
         raise OrganizationNotFound("no such invitation")
 
 
+async def check_invitation(session: AsyncSession, invitation_id: UUID) -> None:
+    """Refuse an id no pending invitation has, so it costs no WorkOS request."""
+    pending = sa.exists().where(OrganizationInvitation.invitation_id == invitation_id)
+    if not await session.scalar(sa.select(pending)):
+        raise OrganizationNotFound("no such invitation")
+
+
 async def identity_subject(
     session: AsyncSession, user_id: str, provider: str
 ) -> str | None:

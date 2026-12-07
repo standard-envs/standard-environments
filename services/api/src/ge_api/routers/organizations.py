@@ -115,6 +115,8 @@ async def invite_to_organization(
                 raise OrganizationRefused("no account uses that email yet")
             if not await invitation_pending(session, body.email):
                 client = get_workos_invitations(request)
+                # The connection goes back to the pool while WorkOS is asked.
+                await session.commit()
                 await store_invitation(
                     session,
                     await workos_call(client.send(body.email)),
@@ -165,9 +167,15 @@ async def accept_organization_invitation(
     workos: WorkOSProfiles,
 ) -> OrganizationRead:
     """Join with the email WorkOS says is verified now, not one stored or in a token."""
+    try:
+        await organizations.check_invitation(session, invitation_id)
+    except OrganizationNotFound as exc:
+        raise _refused(exc) from exc
     subject = await organizations.identity_subject(
         session, principal.user_id, workos.provider
     )
+    # The connection goes back to the pool while WorkOS is asked.
+    await session.commit()
     profile = await workos.get(workos.provider, subject) if subject else None
     if profile is None:
         raise HTTPException(

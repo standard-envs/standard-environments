@@ -204,7 +204,8 @@ matched to the email in that same record.
 - An existing account accepts the invitation, and the lookup runs then. Accepting
   answers 403 when the email is unverified, 404 when the invitation is for another
   email, and 503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`).
-  It never changes a role the account already has.
+  It never changes a role the account already has. An id no pending invitation has is
+  a 404 before WorkOS is asked, and the lookup holds no database connection.
 
 **Accounts stay invite-only** ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
 When the platform owner invites an email with no account, to an organization they own,
