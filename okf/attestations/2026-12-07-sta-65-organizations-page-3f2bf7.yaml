@@ -5,13 +5,6 @@
   status: pass
   method: "Read the whole note, then checked its new Settings \u203a Organizations section against organizations.tsx, organizations-hooks.ts, organizations-client.ts, settings-sections.ts and the billingOrganizations queries in services/zero/src/queries.ts. Accept's success path was not run."
   details: "STA-65-F: added the Settings \u203a Organizations section, the covers rows for the page, client, hooks and guide, and rewrote the Rollout boundary now that the tab exists."
-- note: "okf/architectures/docs-authoring.md"
-  by: "claude/sta-65-organizations-page"
-  at: "2026-12-07T21:14:55.336673Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
-  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
 - note: "okf/architectures/docs-rendering.md"
   by: "claude/sta-65-organizations-page"
   at: "2026-12-07T21:14:55.336673Z"
@@ -68,3 +61,17 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only because zero-display-sync.md, which each depends on, changed. Searched both for billingOrganizations, Billing organizations, settings-organizations, section=organizations and 'no page asks' and found no match. The rest of each note was not read."
   details: "STA-65-F: zero-display-sync.md's Billing organizations paragraph now says Settings \u2192 Organizations reads the billing queries; neither note covers them."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:29:14.229239Z"
+  kind: reread
+  status: pass
+  method: "Read the guide-list paragraph (lines 56-64) and searched the note for position, order, sidebar, sibling, settings- and organizations; checked the added Settings guide order against the position and parent_slug of the eight settings guide files and the tab order in settings-sections.ts. The rest of the 356-line note was not read."
+  details: "STA-65-F: states the Settings detail guide order by position, with Organizations at 3 before Task orgs at 4, Plugins at 5 and Admin at 6."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:29:15.508386Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentences added after the first stamp (dev-header list reads REST, usable and received open only with an email, a removal counts as shown only when a replica row lacks the item, names wrap) against organizations-hooks.ts, organizations.tsx and organizations.test.tsx. The rest of the note was not read again."
+  details: "STA-65-F: adds the email-gated usable read and the removal rule to the Settings Organizations section."
