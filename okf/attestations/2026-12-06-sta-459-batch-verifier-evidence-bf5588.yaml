@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-459"
+  at: "2026-12-06T06:55:26.307647Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch incomplete and verifier refusal passages against attempt_outcome.py and its failing-first tests; the rest of the note was not reverified."
+  details: "Unprefixed line-start NOT SCORED refusals are classified and surfaced with their reason."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-459"
+  at: "2026-12-06T07:01:00.230765Z"
+  kind: reread
+  status: pass
+  method: "Compared the launch-selector paragraph with jobs router, submit_job environment handling, task TOML and f91f10fb retained verifier stdout; the rest of the note was not reverified."
+  details: "A judge-required task can reach its verifier without a selected judge and fail without a score."

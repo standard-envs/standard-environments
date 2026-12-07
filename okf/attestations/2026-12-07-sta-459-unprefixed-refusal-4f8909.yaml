@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T05:33:35.091129Z"
+  kind: reread
+  status: pass
+  method: "Read the incomplete-grader paragraphs against classify_grader_attestation, _verifier_detail and results.py; the rest of the note was not reread."
+  details: "Non-empty stdout is named, a last line says grader did not score, and an absent stdout names the loaded exception."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T05:39:36.204626Z"
+  kind: reread
+  status: pass
+  method: "Reread the incomplete-grader paragraph against classify_grader_attestation after the review; the rest of the note was not reread."
+  details: "Last-line wording is only for an incomplete Batch grader or a regrade. A border is not a refusal. An agent exit is not named as the grader."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T05:41:12.504886Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because runs.json changed. Searched the Failure traces sentence: it still describes the verifier-log download, not the stored failure wording. The rest of the note was not read."
+  details: "The stored failure wording lives in run-outcome-classification.md, which this PR rereads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T05:58:27.516247Z"
+  kind: reread
+  status: pass
+  method: "Reread the incomplete-grader paragraph against _last_line_with_exception and the 2026-12-07 counts. The rest of the note was not reread."
+  details: "A last line with an exception other than a missing reward file names the exception, then the line. Ten of 129 were VerifierTimeoutError. Three ERROR-and-refusal rows keep the ERROR line."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T05:58:28.946511Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because runs.json changed again. Searched the Failure traces sentence: it still describes the verifier-log download, not the stored wording. The rest of the note was not read."
+  details: "The stored wording change is in run-outcome-classification.md."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T06:13:38.008572Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentence join only. The extra spaces before When none of were removed. The rest of the note was not reread."
+  details: "Cosmetic. The stored-failure sentences are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T06:41:28.584668Z"
+  kind: reread
+  status: pass
+  method: "Reread the incomplete-grader paragraph against classify_verifier_phase and _printed_lines. The rest of the note was not reread."
+  details: "A leading box pipe does not hide a line-start NOT SCORED. A tab-only line is not output."

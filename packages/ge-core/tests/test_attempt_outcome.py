@@ -2289,3 +2289,369 @@ def test_a_lost_artifact_copy_fails_the_agent_phase_for_an_operator_retry() -> N
     # Every lane gets this message, so it names the manifest, not a Batch boot disk.
     assert "manifest" in failure.message and "boot disk" not in failure.message
     assert classify_collection_lost(False) is None
+
+
+def test_unprefixed_grader_refusal_names_missing_judge() -> None:
+    """An incomplete Batch grader surfaces the refusal retained from job f91f10fb."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+        classify_verifier_phase,
+    )
+
+    line = "NOT SCORED: REWARDKIT_JUDGE and REWARDKIT_MODEL are empty"
+    stdout = f"warning: local cost map unavailable\n{line}\n"
+    for failure in (
+        classify_grader_attestation("batch_grader_incomplete", verifier_stdout=stdout),
+        classify_verifier_phase({"verifier_result": None}, stdout),
+    ):
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == line
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": {"rewards": {"reward": 1.0}}}, stdout
+        )
+        is None
+    )
+
+
+def test_a_piped_refusal_is_a_verifier_failure() -> None:
+    """A box pipe before NOT SCORED is still the grader's refusal."""
+    from ge_core.harbor.attempt_outcome import classify_verifier_phase
+
+    failure = classify_verifier_phase(
+        {"verifier_result": None}, "  | NOT SCORED: rewardkit exited 1\n"
+    )
+    assert failure is not None
+    assert failure.message == "NOT SCORED: rewardkit exited 1"
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": None}, "- NOT SCORED: no answer\ncrash\n"
+        )
+        is None
+    )
+    assert (
+        classify_verifier_phase({"verifier_result": None}, "+------+------+\n") is None
+    )
+
+
+def test_tab_only_stdout_is_not_grader_output() -> None:
+    """A tab is box decoration, so it is not a last line."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    assert (
+        classify_grader_attestation(
+            "batch_regrade_agent_elsewhere", verifier_stdout="\t\n"
+        )
+        is None
+    )
+    incomplete = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="\t\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "timed out after 600 seconds",
+        },
+    )
+    assert incomplete is not None
+    assert incomplete.message == (
+        "batch grader did not score: VerifierTimeoutError: timed out after 600 seconds"
+    )
+
+
+def test_an_error_or_refusal_stays_when_an_exception_is_recorded() -> None:
+    """An ERROR or a refusal is the detail. The exception does not replace it."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    info = {
+        "exception_type": "VerifierTimeoutError",
+        "exception_message": "Verifier execution timed out after 3600.0 seconds",
+    }
+    error = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="ERROR: gpt-5.4-mini is not supported\n",
+        exception_info=info,
+    )
+    assert error is not None
+    assert error.message == "ERROR: gpt-5.4-mini is not supported"
+    refusal = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="[verifier] NOT SCORED: rewardkit exited 1\n",
+        exception_info=info,
+    )
+    assert refusal is not None
+    assert refusal.message == "[verifier] NOT SCORED: rewardkit exited 1"
+
+
+def test_unprefixed_grader_refusal_does_not_match_a_prose_mention() -> None:
+    """A sentence mentioning NOT SCORED is not itself a verifier refusal."""
+    from ge_core.harbor.attempt_outcome import classify_verifier_phase
+
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": None}, "Documentation says NOT SCORED is possible.\n"
+        )
+        is None
+    )
+
+
+def test_unprefixed_grader_refusal_names_a_judge_cli_exit() -> None:
+    """Job 81ef18bd's line, with the CLI JSON after it, stays the short message.
+    The session id is a same-length stand-in; the rest is the retained line."""
+    from ge_core.harbor.attempt_outcome import (
+        MAX_MESSAGE_CHARS,
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+        classify_verifier_phase,
+    )
+
+    line = (
+        "NOT SCORED: judge CLI exited 1: "
+        '{"duration_api_ms":0,"stop_reason":"stop_sequence",'
+        '"session_id":"00000000-0000-4000-8000-000000000000","total_cost_usd":0,'
+        '"usage":{"output_tokens_details":{"thinking_tokens":0},"input_tokens":0,'
+        '"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0,'
+        '"server_tool_use":{"web_sear'
+    )
+    stdout = f"LiteLLM: falling back to local backup\n{line}\n"
+    for failure in (
+        classify_grader_attestation("batch_grader_incomplete", verifier_stdout=stdout),
+        classify_verifier_phase({"verifier_result": None}, stdout),
+    ):
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == line
+        assert failure.message is not None
+        assert len(failure.message) <= MAX_MESSAGE_CHARS
+        assert "sk-" not in failure.message
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": {"rewards": {"reward": 1.0}}}, stdout
+        )
+        is None
+    )
+
+
+def test_unprefixed_grader_refusal_names_an_oversized_claude_prompt() -> None:
+    """Job c89553fb's line names the 131072-byte argument limit."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+        classify_verifier_phase,
+    )
+
+    line = (
+        "NOT SCORED: answer is too long for a claude-code judge: "
+        "its prompt is one argument of at most 131072 bytes"
+    )
+    stdout = f"LiteLLM: falling back to local backup\n{line}\n"
+    for failure in (
+        classify_grader_attestation("batch_grader_incomplete", verifier_stdout=stdout),
+        classify_verifier_phase({"verifier_result": None}, stdout),
+    ):
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == line
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": {"rewards": {"reward": 1.0}}}, stdout
+        )
+        is None
+    )
+
+
+def test_unscored_stdout_without_a_refusal_names_its_last_line() -> None:
+    """Stdout with no refusal still names its last line, on both grader branches."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    stdout = "collecting tests\n../tests/test_outputs.py .\n"
+    expected = "grader did not score; its last output: ../tests/test_outputs.py ."
+    for reason in ("batch_grader_incomplete", "batch_regrade_agent_elsewhere"):
+        failure = classify_grader_attestation(reason, verifier_stdout=stdout)
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == expected
+    blank = classify_grader_attestation(
+        "batch_grader_incomplete", verifier_stdout="   \n"
+    )
+    assert blank is not None
+    assert blank.message == "batch grader did not score"
+    errored = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="ERROR judge refused the key\n../tests/test_outputs.py .\n",
+    )
+    assert errored is not None
+    assert errored.message == "ERROR judge refused the key"
+
+
+def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
+    """The loaded trial already holds the exception, so a blank stdout names it."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=None,
+        exception_info={
+            "exception_type": "JudgeCliStaleError",
+            "exception_message": "the judge cli is stale",
+        },
+    )
+    assert failure is not None
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert failure.message == (
+        "batch grader did not score: JudgeCliStaleError: the judge cli is stale"
+    )
+    named = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="../tests/test_outputs.py .\n",
+        exception_info={"exception_type": "JudgeCliStaleError"},
+    )
+    assert named is not None
+    assert named.message == (
+        "batch grader did not score: JudgeCliStaleError; "
+        "its last output: ../tests/test_outputs.py ."
+    )
+
+
+def test_a_batch_grader_names_a_judge_credential_without_a_refusal_line() -> None:
+    """A judge CLI auth failure is named even with no NOT SCORED line."""
+    from ge_core.harbor.attempt_outcome import (
+        JUDGE_CREDENTIAL_UNUSABLE,
+        classify_grader_attestation,
+    )
+
+    stdout = "Agent CLI 'claude' exited with code 1: 401 Unauthorized\n"
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete", verifier_stdout=stdout
+    )
+    assert failure is not None
+    assert failure.code == JUDGE_CREDENTIAL_UNUSABLE
+    assert failure.retryable is False
+
+
+def test_a_table_border_is_not_stored_as_a_verifier_refusal() -> None:
+    """A border that strips to nothing is not `[verifier] NOT SCORED`."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    borders = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="+------+------+\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "timed out after 600 seconds",
+        },
+    )
+    assert borders is not None
+    assert borders.message == (
+        "batch grader did not score: VerifierTimeoutError: timed out after 600 seconds"
+    )
+    table = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=(
+            "running checks\n+-------+------+\n| a | 1 |\n+-------+------+\n"
+        ),
+    )
+    assert table is not None
+    assert table.message == "grader did not score; its last output: a | 1"
+    assert (
+        classify_grader_attestation(
+            "batch_regrade_agent_elsewhere", verifier_stdout="+------+\n"
+        )
+        is None
+    )
+
+
+def test_a_diff_line_is_not_the_graders_refusal() -> None:
+    """A quoted `- NOT SCORED` line is not the grader's own refusal."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="- NOT SCORED: no answer\ncrash\n",
+    )
+    assert failure is not None
+    assert failure.message == "grader did not score; its last output: crash"
+    piped = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="  | NOT SCORED: rewardkit exited 1\n",
+    )
+    assert piped is not None
+    assert piped.message == "NOT SCORED: rewardkit exited 1"
+
+
+def test_a_timeout_names_its_exception_before_the_last_line() -> None:
+    """A last line that hides a timeout still names the timeout."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="collecting\n..\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "Verifier execution timed out after 3600.0 seconds",
+        },
+    )
+    assert failure is not None
+    assert failure.message == (
+        "batch grader did not score: VerifierTimeoutError: "
+        "Verifier execution timed out after 3600.0 seconds; its last output: .."
+    )
+    missing = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="../tests/test_outputs.py .\n",
+        exception_info={
+            "exception_type": "RewardFileNotFoundError",
+            "exception_message": "No reward file found",
+        },
+    )
+    assert missing is not None
+    assert (
+        missing.message
+        == "grader did not score; its last output: ../tests/test_outputs.py ."
+    )
+    regrade = classify_grader_attestation(
+        "batch_regrade_agent_elsewhere",
+        verifier_stdout="collecting\n..\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "Verifier execution timed out after 3600.0 seconds",
+        },
+    )
+    assert regrade is not None
+    assert regrade.message == "grader did not score; its last output: .."
+
+
+def test_an_agent_exit_is_not_named_as_the_graders_exception() -> None:
+    """An agent-only incomplete trial can carry the agent's own exception."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=None,
+        exception_info={
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "exit 1",
+        },
+    )
+    assert failure is not None
+    assert failure.message == "batch grader did not score"
+    printed = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="../tests/test_outputs.py .\n",
+        exception_info={
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "exit 1",
+        },
+    )
+    assert printed is not None
+    assert (
+        printed.message
+        == "grader did not score; its last output: ../tests/test_outputs.py ."
+    )

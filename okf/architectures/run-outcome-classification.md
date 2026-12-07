@@ -699,6 +699,8 @@ Rules that keep it honest:
   `verifier/test-stdout.txt` for diagnosis only, and the attestation carries the
   judge's own refusal line (for example a provider refusing the judge model for
   a ChatGPT-plan Codex credential) instead of the generic "batch grader did not score".
+  A task that requires a launch-selected judge can still reach its verifier with
+  no judge selected; the verifier may then report that it did not score.
   A regrade-only job (no agent phase of its own) never reaches `batch_attested`.
   When its grader phase checks out it is stamped `batch_regrade_agent_elsewhere`,
   which counts like `verifier_isolation_unproven` and stores the per-criterion
@@ -711,9 +713,25 @@ Rules that keep it honest:
   for a source-only regrade, that it names the source job's task; `Trial.task_digest`
   keeps the grader lock's digest, which may differ (#2563). A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
-  ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
-  detail adds the exception that ends a traceback, or the last line when none
-  names a refusal, so the failure no longer reads only Harbor's `RewardFileNotFoundError`.
+  ingested under the older stamp. Any stdout with a line left after box decoration
+  is named; a tab-only line is not. The detail prefers an ERROR line, then a
+  `[<grader>] NOT SCORED`, line-start `NOT SCORED` (a leading `|` is the box, not
+  part of the line), or `HARD FAIL` line (plus the exception that ends a traceback).
+  When none of
+  those is present, an unscored regrade says `grader did not score; its last
+  output:` plus that line. An incomplete Batch grader says the same, unless the
+  trial recorded an exception other than a missing reward file or the agent's
+  own exit: then the text is `batch grader did not score:` plus the type and
+  its message, then `its last output:` plus the line. On 2026-12-07, 10 of the
+  129 last-line rows were VerifierTimeoutError and the other 119 were
+  RewardFileNotFoundError. The same day, 3 rows had both an ERROR line and a
+  refusal; each ERROR line was the judge rejecting its model, which explains
+  the refusal, so an ERROR line stays first. A verifier outside Batch still
+  needs a refusal line. A regrade that printed nothing is not given either
+  message. The generic `batch grader did not score` stays when an incomplete
+  grader printed nothing and the trial has no exception type, or the type is
+  the agent's own exit. Otherwise that message is `batch grader did not score:`
+  plus the type and its recorded message.
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

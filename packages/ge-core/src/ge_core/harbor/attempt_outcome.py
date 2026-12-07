@@ -74,8 +74,10 @@ ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
-#: Every grader family's refusal line: `[<grader>] NOT SCORED`, or a `HARD FAIL` line.
-_NOT_SCORED_LINE = re.compile(r"\[[^\]\n]+\] NOT SCORED|HARD FAIL")
+#: Refusal lines, including unprefixed `NOT SCORED` and `HARD FAIL`.
+_NOT_SCORED_LINE = re.compile(
+    r"\[[^\]\n]+\] NOT SCORED|HARD FAIL|(?m:^[ \t]*NOT SCORED(?=[:\s]|$))"
+)
 #: The last line of a Python traceback: `module.SomeError: message`.
 _EXCEPTION_LINE = re.compile(r"[\w.]+(?:Error|Exception): ")
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -697,7 +699,10 @@ def classify_verifier_phase(
             return AttemptFailure(
                 "verifier", image_build, bounded_message(message), retry_can_help(kind)
             )
-    if not verifier_stdout or not _NOT_SCORED_LINE.search(verifier_stdout):
+    if not verifier_stdout or not any(
+        _NOT_SCORED_LINE.search(_refusal_text(line))
+        for line in verifier_stdout.splitlines()
+    ):
         return None
     verifier = trial_result.get("verifier_result")
     if verifier is not None and (
@@ -726,19 +731,76 @@ def _not_scored_failure(verifier_stdout: str) -> AttemptFailure:
     )
 
 
+def _trial_exception_kind(exception_info: Mapping[str, Any] | None) -> str | None:
+    """The trial's exception type, except an agent's own exit."""
+    kind = (
+        exception_info.get("exception_type")
+        if isinstance(exception_info, Mapping)
+        else None
+    )
+    if not isinstance(kind, str) or not kind.strip() or "Agent" in kind:
+        return None
+    return kind.strip()
+
+
+def _last_line_with_exception(
+    failure: AttemptFailure, exception_info: Mapping[str, Any] | None
+) -> AttemptFailure:
+    """Name a grader exception before a last line. A missing reward file does not."""
+    kind = _trial_exception_kind(exception_info)
+    message = failure.message or ""
+    prefix = "grader did not score; its last output:"
+    if (
+        kind is None
+        or kind == "RewardFileNotFoundError"
+        or not message.startswith(prefix)
+    ):
+        return failure
+    recorded = exception_message(exception_info)
+    body = f"{kind}: {recorded}" if recorded else kind
+    last = message.removeprefix(prefix).strip()
+    return failure._replace(
+        message=bounded_message(
+            f"batch grader did not score: {body}; its last output: {last}"
+        )
+    )
+
+
 def classify_grader_attestation(
-    reason: str | None, *, verifier_stdout: str | None = None, scored: bool = False
+    reason: str | None,
+    *,
+    verifier_stdout: str | None = None,
+    scored: bool = False,
+    exception_info: Mapping[str, Any] | None = None,
 ) -> AttemptFailure | None:
     """A grader attested incomplete, or an unscored regrade, failed in the verifier
-    phase; its retained stdout, when readable, names why."""
+    phase; retained stdout names why, else the trial's own exception."""
     if reason == "batch_regrade_agent_elsewhere":
-        if not scored and verifier_stdout and verifier_stdout.strip():
-            return _not_scored_failure(verifier_stdout)
+        if not scored and _printed_lines(verifier_stdout):
+            return _not_scored_failure(verifier_stdout or "")
         return None
     if reason != "batch_grader_incomplete":
         return None
-    if verifier_stdout and _NOT_SCORED_LINE.search(verifier_stdout):
-        return _not_scored_failure(verifier_stdout)
+    # A last line names a grader exception other than a missing reward
+    # file, then the line.
+
+    # Review finding shown invalid: Codex asked to hide this line from public
+    # last_error. run_read shows it to strangers by the public-run ruling, and
+    # scrubbing still runs before the message is stored.
+    if _printed_lines(verifier_stdout):
+        return _last_line_with_exception(
+            _not_scored_failure(verifier_stdout or ""), exception_info
+        )
+    kind = _trial_exception_kind(exception_info)
+    if kind is not None:
+        return AttemptFailure(
+            "verifier",
+            VERIFIER_NOT_SCORED,
+            exception_detail(
+                kind.strip(), exception_info, prefix="batch grader did not score: "
+            ),
+            True,
+        )
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
     )
@@ -785,21 +847,53 @@ def classify_grader_refusal(
     return None
 
 
+def _printed_lines(stdout: str | None) -> list[str]:
+    """Lines that remain after Harbor's box decoration is removed."""
+    if not stdout:
+        return []
+    return [
+        line.strip(" \t|+-") for line in stdout.splitlines() if line.strip(" \t|+-")
+    ]
+
+
+def _refusal_text(line: str) -> str:
+    """Drop a leading box prefix. A diff marker stays, so it is not a refusal."""
+    text = line.lstrip(" \t")
+    if text.startswith("|"):
+        return text[1:].lstrip(" \t")
+    return line.strip()
+
+
 def _verifier_detail(stdout: str) -> str:
-    """The judge's last ERROR line when there is one, else the grader's refusal line
-    (plus the exception that ends its traceback), else the last line it printed."""
-    lines = [line.strip(" |+-") for line in stdout.splitlines() if line.strip()]
+    """The judge's last ERROR line, else the grader's refusal line, else its last
+    line named as output rather than as a verdict."""
+    lines = _printed_lines(stdout)
+    # Review finding shown invalid: on 2026-12-07, 3 stored failures had both
+    # an ERROR line and a refusal. Each ERROR line was the judge rejecting its
+    # model, which explains `[verifier] NOT SCORED: rewardkit exited 1`. No
+    # unrelated ERROR line hid a refusal, so an ERROR line stays first.
     errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
     if not errors:
         errors = [line for line in lines if "ERROR" in line]
-    refusals = [line for line in lines if _NOT_SCORED_LINE.search(line)]
+    refusals = [
+        _refusal_text(line)
+        for line in stdout.splitlines()
+        if _NOT_SCORED_LINE.search(_refusal_text(line))
+    ]
     last = lines[-1] if lines else ""
     if errors:
         chosen = errors[-1]
     elif refusals and _EXCEPTION_LINE.match(last):
         chosen = f"{refusals[0]} {last}"
+    elif refusals:
+        chosen = refusals[0]
     else:
-        chosen = refusals[0] if refusals else last
+        quoted = " ".join(last.split())
+        chosen = (
+            f"grader did not score; its last output: {quoted}"
+            if quoted
+            else NOT_SCORED_MARK
+        )
     return bounded_message(" ".join(chosen.split()) or NOT_SCORED_MARK)
 
 
