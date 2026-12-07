@@ -32,6 +32,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
     IssueRecord,
+    RenewResult,
     StateEntry,
     TriggerContext,
     TriggerEvent,
@@ -167,6 +168,28 @@ def renew_at_value(state: Mapping[str, StateEntry]) -> str | None:
     return entry.value if entry is not None else None
 
 
+def parse_renew_at(value: str | None) -> datetime | None:
+    """The UTC deadline a `renew-at` string names, or None when missing or invalid."""
+    if not value:
+        return None
+    try:
+        due = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return due.replace(tzinfo=UTC) if due.tzinfo is None else due
+
+
+def checked_renewal(result: RenewResult, now: datetime) -> RenewResult:
+    """*result*, or a failure without its `renew-at` when that is not after *now*."""
+    due = parse_renew_at(result.state.get(RENEW_AT_KEY))
+    if due is not None and due > now:
+        return result
+    return RenewResult(
+        {key: value for key, value in result.state.items() if key != RENEW_AT_KEY},
+        result.error or ValueError(f"the renewal returned no future {RENEW_AT_KEY}"),
+    )
+
+
 async def store_renewal_state(
     session: AsyncSession,
     name: str,
@@ -215,10 +238,12 @@ async def store_renewal_state(
 
 
 __all__ = [
+    "checked_renewal",
     "event_launcher",
     "launch_event",
     "load_issue_records",
     "load_trigger_state",
+    "parse_renew_at",
     "renew_at_value",
     "store_renewal_state",
     "store_trigger_state",

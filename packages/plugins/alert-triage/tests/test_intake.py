@@ -727,10 +727,12 @@ def renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  #
             """Record that the client was closed."""
             mailbox.closed = True
 
-        def post(self, text: str) -> str:
-            """Record the post, or fail as an unreachable Slack does."""
+        def post(self, text: str) -> str | None:
+            """Record the post, or fail as an unreachable or refusing Slack does."""
             if getattr(mailbox, "slack_down", False):
                 raise httpx.ConnectError("slack.com is unreachable")
+            if getattr(mailbox, "slack_refuses", False):
+                return None
             mailbox.posted.append((self.channel, text))
             return "1.0"
 
@@ -837,6 +839,14 @@ def test_a_notice_slack_cannot_take_leaves_gmails_refusal_and_records_no_alert(r
     assert result.error is not None and "invalid_grant" in str(result.error)
     assert result.state == {}
     assert "renewal notice to slack failed" in caplog.text
+
+
+def test_a_notice_slack_refuses_records_no_alert(renew, mailbox) -> None:
+    """Nobody saw a post Slack refused, so the next failure posts again."""
+    mailbox.down, mailbox.slack_refuses = True, True
+    result = renew(_context())
+    assert result.error is not None and "invalid_grant" in str(result.error)
+    assert result.state == {}
 
 
 @pytest.fixture

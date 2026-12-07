@@ -196,7 +196,7 @@ async def test_renew_step_stores_state_on_failure_and_keeps_renew_triggers_faili
 async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A past or missing `renew-at` is never stored (no self-notify) and fails pass."""
+    """A past `renew-at` is never stored (no self-notify) and fails either pass."""
     now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
     stored: dict[str, str] = {}
 
@@ -227,6 +227,10 @@ async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
     assert stored == {"renew-slack-alerted-at": now.isoformat()}
     assert RENEW_AT_KEY not in stored
     session.commit.assert_awaited_once()
+
+    monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: stale_renew)
+    with pytest.raises(ValueError, match="no future renew-at"):
+        await renew_triggers(factory, "p", lambda: "t", plugins=[item])
 
 
 async def test_trigger_renewals_backoff_doubles_to_one_hour_and_wakes_on_notify(

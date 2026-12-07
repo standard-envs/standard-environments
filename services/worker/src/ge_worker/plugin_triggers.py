@@ -10,7 +10,6 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -19,9 +18,11 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import Analysis
 from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS
 from ge_api.services.plugin_events import (
+    checked_renewal,
     event_launcher,
     load_issue_records,
     load_trigger_state,
+    parse_renew_at,
     renew_at_value,
     store_renewal_state,
     store_trigger_state,
@@ -211,38 +212,18 @@ async def _run_plugin_renew(
     project: str,
     token: Callable[[], str],
     state: Mapping[str, StateEntry],
-) -> tuple[RenewResult, datetime | None]:
-    """Invoke *renew*, store how it ended, and return `(result, future_renew_at)`."""
+) -> RenewResult:
+    """Invoke *renew*, store how it ended, and return that, its deadline checked."""
     result = await asyncio.to_thread(
         renew, TriggerContext(item.name, project, state, token)
     )
-    to_store = dict(result.state)
-    next_due: datetime | None = None
     async with sessionmaker() as session:
-        if RENEW_AT_KEY in to_store:
-            now = await database_now(session)
-            parsed = _parse_renew_at(
-                {RENEW_AT_KEY: StateEntry(to_store[RENEW_AT_KEY], now)}
-            )
-            if parsed is None or parsed <= now:
-                del to_store[RENEW_AT_KEY]
-            else:
-                next_due = parsed
-        await store_renewal_state(session, item.name, to_store, renew_at_value(state))
+        result = checked_renewal(result, await database_now(session))
+        await store_renewal_state(
+            session, item.name, result.state, renew_at_value(state)
+        )
         await session.commit()
-    return result, next_due
-
-
-def _parse_renew_at(state: Mapping[str, StateEntry]) -> datetime | None:
-    """The UTC deadline stored under `renew-at`, or None when missing or invalid."""
-    entry = state.get(RENEW_AT_KEY)
-    if entry is None or not entry.value:
-        return None
-    try:
-        due = datetime.fromisoformat(entry.value)
-    except ValueError:
-        return None
-    return due.replace(tzinfo=UTC) if due.tzinfo is None else due
+    return result
 
 
 async def _renew_step(
@@ -257,15 +238,15 @@ async def _renew_step(
     async with sessionmaker() as session:
         state = await load_trigger_state(session, item.name)
         now = await database_now(session)
-    due_at = _parse_renew_at(state)
+    due_at = parse_renew_at(renew_at_value(state))
     if due_at is None or due_at <= now:
-        result, due_at = await _run_plugin_renew(
+        result = await _run_plugin_renew(
             sessionmaker, item, renew, project, token, state
         )
         if result.error is not None:
             raise result.error
-        if due_at is None:
-            raise ValueError(f"{item.name} renew returned no future {RENEW_AT_KEY}")
+        due_at = parse_renew_at(result.state[RENEW_AT_KEY])
+        assert due_at is not None
         async with sessionmaker() as session:
             now = await database_now(session)
     return max(0.0, (due_at - now).total_seconds())
@@ -340,7 +321,7 @@ async def renew_triggers(
                 continue
             async with sessionmaker() as session:
                 state = await load_trigger_state(session, item.name)
-            result, _ = await _run_plugin_renew(
+            result = await _run_plugin_renew(
                 sessionmaker, item, renew, project, token, state
             )
             if result.error is not None:

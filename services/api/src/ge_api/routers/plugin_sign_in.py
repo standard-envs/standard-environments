@@ -15,9 +15,11 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import PluginTriggerState
 from ge_api.deps import Admin, CoreServices, DbSession
 from ge_api.services.plugin_events import (
+    checked_renewal,
     plugin_context,
     renew_at_value,
     store_renewal_state,
@@ -162,10 +164,12 @@ async def _finish(
         if renew is not None:
             seen = renew_at_value(context.state)
             result = await asyncio.to_thread(renew, context)
+            now = await database_now(session)
+            result = checked_renewal(result, now)
             kept = dict(result.state)
             if result.error is not None:
                 # The worker retries on the new sign-in now, not at the old deadline.
-                kept[RENEW_AT_KEY] = datetime.now(UTC).isoformat()
+                kept[RENEW_AT_KEY] = now.isoformat()
             await store_renewal_state(session, name, kept, seen)
             await session.commit()
             if result.error is not None:

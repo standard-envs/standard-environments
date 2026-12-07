@@ -76,8 +76,7 @@ def _tell_slack(secrets: SecretStore, channel: str, text: str) -> bool:
     """Post the failure; return whether it sent, logging any Slack error."""
     try:
         with Slack(secrets.read(SLACK_TOKEN_SECRET), channel) as slack:
-            slack.post(text)
+            return slack.post(text) is not None
     except Exception as error:  # noqa: BLE001 -- the Gmail error stays the renewal's own error
         logger.warning("renewal notice to slack failed: %s", scrub(f"{type(error).__name__}: {error}"))
         return False
-    return True

@@ -515,23 +515,30 @@ async def test_consent_refresh_requires_verified_provider_success(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    ("renew_state", "error"),
+    ("renew_state", "error", "why"),
     [
-        ({RENEW_AT_KEY: "2026-12-11T12:00:00+00:00"}, None),
+        ({RENEW_AT_KEY: "2026-12-11T12:00:00+00:00"}, None, None),
         (
             {"renew-slack-alerted-at": "2026-12-07T12:00:00+00:00"},
             RuntimeError("watch refused"),
+            b"watch refused",
         ),
-        ({}, RuntimeError("watch refused")),
+        ({}, RuntimeError("watch refused"), b"watch refused"),
+        ({RENEW_AT_KEY: "2026-12-07T11:59:59+00:00"}, None, b"no future renew-at"),
+        ({}, None, b"no future renew-at"),
     ],
-    ids=["worked", "failed", "failed-with-no-state"],
+    ids=["worked", "failed", "failed-with-no-state", "past", "no-deadline"],
 )
 async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
-    monkeypatch, renew_state: dict[str, str], error: Exception | None
+    monkeypatch,
+    renew_state: dict[str, str],
+    error: Exception | None,
+    why: bytes | None,
 ) -> None:
     """Sign-in stores how every renewal ended, against the `renew-at` it started from,
     and commits it; a failed one is due now and renders 502."""
     now = datetime.now(UTC)
+    clock = datetime(2026, 12, 7, 12, tzinfo=UTC)
     seen = "2026-12-06T00:00:00+00:00"
     session = MagicMock()
     session.get = AsyncMock(return_value=SimpleNamespace(updated_at=now, value="admin"))
@@ -553,6 +560,7 @@ async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
         ),
     )
     monkeypatch.setattr(sign_in_router, "store_renewal_state", store)
+    monkeypatch.setattr(sign_in_router, "database_now", AsyncMock(return_value=clock))
     monkeypatch.setattr(
         sign_in_router, "load_sign_in", lambda found, which: (MagicMock(), MagicMock())
     )
@@ -570,17 +578,14 @@ async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
         "state",
     )
 
-    stored = dict(store.await_args.args[2])
+    stored = {**renew_state, RENEW_AT_KEY: clock.isoformat()} if why else renew_state
     assert steps.mock_calls[-2:] == [
         call.store(session, _FOUND.name, stored, seen),
         call.commit(),
     ]
-    assert result.status_code == (502 if error else 200)
-    if error:
-        due = datetime.fromisoformat(stored.pop(RENEW_AT_KEY))
-        assert now <= due <= datetime.now(UTC)
-        assert b"watch refused" in result.body
-    assert stored == renew_state
+    assert result.status_code == (502 if why else 200)
+    if why:
+        assert why in result.body
 
 
 def test_source_display_migration_has_one_head_and_matches_the_orm(monkeypatch) -> None:
