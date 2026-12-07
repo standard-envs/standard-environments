@@ -30,6 +30,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.attempt_outcome import (
     GRADING_ONLY_TYPES as GRADING_ONLY_TYPES,
 )
+from ge_core.harbor.safe_read import read_confined_bytes
 from ge_core.harbor.step_agents import agent_skipped, steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
@@ -254,7 +255,9 @@ def collection_failed(trial_dir: TaskPath) -> bool:
         try:
             # Decoded to text first, as Harbor's `read_text` reads it, so a byte-order
             # mark is unreadable here too (a UnicodeDecodeError is a ValueError).
-            text = (unit / "artifacts" / "manifest.json").read_bytes().decode()
+            text = read_confined_bytes(
+                unit / "artifacts" / "manifest.json", root=trial_dir
+            ).decode()
             rows = json.loads(text)
             # Review finding shown invalid: Harbor reads `{}` or `""` as no rows, and
             # its coverage check refuses a record with no convention-dir row, as below.

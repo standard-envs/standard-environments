@@ -25,6 +25,7 @@ from ge_core.harbor.evidence import (
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, artifact_manifests
 from ge_core.harbor.reward_errors import REWARD_ERRORS_FILE
+from ge_core.harbor.safe_read import read_confined_bytes, read_confined_text
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -270,7 +271,7 @@ def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
 def _read_json(path: TaskPath) -> dict[str, Any] | None:
     """The JSON object at *path*, or None when unreadable or not an object."""
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(read_confined_text(path))
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
@@ -280,7 +281,7 @@ def _read_present_json(path: TaskPath) -> dict[str, Any] | None:
     """As `_read_json`, but a read error other than a missing file propagates, so a
     storage outage stays retryable."""
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(read_confined_text(path))
     except (FileNotFoundError, ValueError):
         return None
     return value if isinstance(value, dict) else None
@@ -564,9 +565,9 @@ def _trial_reason[P: TaskPath](
         return "batch_source_trial_mismatch"
     for relative, agent_manifest in agent_manifests.items():
         try:
-            same = (
-                grader_manifests[relative].read_bytes() == agent_manifest.read_bytes()
-            )
+            same = read_confined_bytes(
+                grader_manifests[relative], root=grader_trial
+            ) == read_confined_bytes(agent_manifest, root=agent_trial)
         except OSError:
             return "batch_source_trial_mismatch"
         if not same:

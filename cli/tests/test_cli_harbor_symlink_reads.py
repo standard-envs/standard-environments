@@ -1,0 +1,136 @@
+"""Red-first tests for symlink- and FIFO-safe CLI Harbor readers & record_job (PR B)."""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+from pathlib import Path
+
+import pytest
+
+from ge_cli._gateway_smoke import record_job
+from ge_cli._harbor import InvalidRewardFile, read_reward, resolve_trial_dirs
+
+
+class _HangTimeout(BaseException):
+    """Non-OSError timeout so ``except OSError:`` cannot swallow a FIFO hang."""
+
+
+def _with_alarm(seconds: int, message: str, fn):
+    def _handler(_signum, _frame):
+        raise _HangTimeout(message)
+
+    old = signal.signal(signal.SIGALRM, _handler)
+    signal.alarm(seconds)
+    try:
+        return fn()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
+
+
+def test_cli_read_reward_refuses_symlinks_dangling_links_and_fifos(
+    tmp_path: Path,
+) -> None:
+    if os.name != "posix":
+        pytest.skip("POSIX symlink/FIFO test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_reward = outside / "reward.json"
+    secret_reward.write_text('{"reward": 1.0}\n', encoding="utf-8")
+
+    # Live symlink -> InvalidRewardFile (never reads host file)
+    j1 = tmp_path / "j1"
+    (j1 / "t1" / "verifier").mkdir(parents=True)
+    (j1 / "t1" / "result.json").write_text('{"trial_name": "t1"}', encoding="utf-8")
+    (j1 / "t1" / "verifier" / "reward.json").symlink_to(secret_reward)
+    with pytest.raises(InvalidRewardFile):
+        read_reward(j1)
+
+    # Dangling symlink -> InvalidRewardFile (never FileNotFoundError!)
+    j2 = tmp_path / "j2"
+    (j2 / "t2" / "verifier").mkdir(parents=True)
+    (j2 / "t2" / "result.json").write_text('{"trial_name": "t2"}', encoding="utf-8")
+    (j2 / "t2" / "verifier" / "reward.json").symlink_to(tmp_path / "missing.json")
+    with pytest.raises(InvalidRewardFile):
+        read_reward(j2)
+
+    # Symlinked verifier/ directory -> InvalidRewardFile
+    j3 = tmp_path / "j3"
+    (j3 / "t3").mkdir(parents=True)
+    (j3 / "t3" / "result.json").write_text('{"trial_name": "t3"}', encoding="utf-8")
+    (j3 / "t3" / "verifier").symlink_to(outside)
+    with pytest.raises(InvalidRewardFile):
+        read_reward(j3)
+
+    # FIFO -> InvalidRewardFile without hanging
+    j4 = tmp_path / "j4"
+    (j4 / "t4" / "verifier").mkdir(parents=True)
+    (j4 / "t4" / "result.json").write_text('{"trial_name": "t4"}', encoding="utf-8")
+    os.mkfifo(j4 / "t4" / "verifier" / "reward.json")
+
+    def _read_fifo() -> None:
+        with pytest.raises(InvalidRewardFile):
+            read_reward(j4)
+
+    _with_alarm(2, "read_reward hung on FIFO", _read_fifo)
+
+
+def test_cli_resolve_trial_dirs_ignores_symlinked_result_json(tmp_path: Path) -> None:
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_result = outside / "result.json"
+    secret_result.write_text('{"trial_name": "leaked"}', encoding="utf-8")
+
+    job_dir = tmp_path / "job"
+    (job_dir / "t1").mkdir(parents=True)
+    (job_dir / "t1" / "result.json").symlink_to(secret_result)
+    assert resolve_trial_dirs(job_dir) == ()
+
+
+def test_gateway_smoke_record_job_refuses_symlinks_and_fifos(tmp_path: Path) -> None:
+    if os.name != "posix":
+        pytest.skip("POSIX symlink/FIFO test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text("HOST_SMOKE_SECRET\n", encoding="utf-8")
+
+    # Symlink inside job_dir -> ValueError and no partial record dir left behind
+    job1 = tmp_path / "job1"
+    (job1 / "t1" / "agent").mkdir(parents=True)
+    (job1 / "t1" / "result.json").write_text(
+        json.dumps(
+            {"id": "1", "trial_name": "t1", "started_at": "2026-12-07T00:00:00Z"}
+        ),
+        encoding="utf-8",
+    )
+    (job1 / "t1" / "agent" / "leak.txt").symlink_to(secret)
+    rec1 = tmp_path / "rec1"
+    with pytest.raises(ValueError, match="symlink|link|regular"):
+        record_job(job1, record_dir=rec1, tag="smoke", proof_note="test")
+    assert not list(rec1.rglob("leak.txt")) if rec1.exists() else True
+
+    # FIFO inside job_dir -> ValueError without hanging
+    job2 = tmp_path / "job2"
+    (job2 / "t2" / "agent").mkdir(parents=True)
+    (job2 / "t2" / "result.json").write_text(
+        json.dumps(
+            {"id": "2", "trial_name": "t2", "started_at": "2026-12-07T00:00:00Z"}
+        ),
+        encoding="utf-8",
+    )
+    os.mkfifo(job2 / "t2" / "agent" / "pipe.txt")
+    rec2 = tmp_path / "rec2"
+
+    def _run_fifo() -> None:
+        with pytest.raises(ValueError, match="regular|special|link"):
+            record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
+
+    _with_alarm(2, "record_job hung on FIFO", _run_fifo)

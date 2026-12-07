@@ -850,14 +850,14 @@ def test_unreadable_reward_file_has_a_typed_error(
 ):
     reward = tmp_path / "reward.json"
     reward.write_text('{"reward": 1.0}')
-    original = Path.read_text
+    original = _harbor.read_confined_text
 
     def unreadable(path: Path, *args, **kwargs):
         if path == reward:
             raise PermissionError("permission denied")
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", unreadable)
+    monkeypatch.setattr(_harbor, "read_confined_text", unreadable)
     with pytest.raises(_harbor.InvalidRewardFile, match="permission denied"):
         _harbor.read_reward(tmp_path)
 
@@ -866,14 +866,14 @@ def test_unreadable_reward_file_is_a_structured_json_void(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     _fake_harbor_artifacts(monkeypatch, reward={"reward": 1.0})
-    original = Path.read_text
+    original = _harbor.read_confined_text
 
     def unreadable(path: Path, *args, **kwargs):
         if path.name == "reward.json":
             raise PermissionError("permission denied")
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "read_text", unreadable)
+    monkeypatch.setattr(_harbor, "read_confined_text", unreadable)
 
     def ladder(task_dir: Path, **_kwargs: object):
         return (

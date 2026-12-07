@@ -6,7 +6,9 @@ import asyncio
 import json
 import logging
 import math
+import os
 import shutil
+import stat
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +29,7 @@ from ge_core.harbor.harness_registry import (
     refresh_harness_registry,
     trial_agent_tokens,
 )
+from ge_core.harbor.safe_read import read_confined_bytes, read_confined_text
 from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec, RunStatus
@@ -152,6 +155,42 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
     return dropped
 
 
+def _copy_regular_tree(src_root: Path, dst_root: Path) -> None:
+    """Copy regular files under *src_root* to *dst_root*, refusing links/specials."""
+
+    def _copy_dir(src_dir: Path, dst_dir: Path) -> None:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        for entry in sorted(src_dir.iterdir()):
+            if entry.name in _CHANNEL_NAMES:
+                continue
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError(
+                    f"gateway smoke record refuses symlink in job dir: {entry}"
+                )
+            target = dst_dir / entry.name
+            if stat.S_ISDIR(st.st_mode):
+                _copy_dir(entry, target)
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    data = read_confined_bytes(entry, root=src_root)
+                except OSError as exc:
+                    raise ValueError(
+                        f"gateway smoke record refuses unreadable entry: {entry}"
+                    ) from exc
+                target.write_bytes(data)
+            else:
+                raise ValueError(
+                    f"gateway smoke record refuses non-regular entry: {entry}"
+                )
+
+    try:
+        _copy_dir(src_root, dst_root)
+    except BaseException:
+        shutil.rmtree(dst_root, ignore_errors=True)
+        raise
+
+
 def record_job(
     job_dir: Path,
     *,
@@ -165,7 +204,9 @@ def record_job(
     trials = resolve_trial_dirs(job_dir)
     starts = []
     for trial in trials:
-        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        payload = json.loads(
+            read_confined_text(trial / "result.json", root=job_dir, encoding="utf-8")
+        )
         stamp = payload.get("started_at") or payload.get("finished_at")
         if stamp:
             starts.append(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")))
@@ -173,7 +214,7 @@ def record_job(
     dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
     if dest.exists():
         raise ValueError(f"gateway smoke record already exists: {dest}")
-    shutil.copytree(job_dir, dest, ignore=shutil.ignore_patterns(*_CHANNEL_NAMES))
+    _copy_regular_tree(job_dir, dest)
     dropped = _scrub_secrets(dest, secrets)
     lines = [
         "# Provenance",
@@ -184,7 +225,9 @@ def record_job(
         "",
     ]
     for trial in sorted(trials):
-        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        payload = json.loads(
+            read_confined_text(trial / "result.json", root=job_dir, encoding="utf-8")
+        )
         agent = payload.get("agent_info") or {}
         model = (agent.get("model_info") or {}).get("name")
         rewards = (payload.get("verifier_result") or {}).get("rewards")

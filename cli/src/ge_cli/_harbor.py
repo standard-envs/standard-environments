@@ -28,6 +28,7 @@ from ge_core.credential_channel import (
     read_role_credential_channel,
 )
 from ge_core.harbor.reward_errors import collect_reward_errors
+from ge_core.harbor.safe_read import entry_present, read_confined_text
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -301,14 +302,16 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     trial = trial_dir or resolve_trial_dir(job_dir)
     direct = trial / "verifier" / "reward.json"
     candidates = (
-        [direct] if direct.is_file() else _newest_first(trial.rglob("reward.json"))
+        [direct]
+        if entry_present(direct) or (trial / "verifier").is_symlink()
+        else _newest_first(trial.rglob("reward.json"))
     )
     if not candidates:
         raise FileNotFoundError(f"no reward.json found under {job_dir}")
 
     path = candidates[0]
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_confined_text(path, root=trial, encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise InvalidRewardFile(f"cannot read {path.name}: {exc}") from exc
     if not isinstance(data, dict):
@@ -373,7 +376,9 @@ def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
         if "steps" in relative.parts or "verifier" in relative.parts:
             continue
         try:
-            payload = json.loads(result_path.read_text(encoding="utf-8"))
+            payload = json.loads(
+                read_confined_text(result_path, root=job_dir, encoding="utf-8")
+            )
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
         if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
@@ -382,8 +387,8 @@ def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
 
 
 def _newest_first(paths: Iterable[Path]) -> list[Path]:
-    """Materialize paths in descending mtime order."""
-    return sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
+    """Materialize paths in descending mtime order without following symlinks."""
+    return sorted(paths, key=lambda path: path.lstat().st_mtime, reverse=True)
 
 
 def _trial_dir_for(artifact: Path, job_dir: Path) -> Path:

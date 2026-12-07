@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
+from ge_core.harbor.safe_read import read_confined_text
 from ge_core.task_tree import TaskPath
 
 REWARD_ERRORS_FILE = "reward-errors.json"
@@ -106,10 +107,12 @@ def parse_reward_errors(payload: object) -> dict[str, dict[str, Any]]:
     return parsed
 
 
-def read_reward_errors(path: TaskPath) -> dict[str, dict[str, Any]]:
+def read_reward_errors(
+    path: TaskPath, *, root: TaskPath | None = None
+) -> dict[str, dict[str, Any]]:
     """Read one sidecar, distinguishing absence from malformed evidence."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_confined_text(path, root=root, encoding="utf-8")
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:
@@ -146,22 +149,30 @@ def collect_reward_errors(trial_dir: TaskPath) -> dict[str, dict[str, Any]]:
     """
     collected: dict[str, dict[str, Any]] = {}
     try:
-        collected.update(read_reward_errors(trial_dir / VERIFIER_REWARD_ERRORS))
+        collected.update(
+            read_reward_errors(trial_dir / VERIFIER_REWARD_ERRORS, root=trial_dir)
+        )
     except InvalidRewardErrors:
         collected.update(invalid_reward_errors())
 
     steps_dir = trial_dir / "steps"
-    try:
-        step_dirs = sorted(path for path in steps_dir.iterdir() if path.is_dir())
-    except FileNotFoundError:
-        step_dirs = []
-    except OSError:
+    if isinstance(steps_dir, Path) and steps_dir.is_symlink():
         collected.update(invalid_reward_errors("steps"))
         step_dirs = []
+    else:
+        try:
+            step_dirs = sorted(path for path in steps_dir.iterdir() if path.is_dir())
+        except FileNotFoundError:
+            step_dirs = []
+        except OSError:
+            collected.update(invalid_reward_errors("steps"))
+            step_dirs = []
 
     for step_dir in step_dirs:
         try:
-            errors = read_reward_errors(step_dir / VERIFIER_REWARD_ERRORS)
+            errors = read_reward_errors(
+                step_dir / VERIFIER_REWARD_ERRORS, root=trial_dir
+            )
         except InvalidRewardErrors:
             collected.update(invalid_reward_errors(step_dir.name))
             continue
