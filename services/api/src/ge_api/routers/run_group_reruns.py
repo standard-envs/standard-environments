@@ -7,6 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, status
 
+from ge_api.db.tables import RunGroup
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -25,6 +26,7 @@ from ge_api.routers.run_groups import http_refusals, submit_comparison, submit_g
 from ge_api.schemas import RunGroupLaunchRequest, RunGroupRead, RunGroupRerunRequest
 from ge_api.services.campaigns import join_campaign
 from ge_api.services.jobs import ModelAdmission
+from ge_api.services.launch_organization import retry_organization
 from ge_api.services.run_group_reruns import (
     CampaignRejoin,
     ComparisonRerun,
@@ -76,6 +78,7 @@ async def rerun_run_group(
         )
 
     with http_refusals():
+        source = await session.get(RunGroup, group_id)
         submit = await rerun_request(
             session,
             group_id,
@@ -87,6 +90,11 @@ async def rerun_run_group(
         )
         if isinstance(submit, RerunReplay):
             return await read_run_group(session, submit.group_id, principal)
+        organization_id = (
+            await retry_organization(session, source, principal.user_id)
+            if source is not None
+            else None
+        )
         if isinstance(submit, CampaignRejoin):
             launch = campaign_launcher(
                 principal,
@@ -99,6 +107,7 @@ async def rerun_run_group(
                 image_liveness,
                 admission,
                 rerun_of=group_id,
+                organization_id=organization_id,
             )
             joined = await join_campaign(
                 session,
@@ -140,6 +149,7 @@ async def rerun_run_group(
                 image_liveness,
                 rerun_of=submit.rerun_of,
                 model_admission=admission,
+                organization_id=organization_id,
             )
             # The submit replays by key and launch; only this source's rerun counts.
             await require_rerun_of(
@@ -160,6 +170,7 @@ async def rerun_run_group(
             image_liveness,
             rerun_of=group_id,
             model_admission=admission,
+            organization_id=organization_id,
         )
         await require_rerun_of(session, [landed.group_id], group_id)
         return landed

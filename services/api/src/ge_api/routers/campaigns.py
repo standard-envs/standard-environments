@@ -75,6 +75,7 @@ def campaign_launcher(
     image_liveness: ImageLivenessDep,
     model_admission: ModelAdmission,
     rerun_of: UUID | None = None,
+    organization_id: UUID | None = None,
 ) -> Launch:
     """The ordinary group launch with a campaign set on it by the server, and marked
     as *rerun_of*'s rerun when Use latest version rejoins for that run."""
@@ -94,6 +95,7 @@ def campaign_launcher(
             rerun_of=rerun_of,
             campaign_id=campaign_id,
             model_admission=model_admission,
+            organization_id=organization_id,
         )
 
     return launch

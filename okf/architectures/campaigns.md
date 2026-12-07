@@ -85,6 +85,9 @@ Each rule holds on every lane.
 Starts and joins prepare the account listing and any borrowed own-key price
 before the campaign reserves tiles. The child jobs share that request's
 [price snapshot and credential listing](platform-gateway.md).
+When a run's owner rejoins through Use latest version, the new group and its child
+jobs keep the source group's billing organization if the owner may still use it;
+otherwise, or for another submitter, the insert trigger selects their default.
 A duplicate start checks for the existing campaign before preparing prices. The
 unique index still decides between concurrent starts. When a provider lookup
 ends a conversion's read transaction, the start rereads the round before
