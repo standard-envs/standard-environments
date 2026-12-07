@@ -93,7 +93,9 @@ def test_cli_resolve_trial_dirs_ignores_symlinked_result_json(tmp_path: Path) ->
     assert resolve_trial_dirs(job_dir) == ()
 
 
-def test_gateway_smoke_record_job_refuses_symlinks_and_fifos(tmp_path: Path) -> None:
+def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_result(
+    tmp_path: Path,
+) -> None:
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
@@ -102,35 +104,48 @@ def test_gateway_smoke_record_job_refuses_symlinks_and_fifos(tmp_path: Path) -> 
     secret = outside / "secret.txt"
     secret.write_text("HOST_SMOKE_SECRET\n", encoding="utf-8")
 
-    # Symlink inside job_dir -> ValueError and no partial record dir left behind
+    # Symlinks and FIFOs under artifacts/ or agent/ are skipped, listed in
+    # PROVENANCE.md, and regular files are preserved without hanging.
     job1 = tmp_path / "job1"
     (job1 / "t1" / "agent").mkdir(parents=True)
+    (job1 / "t1" / "artifacts" / "vendor").mkdir(parents=True)
     (job1 / "t1" / "result.json").write_text(
         json.dumps(
             {"id": "1", "trial_name": "t1", "started_at": "2026-12-07T00:00:00Z"}
         ),
         encoding="utf-8",
     )
-    (job1 / "t1" / "agent" / "leak.txt").symlink_to(secret)
+    (job1 / "t1" / "agent" / "good.txt").write_text("REGULAR_OK\n", encoding="utf-8")
+    (job1 / "t1" / "artifacts" / "vendor" / "ver.txt").symlink_to(secret)
+    os.mkfifo(job1 / "t1" / "agent" / "pipe.txt")
     rec1 = tmp_path / "rec1"
-    with pytest.raises(ValueError, match="symlink|link|regular"):
-        record_job(job1, record_dir=rec1, tag="smoke", proof_note="test")
-    assert not list(rec1.rglob("leak.txt")) if rec1.exists() else True
 
-    # FIFO inside job_dir -> ValueError without hanging
+    dest = _with_alarm(
+        2,
+        "record_job hung on FIFO",
+        lambda: record_job(job1, record_dir=rec1, tag="smoke", proof_note="test"),
+    )
+    assert (dest / "t1" / "agent" / "good.txt").read_text(
+        encoding="utf-8"
+    ) == "REGULAR_OK\n"
+    assert not (dest / "t1" / "artifacts" / "vendor" / "ver.txt").exists()
+    assert not (dest / "t1" / "agent" / "pipe.txt").exists()
+    provenance = (dest / "PROVENANCE.md").read_text(encoding="utf-8")
+    assert "t1/artifacts/vendor/ver.txt" in provenance
+    assert "t1/agent/pipe.txt" in provenance
+
+    # A symlink in the place of result.json still fails with ValueError.
     job2 = tmp_path / "job2"
-    (job2 / "t2" / "agent").mkdir(parents=True)
-    (job2 / "t2" / "result.json").write_text(
+    (job2 / "t2").mkdir(parents=True)
+    secret_result = outside / "result.json"
+    secret_result.write_text(
         json.dumps(
             {"id": "2", "trial_name": "t2", "started_at": "2026-12-07T00:00:00Z"}
         ),
         encoding="utf-8",
     )
-    os.mkfifo(job2 / "t2" / "agent" / "pipe.txt")
+    (job2 / "t2" / "result.json").symlink_to(secret_result)
     rec2 = tmp_path / "rec2"
-
-    def _run_fifo() -> None:
-        with pytest.raises(ValueError, match="regular|special|link"):
-            record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
-
-    _with_alarm(2, "record_job hung on FIFO", _run_fifo)
+    with pytest.raises(ValueError, match="non-regular result.json"):
+        record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
+    assert not rec2.exists()

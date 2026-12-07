@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/fix-harbor-symlink-reads"
+  at: "2026-12-07T07:52:38.603064Z"
+  kind: reread
+  status: pass
+  method: "Read the amended verifier-details and attempt-outcome read passages (lines 680-735, 2355-2455, 2590-2650) against safe_read.py, attempt_outcome.py, verifier_details.py, reward_errors.py, regrade_policy.py, retained_agent_metadata.py, cli/_harbor.py and their new symlink/FIFO tests; the rest of the note was not re-read."
+  details: "Documented confined local trial reads (ge_core.harbor.safe_read): refused symlinks and non-regular files return None in attempt_outcome/retained_agent_metadata, fail closed in regrade_policy, and raise InvalidVerifierDetails/InvalidRewardErrors/InvalidRewardFile on grader reward/detail files."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/fix-harbor-symlink-reads"
+  at: "2026-12-07T07:52:40.135264Z"
+  kind: reread
+  status: pass
+  method: "Read the source-evidence and phase-tree passages (lines 540-590, 935-995) against batch_evidence.py (_read_json, _read_present_json, read_batch_handle, artifact_manifests comparison, cancellation check) and safe_read.py (ConfinedReadRefusedError) with their unit tests; the rest of the note was not re-read."
+  details: "Documented that local batch_evidence reads are confined to their trial/phase/job root via safe_read and treat ConfinedReadRefusedError as a final unknown/unattested result rather than retrying forever, while genuine storage errors still propagate."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/fix-harbor-symlink-reads"
+  at: "2026-12-07T07:52:41.552929Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched live-events.md for _gateway_smoke and read item 16 (lines 1317-1319), which covers the bounded runner status and cancellation polling loop; our _gateway_smoke.py change touches only record_job file copying and result.json validation. The rest of the note was not re-read."
+  details: "record_job now skips symlinks/specials into PROVENANCE.md and refuses non-regular result.json; polling and cancellation cadence in item 16 is unchanged."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "agent9/fix-harbor-symlink-reads"
+  at: "2026-12-07T07:52:42.991350Z"
+  kind: reread
+  status: pass
+  method: "Read all 166 lines of qualification-2026-09-10.md against our cli/src/ge_cli/_gateway_smoke.py diff; the historical 2026-09-10 qualification runs, timeout/mint/revocation boundaries, and ledger counts are unchanged by record_job skipping symlinks/specials and refusing non-regular result.json."
+  details: "Verified historical qualification record is unaffected by record_job symlink/FIFO skipping and result.json validation."

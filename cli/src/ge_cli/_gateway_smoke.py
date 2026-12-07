@@ -29,7 +29,11 @@ from ge_core.harbor.harness_registry import (
     refresh_harness_registry,
     trial_agent_tokens,
 )
-from ge_core.harbor.safe_read import read_confined_bytes, read_confined_text
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    read_confined_bytes,
+    read_confined_text,
+)
 from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec, RunStatus
@@ -155,40 +159,52 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
     return dropped
 
 
-def _copy_regular_tree(src_root: Path, dst_root: Path) -> None:
-    """Copy regular files under *src_root* to *dst_root*, refusing links/specials."""
+def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
+    """Copy regular files under *src_root* to *dst_root*, skipping links/specials."""
+    skipped: list[str] = []
 
     def _copy_dir(src_dir: Path, dst_dir: Path) -> None:
         dst_dir.mkdir(parents=True, exist_ok=True)
         for entry in sorted(src_dir.iterdir()):
             if entry.name in _CHANNEL_NAMES:
                 continue
+            rel = entry.relative_to(src_root).as_posix()
             st = os.lstat(entry)
             if stat.S_ISLNK(st.st_mode):
-                raise ValueError(
-                    f"gateway smoke record refuses symlink in job dir: {entry}"
-                )
+                skipped.append(rel)
+                continue
             target = dst_dir / entry.name
             if stat.S_ISDIR(st.st_mode):
                 _copy_dir(entry, target)
             elif stat.S_ISREG(st.st_mode):
                 try:
                     data = read_confined_bytes(entry, root=src_root)
-                except OSError as exc:
-                    raise ValueError(
-                        f"gateway smoke record refuses unreadable entry: {entry}"
-                    ) from exc
+                except ConfinedReadRefusedError:
+                    skipped.append(rel)
+                    continue
                 target.write_bytes(data)
             else:
-                raise ValueError(
-                    f"gateway smoke record refuses non-regular entry: {entry}"
-                )
+                skipped.append(rel)
 
     try:
         _copy_dir(src_root, dst_root)
     except BaseException:
         shutil.rmtree(dst_root, ignore_errors=True)
         raise
+    return skipped
+
+
+def _reject_non_regular_trial_results(job_dir: Path) -> None:
+    """Fail if any trial-level ``result.json`` is a symlink or special file."""
+    for result_path in sorted(job_dir.rglob("result.json")):
+        relative = result_path.relative_to(job_dir)
+        if "steps" in relative.parts or "verifier" in relative.parts:
+            continue
+        st = os.lstat(result_path)
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            raise ValueError(
+                f"gateway smoke record refuses non-regular result.json: {result_path}"
+            )
 
 
 def record_job(
@@ -201,6 +217,7 @@ def record_job(
 ) -> Path:
     """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``
     without the credential channels and with every *secret* redacted."""
+    _reject_non_regular_trial_results(job_dir)
     trials = resolve_trial_dirs(job_dir)
     starts = []
     for trial in trials:
@@ -214,7 +231,7 @@ def record_job(
     dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
     if dest.exists():
         raise ValueError(f"gateway smoke record already exists: {dest}")
-    _copy_regular_tree(job_dir, dest)
+    skipped = _copy_regular_tree(job_dir, dest)
     dropped = _scrub_secrets(dest, secrets)
     lines = [
         "# Provenance",
@@ -239,6 +256,9 @@ def record_job(
             f"rewards {rewards}, exception {payload.get('exception_info')}"
         )
     lines.extend(f"- Dropped (held gateway key material): `{name}`" for name in dropped)
+    lines.extend(
+        f"- Skipped (symlink or non-regular entry): `{name}`" for name in skipped
+    )
     (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return dest
 

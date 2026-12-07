@@ -2383,7 +2383,20 @@ score with nothing behind it (job `55380b97`, 2026-09-20).
 `ge_core.harbor.verifier_details.VERIFIER_DETAIL_FORMATS` is the one registry of details
 formats. A row names the grader's file, an optional companion file inside the task, and a
 converter into RewardKit's document shape. Order is precedence: the first file present in a
-verifier directory is read, and `reward-details.json` is first. Everything downstream
+verifier directory is read, and `reward-details.json` is first. Local reads of trial outputs
+(`ge_core.harbor.safe_read`, shared by `attempt_outcome`, `verifier_details`, `reward_errors`,
+`regrade_policy`, `retained_agent_metadata` and the CLI) open local files with
+`O_RDONLY | O_NONBLOCK | O_NOFOLLOW`, walk parent components beneath the trial or verifier
+root with `O_DIRECTORY | O_NOFOLLOW`, and require a regular file via `fstat` (`ManifestPath`
+trees open directly). A symlink (live or dangling), linked parent, or special file such as a
+FIFO is refused without blocking: `attempt_outcome` (`verifier/test-stdout.txt`,
+`agent/trajectory.json`) and `retained_agent_metadata` treat it as absent (`None`), supplying
+no stdout diagnosis, final message, or model-call count; `regrade_policy.collection_failed`
+fails closed (`True`); and `verifier_details`, `reward_errors`, and CLI `read_reward` raise
+their typed failure (`InvalidVerifierDetails`, `InvalidRewardErrors`, `InvalidRewardFile`) so
+a tampered grader file never appears missing, zero, or passing (the trial keeps its reward
+with no stored criteria on `InvalidVerifierDetails`, records `__verifier__` errored on
+`InvalidRewardErrors`, and voids the local gate on `InvalidRewardFile`). Everything downstream
 (`parse_reward_details`, the dimension-binding check, `classify_score_reason`, criterion rows)
 is unchanged, so a new grader format costs one row. The CLI import path derives its retained
 details file names from the same registry. `parse_reward_details` identifies a criterion by its

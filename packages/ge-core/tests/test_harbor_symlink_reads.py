@@ -249,12 +249,17 @@ def test_regrade_policy_collection_failed_refuses_symlink_and_fifo_manifest(
     )
 
 
-def test_safe_read_primitives_and_batch_evidence_read_json(tmp_path: Path) -> None:
+def test_safe_read_primitives_and_batch_evidence_read_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
-    from ge_core.harbor.batch_evidence import _read_json as batch_read_json
+    import errno
+
+    from ge_core.harbor import batch_evidence
     from ge_core.harbor.safe_read import (
+        ConfinedReadRefusedError,
         open_confined_bytes,
         read_confined_bytes,
         read_confined_text,
@@ -269,15 +274,42 @@ def test_safe_read_primitives_and_batch_evidence_read_json(tmp_path: Path) -> No
     link.symlink_to(secret)
     linked_parent = root / "linked"
     linked_parent.symlink_to(outside_dir)
+    fifo = root / "sub" / "pipe.json"
+    os.mkfifo(fifo)
 
     assert read_confined_text(good, root=root) == '{"ok": true}'
     assert read_confined_bytes(good, root=root) == b'{"ok": true}'
-    assert batch_read_json(good) == {"ok": True}
-    assert batch_read_json(link) is None
+    assert batch_evidence._read_json(good, root=root) == {"ok": True}
+    assert batch_evidence._read_json(link, root=root) is None
+    assert batch_evidence._read_json(linked_parent / "secret.json", root=root) is None
 
-    with pytest.raises(OSError):
+    # _read_present_json treats symlink/parent-link/FIFO as a final None
+    # (never retries forever), while a genuine storage OSError still propagates.
+    assert batch_evidence._read_present_json(good, root=root) == {"ok": True}
+    assert batch_evidence._read_present_json(link, root=root) is None
+    assert (
+        batch_evidence._read_present_json(linked_parent / "secret.json", root=root)
+        is None
+    )
+    assert (
+        _with_alarm(
+            2,
+            "_read_present_json hung on FIFO",
+            lambda: batch_evidence._read_present_json(fifo, root=root),
+        )
+        is None
+    )
+
+    def _storage_outage(*_args, **_kwargs):
+        raise OSError(errno.EIO, "storage unreachable")
+
+    monkeypatch.setattr(batch_evidence, "read_confined_text", _storage_outage)
+    with pytest.raises(OSError, match="storage unreachable"):
+        batch_evidence._read_present_json(good, root=root)
+
+    with pytest.raises(ConfinedReadRefusedError):
         read_confined_text(secret, root=root)
-    with pytest.raises(OSError):
+    with pytest.raises(ConfinedReadRefusedError):
         read_confined_text(linked_parent / "secret.json", root=root)
     with pytest.raises(IsADirectoryError), open_confined_bytes(root / "sub", root=root):
         pass

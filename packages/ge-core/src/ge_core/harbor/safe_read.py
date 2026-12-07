@@ -27,19 +27,23 @@ _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 
+class ConfinedReadRefusedError(OSError):
+    """A confined local read refused a symlink, escaped path, or non-regular file."""
+
+
 def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
     """Open *path* as a regular file without following symlinks or blocking on FIFOs."""
     if root is not None:
         try:
             parts = path.relative_to(root).parts
         except ValueError as exc:
-            raise OSError(
+            raise ConfinedReadRefusedError(
                 errno.EACCES, f"{path} escapes root {root}", os.fspath(path)
             ) from exc
         if not parts or any(
             not part or part in {".", ".."} or "\x00" in part for part in parts
         ):
-            raise OSError(
+            raise ConfinedReadRefusedError(
                 errno.EACCES, f"{path} is not a descendant of {root}", os.fspath(path)
             )
         cur_fd = os.open(os.fspath(root), os.O_RDONLY | _O_DIRECTORY | _O_CLOEXEC)
@@ -54,7 +58,7 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                     )
                 except OSError as exc:
                     if exc.errno == errno.ELOOP:
-                        raise OSError(
+                        raise ConfinedReadRefusedError(
                             errno.ELOOP,
                             f"{path}: parent {traversed} is a link",
                             os.fspath(path),
@@ -65,7 +69,7 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                         except OSError:
                             raise exc from None
                         if stat.S_ISLNK(parent_st.st_mode):
-                            raise OSError(
+                            raise ConfinedReadRefusedError(
                                 errno.ELOOP,
                                 f"{path}: parent {traversed} is a link",
                                 os.fspath(path),
@@ -73,18 +77,32 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                     raise
                 os.close(cur_fd)
                 cur_fd = nxt_fd
-            fd = os.open(
-                parts[-1],
-                os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
-                dir_fd=cur_fd,
-            )
+            try:
+                fd = os.open(
+                    parts[-1],
+                    os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
+                    dir_fd=cur_fd,
+                )
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise ConfinedReadRefusedError(
+                        errno.ELOOP, f"{path} is a link", os.fspath(path)
+                    ) from exc
+                raise
         finally:
             os.close(cur_fd)
     else:
-        fd = os.open(
-            os.fspath(path),
-            os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
-        )
+        try:
+            fd = os.open(
+                os.fspath(path),
+                os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
+            )
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ConfinedReadRefusedError(
+                    errno.ELOOP, f"{path} is a link", os.fspath(path)
+                ) from exc
+            raise
 
     try:
         st = os.fstat(fd)
@@ -93,7 +111,7 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                 errno.EISDIR, os.strerror(errno.EISDIR), os.fspath(path)
             )
         if not stat.S_ISREG(st.st_mode):
-            raise OSError(
+            raise ConfinedReadRefusedError(
                 errno.EINVAL, f"{path} is not a regular file", os.fspath(path)
             )
         os.set_blocking(fd, True)
@@ -168,6 +186,7 @@ def read_confined_text(
 
 
 __all__ = [
+    "ConfinedReadRefusedError",
     "entry_present",
     "open_confined_bytes",
     "open_confined_text",

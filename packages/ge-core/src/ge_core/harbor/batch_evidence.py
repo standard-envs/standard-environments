@@ -25,7 +25,11 @@ from ge_core.harbor.evidence import (
 )
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, artifact_manifests
 from ge_core.harbor.reward_errors import REWARD_ERRORS_FILE
-from ge_core.harbor.safe_read import read_confined_bytes, read_confined_text
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    read_confined_bytes,
+    read_confined_text,
+)
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -100,7 +104,9 @@ def batch_job_dir[P: TaskPath](output_dir: P) -> P | None:
 def read_batch_handle(job_dir: TaskPath) -> GcpBatchHandle | None:
     """The GCP Batch handle a job dir records, or None (other provider, unreadable)."""
     try:
-        return parse_batch_handle((job_dir / _HANDLE_FILE).read_text())
+        return parse_batch_handle(
+            read_confined_text(job_dir / _HANDLE_FILE, root=job_dir)
+        )
     except (OSError, ValueError):
         return None
 
@@ -268,21 +274,25 @@ def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
     return None
 
 
-def _read_json(path: TaskPath) -> dict[str, Any] | None:
+def _read_json(
+    path: TaskPath, *, root: TaskPath | None = None
+) -> dict[str, Any] | None:
     """The JSON object at *path*, or None when unreadable or not an object."""
     try:
-        value = json.loads(read_confined_text(path))
+        value = json.loads(read_confined_text(path, root=root))
     except (OSError, ValueError):
         return None
     return value if isinstance(value, dict) else None
 
 
-def _read_present_json(path: TaskPath) -> dict[str, Any] | None:
-    """As `_read_json`, but a read error other than a missing file propagates, so a
-    storage outage stays retryable."""
+def _read_present_json(
+    path: TaskPath, *, root: TaskPath | None = None
+) -> dict[str, Any] | None:
+    """As `_read_json`, but a storage error other than a missing or refused file
+    propagates so an outage stays retryable while a symlink or FIFO is final."""
     try:
-        value = json.loads(read_confined_text(path))
-    except (FileNotFoundError, ValueError):
+        value = json.loads(read_confined_text(path, root=root))
+    except (FileNotFoundError, ConfinedReadRefusedError, IsADirectoryError, ValueError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -291,7 +301,7 @@ def _trial_dirs[P: TaskPath](job_output: P) -> dict[UUID, P]:
     """Each trial dir under *job_output*, by the id its `result.json` records."""
     found: dict[UUID, P] = {}
     for result_path in sorted(job_output.glob("*/result.json")):
-        payload = _read_json(result_path)
+        payload = _read_json(result_path, root=job_output)
         if payload is None:
             continue
         try:
@@ -307,7 +317,7 @@ _AGENT_WINDOW_FIELDS = ("started_at", "finished_at", "agent_setup", "agent_execu
 def agent_phase_trial_dir[P: TaskPath](grader_trial: P) -> P | None:
     """The agent-phase source trial directory for a regrade trial, or None."""
     job_dir = batch_job_dir(grader_trial.parent)
-    lock = _read_json(grader_trial / "lock.json")
+    lock = _read_json(grader_trial / "lock.json", root=grader_trial)
     if job_dir is None or lock is None:
         return None
     source = lock.get("source_trial")
@@ -335,7 +345,11 @@ def agent_phase_trial_dir[P: TaskPath](grader_trial: P) -> P | None:
 def agent_phase_result(grader_trial: TaskPath) -> dict[str, Any] | None:
     """The agent-phase source trial's `result.json` for a regrade trial, or None."""
     agent_trial = agent_phase_trial_dir(grader_trial)
-    return _read_json(agent_trial / "result.json") if agent_trial is not None else None
+    return (
+        _read_json(agent_trial / "result.json", root=agent_trial)
+        if agent_trial is not None
+        else None
+    )
 
 
 def agent_phase_window(grader_trial: TaskPath) -> dict[str, Any] | None:
@@ -406,8 +420,8 @@ def attested_agent_trial(
     path = next(paths, None)
     if path is None or next(paths, None) is not None:
         return None
-    payload = _read_present_json(path)
-    lock = _read_present_json(path.parent / "lock.json")
+    payload = _read_present_json(path, root=output)
+    lock = _read_present_json(path.parent / "lock.json", root=output)
     task = lock.get("task") if lock is not None else None
     if (
         payload is None
@@ -493,7 +507,7 @@ def _has_exception(payload: Mapping[str, Any]) -> bool:
 
 def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | None:
     """Why an agent-only trial is unattested; settled jobs attest only failures."""
-    payload = _read_json(trial / "result.json")
+    payload = _read_json(trial / "result.json", root=trial)
     if payload is None:
         return "batch_grader_incomplete"
     # A null or empty `exception_type` is refused below. A failure that names another
@@ -521,7 +535,7 @@ def _trial_reason[P: TaskPath](
     expected_task_digests: frozenset[str] | None = None,
 ) -> _Reason | None:
     """Why *grader_trial* regrades none of *agent_trials*, or None when it does."""
-    result = _read_json(grader_trial / "result.json")
+    result = _read_json(grader_trial / "result.json", root=grader_trial)
     graded = _finished_grade(result)
     if not graded and (
         result is None
@@ -529,7 +543,7 @@ def _trial_reason[P: TaskPath](
         or not _has_started_verifier(result)
     ):
         return "batch_grader_incomplete"
-    lock = _read_json(grader_trial / "lock.json")
+    lock = _read_json(grader_trial / "lock.json", root=grader_trial)
     if lock is None:
         return "batch_source_trial_mismatch"
     source = lock.get("source_trial")
@@ -542,7 +556,7 @@ def _trial_reason[P: TaskPath](
     agent_trial = agent_trials.get(source_id)
     if agent_trial is None:
         return "batch_source_trial_mismatch"
-    agent_lock = _read_json(agent_trial / "lock.json")
+    agent_lock = _read_json(agent_trial / "lock.json", root=agent_trial)
     if agent_lock is None:
         return "batch_task_digest_mismatch"
     grader_digest = (lock.get("task") or {}).get("digest")
@@ -573,7 +587,7 @@ def _trial_reason[P: TaskPath](
         if not same:
             return "batch_source_trial_mismatch"
     if not graded:
-        agent_record = _read_json(agent_trial / "result.json")
+        agent_record = _read_json(agent_trial / "result.json", root=agent_trial)
         if (
             result is None
             or agent_record is None
@@ -639,7 +653,10 @@ def inspect_batch_runs(
             continue
         cancellation = grader_state / f"{_CANCELLATION_PREFIX}{trial_id}.json"
         try:
-            if cancellation.read_bytes() == _CANCELLATION_PAYLOAD:
+            if (
+                read_confined_bytes(cancellation, root=grader_state)
+                == _CANCELLATION_PAYLOAD
+            ):
                 classified[trial_id] = FilesystemEvidence(
                     "absent", "trial_cancelled", False
                 )
@@ -655,7 +672,7 @@ def inspect_batch_runs(
         if regrade:
             # Nothing here can vouch for the source job's agent phase, but a finished
             # grade is this job's own, so its files are read and the reason says so.
-            result = _read_json(trial_dir / "result.json")
+            result = _read_json(trial_dir / "result.json", root=trial_dir)
             readable = _finished_grade(result)
             if not readable and result is not None and not result.get("exception_info"):
                 source_record = agent_phase_result(trial_dir)
