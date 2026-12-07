@@ -944,33 +944,29 @@ def test_wait_sidecar_ready_bounds_stalled_logs_call(
     assert late_closed.wait(timeout=1.0) is True
 
 
-def test_wait_sidecar_ready_bounds_stalled_reload_after_eof(
+def test_wait_sidecar_ready_eof_does_not_call_blocking_reload(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`owner.reload()` after log-stream EOF is bounded by the readiness deadline."""
-    import threading
-    import time
-
+    """Log-stream EOF fails immediately without starting a blocking `reload()` call."""
     _client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
-    release_reload = threading.Event()
+    reload_called = False
 
-    class _EofSlowReloadOwner:
-        """Container whose log stream hits EOF immediately and reload() hangs."""
+    class _EofOwner:
+        """Container whose log stream hits EOF without emitting the ready marker."""
 
         status = "exited"
 
         def logs(self, **_kw: Any) -> Any:
-            """Return an empty iterator (immediate EOF without ready marker)."""
-            return iter(())
+            """Yield an error line then EOF without the ready marker."""
+            return iter([b"sidecar crashed early\n"])
 
         def reload(self) -> None:
-            """Block past the readiness deadline."""
-            release_reload.wait(timeout=2.0)
+            """Record if a blocking Docker inspect was started after EOF."""
+            nonlocal reload_called
+            reload_called = True
 
-    t0 = time.monotonic()
-    try:
-        with pytest.raises(RuntimeError, match="did not become ready"):
-            backend_mod._wait_sidecar_ready(_EofSlowReloadOwner(), timeout=0.05)
-        assert time.monotonic() - t0 < 0.5
-    finally:
-        release_reload.set()
+    with pytest.raises(
+        RuntimeError, match="egress sidecar exited before ready.*sidecar crashed early"
+    ):
+        backend_mod._wait_sidecar_ready(_EofOwner(), timeout=0.5)
+    assert reload_called is False

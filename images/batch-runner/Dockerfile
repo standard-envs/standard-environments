@@ -78,9 +78,10 @@ RUN set -eux; \
     harbor --version; \
     python -c "import harbor, google.cloud.storage, docker, bespokelabs.sandbox, bespokelabs.sandbox.backends.docker, multi_agent_harness.harbor.environment, multi_agent_harness.harbor.agent; print('toolchain ok')"
 
-# Review note (PR 3677, OCR 4833170075): toolchain provenance labels stay on
-# the shared toolchain stage by contract (verified by
-# test_build_batch_runner_image_script.py:test_the_dockerfile_runner_targets_start_the_bootstrap).
+# Review notes (PR 3677, OCR 4833170075 & 4833525970): this LABEL block
+# (including org.opencontainers.image.title="ge-batch-runner") predates PR #3677
+# on the shared toolchain stage, and provenance labels stay here by contract
+# (test_build_batch_runner_image_script.py:test_the_dockerfile_runner_targets_start_the_bootstrap).
 LABEL org.opencontainers.image.title="ge-batch-runner" \
       ge.harbor.commit="${HARBOR_COMMIT}" \
       ge.bespokelabs_sandbox.commit="${BESPOKELABS_SANDBOX_COMMIT}" \

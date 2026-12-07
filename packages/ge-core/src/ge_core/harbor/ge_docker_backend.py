@@ -105,8 +105,6 @@ def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
     cancelled = False
     chunks: list[str] = []
     ready = False
-    stream_eof = False
-    exit_status: str | None = None
     stream_error: list[BaseException] = []
 
     def _close_stream(stream: Any) -> None:
@@ -118,7 +116,7 @@ def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
 
     def _consume() -> None:
         """Open and read the log stream until ready, EOF, error, or cancellation."""
-        nonlocal exit_status, ready, stream_eof
+        nonlocal ready
         try:
             stream = owner.logs(stream=True, follow=True)
             with stream_lock:
@@ -136,13 +134,6 @@ def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
                 if _SIDECAR_READY_MARKER in "".join(chunks):
                     ready = True
                     return
-            stream_eof = True
-            with stream_lock:
-                if cancelled:
-                    return
-            with contextlib.suppress(Exception):
-                owner.reload()
-                exit_status = str(getattr(owner, "status", "unknown"))
         except BaseException as exc:  # noqa: BLE001
             stream_error.append(exc)
         finally:
@@ -159,7 +150,7 @@ def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
         if active is not None:
             _close_stream(active)
     if not finished:
-        if active is not None and not stream_eof:
+        if active is not None:
             reader.join(timeout=1.0)
         buf = "".join(chunks)
         raise RuntimeError(
@@ -173,10 +164,7 @@ def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
             f"egress sidecar log stream failed before ready: {stream_error[0]}"
         ) from stream_error[0]
     buf = "".join(chunks)
-    status_label = exit_status or str(getattr(owner, "status", "unknown"))
-    raise RuntimeError(
-        f"egress sidecar exited before ready (status={status_label}): {buf[-400:]}"
-    )
+    raise RuntimeError(f"egress sidecar exited before ready: {buf[-400:]}")
 
 
 def _run_sidecar_cmd(
