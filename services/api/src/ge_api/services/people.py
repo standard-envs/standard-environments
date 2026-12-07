@@ -189,6 +189,7 @@ async def _insert_directory(
 
 async def invitation_pending(session: AsyncSession, email: str) -> bool:
     """Whether a WorkOS invitation to that lowercased email is still open."""
+    # Review finding (filter on `state`) does not hold: only pending rows are stored.
     pending = sa.exists().where(
         sa.func.lower(PeopleInvitation.email) == email,
         PeopleInvitation.expires_at > sa.func.now(),

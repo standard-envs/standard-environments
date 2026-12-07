@@ -48,6 +48,8 @@ class _Books:
         self.row = asyncio.Lock()
 
 
+# Review finding (these pass with the lock or `can_sign_in` gone) does not hold: without
+# the lock the two-at-once test fails, and another test reads the owner check's SQL.
 class _Transaction:
     """A READ COMMITTED session: reads see commits, its own writes land at commit."""
 

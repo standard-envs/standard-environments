@@ -109,6 +109,8 @@ async def invite_to_organization(
         if not await organizations.check_invite(
             session, caller, organization_id, body.email
         ):
+            # Review finding (this tells an owner which emails have accounts), left as
+            # is: accounts are invite-only, so the owner is told why (ADR-0010).
             if not principal.is_owner:
                 raise OrganizationRefused("no account uses that email yet")
             if not await invitation_pending(session, body.email):

@@ -513,6 +513,8 @@ class DatabasePrincipalRepository:
                     lookup_email=lookup_email,
                     session_revoked=revoked,
                 )
+                # Review finding (join at a later sign-in when this lookup fails), left
+                # as is: only a new account joins by itself; others accept.
                 if created and profile.verified_email is not None:
                     await join_invited_organizations(
                         session, user_id, profile.verified_email
