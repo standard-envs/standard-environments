@@ -273,15 +273,14 @@ to offer Load more. A ready replica answers without a history GET. REST
 answers when the replica cannot. File and archive downloads remain explicit.
 The projection treats a legacy non-array `artifacts` value as an empty file list.
 
-`plugin_history_runs` carries a nullable `owner_id` (`NULL` for shared runs visible to
-every admin, `submitted_by` when `owner_only`, `target_kind = 'refinement'`, or
-`skill_overlay_id IS NOT NULL`), and `plugins.runs` restricts rows to stored roles
-`admin` and `dev` with `owner_id IS NULL OR owner_id = ctx.userId` (STA-573 PR A). While
-PR A rolls out ahead of PR B, the source trigger keeps excluding owner-only, comparison,
-refinement and skill-overlay runs so an older Zero container cannot expose owner-only
-rows before the filter is live; Recent runs keeps reading REST until PR B drops those
-exclusions and switches the page. Neither display publishes raw artifacts, file contents,
-conversation messages, credentials or execution data.
+`plugin_history_runs` carries a nullable `owner_id` (`NULL` on every row until PR B
+updates `plugin_history_run_sync` and drops the four exclusions), and `plugins.runs`
+restricts rows to stored roles `admin` and `dev` with `owner_id IS NULL OR owner_id =
+ctx.userId` (STA-573 PR A). While PR A rolls out ahead of PR B, the existing source
+trigger keeps excluding owner-only, comparison, refinement and skill-overlay runs so an
+older Zero container cannot expose owner-only rows before the filter is live; Recent
+runs keeps reading REST until PR B switches the page. Neither display publishes raw
+artifacts, file contents, conversation messages, credentials or execution data.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing
