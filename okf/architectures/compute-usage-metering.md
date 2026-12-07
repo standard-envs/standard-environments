@@ -37,6 +37,7 @@ covers:
   - "services/api/migrations/versions/20261201_compute_prices_source.py"
   - "services/api/migrations/versions/20261202_compute_usage_month_views.py"
   - "services/api/migrations/versions/20261203_compute_usage_attempt_views.py"
+  - "services/api/migrations/versions/20261207_compute_markup_125.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage.py"
@@ -122,7 +123,7 @@ references only, so a deleted job, analysis or user keeps its usage (R20):
 - `compute_usage_amounts`: estimate, billed, allocated and adjustment, in whole cents.
 - `compute_bill_lines`: the export summed per import key, in micro-dollars, so a
   month's lines sum to the invoice exactly.
-- `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01) and `compute_month_closes`.
+- `compute_prices` (tagged by `source`: `bill_export` or `catalog`), `compute_markups` (2.0 from 2026-08-01, 1.25 from 2026-12-08) and `compute_month_closes`.
 
 An estimate (`pricing.py`) prices each billable part of an attempt's shape (cores,
 RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` row in
@@ -401,7 +402,8 @@ against stored rows, fetches and upserts only changed or new attempts in wire-li
 attempts emit no WAL, then removes any deleted attempts for that month. Its always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
 A separate
 owner-keyed row holds each markup and its effective date. Numbers are stored before markup is
-applied, so a read can use the markup in effect on that day. The Settings page reads them over
+applied, so a read prices every month, closed ones included, at the markup in effect on the day
+of the read. The Settings page reads them over
 Zero (`zero-display-sync.md`, Compute usage) and applies the markup in the browser with the same
 half-up rounding. A first global ask backfills the views;
 `compute_usage_view_state` holds the ordered month index and becomes ready when that pass

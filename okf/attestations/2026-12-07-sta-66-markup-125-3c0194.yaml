@@ -1,0 +1,14 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent1/sta-66-markup-125"
+  at: "2026-12-07T17:13:18.653476Z"
+  kind: reread
+  status: pass
+  method: "Read the markup sentences (the compute_markups list entry, the launch-rate paragraph and the stored-views paragraph) against 20261018_compute_usage_books.py, 20261202_compute_usage_month_views.py, current_markup, the compute_usage router, _launch_rates and compute-usage-stored.ts. The rest of the note was not reread."
+  details: "The 1.25 row from 2026-12-08 joins the 2.0 row, and the note now says a read prices every month, closed ones included, at the markup in effect on the day of the read."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent1/sta-66-markup-125"
+  at: "2026-12-07T17:13:19.758763Z"
+  kind: reread
+  status: pass
+  method: "Read the Charging line under Cost against the new migration 20261207_compute_markup_125.py. The rest of the note was not reread."
+  details: "The Charging line names 1.25 from 2026-12-08, and 2.0 until then."
