@@ -16,7 +16,7 @@
     "check": "pnpm type-check && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@assistant-ui/react": "0.15.36",
+    "@assistant-ui/react": "0.15.38",
     "@blocknote/ariakit": "0.57.0",
     "@blocknote/core": "0.57.0",
     "@blocknote/react": "0.57.0",
