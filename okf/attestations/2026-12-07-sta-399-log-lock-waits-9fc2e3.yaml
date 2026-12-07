@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched these two notes for log_lock_waits, database_flags, Cloud SQL, Terraform and lock; the notes were not read against the diff; dependency-only because ge-okf impact named them as sources dependent on gcp-control-plane."
   details: "Dependency-only stamp for STA-399 Cloud SQL log_lock_waits flag."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent10/sta-399-log-lock-waits"
+  at: "2026-12-07T15:14:15.113090Z"
+  kind: reread
+  status: pass
+  method: "Read the Lock pile-ups section (lines 1368-1372) against infra/control-plane/modules/cloud-sql/main.tf and the new log_lock_waits flag; added the waiter/holder log lookup. The rest of the runbook was not re-read."
+  details: "STA-399 review nit: after waiters time out, Cloud SQL logs the still-waiting and holder-pid lines; a bare pid only names the holder when other log lines carry its user or statement."
