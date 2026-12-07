@@ -728,6 +728,41 @@ def _not_scored_failure(verifier_stdout: str) -> AttemptFailure:
     )
 
 
+def _trial_exception_kind(exception_info: Mapping[str, Any] | None) -> str | None:
+    """The trial's exception type, except an agent's own exit."""
+    kind = (
+        exception_info.get("exception_type")
+        if isinstance(exception_info, Mapping)
+        else None
+    )
+    if not isinstance(kind, str) or not kind.strip() or "Agent" in kind:
+        return None
+    return kind.strip()
+
+
+def _last_line_with_exception(
+    failure: AttemptFailure, exception_info: Mapping[str, Any] | None
+) -> AttemptFailure:
+    """Name a grader exception before a last line. A missing reward file does not."""
+    kind = _trial_exception_kind(exception_info)
+    message = failure.message or ""
+    prefix = "grader did not score; its last output:"
+    if (
+        kind is None
+        or kind == "RewardFileNotFoundError"
+        or not message.startswith(prefix)
+    ):
+        return failure
+    recorded = exception_message(exception_info)
+    body = f"{kind}: {recorded}" if recorded else kind
+    last = message.removeprefix(prefix).strip()
+    return failure._replace(
+        message=bounded_message(
+            f"batch grader did not score: {body}; its last output: {last}"
+        )
+    )
+
+
 def classify_grader_attestation(
     reason: str | None,
     *,
@@ -743,19 +778,14 @@ def classify_grader_attestation(
         return None
     if reason != "batch_grader_incomplete":
         return None
-    # Review finding shown invalid: a printed line stays ahead of the exception.
-    # The exception is named only when the grader printed nothing.
+    # A last line with a grader exception other than a missing reward file names
+    # that exception, then the line. 2026-12-07: 10 of 129 were VerifierTimeoutError.
     if _printed_lines(verifier_stdout):
-        return _not_scored_failure(verifier_stdout or "")
-    kind = (
-        exception_info.get("exception_type")
-        if isinstance(exception_info, Mapping)
-        else None
-    )
-    # An agent-only trial can be incomplete and carry the agent's own exit.
-    if isinstance(kind, str) and "Agent" in kind:
-        kind = None
-    if isinstance(kind, str) and kind.strip():
+        return _last_line_with_exception(
+            _not_scored_failure(verifier_stdout or ""), exception_info
+        )
+    kind = _trial_exception_kind(exception_info)
+    if kind is not None:
         return AttemptFailure(
             "verifier",
             VERIFIER_NOT_SCORED,
@@ -829,8 +859,10 @@ def _verifier_detail(stdout: str) -> str:
     """The judge's last ERROR line, else the grader's refusal line, else its last
     line named as output rather than as a verdict."""
     lines = _printed_lines(stdout)
-    # Review finding shown invalid: an ERROR line stays ahead of a refusal.
-    # The incomplete-grader rule kept that order on purpose.
+    # Review finding shown invalid: on 2026-12-07, 3 stored failures had both
+    # an ERROR line and a refusal. Each ERROR line was the judge rejecting its
+    # model, which explains `[verifier] NOT SCORED: rewardkit exited 1`. No
+    # unrelated ERROR line hid a refusal, so an ERROR line stays first.
     errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
     if not errors:
         errors = [line for line in lines if "ERROR" in line]

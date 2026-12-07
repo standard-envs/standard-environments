@@ -2447,7 +2447,8 @@ def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
     )
     assert named is not None
     assert named.message == (
-        "grader did not score; its last output: ../tests/test_outputs.py ."
+        "batch grader did not score: JudgeCliStaleError; "
+        "its last output: ../tests/test_outputs.py ."
     )
 
 
@@ -2517,6 +2518,48 @@ def test_a_diff_line_is_not_the_graders_refusal() -> None:
     assert piped.message == "NOT SCORED: rewardkit exited 1"
 
 
+def test_a_timeout_names_its_exception_before_the_last_line() -> None:
+    """A last line that hides a timeout still names the timeout."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="collecting\n..\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "Verifier execution timed out after 3600.0 seconds",
+        },
+    )
+    assert failure is not None
+    assert failure.message == (
+        "batch grader did not score: VerifierTimeoutError: "
+        "Verifier execution timed out after 3600.0 seconds; its last output: .."
+    )
+    missing = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="../tests/test_outputs.py .\n",
+        exception_info={
+            "exception_type": "RewardFileNotFoundError",
+            "exception_message": "No reward file found",
+        },
+    )
+    assert missing is not None
+    assert (
+        missing.message
+        == "grader did not score; its last output: ../tests/test_outputs.py ."
+    )
+    regrade = classify_grader_attestation(
+        "batch_regrade_agent_elsewhere",
+        verifier_stdout="collecting\n..\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "Verifier execution timed out after 3600.0 seconds",
+        },
+    )
+    assert regrade is not None
+    assert regrade.message == "grader did not score; its last output: .."
+
+
 def test_an_agent_exit_is_not_named_as_the_graders_exception() -> None:
     """An agent-only incomplete trial can carry the agent's own exception."""
     from ge_core.harbor.attempt_outcome import classify_grader_attestation
@@ -2531,3 +2574,16 @@ def test_an_agent_exit_is_not_named_as_the_graders_exception() -> None:
     )
     assert failure is not None
     assert failure.message == "batch grader did not score"
+    printed = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="../tests/test_outputs.py .\n",
+        exception_info={
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "exit 1",
+        },
+    )
+    assert printed is not None
+    assert (
+        printed.message
+        == "grader did not score; its last output: ../tests/test_outputs.py ."
+    )
