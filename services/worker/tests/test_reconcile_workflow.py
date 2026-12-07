@@ -44,10 +44,7 @@ from ge_worker.workflows.reconcile import (
 )
 
 #: Every optional row on, so no setting-gated row escapes a check.
-ALL_ROWS = housekeeping(
-    WorkerSettings(),
-    identity_sync=timedelta(minutes=5),
-)
+ALL_ROWS = housekeeping(WorkerSettings())
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.
 STARTED: list[str] = []
@@ -216,7 +213,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert "refresh_credentials" not in ticks
     assert ticks["sync_harness_releases"] == 120
     assert ticks["collect_orphaned_secrets"] == 20160
-    assert ticks["sync_workos_identities"] == 10
+    assert "sync_workos_identities" not in ticks
 
 
 def test_batch_status_sweep_schedule_is_removed() -> None:

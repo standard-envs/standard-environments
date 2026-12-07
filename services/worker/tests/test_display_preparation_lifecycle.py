@@ -5,7 +5,6 @@ import logging
 import re
 import signal
 from collections.abc import Callable
-from datetime import timedelta
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import AsyncMock, Mock
@@ -76,6 +75,7 @@ async def lifecycle(monkeypatch, tmp_path):
         list_cli_models=AsyncMock(return_value=0),
         request_stale_cli_lists=AsyncMock(return_value=0),
         reconcile_campaigns=AsyncMock(return_value=0),
+        sync_workos_identities=AsyncMock(return_value=0),
     )
     lease = SimpleNamespace(
         release=AsyncMock(side_effect=lambda: events.append("lease released"))
@@ -223,6 +223,9 @@ async def lifecycle(monkeypatch, tmp_path):
         "ge_api.services.vault_endpoint_rows.vault_endpoint_rows", wait_for_shutdown
     )
     monkeypatch.setattr(
+        "ge_api.services.invitation_expiry.invitation_expiries", wait_for_shutdown
+    )
+    monkeypatch.setattr(
         "ge_api.services.trace_metrics_refresh.refresh_stale_metrics",
         state.trace_refresh,
     )
@@ -348,24 +351,26 @@ async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
 
 
 @pytest.mark.parametrize(
-    ("key", "client_id", "cadence"),
+    ("key", "client_id"),
     [
-        ("sk_test_synthetic", "client_01TEST", timedelta(seconds=600)),
-        (None, "client_01TEST", None),
-        ("sk_test_synthetic", None, None),
+        ("sk_test_synthetic", "client_01TEST"),
+        (None, "client_01TEST"),
+        ("sk_test_synthetic", None),
     ],
 )
-async def test_the_control_worker_starts_the_reconcile_with_the_identity_cadence(
-    lifecycle, key, client_id, cadence
+async def test_the_control_worker_starts_the_reconcile_without_identity_sync_row(
+    lifecycle, key, client_id
 ):
-    """The `workos-identity` row exists only if `main` passes the API's one interval."""
+    """`ensure_reconcile` starts without `identity_sync`; sync runs elsewhere."""
     lifecycle.api.workos_api_key = SecretStr(key) if key else None
     lifecycle.api.identity_sync_interval_seconds = 600
     lifecycle.core.identity.workos_client_id = client_id
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
-        assert main.ensure_reconcile.await_args.kwargs["identity_sync"] == cadence
+        reconcile = cast(AsyncMock, main.ensure_reconcile)
+        assert reconcile.await_args is not None
+        assert "identity_sync" not in reconcile.await_args.kwargs
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:
@@ -1283,6 +1288,10 @@ async def test_comparison_ask_consumer_exit_stops_worker(lifecycle, monkeypatch)
         (
             "ge_api.services.vault_endpoint_rows.vault_endpoint_rows",
             "endpoint displays",
+        ),
+        (
+            "ge_api.services.invitation_expiry.invitation_expiries",
+            "invitation expiries",
         ),
     ],
 )

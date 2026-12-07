@@ -88,7 +88,7 @@ from ge_worker.local_supervisors import start_local_supervisors
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.plugin_triggers import build_trigger_consumer
 from ge_worker.repo_imports import RepoImportActivities
-from ge_worker.schedules import ensure_reconcile, identity_sync_every
+from ge_worker.schedules import ensure_reconcile
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -221,6 +221,29 @@ async def _reconcile_campaigns_at_start(
             attempt += 1
             continue
         logger.info("reconciled campaigns at start published=%d", published)
+        return
+
+
+async def _sync_workos_identities_at_start(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Run one full WorkOS identity sync at start; retry failures on backoff."""
+    attempt = 0
+    while True:
+        try:
+            synced = await service.sync_workos_identities()
+        except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "workos identity sync at start failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("synced workos identities at start count=%d", synced)
         return
 
 
@@ -584,9 +607,6 @@ async def serve(settings: WorkerSettings) -> None:
                 settings,
                 deployment=get_settings().deployment,
                 dispatcher_id=temporal.dispatcher_workflow_id,
-                identity_sync=identity_sync_every(
-                    get_api_settings(), get_settings().identity
-                ),
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds
@@ -616,6 +636,7 @@ async def serve(settings: WorkerSettings) -> None:
         credential_display_deadlines,
     )
     from ge_api.services.display_preparation import run_display_preparation
+    from ge_api.services.invitation_expiry import invitation_expiries
     from ge_api.services.relay_lapses import relay_lapses
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.run_list_rows import run_list_rows
@@ -728,6 +749,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             relay_lapse_checks = (
                 asyncio.create_task(relay_lapses(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            invitation_expiry_checks = (
+                asyncio.create_task(invitation_expiries(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -864,6 +890,13 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # One pass per start: catch up WorkOS deletions, revocations, profiles and
+            # invitations after a deploy or restart without blocking control consumers.
+            workos_sync = (
+                asyncio.create_task(_sync_workos_identities_at_start(service))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that moved the runner contract starts its
             # image build now, before any job asks for it.
             runner_images = (
@@ -931,6 +964,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("credential display deadlines", credential_displays),
                     ("endpoint displays", endpoint_displays),
                     ("relay lapses", relay_lapse_checks),
+                    ("invitation expiries", invitation_expiry_checks),
                     ("agent verdicts", agent_verdicts),
                     ("compute usage", usage),
                     ("run list rows", run_rows),
@@ -960,6 +994,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("score projection of queued changes", score_leftovers),
                     ("automatic retry decisions", retry_decisions),
                     ("campaign reconcile at start", campaign_reconcile),
+                    ("workos identity sync at start", workos_sync),
                     *refreshes,
                     ("runner image preparation", runner_images),
                     ("platform catalog sync", catalog_sync),

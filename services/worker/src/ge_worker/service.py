@@ -139,7 +139,11 @@ from ge_api.services.gateway_login_models import (
 )
 from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.services.harness_releases import sync_harness_releases
-from ge_api.services.identity_sync import sync_identities
+from ge_api.services.identity_sync import (
+    reconcile_deletions,
+    reconcile_revocations,
+    sync_identities,
+)
 from ge_api.services.job_demotion import (
     all_attempts_failed,
     attempts_failure,
@@ -240,7 +244,7 @@ from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.trial_records import save_trial_records
 from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
-from ge_api.settings import get_api_settings, resolved_catalog_keys
+from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
@@ -8730,17 +8734,63 @@ class JobService:
         async with connected(app_id, key, shape, settings) as (github, batch):
             return await relaunch_waiting(github, batch, shape, datetime.now(UTC))
 
-    async def sync_workos_identities(self) -> int:
-        """Drain WorkOS identity events, then fill profiles."""
+    def _workos_credentials(self) -> tuple[ApiSettings, str] | None:
+        """Return API settings and WorkOS secret when WorkOS sync is configured."""
         settings = get_api_settings()
         key = settings.workos_api_key
-        secret = key.get_secret_value() if key is not None else ""
+        secret = key.get_secret_value().strip() if key is not None else ""
+        client_id = (self._services.settings.identity.workos_client_id or "").strip()
+        if not secret or not client_id:
+            return None
+        return settings, secret
+
+    async def reconcile_workos_deletions(self) -> None:
+        """Recover lost WorkOS `user.deleted` webhooks and refresh People's cursor."""
+        configured = self._workos_credentials()
+        if configured is None:
+            return None
+        settings, secret = configured
+        try:
+            await reconcile_deletions(
+                self._sessionmaker,
+                self._services.settings.identity,
+                secret,
+                interval_seconds=settings.identity_sync_interval_seconds,
+            )
+        except Exception:
+            logger.exception("identity sync pass failed")
+            raise
+        return None
+
+    async def reconcile_workos_revocations(self) -> None:
+        """Recover lost WorkOS `session.revoked` webhooks from the Events API."""
+        configured = self._workos_credentials()
+        if configured is None:
+            return None
+        _settings, secret = configured
+        try:
+            await reconcile_revocations(
+                self._sessionmaker,
+                self._services.settings.identity,
+                secret,
+            )
+        except Exception:
+            logger.exception("identity sync pass failed")
+            raise
+        return None
+
+    async def sync_workos_identities(self) -> int:
+        """Drain WorkOS identity events, then fill profiles and invitations."""
+        configured = self._workos_credentials()
+        if configured is None:
+            return 0
+        settings, secret = configured
         try:
             synced = await sync_identities(
                 self._sessionmaker,
                 self._services.settings.identity,
                 secret,
-                invitations=WorkOSInvitations(secret) if secret else None,
+                invitations=WorkOSInvitations(secret),
                 interval_seconds=settings.identity_sync_interval_seconds,
             )
         except Exception:

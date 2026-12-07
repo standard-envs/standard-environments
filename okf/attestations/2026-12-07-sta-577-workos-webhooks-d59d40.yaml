@@ -1,0 +1,70 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:52.662506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for workos, identity_sync, invitation, and schedule row counts; none referenced. Not otherwise re-read."
+  details: "STA-577: WorkOS webhooks and retiring workos-identity row do not affect these notes."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:52.662506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for workos, identity_sync, invitation, and schedule row counts; none referenced. Not otherwise re-read."
+  details: "STA-577: WorkOS webhooks and retiring workos-identity row do not affect these notes."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:52.662506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for workos, identity_sync, invitation, and schedule row counts; none referenced. Not otherwise re-read."
+  details: "STA-577: WorkOS webhooks and retiring workos-identity row do not affect these notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:52.662506Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for workos, identity_sync, invitation, and schedule row counts; none referenced. Not otherwise re-read."
+  details: "STA-577: WorkOS webhooks and retiring workos-identity row do not affect these notes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:53.810265Z"
+  kind: reread
+  status: pass
+  method: "Updated WorkOS webhook, reconcile step, startup sync, invitation expiry, and deploy-order sections against changed code in services/api and services/worker. Other sections not re-read."
+  details: "STA-577: retired workos-identity row, folded workos_deletions and workos_revocations into remote-lane-reconcile, added user.updated and invitation.* webhook hints, added startup sync and invitation_expiries consumer."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:53.810265Z"
+  kind: reread
+  status: pass
+  method: "Updated WorkOS webhook, reconcile step, startup sync, invitation expiry, and deploy-order sections against changed code in services/api and services/worker. Other sections not re-read."
+  details: "STA-577: retired workos-identity row, folded workos_deletions and workos_revocations into remote-lane-reconcile, added user.updated and invitation.* webhook hints, added startup sync and invitation_expiries consumer."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:53.810265Z"
+  kind: reread
+  status: pass
+  method: "Updated WorkOS webhook, reconcile step, startup sync, invitation expiry, and deploy-order sections against changed code in services/api and services/worker. Other sections not re-read."
+  details: "STA-577: retired workos-identity row, folded workos_deletions and workos_revocations into remote-lane-reconcile, added user.updated and invitation.* webhook hints, added startup sync and invitation_expiries consumer."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:53.810265Z"
+  kind: reread
+  status: pass
+  method: "Updated WorkOS webhook, reconcile step, startup sync, invitation expiry, and deploy-order sections against changed code in services/api and services/worker. Other sections not re-read."
+  details: "STA-577: retired workos-identity row, folded workos_deletions and workos_revocations into remote-lane-reconcile, added user.updated and invitation.* webhook hints, added startup sync and invitation_expiries consumer."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:53.810265Z"
+  kind: reread
+  status: pass
+  method: "Updated WorkOS webhook, reconcile step, startup sync, invitation expiry, and deploy-order sections against changed code in services/api and services/worker. Other sections not re-read."
+  details: "STA-577: retired workos-identity row, folded workos_deletions and workos_revocations into remote-lane-reconcile, added user.updated and invitation.* webhook hints, added startup sync and invitation_expiries consumer."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-577-workos-webhooks"
+  at: "2026-12-07T17:23:53.810265Z"
+  kind: reread
+  status: pass
+  method: "Updated WorkOS webhook, reconcile step, startup sync, invitation expiry, and deploy-order sections against changed code in services/api and services/worker. Other sections not re-read."
+  details: "STA-577: retired workos-identity row, folded workos_deletions and workos_revocations into remote-lane-reconcile, added user.updated and invitation.* webhook hints, added startup sync and invitation_expiries consumer."

@@ -799,6 +799,8 @@ class JobActivities:
         """Isolated recovery steps folded into the deployment's single reconcile."""
         return (
             ("gateway_sync_asks", self._service.wake_gateway_sync_asks),
+            ("workos_deletions", self._service.reconcile_workos_deletions),
+            ("workos_revocations", self._service.reconcile_workos_revocations),
             ("local_recovery", self.recover_local),
             ("image_build_progress", self._service.recover_image_build_progress),
             ("campaigns", self._service.reconcile_campaigns_residual),

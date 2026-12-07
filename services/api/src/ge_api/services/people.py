@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -16,19 +17,29 @@ from ge_api.db.tables.identity import (
     User,
 )
 from ge_api.schemas import DeletionSyncRead, PersonRead
+from ge_api.services.invitation_expiry import (
+    DIRECTORY_STATE_ID as DIRECTORY_STATE_ID,
+)
+from ge_api.services.invitation_expiry import notify_invitation_expiry
 from ge_api.services.user_permissions import OWNER_AUDIENCE_KEY
 from ge_api.services.workos_invitations import Invitation
 from ge_core.adapters.oidc_identity import workos_provider
 from ge_core.config import IdentitySettings
-
-#: The one `people_directory_state` row the owner's replica reads.
-DIRECTORY_STATE_ID = "directory"
 
 #: Missed reconcile runs before People calls the deletion sync stale.
 STALE_AFTER_INTERVALS = 3
 
 #: The `PersonRead` fields read straight off the `users` row.
 _USER_FIELDS = tuple(name for name in PersonRead.model_fields if name != "has_identity")
+
+
+class InvitationSnapshotOutcome(StrEnum):
+    """Result of applying a pending-invitation snapshot to `people_invitations`."""
+
+    SKIPPED = "skipped"
+    STORED = "stored"
+    EPOCH_MOVED = "epoch_moved"
+    SUPERSEDED = "superseded"
 
 
 async def list_people(
@@ -87,9 +98,10 @@ async def replace_pending_invitations(
 ) -> None:
     """Replace the stored pending list with the one WorkOS just returned."""
     await session.execute(sa.delete(PeopleInvitation))
-    session.add_all(
-        _invitation_row(item) for item in pending if item.state == "pending"
-    )
+    rows = [_invitation_row(item) for item in pending if item.state == "pending"]
+    session.add_all(rows)
+    if rows:
+        await notify_invitation_expiry(session)
 
 
 async def invitation_epoch(session: AsyncSession) -> int:
@@ -193,6 +205,7 @@ async def store_invitation(
     )
     if item.state == "pending":
         session.add(_invitation_row(item))
+        await notify_invitation_expiry(session)
     state.invitation_epoch += 1
 
 
@@ -227,7 +240,7 @@ async def store_directory_state(
     pending: list[Invitation] | None,
     replace_epoch: int | None = None,
     snapshot_token: int | None = None,
-) -> None:
+) -> InvitationSnapshotOutcome:
     """Write the deletion-sync row, and the pending list when WorkOS answered."""
     state = await _directory_state(session)
     # The cursor is read after the directory lock, so a commit we waited on is visible.
@@ -257,10 +270,10 @@ async def store_directory_state(
     state.configured = configured
     state.owner_key = OWNER_AUDIENCE_KEY
     if pending is None:
-        return
+        return InvitationSnapshotOutcome.SKIPPED
     # A send or revoke that committed during the fetch keeps its row.
     if replace_epoch is not None and state.invitation_epoch != replace_epoch:
-        return
+        return InvitationSnapshotOutcome.EPOCH_MOVED
     # A fetch that started earlier does not put its list back over a later one.
     # Review finding (page reads should take a snapshot token too), left as is:
     # the approved condition is that only a sync that calls WorkOS issues one.
@@ -268,10 +281,11 @@ async def store_directory_state(
     stored = int(state.snapshot_stored or 0)
     if snapshot_token is None:
         if stored:
-            return
+            return InvitationSnapshotOutcome.SUPERSEDED
     elif snapshot_token < stored:
-        return
+        return InvitationSnapshotOutcome.SUPERSEDED
     await replace_pending_invitations(session, pending)
     if snapshot_token is not None:
         state.snapshot_stored = snapshot_token
     state.invitations_at = datetime.now(UTC)
+    return InvitationSnapshotOutcome.STORED

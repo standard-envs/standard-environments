@@ -16,7 +16,7 @@ logger = logging.getLogger("ge_identity_sync")
 
 
 async def run() -> None:
-    """The pass the worker's `workos-identity` row also runs; prints what it did."""
+    """Run the full WorkOS identity sync once (same pass the worker runs at start)."""
     try:
         settings = get_api_settings()
         secret = os.environ.get("WORKOS_API_KEY", "")

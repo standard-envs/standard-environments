@@ -48,15 +48,19 @@ class WorkOSUsers:
         self._api_key = api_key
         self._transport = transport
 
-    async def get(self, provider: str, subject: str) -> WorkOSUser | None:
-        """Read a verified subject; lookup failures never prevent account access."""
+    async def get(
+        self, provider: str, subject: str, *, raise_on_error: bool = False
+    ) -> WorkOSUser | None:
+        """Read a verified subject; sign-in ignores faults while webhooks retry."""
         if provider != self.provider or not re.fullmatch(
             r"user_[A-Za-z0-9]{1,250}", subject
         ):
             return None
-        return await self._fetch(subject)
+        return await self._fetch(subject, raise_on_error=raise_on_error)
 
-    async def _fetch(self, subject: str) -> WorkOSUser | None:
+    async def _fetch(
+        self, subject: str, *, raise_on_error: bool = False
+    ) -> WorkOSUser | None:
         """Validate the returned subject within a two-second total deadline."""
         try:
             async with asyncio.timeout(2):
@@ -74,7 +78,13 @@ class WorkOSUsers:
             if profile.id != subject:
                 raise WorkOSUnavailable("WorkOS profile subject did not match")
             return profile
-        except (WorkOSUnavailable, TimeoutError, ValidationError):
+        except (WorkOSUnavailable, TimeoutError, ValidationError) as exc:
+            if raise_on_error:
+                if isinstance(exc, WorkOSUnavailable):
+                    raise
+                raise WorkOSUnavailable(
+                    f"WorkOS profile lookup failed ({type(exc).__name__})"
+                ) from None
             logger.warning(
                 "WorkOS profile lookup failed; keeping stored identity fields"
             )

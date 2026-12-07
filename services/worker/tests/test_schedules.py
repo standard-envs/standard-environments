@@ -34,14 +34,13 @@ from temporalio.testing import WorkflowEnvironment
 
 from ge_api.services.review_runners import runner_settings
 from ge_api.settings import ApiSettings
-from ge_core.config import GcpBatchSettings, IdentitySettings, TemporalSettings
+from ge_core.config import GcpBatchSettings, TemporalSettings
 from ge_worker.activities import JobActivities
 from ge_worker.schedules import (
     Kind,
     Sweep,
     ensure_reconcile,
     housekeeping,
-    identity_sync_every,
     reconcile_input,
 )
 from ge_worker.service import JobService
@@ -482,7 +481,7 @@ def _every_row() -> tuple[Sweep, ...]:
         reconcile_interval_seconds=300,
         plugin_trigger_project="proj-1",
     )
-    return housekeeping(settings, identity_sync=timedelta(minutes=5))
+    return housekeeping(settings)
 
 
 @pytest.mark.parametrize(
@@ -512,9 +511,8 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
     assert {"remote-lane-reconcile", "plugin-trigger-renew", "secret-gc"} <= {
         row.schedule_id for row in rows
     }
-    assert {"workos-identity", "harness-release-sync"} <= {
-        row.schedule_id for row in rows
-    }
+    assert "harness-release-sync" in {row.schedule_id for row in rows}
+    assert "workos-identity" not in {row.schedule_id for row in rows}
 
 
 def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
@@ -579,15 +577,16 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 1 and gated == 4
+    assert len(unconditional) == 1 and gated == 3
     assert {
         "relay-lapses",
         "campaign-reconcile",
         "orphan-reconcile",
         "review-runner-relaunch",
         "usage-close",
+        "workos-identity",
     }.isdisjoint({row.schedule_id for row in _every_row()})
-    assert "one unconditional row and four settings-gated rows" in note
+    assert "one unconditional row and three settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (
@@ -629,27 +628,12 @@ def test_no_row_polls_a_public_provider_list() -> None:
     assert "sync_platform_catalogs" not in {row.method for row in _every_row()}
 
 
-def test_the_identity_sync_is_a_row_at_the_one_interval_while_workos_is_set() -> None:
-    """The five-minute shell loop is one row, paced by the API's own setting."""
-    api = ApiSettings(
-        workos_api_key="sk_test_synthetic", identity_sync_interval_seconds=600
-    )
-    identity = IdentitySettings(workos_client_id="client_01TEST")
-
-    every = identity_sync_every(api, identity)
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings(), every)}
-
-    assert every == timedelta(seconds=600)
-    assert rows["workos-identity"].every == timedelta(seconds=600)
-    assert rows["workos-identity"].method == "sync_workos_identities"
-    unset = [
-        identity_sync_every(ApiSettings(workos_api_key=None), identity),
-        identity_sync_every(ApiSettings(workos_api_key=""), identity),
-        identity_sync_every(api, IdentitySettings()),
-    ]
-    assert unset == [None, None, None]
-    off = {row.schedule_id for row in housekeeping(WorkerSettings(), None)}
-    assert "workos-identity" not in off
+def test_workos_identity_row_is_retired_while_sync_method_stays_callable() -> None:
+    """`workos-identity` is gone from the registry; `sync_workos_identities` remains."""
+    rows = {row.schedule_id: row for row in _every_row()}
+    assert "workos-identity" not in rows
+    assert "identity_sync" not in inspect.signature(housekeeping).parameters
+    assert inspect.iscoroutinefunction(JobService.sync_workos_identities)
 
 
 @pytest.mark.parametrize(
@@ -684,7 +668,7 @@ def test_review_runner_relaunch_row_stays_folded_into_remote_lane_reconcile(
         api = api.model_copy(update={unset: None})
 
     on = runner_settings(api, batch) is not None
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings(), None)}
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
 
     assert on is (unset is None)
     assert "review-runner-relaunch" not in rows
