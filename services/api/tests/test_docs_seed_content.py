@@ -679,6 +679,16 @@ def test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command()
     assert {"validate-and-push", "settings-api-keys", "harnesses"} <= checked
 
 
+def test_mcp_catalog_guide_explains_the_cli_push_and_pull():
+    """A catalogue admin sees how to publish and fetch a server with `se mcp`."""
+    text = _section("mcp-catalog", "mcp-catalog-push-pull")
+    assert "se auth --url https://<site>/api/ge" in text
+    assert "se mcp push" in text and "--transport" in text
+    assert "se mcp pull" in text and "admin API key" in text
+    guide = next(g for g in load_seed_guides() if g["slug"] == "mcp-catalog")
+    assert "okf/architectures/mcp-catalog.md" in guide["source_refs"]
+
+
 def test_plugins_guide_says_how_skill_refinement_is_reached():
     """Switch defaults match plugin_launch, and the controls named exist in the UI."""
     root = plugins_root()
