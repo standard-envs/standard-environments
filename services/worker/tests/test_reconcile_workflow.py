@@ -225,17 +225,17 @@ def test_batch_status_sweep_schedule_is_removed() -> None:
     assert rows["remote-lane-reconcile"].every == timedelta(minutes=5)
 
 
-@pytest.mark.parametrize("identity_every", [timedelta(minutes=5), timedelta(minutes=1)])
+@pytest.mark.parametrize("finest", [300, 60])
 def test_the_dispatcher_wake_is_a_signal_each_reconcile_not_a_registry_row(
-    identity_every: timedelta,
+    finest: int,
 ) -> None:
     """The loop signals the dispatcher once per reconcile period with no child row, also
     when a finer row makes it tick more often."""
-    rows = housekeeping(WorkerSettings(), identity_sync=identity_every)
+    rows = housekeeping(WorkerSettings(secret_gc_interval_seconds=finest))
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}
     request = reconcile_input(rows, "prod", 120.0, "job-dispatcher.prod")
     assert request.dispatcher_id == "job-dispatcher.prod"
-    assert request.tick_seconds == identity_every.total_seconds()
+    assert request.tick_seconds == finest
     start = datetime(2026, 11, 7, tzinfo=UTC)
     woken = [
         minute
