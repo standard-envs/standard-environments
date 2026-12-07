@@ -1,0 +1,42 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:25.159826Z"
+  kind: reread
+  status: pass
+  method: "Read Lock pile-ups against session.py backend listener, disposal order, worker/main.py shutdown and compose.yaml stop grace. Mocked ordering and cancellation regressions red then green; no production shutdown measured. Rest of runbook not reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:26.130799Z"
+  kind: reread
+  status: pass
+  method: "Read startup and member repair passages against _project_queued, refresh_all_canonical_task_counts and startup_pass. Mocked completion logs red then green; no production pass timing verified. Rest of note not reread."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:27.142562Z"
+  kind: reread
+  status: pass
+  method: "Read The pass timing line and lap passages against pass_timing.py, score_projection.py and changed leaderboard totals test; separate startup completion logging leaves existing rebuild timing unchanged. Rest not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:28.126010Z"
+  kind: reread
+  status: pass
+  method: "Read replacement recheck commit listener passage against unchanged _start_rechecks_after_commit in session.py; diff changes only disposal, not recheck scheduling. Rest not reread."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:29.138561Z"
+  kind: reread
+  status: pass
+  method: "Read trace-group dispatch wake passage against unchanged dispatch_wakes in session.py; diff changes disposal only, not the wake contract. Rest not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:30.147843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for startup, score projection, canonical task counts, backend end, dispose_engine; no affected claim found; notes not reread against source. Impact names them through zero-display-sync."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T16:56:30.147843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for startup, score projection, canonical task counts, backend end, dispose_engine; no affected claim found; notes not reread against source. Impact names them through zero-display-sync."

@@ -59,6 +59,7 @@ from ge_api.services.pass_timing import (
     DRAIN_BOARD_TIMING,
     DrainBoardTiming,
     lap,
+    startup_pass,
 )
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
@@ -1879,16 +1880,22 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # The stored inputs outcomes projected before them lack come from the stored rows,
     # a few hundred at a time, without a re-projection. First: each step below commits
     # queue rows its commit projects, which may start a rebuild or follow reading them.
-    await backfill_stored_inputs(sessions)
-    sentinels = await queue_stale_sentinels(sessions)
+    with startup_pass(_drain_line, "backfill_stored_inputs"):
+        await backfill_stored_inputs(sessions)
+    with startup_pass(_drain_line, "queue_stale_sentinels"):
+        sentinels = await queue_stale_sentinels(sessions)
     logger.info("queued stale sentinel families families=%d", sentinels)
-    unstarted = await queue_unstarted_receipts(sessions)
+    with startup_pass(_drain_line, "queue_unstarted_receipts"):
+        unstarted = await queue_unstarted_receipts(sessions)
     logger.info("queued unstarted receipt families families=%d", unstarted)
-    refusals = await queue_refusal_labels(sessions)
+    with startup_pass(_drain_line, "queue_refusal_labels"):
+        refusals = await queue_refusal_labels(sessions)
     logger.info("queued refusal label families families=%d", refusals)
-    retained = await queue_lineage_retained(sessions)
+    with startup_pass(_drain_line, "queue_lineage_retained"):
+        retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
-    done = await _project_families(sessions, retry_failed=True)
+    with startup_pass(_drain_line, "_project_families"):
+        done = await _project_families(sessions, retry_failed=True)
     # Every dataset with tasks is marked once for the round registry: a change an older
     # process wrote queued its family but marked no dataset, and this pass recovers it.
     # Review: "each restart re-registers every dataset" was shown invalid: marks of
@@ -1902,12 +1909,16 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
         refresh_all_publication_run_counts,
     )
 
-    async with sessions() as session:
-        await mark_every_round_registry(session)
-        await session.commit()
-    await refresh_all_publication_run_counts(sessions)
-    await refresh_all_canonical_task_counts(sessions)
-    await reconcile_publication_current_flags(sessions)
+    with startup_pass(_drain_line, "mark_every_round_registry"):
+        async with sessions() as session:
+            await mark_every_round_registry(session)
+            await session.commit()
+    with startup_pass(_drain_line, "refresh_all_publication_run_counts"):
+        await refresh_all_publication_run_counts(sessions)
+    with startup_pass(_drain_line, "refresh_all_canonical_task_counts"):
+        await refresh_all_canonical_task_counts(sessions)
+    with startup_pass(_drain_line, "reconcile_publication_current_flags"):
+        await reconcile_publication_current_flags(sessions)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (
@@ -1918,11 +1929,16 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     )
     from ge_api.services.leaderboard_model_refresh import backfill_model_setups
 
-    await backfill_dataset_headers(sessions)
-    backfilled = await backfill_stored_pages(sessions)
-    untimed = await mark_untimed_pages(sessions)
-    roundless = await mark_roundless_pages(sessions)
-    setups = await backfill_model_setups(sessions)
+    with startup_pass(_drain_line, "backfill_dataset_headers"):
+        await backfill_dataset_headers(sessions)
+    with startup_pass(_drain_line, "backfill_stored_pages"):
+        backfilled = await backfill_stored_pages(sessions)
+    with startup_pass(_drain_line, "mark_untimed_pages"):
+        untimed = await mark_untimed_pages(sessions)
+    with startup_pass(_drain_line, "mark_roundless_pages"):
+        roundless = await mark_roundless_pages(sessions)
+    with startup_pass(_drain_line, "backfill_model_setups"):
+        setups = await backfill_model_setups(sessions)
     logger.info(
         "backfilled stored pages pages=%d untimed=%d roundless=%d setups=%d",
         backfilled,
@@ -1933,18 +1949,21 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # Pages stored before a row field the build now writes are rebuilt with it, once.
     from ge_api.services.analyze_stats import mark_pages_missing_row_fields
 
-    rows = await mark_pages_missing_row_fields(sessions)
+    with startup_pass(_drain_line, "mark_pages_missing_row_fields"):
+        rows = await mark_pages_missing_row_fields(sessions)
     logger.info("marked pages missing row fields pages=%d", rows)
     # Boards stored before a section the build now writes are rebuilt with it, once.
     from ge_api.services.analyze_stats import backfill_board_sections
 
-    sections = await backfill_board_sections(sessions)
+    with startup_pass(_drain_line, "backfill_board_sections"):
+        sections = await backfill_board_sections(sessions)
     logger.info("backfilled board sections marked=%d", sections)
     # Owners with boards and no totals (stored before totals kept each attempt, or not
     # drained since) are stored whole once, each under its owner lock (STA-136).
     from ge_api.services.leaderboard_totals import backfill_task_totals
 
-    await backfill_task_totals(sessions)
+    with startup_pass(_drain_line, "backfill_task_totals"):
+        await backfill_task_totals(sessions)
     return done
 
 

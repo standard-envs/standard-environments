@@ -39,6 +39,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkShare,
     CustomBenchmarkTask,
 )
+from ge_api.services.pass_timing import startup_pass
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     AUDIENCES,
@@ -49,6 +50,9 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.startup_reconcile import run_startup_reconcile_pass
 from ge_core.ports.identity import ADMIN_ROLES, Principal
+from ge_core.process_logging import info_line
+
+_startup_line = info_line(f"{__name__}.startup")
 
 Family = tuple[str, str]
 CountPair = tuple[int, int]
@@ -1165,13 +1169,15 @@ async def refresh_all_canonical_task_counts(
         await _lock(session, families)
         return await refresh_canonical_task_counts(session, families=families)
 
-    repaired = await run_startup_reconcile_pass(
-        sessions,
-        caller="refresh_all_canonical_task_counts",
-        lock_name="ge.canonical_task_counts.startup",
-        drift_stmt=drift_stmt,
-        repair=_repair_dataset,
-    )
+    lock_name = "ge.canonical_task_counts.startup"
+    with startup_pass(_startup_line, lock_name):
+        repaired = await run_startup_reconcile_pass(
+            sessions,
+            caller="refresh_all_canonical_task_counts",
+            lock_name=lock_name,
+            drift_stmt=drift_stmt,
+            repair=_repair_dataset,
+        )
     # Last, so a failing custom chunk cannot stop the canonical pass.
     custom = CustomBenchmarkTaskMember
     due = (
@@ -1188,17 +1194,19 @@ async def refresh_all_canonical_task_counts(
             // CUSTOM_REPAIR_FAMILIES
         ).label("chunk"),
     ).subquery("numbered_custom_families")
-    repaired += await run_startup_reconcile_pass(
-        sessions,
-        caller="refresh_all_canonical_task_counts",
-        lock_name="ge.custom_member_counts.startup",
-        drift_stmt=sa.select(
-            sa.func.jsonb_agg(
-                sa.func.jsonb_build_array(numbered.c.org, numbered.c.name)
+    lock_name = "ge.custom_member_counts.startup"
+    with startup_pass(_startup_line, lock_name):
+        repaired += await run_startup_reconcile_pass(
+            sessions,
+            caller="refresh_all_canonical_task_counts",
+            lock_name=lock_name,
+            drift_stmt=sa.select(
+                sa.func.jsonb_agg(
+                    sa.func.jsonb_build_array(numbered.c.org, numbered.c.name)
+                )
             )
+            .group_by(numbered.c.chunk)
+            .order_by(numbered.c.chunk),
+            repair=_repair_custom,
         )
-        .group_by(numbered.c.chunk)
-        .order_by(numbered.c.chunk),
-        repair=_repair_custom,
-    )
     return repaired

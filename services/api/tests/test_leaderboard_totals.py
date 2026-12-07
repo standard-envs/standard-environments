@@ -1033,15 +1033,20 @@ async def test_one_call_reads_the_fork_pairs_once_for_every_owner(monkeypatch):
     )
 
 
-async def test_each_start_pass_backfills_the_totals(monkeypatch):
+async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
     """A process's start pass stores whole every owner a drain has not, with the pass's
     own sessions, after its other backfills."""
     from ge_api.services import (
         canonical_task_counts,
         leaderboard_model_refresh,
+        pass_timing,
         publication_ranking,
     )
 
+    clock = iter(range(100))
+    monkeypatch.setattr(
+        pass_timing, "time", SimpleNamespace(monotonic=lambda: next(clock))
+    )
     steps = {
         score_projection: (
             "backfill_stored_inputs",
@@ -1093,3 +1098,9 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch):
         "backfill_task_totals"
     }
     assert order.index("backfill_task_totals") > max(map(order.index, others))
+    lines = [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("startup pass done ")
+    ]
+    assert lines == [f"startup pass done pass={name} seconds=1.000" for name in order]

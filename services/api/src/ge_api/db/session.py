@@ -514,8 +514,13 @@ async def dispose_engine() -> None:
     _sessionmaker = None
     _cloud_sql = None
     try:
-        if engine is not None:
-            await engine.dispose()
+        try:
+            loop = asyncio.get_running_loop()
+            ends = [task for task in _ends if task.get_loop() is loop]
+            await asyncio.gather(*ends, return_exceptions=True)
+        finally:
+            if engine is not None:
+                await engine.dispose()
     finally:
         if creator is not None:
             await creator.close()

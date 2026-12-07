@@ -16,7 +16,12 @@ from score_drain_support import SyncSession
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmarkTaskMember
-from ge_api.services import canonical_task_counts, lock_order, publication_ranking
+from ge_api.services import (
+    canonical_task_counts,
+    lock_order,
+    pass_timing,
+    publication_ranking,
+)
 from ge_api.services.task_access import edits_through_shares
 from ge_api.services.task_keys import SOURCES, task_run_key_sql
 from ge_api.services.user_permissions import SOURCES as PERMISSION_SOURCES
@@ -328,31 +333,50 @@ async def test_startup_custom_pass_reads_only_pending_readiness(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
 async def test_startup_runs_the_custom_pass_after_the_canonical_work(
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fails: bool,
 ) -> None:
-    """A failing custom chunk raises only after the canonical pass has run, and no
-    unlocked private or orphan scan runs between them."""
+    """A failing custom pass follows the canonical one and emits no completion line."""
     seen: list[str] = []
+    clock = iter(range(10))
+    monkeypatch.setattr(
+        pass_timing, "time", SimpleNamespace(monotonic=lambda: next(clock))
+    )
 
     async def passes(*_args: object, lock_name: str, **_kwargs: object) -> int:
-        """Record which startup pass ran, in line with the statements."""
+        """Record the pass's lock name, then fail the custom pass when asked."""
         seen.append(f"pass {lock_name}")
+        if fails and lock_name == "ge.custom_member_counts.startup":
+            raise RuntimeError("custom failed")
         return 0
 
     monkeypatch.setattr(canonical_task_counts, "run_startup_reconcile_pass", passes)
-    await canonical_task_counts.refresh_all_canonical_task_counts(
-        lambda: _StartupSession(seen)
-    )
-    order = [
-        "pass"
-        if sql.startswith("pass ge.canonical")
-        else "custom"
-        if sql.startswith("pass ge.custom")
-        else sql
-        for sql in seen
+    if fails:
+        with pytest.raises(RuntimeError, match="custom failed"):
+            await canonical_task_counts.refresh_all_canonical_task_counts(
+                lambda: _StartupSession(seen)
+            )
+    else:
+        await canonical_task_counts.refresh_all_canonical_task_counts(
+            lambda: _StartupSession(seen)
+        )
+    assert seen == [
+        "pass ge.canonical_task_counts.startup",
+        "pass ge.custom_member_counts.startup",
     ]
-    assert order == ["pass", "custom"]
+    expected = ["startup pass done pass=ge.canonical_task_counts.startup seconds=1.000"]
+    if not fails:
+        expected.append(
+            "startup pass done pass=ge.custom_member_counts.startup seconds=1.000"
+        )
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("startup pass done ")
+    ] == expected
 
 
 @pytest.mark.asyncio

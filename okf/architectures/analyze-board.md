@@ -2054,7 +2054,8 @@ Every pass logs one line, raised or not, from `timed_pass` in `pass_timing.py`: 
 worker activity (`analyze_rebuild_pass`), in `rebuild_all_marked` (tests and recovery) and
 in the CLI's asked passes (`_run_asked_passes`). It is an `info_line`, so it reaches
 the log under the API's WARNING root. It records time and counts and changes nothing a pass
-does or writes.
+does or writes. The score startup pass has separate completion-only timing; see
+[Startup score projection timing](zero-display-sync.md) for its line (STA-462).
 
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held`, `setups`, `mark_score`, `mark_data`,
