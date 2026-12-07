@@ -479,6 +479,22 @@ describe("ComputeUsage", () => {
     expect(url.search.toString()).toBe("section=compute-usage&month=2026-09");
   });
 
+  it("colors each name that narrows the page as an action", async () => {
+    url.search = new URLSearchParams("section=compute-usage&month=2026-09&organization=org-lab&user=user_amy");
+    serve(
+      base({
+        ...ORGANIZATIONS,
+        "GET /months/2026-09/users/user_amy/features": () => response([{ ...totals(300, 280, 310), feature: "harbor_run" }]),
+        "GET /months/2026-09/users/user_amy/attempts": () => response({ attempts: [], page: 1, page_size: 50, total: 0, sort: "started" }),
+      }),
+    );
+    mount();
+
+    for (const name of [/^Lab/, /^Amy/, "harbor_run"]) {
+      expect(await screen.findByRole("button", { name })).toHaveClass("text-accent");
+    }
+  });
+
   it("pages a long user-month newest first", async () => {
     url.search = new URLSearchParams("section=compute-usage&month=2026-09&user=user_amy");
     const pages: string[] = [];

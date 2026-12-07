@@ -490,7 +490,7 @@ function Organizations({ month }: { month: string }) {
                 <td className="px-3 py-2">
                   <button
                     type="button"
-                    className="text-left hover:text-accent"
+                    className="text-left text-accent hover:underline"
                     onClick={() => drill.go({ organization: row.organizationId, user: null, feature: null, page: null })}
                   >
                     <OrganizationName row={row} names={names} />
@@ -528,7 +528,7 @@ function Users({ month }: { month: string }) {
                 <td className="px-3 py-2">
                   <button
                     type="button"
-                    className="text-left hover:text-accent"
+                    className="text-left text-accent hover:underline"
                     onClick={() => drill.go({ user: user.userId, feature: null, page: null })}
                   >
                     <Who userId={user.userId} names={names} />
