@@ -113,6 +113,9 @@ async def invite_to_organization(
             # is: accounts are invite-only, so the owner is told why (ADR-0010).
             if not principal.is_owner:
                 raise OrganizationRefused("no account uses that email yet")
+            # Review finding (two requests at once can both send), left as is: only the
+            # platform owner sends, it costs a second email or a 400 to retry, and a
+            # lock would hold a database connection while WorkOS is asked.
             if not await invitation_pending(session, body.email):
                 client = get_workos_invitations(request)
                 # The connection goes back to the pool while WorkOS is asked.
