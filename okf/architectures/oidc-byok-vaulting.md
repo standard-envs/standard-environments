@@ -91,14 +91,17 @@ the store, so it works on either, and keeps the refs only settings hold
 (`settings_secret_refs`, empty since the Batch worker's key was retired for
 impersonation, so that key's vault copy is now swept as an orphan). It matches refs
 by their hex, not their backend prefix, so after a migration the file store's
-rollback copy survives. A blob that only a revoked, released, purged or revoked-endpoint
+rollback copy survives. Since 2026-12-07 (STA-576) the gateway cleanup runs the same check on a
+secret a commit gave up, and a control worker outside a local environment runs it on the whole
+vault at its start; no weekly sweep runs
+([temporal-orchestration.md](temporal-orchestration.md), Gateway cleanup). A blob that only a revoked, released, purged or revoked-endpoint
 row names is swept too (2026-11-21): the row's marker records that its material was
 destroyed on purpose, and a revoke whose delete failed after its commit leaves exactly
 that blob. A plugin run's released route is the exception and is kept
 (`_SECRET_OWNER_REVIVABLE`): a resumed conversation rewrites its key at the same ref
 and clears `released_at` only at its later commit, so a sweep in between would read the
 row as retired and reap the new key.
-`--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks credentialed launch captures. Only a missing
+`--limit` (zero or more; a negative one is refused) bounds one run's deletes; the registry lock, which blocks credentialed launch captures, is released before the first one. Only a missing
 object is a missing secret: a key wrapped for another reference, a tampered body,
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking
 path never reads a live secret as absent.
@@ -190,9 +193,9 @@ through `replace_credential_secret`, which swaps `secret_ref`, `fingerprint`,
 `hint` and `expires_at` under the admission lock (as revoke takes it), then the
 refresh lock, then the registry lock. The
 id, default flag and history stay. `DELETE /settings/credentials/{id}` commits the revoke
-first (`revoke_credential` no longer deletes the blob), then deletes the blob and logs
-`credential revoke: cleanup pending` if that fails. A second `DELETE` on the revoked row,
-or the orphan sweep, then removes the blob. Replacing the secret, or revoking the row, also takes that
+first (`revoke_credential` no longer deletes the blob), then deletes the blob. If that fails it logs
+`secret cleanup pending` and asks the gateway cleanup, which retries the delete. A second `DELETE`
+on the revoked row also removes the blob. Replacing the secret, or revoking the row, also takes that
 credential out of its model-list groups (`forget_sign_in` on `user_cli_models`,
 [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)), and revoking a kind's last live
 sign-in drops that group's lists. A direct-provider API key has its own entry, which
@@ -208,8 +211,8 @@ refused or returns no supported models; a provider timeout, rate limit, outage o
 oversized response keeps it.
 The PATCH handler commits and then deletes
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
-for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
-`resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's
+for the gateway cleanup. A sign-in's refresh leaves the replaced blob to the gateway cleanup. A launch whose read raced that delete follows the row in
+`resolve_for_run` (up to three replacements) and applies the health gate to each. Since 2026-12-07 (STA-576) the other readers follow it too: a plugin run's or a conversation's launch claims the credential again (`claimed_secret`), and an external plugin order, a CLI model listing and the log maskers read the row again (`read_current_secret`). A launch stamps the row's
 `last_used_at` at most once per five minutes (`LAST_USED_WINDOW`): it writes only when the stored time is missing or older.
 A stamp whose committed time is recent asks for no row lock of its own, and one whose committed time is due can wait behind a launch holding the row; a gateway launch (`resolve_gateway_api_key`) still holds the row `FOR UPDATE` for its whole transaction. The plugin-run and conversation launches, which read the vault after their stamp, first take the credential's admission scope shared, refuse a credential that is no longer usable and read back its current `secret_ref` (`claim_credential_use`), so a revoke or edit in flight commits before they read and they read the replaced blob, not the one they captured earlier. If that replacement is a refreshable sign-in due inside the launch's `preflight_lead`, the claim refuses it (`CredentialUnusable`, "start it again") and the next attempt refreshes it (a plugin run in the batch before its first transaction, a conversation in its first transaction); the claim takes no lock beyond the shared admission scope and calls no provider. Provider and kind cannot be
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,

@@ -436,6 +436,8 @@ The restored schema must have the timestamp migration before replay. Reapply
 all known denials using the existing composite key, then reconcile WorkOS from the
 restored cursor; do not replace the cursor or remove a denial. Keep services
 stopped if any authority is missing or feed coverage is unverified.
+Before a worker starts on the recovered database, do the vault check in
+[worker-loop.md](worker-loop.md#start-and-inspect): the start deletes the secrets its rows do not name.
 
 ## Evidence to retain
 

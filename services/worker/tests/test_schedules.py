@@ -573,7 +573,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         "plugin-trigger-renew",
         "workos-identity",
     }.isdisjoint({row.schedule_id for row in _every_row()})
-    assert "one unconditional row and one settings-gated row" in note
+    assert "one unconditional row and no settings-gated row" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (

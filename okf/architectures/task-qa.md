@@ -905,7 +905,8 @@ nothing else, since a revoke locks the credential and then its runs. Before it s
 takes the credential's admission scope shared, refuses a credential that is no longer
 usable and reads back its current `secret_ref` (`claim_credential_use`), so a revoke or
 edit in flight commits before the sign-in is read, and the launch reads the replaced
-blob rather than the ref it captured earlier. When that ref differs from the one the launch
+blob rather than the ref it captured earlier. If another replacement deletes that blob before it is read,
+the launch claims again and reads the new one (`claimed_secret`, STA-576). When that ref differs from the one the launch
 prepared and the pair is in `credentials.REFRESHABLE` and due inside `preflight_lead`, the claim
 refuses the launch (`CredentialUnusable`, "start it again") instead of refreshing, so it takes no
 lock beyond the shared scope and calls no provider; the next launch's first transaction refreshes it.

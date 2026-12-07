@@ -3686,7 +3686,7 @@ scrubber of its source agent run (`source_agent_job_id`), whose files it serves;
 `job_logs.py`, beside `credential_scrubber`. The
 projected transcript masks itself; a plugin's staged run files stay pattern-masked (PR 827).
 The rest of this section describes runs launched before then, whose copies stay
-readable until purged; the weekly `secret-gc` Schedule reclaims unreferenced ones.
+readable until purged; the gateway cleanup deletes unreferenced ones at a worker's start.
 No production path writes a new context; tests still seed legacy captures through
 `record_job_log_redaction_context` so their rows keep the shape production wrote.
 Before that change, before runner submission, the worker committed an append-only redaction context

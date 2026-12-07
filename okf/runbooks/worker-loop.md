@@ -445,9 +445,7 @@ on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 1
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
 namespace, and on the control queue it starts the one `reconcile.<deployment>` workflow (or hands the
-running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
-weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
-disables) and starts the dispatcher. Harness releases refresh at control-worker startup, on an admin card refresh, and on an admitted unknown pick. Since
+running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md) and starts the dispatcher. Harness releases refresh at control-worker startup, on an admin card refresh, and on an admitted unknown pick. Since
 2026-11-27 no row records completed rounds: a commit that marks a dataset asks the control
 queue's `RoundRegistryWorkflow`, which the control worker serves (temporal-orchestration.md,
 Round registry). The API
@@ -459,6 +457,13 @@ verifier image parity, and takes an instance lock on the host queue when it serv
 gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the log. The control
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
+
+**Check the vault before starting a worker on a restored database.** When a control worker starts
+anywhere but `GE_ENVIRONMENT_NAME=local`, it deletes every secret in its vault that its own database
+does not name (STA-576, 2026-12-07). A restored database does not name the secrets saved after its
+backup. If the live database uses the same vault, its secrets go too, and the vault bucket keeps no old
+versions or soft-deleted objects to bring them back. Run `ge-ingest credentials gc --dry-run` first,
+with that worker's settings: it lists what the start would delete and deletes nothing.
 
 The control worker runs the CLI listing consumer where
 `GE_CLI_MODEL_LISTING_ENABLED` is on (the main VM), or for its own isolated

@@ -208,8 +208,8 @@ Since 2026-09-29 new runs keep no such copy: the launch refuses a revoked inject
 credential under the same lock and sets `job_submissions.log_redaction_by_pattern`,
 retries and automatic grader retries inherit nothing, and their logs are scrubbed on
 read by vault material and token patterns. Copies made before then keep the rules
-above until their runs are purged; the weekly `secret-gc` Schedule reclaims
-unreferenced material.
+above until their runs are purged; the gateway cleanup deletes unreferenced
+material at a worker's start.
 
 ## Retries on the owner's keys are the owner's (2026-09-25)
 
