@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -23,6 +25,7 @@ from ge_api.schemas import (
     ComputeMonthsRead,
     ComputeMonthSummaryRead,
     ComputeNumberRead,
+    ComputeOrganizationRead,
     ComputeTotalsRead,
     ComputeUserMonthRead,
 )
@@ -34,6 +37,7 @@ from ge_api.services.compute_usage import (
     Markup,
     MonthAlreadyClosed,
     Number,
+    OrganizationFacts,
     Totals,
     accuracy,
     attempt_page,
@@ -45,6 +49,8 @@ from ge_api.services.compute_usage import (
     month_close,
     month_ended,
     months,
+    organization_facts,
+    organization_of,
     stored_month_lines,
     totals_by,
     user_of,
@@ -183,14 +189,50 @@ async def read_month(
     )
 
 
-@router.get("/months/{month}/users", response_model=list[ComputeUserMonthRead])
-async def read_users(
+def _within(
+    views: Sequence[AttemptView], organization_id: str | None
+) -> Sequence[AttemptView]:
+    """*views*, or only one organization's when it is named."""
+    if organization_id is None:
+        return views
+    return [view for view in views if organization_of(view) == organization_id]
+
+
+@router.get(
+    "/months/{month}/organizations", response_model=list[ComputeOrganizationRead]
+)
+async def read_organizations(
     month: Month, principal: Owner, session: DbSession
-) -> list[ComputeUserMonthRead]:
-    """Every user with attempts started in the month, largest estimate first."""
+) -> list[ComputeOrganizationRead]:
+    """Every organization with attempts started in the month, largest estimate first."""
     del principal
     markup = await _markup(session)
-    grouped = totals_by(await attempt_views(session, month), user_of)
+    views = await attempt_views(session, month)
+    named = await organization_facts(session, views)
+    rows = [
+        ComputeOrganizationRead(
+            organization_id=organization_id,
+            **asdict(named.get(organization_id, OrganizationFacts())),
+            **_totals(totals, markup).model_dump(),
+        )
+        for organization_id, totals in totals_by(views, organization_of).items()
+    ]
+    return sorted(rows, key=lambda row: (-row.estimate_cents, row.organization_id))
+
+
+@router.get("/months/{month}/users", response_model=list[ComputeUserMonthRead])
+async def read_users(
+    month: Month,
+    principal: Owner,
+    session: DbSession,
+    organization_id: str | None = None,
+) -> list[ComputeUserMonthRead]:
+    """Every user with attempts started in the month (under one organization when
+    named), largest estimate first."""
+    del principal
+    markup = await _markup(session)
+    views = _within(await attempt_views(session, month), organization_id)
+    grouped = totals_by(views, user_of)
     rows = [
         ComputeUserMonthRead(user_id=user_id, **_totals(totals, markup).model_dump())
         for user_id, totals in grouped.items()
@@ -227,13 +269,16 @@ async def read_cloud_run_days(
 
 
 async def _user_views(
-    session: DbSession, month: str, user_id: str
-) -> list[AttemptView]:
-    """One user-month's attempts; `platform` names the jobs no user submitted."""
+    session: DbSession, month: str, user_id: str, organization_id: str | None
+) -> Sequence[AttemptView]:
+    """One user-month's attempts, under one organization when named; `platform` names
+    the jobs no user submitted."""
     if user_id != PLATFORM_USER:
-        return await attempt_views(session, month, user_id=user_id)
-    views = await attempt_views(session, month)
-    return [view for view in views if view.attempt.user_id is None]
+        views = await attempt_views(session, month, user_id=user_id)
+    else:
+        every = await attempt_views(session, month)
+        views = [view for view in every if view.attempt.user_id is None]
+    return _within(views, organization_id)
 
 
 @router.get(
@@ -241,14 +286,17 @@ async def _user_views(
     response_model=list[ComputeFeatureRead],
 )
 async def read_features(
-    month: Month, user_id: str, principal: Owner, session: DbSession
+    month: Month,
+    user_id: str,
+    principal: Owner,
+    session: DbSession,
+    organization_id: str | None = None,
 ) -> list[ComputeFeatureRead]:
     """A user-month's features, each with its totals."""
     del principal
     markup = await _markup(session)
-    grouped = totals_by(
-        await _user_views(session, month, user_id), lambda view: view.attempt.feature
-    )
+    views = await _user_views(session, month, user_id, organization_id)
+    grouped = totals_by(views, lambda view: view.attempt.feature)
     rows = [
         ComputeFeatureRead(feature=feature, **_totals(totals, markup).model_dump())
         for feature, totals in grouped.items()
@@ -264,6 +312,7 @@ async def read_attempts(
     user_id: str,
     principal: Owner,
     session: DbSession,
+    organization_id: str | None = None,
     feature: str | None = None,
     sort: Literal["started", "estimate", "billed", "outcome"] = "started",
     page: Annotated[int, Query(ge=1)] = 1,
@@ -272,7 +321,7 @@ async def read_attempts(
     largest first."""
     del principal
     markup = await _markup(session)
-    views = await _user_views(session, month, user_id)
+    views = await _user_views(session, month, user_id, organization_id)
     if feature is not None:
         views = [view for view in views if view.attempt.feature == feature]
     shown, total = attempt_page(views, sort=sort, page=page, page_size=PAGE_SIZE)

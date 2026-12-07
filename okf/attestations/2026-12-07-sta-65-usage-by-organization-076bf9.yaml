@@ -1,0 +1,105 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:31:58.190218Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on the owner's page, the stored month documents and attempt rows, and the Compute usage Zero queries against services/compute_usage.py, compute_usage_projection.py, compute_usage_stored.py, routers/compute_usage.py, services/zero/src/queries.ts and schema.ts, and web/src/data/compute-usage-*.ts. The rest of each note was not re-read. The migration and the live path have run on no database."
+  details: "STA-65: the month document and the attempt rows carry organizations, and the owner's page groups by them."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:31:58.190218Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on the owner's page, the stored month documents and attempt rows, and the Compute usage Zero queries against services/compute_usage.py, compute_usage_projection.py, compute_usage_stored.py, routers/compute_usage.py, services/zero/src/queries.ts and schema.ts, and web/src/data/compute-usage-*.ts. The rest of each note was not re-read. The migration and the live path have run on no database."
+  details: "STA-65: the month document and the attempt rows carry organizations, and the owner's page groups by them."
+- note: "okf/architectures/organizations.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:31:59.233895Z"
+  kind: reread
+  status: pass
+  method: "Read Rollout boundary against this branch's compute usage code. The rest of the note was not re-read."
+  details: "STA-65: Compute usage grouping by organization moved from still-to-come to done, for the platform owner only."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:00.280438Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the Admin guide's Compute usage section and on the STA-65 operations against docs_seed/settings-admin.json and web/rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-65: the Admin guide's parts table has an Organizations row, and the inventory has one new page-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:00.280438Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on the Admin guide's Compute usage section and on the STA-65 operations against docs_seed/settings-admin.json and web/rest-inventory.json. The rest of each note was not re-read."
+  details: "STA-65: the Admin guide's parts table has an Organizations row, and the inventory has one new page-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-65-usage-by-organization"
+  at: "2026-12-07T21:32:01.350923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for compute usage, compute_usage, settings-admin, ComputeTotals and ComputeOrganization; task-qa.md's three mentions are about recording an attempt, which does not change, and the others have none. The notes were not re-read."
+  details: "STA-65 touches zero-display-sync.md, openapi.json and schemas.py, which these notes depend on."

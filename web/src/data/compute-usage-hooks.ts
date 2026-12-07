@@ -27,6 +27,7 @@ import {
   fetchUsageFeatures,
   fetchUsageMonth,
   fetchUsageMonths,
+  fetchUsageOrganizations,
   fetchUsageUsers,
   USAGE_ATTEMPTS_PAGE_SIZE,
   type UsageAttempts,
@@ -35,6 +36,7 @@ import {
   usageFeature,
   usageMonth,
   usageMonths,
+  usageOrganization,
   usageUser,
 } from "./compute-usage-client";
 import {
@@ -46,6 +48,8 @@ import {
   storedFeaturesWire,
   storedMonthsWire,
   storedMonthWire,
+  storedOrganizationsWire,
+  storedPeople,
   storedUsersWire,
 } from "./compute-usage-stored";
 import { useUsageClock, type UsageClock } from "./usage-clock";
@@ -54,6 +58,9 @@ export const computeUsageKeys = {
   all: ["compute-usage"] as const,
   months: ["compute-usage", "months"] as const,
   month: (month: string) => ["compute-usage", "month", month] as const,
+  /** A month's people, features and attempts, kept apart for each organization picked. */
+  people: (month: string, organization: string | null) =>
+    organization === null ? computeUsageKeys.month(month) : ([...computeUsageKeys.month(month), "organization", organization] as const),
 };
 
 /** Where the books come from: the owner's stored views, a wait for them, a refusal, or REST. */
@@ -227,14 +234,27 @@ export function useUsageMonth(month: string | null) {
   return useBooksQuery({ queryKey: computeUsageKeys.month(month ?? ""), fetch: /** Read one month's books. */ (signal) => fetchUsageMonth(month!, signal), enabled: month !== null, source: books.source, stored, clock });
 }
 
-/** The people for a month. */
-export function useUsageUsers(month: string | null) {
+/** The organizations for a month. */
+export function useUsageOrganizations(month: string) {
   const books = useStoredBooks(month);
   const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
   const markup = currentMarkup(books.markups, clock.now);
   const { document } = books;
-  const stored = useMemo(() => document && storedUsersWire(document, markup).map(usageUser), [document, markup]);
-  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month ?? ""), "users"], fetch: /** Read one month's people. */ (signal) => fetchUsageUsers(month!, signal), enabled: month !== null, source: books.source, stored, clock });
+  const stored = useMemo(() => document && storedOrganizationsWire(document, markup)?.map(usageOrganization), [document, markup]);
+  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month), "organizations"], fetch: /** Read one month's organizations. */ (signal) => fetchUsageOrganizations(month, signal), enabled: true, source: books.source, stored, clock });
+}
+
+/** The people for a month, under one organization when picked. */
+export function useUsageUsers(month: string | null, organization: string | null = null) {
+  const books = useStoredBooks(month);
+  const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
+  const markup = currentMarkup(books.markups, clock.now);
+  const { document } = books;
+  const stored = useMemo(() => {
+    const people = document && storedPeople(document, organization);
+    return people && storedUsersWire(people, markup).map(usageUser);
+  }, [document, organization, markup]);
+  return useBooksQuery({ queryKey: [...computeUsageKeys.people(month ?? "", organization), "users"], fetch: /** Read one month's people. */ (signal) => fetchUsageUsers(month!, organization, signal), enabled: month !== null, source: books.source, stored, clock });
 }
 
 /** Per-lane accuracy for a month. */
@@ -264,19 +284,19 @@ function attemptsSource(booksSource: Source, validArgs: boolean, needAttempts: b
   return sourceOf([attemptRows]);
 }
 
-/** One person's features for a month. */
-export function useUsageFeatures(month: string, userId: string) {
+/** One person's features for a month, under one organization when picked. */
+export function useUsageFeatures(month: string, userId: string, organization: string | null = null) {
   const books = useStoredBooks(month);
   let source: Source = books.source;
   if (source !== "refused" && userId.length === 0) source = "rest";
   const clock = useUsageClock(books.markupsKnown ? books.markups : undefined);
   const markup = currentMarkup(books.markups, clock.now);
   const { document } = books;
-  const stored = useMemo(
-    () => (document?.user_features !== undefined ? storedFeaturesWire(document, userId, markup).map(usageFeature) : undefined),
-    [document, userId, markup],
-  );
-  return useBooksQuery({ queryKey: [...computeUsageKeys.month(month), "user", userId, "features"], fetch: /** Read one person's features. */ (signal) => fetchUsageFeatures(month, userId, signal), enabled: true, source, stored, clock });
+  const stored = useMemo(() => {
+    const people = document && storedPeople(document, organization);
+    return people?.user_features !== undefined ? storedFeaturesWire(people, userId, markup).map(usageFeature) : undefined;
+  }, [document, userId, organization, markup]);
+  return useBooksQuery({ queryKey: [...computeUsageKeys.people(month, organization), "user", userId, "features"], fetch: /** Read one person's features. */ (signal) => fetchUsageFeatures(month, userId, organization, signal), enabled: true, source, stored, clock });
 }
 
 /** Refresh an out-of-step REST attempts fallback whenever the live month view or active markup moves. */
@@ -308,21 +328,25 @@ function useRefreshAttemptsOnLiveBooks(
   }, [active, client, document, markupId, resetPrefix, queryKey]);
 }
 
-/** One page of a person's attempts. */
+/** One page of a person's attempts, under one organization when picked. */
 export function useUsageAttempts(query: {
   month: string;
   userId: string;
+  organization?: string | null;
   feature: string | null;
   sort: AttemptSort;
   page: number;
 }) {
-  const { month, userId, feature, sort, page } = query;
+  const { month, userId, organization = null, feature, sort, page } = query;
   const books = useStoredBooks(month);
   const validPage = Number.isInteger(page) && page >= 1;
-  const probe = feature !== null ? { month, userId, feature, sort, limit: 1 } : { month, userId, sort, limit: 1 };
-  const validArgs = validPage && usageAttemptsArgs.safeParse(probe).success;
-  const v2Document = books.source === "zero" && books.document?.user_features !== undefined ? books.document : undefined;
-  const total = v2Document ? attemptsTotal(v2Document, userId, feature) : undefined;
+  const narrowed = useMemo(
+    () => ({ month, userId, ...(organization !== null && { organizationId: organization }), ...(feature !== null && { feature }), sort }),
+    [month, userId, organization, feature, sort],
+  );
+  const validArgs = validPage && usageAttemptsArgs.safeParse({ ...narrowed, limit: 1 }).success;
+  const people = books.source === "zero" && books.document ? storedPeople(books.document, organization) : undefined;
+  const total = people?.user_features !== undefined ? attemptsTotal(people, userId, feature) : undefined;
   const first = (page - 1) * USAGE_ATTEMPTS_PAGE_SIZE;
   const needAttempts = validArgs && total !== undefined && first < total;
   // Review finding (#3389, bound page range / offset window) does not hold: Zero ZQL has no OFFSET
@@ -330,11 +354,8 @@ export function useUsageAttempts(query: {
   // caps without a measured incident.
   const limit = needAttempts ? Math.min(page * USAGE_ATTEMPTS_PAGE_SIZE, total) : 1;
   const attemptArgs = useMemo<ZeroComputeUsageAttemptsArgs | undefined>(
-    () => {
-      if (!needAttempts) return undefined;
-      return feature !== null ? { month, userId, feature, sort, limit } : { month, userId, sort, limit };
-    },
-    [needAttempts, month, userId, feature, sort, limit],
+    () => (needAttempts ? { ...narrowed, limit } : undefined),
+    [needAttempts, narrowed, limit],
   );
   const attemptRows = useZeroComputeUsageAttempts(attemptArgs, needAttempts);
   const source = attemptsSource(books.source, validArgs, needAttempts, attemptRows);
@@ -350,10 +371,10 @@ export function useUsageAttempts(query: {
     return usageAttempts(storedAttemptsWire(slice, { page, pageSize: USAGE_ATTEMPTS_PAGE_SIZE, total, sort }, markup));
   }, [source, total, needAttempts, attemptRows, first, page, sort, markup]);
   const queryKey = useMemo(
-    () => [...computeUsageKeys.month(month), "user", userId, "attempts", { month, userId, feature, sort, page }],
-    [month, userId, feature, sort, page],
+    () => [...computeUsageKeys.people(month, organization), "user", userId, "attempts", { month, userId, feature, sort, page }],
+    [month, userId, organization, feature, sort, page],
   );
-  const resetPrefix = useMemo(() => [...computeUsageKeys.month(month), "user", userId, "attempts"], [month, userId]);
+  const resetPrefix = useMemo(() => [...computeUsageKeys.people(month, organization), "user", userId, "attempts"], [month, userId, organization]);
   useRefreshAttemptsOnLiveBooks(
     source === "rest" && books.source === "zero",
     books.document,
@@ -362,7 +383,7 @@ export function useUsageAttempts(query: {
     queryKey,
   );
   const read = useBooksQuery({ queryKey, fetch: /** Read one page of attempts. */ (signal) => fetchUsageAttempts(query, signal), enabled: true, source, stored, clock, resetPrefix, refetchOnMount: "always", boundaryRefresh: !(source === "rest" && books.source === "zero") });
-  const scope = JSON.stringify([month, userId, feature]);
+  const scope = JSON.stringify([month, userId, organization, feature]);
   // Primitive stamp avoids re-render loops when a caller/mock returns a fresh array reference.
   const stamp = read.data === undefined
     ? undefined

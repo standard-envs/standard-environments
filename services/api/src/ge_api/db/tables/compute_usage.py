@@ -526,6 +526,8 @@ class ComputeUsageAttemptView(Base):
     attempt_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     month: Mapped[str] = mapped_column(sa.Text, nullable=False)
     user_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The attempt's organization or `platform`; NULL on a row not yet rewritten.
+    organization_id: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     feature: Mapped[str] = mapped_column(sa.Text, nullable=False)
     started_at_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     attempt_key: Mapped[str] = mapped_column(sa.Text, nullable=False)

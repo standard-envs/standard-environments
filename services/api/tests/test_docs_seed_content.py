@@ -586,6 +586,7 @@ def test_compute_usage_guide_names_what_the_page_shows():
     )
     assert set(parts) == {
         "Lines",
+        "Organizations",
         "People",
         "Estimate accuracy",
         "Cloud Run by day",

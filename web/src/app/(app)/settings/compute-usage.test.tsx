@@ -150,6 +150,8 @@ const base = (overrides: Record<string, Route> = {}): Record<string, Route> => (
       { ...totals(100, 100, 100), user_id: "user_ben" },
     ]),
   "GET /months/2026-08/users": () => response([]),
+  "GET /months/2026-09/organizations": () => response([]),
+  "GET /months/2026-08/organizations": () => response([]),
   "GET /months/2026-09/accuracy": () =>
     response([
       { lane: "cloudrun", billed_per_run: false, billed_attempts: 0, estimate_for_billed_cents: 0, billed_cents: 0, allocated_attempts: 3, estimate_for_allocated_cents: 9, allocated_cents: 11 },
@@ -405,6 +407,76 @@ describe("ComputeUsage", () => {
     const row = (await within(attempts).findByText("ge-a-agent")).closest("tr")!;
     expect(within(row).getByText(/completed · user pays/)).toBeInTheDocument();
     expect(within(row).getByText("rule 2026-10-18.1")).toBeInTheDocument();
+  });
+
+  const ORGANIZATIONS: Record<string, Route> = {
+    "GET /months/2026-09/organizations": () =>
+      response([
+        { ...totals(300, 280, 310), organization_id: "org-lab", name: "Lab", kind: "shared", created_by: "dev-admin" },
+        { ...totals(150, 150, 150), organization_id: "org-ben", name: "Personal", kind: "personal", created_by: "user_ben" },
+        { ...totals(50, 50, 50), organization_id: "platform", name: null, kind: null, created_by: null },
+      ]),
+    "GET /months/2026-09/users?organization_id=org-lab": () => response([{ ...totals(300, 280, 310), user_id: "user_amy" }]),
+  };
+
+  it("lists each organization, a personal one by its person and attempts with none as Platform", async () => {
+    serve(base(ORGANIZATIONS));
+    mount();
+
+    const table = await screen.findByRole("table", { name: "Organizations" });
+    const lab = (await within(table).findByRole("button", { name: /^Lab/ })).closest("tr")!;
+    expect(within(lab).getByText("$3.00")).toBeInTheDocument();
+    expect(within(lab).getByText("shared")).toBeInTheDocument();
+    expect(await within(table).findByRole("button", { name: /^Ben/ })).toBeInTheDocument();
+    expect(within(table).getByRole("button", { name: /^Platform/ })).toBeInTheDocument();
+    expect(within(table).queryByText("Personal")).toBeNull();
+    const people = screen.getByRole("table", { name: "Users" });
+    expect(await within(people).findByRole("button", { name: /^Ben/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "All organizations" })).toBeNull();
+  });
+
+  it("picks an organization in the URL, dropping the person picked under another", async () => {
+    url.search = new URLSearchParams("section=compute-usage&month=2026-09&user=user_ben&feature=harbor_run&page=2");
+    serve(
+      base({
+        ...ORGANIZATIONS,
+        "GET /months/2026-09/users/user_ben/features": () => response([]),
+        "GET /months/2026-09/users/user_ben/attempts": () => response({ attempts: [], page: 2, page_size: 50, total: 0, sort: "started" }),
+      }),
+    );
+    mount();
+
+    await userEvent.click(await screen.findByRole("button", { name: /^Lab/ }));
+    expect(url.search.toString()).toBe("section=compute-usage&month=2026-09&organization=org-lab");
+  });
+
+  it("narrows people, features and attempts to the picked organization, until it is cleared", async () => {
+    url.search = new URLSearchParams("section=compute-usage&month=2026-09&organization=org-lab&user=user_amy");
+    const asked: (string | undefined)[] = [];
+    serve(
+      base({
+        ...ORGANIZATIONS,
+        "GET /months/2026-09/users/user_amy/features": (_init, path) => {
+          asked.push(path);
+          return response([{ ...totals(300, 280, 310), feature: "harbor_run" }]);
+        },
+        "GET /months/2026-09/users/user_amy/attempts": (_init, path) => {
+          asked.push(path);
+          return response({ attempts: [attempt("ge-lab-agent")], page: 1, page_size: 50, total: 1, sort: "started" });
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText("ge-lab-agent")).toBeInTheDocument();
+    const people = screen.getByRole("table", { name: "Users" });
+    const amy = (await within(people).findByRole("button", { name: /^Amy/ })).closest("tr")!;
+    expect(within(amy).getByText("$3.00")).toBeInTheDocument();
+    expect(within(people).queryByRole("button", { name: /^Ben/ })).toBeNull();
+    expect(asked.map((path) => new URLSearchParams(path?.split("?")[1]).get("organization_id"))).toEqual(["org-lab", "org-lab"]);
+
+    await userEvent.click(screen.getByRole("button", { name: "All organizations" }));
+    expect(url.search.toString()).toBe("section=compute-usage&month=2026-09");
   });
 
   it("pages a long user-month newest first", async () => {

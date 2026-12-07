@@ -10,6 +10,7 @@ import type {
   MonthsWire,
   MonthWire,
   NumberWire,
+  OrganizationWire,
   TotalsWire,
   UserWire,
 } from "./compute-usage-client";
@@ -30,8 +31,18 @@ export type StoredAttemptDocument = Omit<AttemptWire, "estimate" | "billed" | "a
   readonly allocated: StoredAttemptNumber;
 };
 
+/** The people of a month or of one organization in it, as `_people` stores them. */
+export interface StoredPeople {
+  readonly users: readonly (StoredTotals & { readonly user_id: string })[];
+  /** Per-user ranked features (v2+); absent on a v1 row awaiting backfill. */
+  readonly user_features?: Readonly<Record<string, readonly StoredFeatureTotals[]>>;
+}
+
+/** One organization's sums and people for a month, before markup. */
+export type StoredOrganization = StoredTotals & StoredPeople & Pick<OrganizationWire, "organization_id" | "name" | "kind" | "created_by">;
+
 /** One month's books before markup, as the worker's view pass stores them (`month_document`). */
-export interface StoredUsageMonth {
+export interface StoredUsageMonth extends StoredPeople {
   readonly lines: Omit<MonthWire["lines"], "always_on_by_service"> & {
     /** Ranked by cost; a list, since JSONB reorders an object's keys. */
     readonly always_on_by_service: readonly (readonly [string, number])[];
@@ -39,9 +50,8 @@ export interface StoredUsageMonth {
   readonly totals: StoredTotals;
   /** What users pay, the margin's basis. */
   readonly user_paid: StoredTotals;
-  readonly users: readonly (StoredTotals & { readonly user_id: string })[];
-  /** Per-user ranked features (v2+); absent on a v1 row awaiting backfill. */
-  readonly user_features?: Readonly<Record<string, readonly StoredFeatureTotals[]>>;
+  /** Ranked by estimate (v3+); absent on an older row awaiting its rewrite. */
+  readonly organizations?: readonly StoredOrganization[];
   readonly accuracy: readonly AccuracyWire[];
   readonly days: readonly CloudRunDayWire[];
   readonly close: MonthCloseWire | null;
@@ -77,7 +87,7 @@ export function emptyUsageMonth(month: string): StoredUsageMonth {
       carried_in_micros: 0, carried_in_months: [], rounding_residual_micros: 0, latest_usage_date: null,
       always_on_by_service: [],
     },
-    totals: NO_TOTALS, user_paid: NO_TOTALS, users: [], user_features: {}, accuracy: [], days: [], close: null,
+    totals: NO_TOTALS, user_paid: NO_TOTALS, users: [], user_features: {}, organizations: [], accuracy: [], days: [], close: null,
   };
 }
 
@@ -206,9 +216,24 @@ export function storedMonthWire(document: StoredUsageMonth, markup: StoredMarkup
   };
 }
 
+/** The `GET /months/{month}/organizations` body, or undefined until the month is rewritten with them. */
+export function storedOrganizationsWire(document: StoredUsageMonth, markup: StoredMarkup | null): OrganizationWire[] | undefined {
+  return document.organizations?.map((row) => ({
+    ...pricedTotals(row, markup),
+    organization_id: row.organization_id, name: row.name, kind: row.kind, created_by: row.created_by,
+  }));
+}
+
+/** The month's people, or one organization's: none when it has no attempts, undefined until the month is rewritten. */
+export function storedPeople(document: StoredUsageMonth, organization: string | null): StoredPeople | undefined {
+  if (organization === null) return document;
+  if (document.organizations === undefined) return undefined;
+  return document.organizations.find((row) => row.organization_id === organization) ?? { users: [], user_features: {} };
+}
+
 /** The `GET /months/{month}/users` body, already ranked by estimate as REST ranks it. */
-export function storedUsersWire(document: StoredUsageMonth, markup: StoredMarkup | null): UserWire[] {
-  return document.users.map((row) => ({ ...pricedTotals(row, markup), user_id: row.user_id }));
+export function storedUsersWire(people: StoredPeople, markup: StoredMarkup | null): UserWire[] {
+  return people.users.map((row) => ({ ...pricedTotals(row, markup), user_id: row.user_id }));
 }
 
 /** One stored attempt number with its price at *markup*, matching `_number` in the router. */
@@ -218,20 +243,20 @@ function pricedNumber(number: StoredAttemptNumber, markup: StoredMarkup | null):
 }
 
 /** Stored feature rows for *userId*, ignoring inherited `Object.prototype` keys. */
-function featuresFor(document: StoredUsageMonth, userId: string): readonly StoredFeatureTotals[] {
-  const map = document.user_features;
+function featuresFor(people: StoredPeople, userId: string): readonly StoredFeatureTotals[] {
+  const map = people.user_features;
   return map !== undefined && Object.hasOwn(map, userId) ? map[userId] : [];
 }
 
 /** The `GET /months/{month}/users/{userId}/features` body from the stored month, priced at *markup*. */
-export function storedFeaturesWire(document: StoredUsageMonth, userId: string, markup: StoredMarkup | null): FeatureWire[] {
-  return featuresFor(document, userId).map((row) => ({ ...pricedTotals(row, markup), feature: row.feature }));
+export function storedFeaturesWire(people: StoredPeople, userId: string, markup: StoredMarkup | null): FeatureWire[] {
+  return featuresFor(people, userId).map((row) => ({ ...pricedTotals(row, markup), feature: row.feature }));
 }
 
-/** Total attempt count for *userId* (and optional *feature*) from the stored month document. */
-export function attemptsTotal(document: StoredUsageMonth, userId: string, feature: string | null): number {
-  if (feature === null) return document.users.find((row) => row.user_id === userId)?.attempts ?? 0;
-  return featuresFor(document, userId).find((row) => row.feature === feature)?.attempts ?? 0;
+/** Total attempt count for *userId* (and optional *feature*) from the stored month or organization. */
+export function attemptsTotal(people: StoredPeople, userId: string, feature: string | null): number {
+  if (feature === null) return people.users.find((row) => row.user_id === userId)?.attempts ?? 0;
+  return featuresFor(people, userId).find((row) => row.feature === feature)?.attempts ?? 0;
 }
 
 /** The `GET /months/{month}/users/{userId}/attempts` body for one already-sliced page, priced at *markup*. */

@@ -311,6 +311,7 @@ run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
 
 ## Rollout boundary
 
-A launch request accepts `organization_id`, but no page sends it yet. Still to come: the
-launch chooser, organization-visible runs, Settings → Compute usage grouping by
-organization, and per-user invoice line items.
+A launch request accepts `organization_id`, but no page sends it yet. Settings → Compute
+usage groups attempts by the organization stored on them, for the platform owner only
+([compute usage](compute-usage-metering.md)). Still to come: the launch chooser,
+organization-visible runs, organization owners' own usage, and per-user invoice line items.

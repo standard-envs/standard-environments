@@ -9,6 +9,7 @@ from ge_api.services.compute_usage import (
     AttemptNumbers,
     CloseFacts,
     MonthLines,
+    OrganizationFacts,
     PartCents,
     _view,
 )
@@ -150,6 +151,62 @@ def test_month_document_groups_per_user_features_in_rest_order() -> None:
     assert [
         (r["feature"], r["attempts"]) for r in document["user_features"]["platform"]
     ] == [("ingest", 1)]
+
+
+def test_month_document_groups_people_by_organization() -> None:
+    """Each organization holds only its own attempts' people and features."""
+    at = datetime(2026, 11, 10, 17, tzinfo=UTC)
+    lab, home = str(UUID(int=71)), str(UUID(int=72))
+
+    def view(number: int, user: str | None, cents: int, organization: str | None):
+        """One open attempt of *user*'s, under *organization*."""
+        facts = AttemptFacts(
+            UUID(int=number), f"k{number}", user, "runs", "gcpbatch", at, organization
+        )
+        return _view(facts, None, AttemptNumbers(estimate=cents), at.date())
+
+    views = [
+        view(1, "alice", 10, lab),
+        view(2, "bob", 20, lab),
+        view(3, "alice", 5, home),
+        view(4, None, 1, None),
+    ]
+    named = {
+        lab: OrganizationFacts("Lab", "shared", "bob"),
+        home: OrganizationFacts("Personal", "personal", "alice"),
+    }
+    document = month_document(MonthLines("2026-11"), {}, views, None, named)
+
+    assert [
+        (row["organization_id"], row["name"], row["kind"], row["created_by"])
+        for row in document["organizations"]
+    ] == [
+        (lab, "Lab", "shared", "bob"),
+        (home, "Personal", "personal", "alice"),
+        ("platform", None, None, None),
+    ]
+    assert [
+        (
+            row["attempts"],
+            row["estimate_cents"],
+            [(user["user_id"], user["estimate_cents"]) for user in row["users"]],
+            {
+                user: [feature["estimate_cents"] for feature in features]
+                for user, features in row["user_features"].items()
+            },
+        )
+        for row in document["organizations"]
+    ] == [
+        (2, 30, [("bob", 20), ("alice", 10)], {"alice": [10], "bob": [20]}),
+        (1, 5, [("alice", 5)], {"alice": [5]}),
+        (1, 1, [("platform", 1)], {"platform": [1]}),
+    ]
+    # The month's own people still count every organization's attempts.
+    assert [(row["user_id"], row["estimate_cents"]) for row in document["users"]] == [
+        ("bob", 20),
+        ("alice", 15),
+        ("platform", 1),
+    ]
 
 
 def test_attempt_view_rows_preserves_snapshot_guard_and_sort_keys() -> None:

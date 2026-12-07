@@ -6,6 +6,7 @@
     {"method":"GET","path":"/admin/compute-usage/months/{month}/accuracy","tag":"admin","summary":"Read Accuracy","kind":"page-read","files":["src/data/compute-usage-client.ts"]},
     {"method":"POST","path":"/admin/compute-usage/months/{month}/close","tag":"admin","summary":"Close","kind":"write","files":["src/data/compute-usage-client.ts"]},
     {"method":"GET","path":"/admin/compute-usage/months/{month}/cloud-run-days","tag":"admin","summary":"Read Cloud Run Days","kind":"page-read","files":["src/data/compute-usage-client.ts"]},
+    {"method":"GET","path":"/admin/compute-usage/months/{month}/organizations","tag":"admin","summary":"Read Organizations","kind":"page-read","files":["src/data/compute-usage-client.ts"]},
     {"method":"GET","path":"/admin/compute-usage/months/{month}/users","tag":"admin","summary":"Read Users","kind":"page-read","files":["src/data/compute-usage-client.ts"]},
     {"method":"GET","path":"/admin/compute-usage/months/{month}/users/{user_id}/attempts","tag":"admin","summary":"Read Attempts","kind":"page-read","files":["src/data/compute-usage-client.ts"]},
     {"method":"GET","path":"/admin/compute-usage/months/{month}/users/{user_id}/features","tag":"admin","summary":"Read Features","kind":"page-read","files":["src/data/compute-usage-client.ts"]},

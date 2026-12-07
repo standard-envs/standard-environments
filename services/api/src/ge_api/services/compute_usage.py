@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     ComputeUsageClose,
     ComputeUsageMonthAsk,
     ComputeUsageMonthLines,
+    Organization,
 )
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import AttemptOutcome, Payer
@@ -321,6 +322,7 @@ class AttemptFacts:
     feature: str
     lane: str
     started_at: datetime
+    organization_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +359,46 @@ PLATFORM_USER = "platform"
 def user_of(view: AttemptView) -> str:
     """The user-month a view belongs to; platform names a job no user submitted."""
     return view.attempt.user_id or PLATFORM_USER
+
+
+#: Attempts with no organization are grouped under this id.
+PLATFORM_ORGANIZATION = "platform"
+
+
+def organization_of(view: AttemptView) -> str:
+    """The organization a view belongs to; platform names an attempt with none."""
+    return view.attempt.organization_id or PLATFORM_ORGANIZATION
+
+
+@dataclass(frozen=True, slots=True)
+class OrganizationFacts:
+    """What the page names an organization by; all None for attempts with none."""
+
+    name: str | None = None
+    kind: str | None = None
+    created_by: str | None = None
+
+
+async def organization_facts(
+    session: AsyncSession, views: Iterable[AttemptView]
+) -> dict[str, OrganizationFacts]:
+    """The organizations *views* belong to, by id."""
+    ids = {
+        view.attempt.organization_id for view in views if view.attempt.organization_id
+    }
+    if not ids:
+        return {}
+    # An attempt keeps its organization's id as text.
+    key = sa.cast(Organization.organization_id, sa.Text)
+    rows = await session.execute(
+        sa.select(
+            key, Organization.name, Organization.kind, Organization.created_by
+        ).where(key.in_(ids))
+    )
+    return {
+        organization_id: OrganizationFacts(name, kind.value, created_by)
+        for organization_id, name, kind, created_by in rows.all()
+    }
 
 
 def user_paid(view: AttemptView) -> bool:
@@ -428,6 +470,7 @@ async def attempt_views(
                 ComputeUsageAttempt.feature,
                 ComputeUsageAttempt.lane,
                 ComputeUsageAttempt.started_at,
+                ComputeUsageAttempt.organization_id,
                 ComputeUsageClose.ended_at,
                 ComputeUsageClose.payer,
                 ComputeUsageClose.outcome,
@@ -475,6 +518,7 @@ async def attempt_views(
             row.feature,
             row.lane,
             row.started_at,
+            row.organization_id,
         )
         views.append(_view(attempt, close, numbers, newest_day))
     return views

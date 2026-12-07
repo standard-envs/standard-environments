@@ -133,10 +133,11 @@ function withOrgMembers(rows: Query<'orgs', Schema>) {
 const personNamesArgs = z.strictObject({userIds: z.array(z.string().min(1)).min(1)});
 /** One compute usage month, in the `YYYY-MM` form the REST month routes accept. */
 export const usageMonthArgs = z.strictObject({month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)});
-/** One user-month's attempts query, optionally narrowed to a feature, in REST's sort order. */
+/** One user-month's attempts query, optionally narrowed to an organization or a feature, in REST's sort order. */
 export const usageAttemptsArgs = z.strictObject({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
   userId: z.string().min(1),
+  organizationId: z.string().min(1).optional(),
   feature: z.string().min(1).optional(),
   sort: z.enum(['started', 'estimate', 'billed', 'outcome']),
   limit: z.int().positive(),
@@ -806,6 +807,7 @@ export const queries = defineQueries({
     attempts: defineQuery(usageAttemptsArgs, /** One user-month's attempts in REST's sort order, bounded to the requested page window. */ ({args, ctx}) => {
       const keys = ctx.keys;
       let rows = zql.computeUsageAttemptViews.where('month', args.month).where('userId', args.userId);
+      if (args.organizationId !== undefined) rows = rows.where('organizationId', args.organizationId);
       if (args.feature !== undefined) rows = rows.where('feature', args.feature);
       if (args.sort === 'estimate') rows = rows.orderBy('hasEstimate', 'desc').orderBy('estimateCents', 'desc');
       else if (args.sort === 'billed') rows = rows.orderBy('hasBilled', 'desc').orderBy('billedCents', 'desc');

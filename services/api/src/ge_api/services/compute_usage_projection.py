@@ -15,9 +15,11 @@ from ge_api.services.compute_usage import (
     AttemptView,
     MonthLines,
     Number,
+    OrganizationFacts,
     Totals,
     accuracy,
     cloud_run_days,
+    organization_of,
     totals_by,
     user_of,
     user_paid,
@@ -51,19 +53,10 @@ def month_index(rows: Sequence[tuple[str, bool, date | None]]) -> list[dict[str,
     ]
 
 
-def month_document(
-    lines: MonthLines,
-    pools: dict[date, int],
-    views: Sequence[AttemptView],
-    close: ComputeMonthClose | None,
-) -> dict[str, Any]:
-    """Month aggregates and per-user feature totals before applying today's markup."""
-    totals, paid = Totals(), Totals()
+def _people(views: Sequence[AttemptView]) -> dict[str, Any]:
+    """The people in *views* and each one's features, largest estimate first."""
     by_user: dict[str, list[AttemptView]] = defaultdict(list)
     for view in views:
-        totals.add(view)
-        if user_paid(view):
-            paid.add(view)
         by_user[user_of(view)].append(view)
     grouped = totals_by(views, user_of)
     users = [
@@ -79,6 +72,42 @@ def month_document(
         ]
         feature_rows.sort(key=lambda row: (-row["estimate_cents"], row["feature"]))
         user_features[user_id] = feature_rows
+    return {"users": users, "user_features": user_features}
+
+
+def _organizations(
+    views: Sequence[AttemptView], named: Mapping[str, OrganizationFacts]
+) -> list[dict[str, Any]]:
+    """Each organization's totals and people, largest estimate first."""
+    by_organization: dict[str, list[AttemptView]] = defaultdict(list)
+    for view in views:
+        by_organization[organization_of(view)].append(view)
+    rows = [
+        {
+            "organization_id": organization_id,
+            **asdict(named.get(organization_id, OrganizationFacts())),
+            **asdict(total),
+            **_people(by_organization[organization_id]),
+        }
+        for organization_id, total in totals_by(views, organization_of).items()
+    ]
+    rows.sort(key=lambda row: (-row["estimate_cents"], row["organization_id"]))
+    return rows
+
+
+def month_document(
+    lines: MonthLines,
+    pools: dict[date, int],
+    views: Sequence[AttemptView],
+    close: ComputeMonthClose | None,
+    named: Mapping[str, OrganizationFacts] | None = None,
+) -> dict[str, Any]:
+    """Month aggregates, people and organizations before applying today's markup."""
+    totals, paid = Totals(), Totals()
+    for view in views:
+        totals.add(view)
+        if user_paid(view):
+            paid.add(view)
     line_document = ComputeMonthLinesRead.model_validate(lines).model_dump(mode="json")
     line_document["always_on_by_service"] = [
         [service, cents] for service, cents in lines.always_on_by_service.items()
@@ -87,8 +116,8 @@ def month_document(
         "lines": line_document,
         "totals": asdict(totals),
         "user_paid": asdict(paid),
-        "users": users,
-        "user_features": user_features,
+        **_people(views),
+        "organizations": _organizations(views, named or {}),
         "accuracy": [asdict(row) for row in accuracy(views)],
         "days": [
             {**asdict(row), "day": row.day.isoformat()}
@@ -149,6 +178,7 @@ def attempt_fingerprint(
     """Mutable fields of one attempt view (attempts and closes are append-only)."""
     return (
         user_of(view),
+        organization_of(view),
         view.attempt.feature,
         _started_at_key(view.attempt.started_at),
         view.outcome,
@@ -191,6 +221,7 @@ def attempt_view_rows(
                 "attempt_id": attempt.attempt_id,
                 "month": month,
                 "user_id": user_of(view),
+                "organization_id": organization_of(view),
                 "feature": attempt.feature,
                 "started_at_key": _started_at_key(attempt.started_at),
                 "attempt_key": attempt.attempt_key,
