@@ -43,6 +43,7 @@ import {
   trialWireSchema,
 } from "./client";
 import { listTrials as listCorpusTrials } from "./real";
+import { compareFacetCounts } from "./task-facets-zero";
 import {
   evaluationModelConfigurationFromWire,
   evaluationConfigurationWireSchema,
@@ -1349,7 +1350,7 @@ export async function fetchBenchmarkTaxonomyFacets(
     items: wire.values.map((item) => ({
       value: item.value,
       taskCount: item.count,
-    })),
+    })).sort(compareFacetCounts),
     total: wire.total,
     derived: false,
     truncated: false,

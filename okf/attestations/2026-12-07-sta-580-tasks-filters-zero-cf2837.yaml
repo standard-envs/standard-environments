@@ -1,0 +1,30 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent8/sta-580-tasks-filters-zero"
+  at: "2026-12-07T18:14:46.116075Z"
+  kind: reread
+  status: pass
+  method: "Read the taskFacets sentence against canonicalBenchmarks.taskFacets in services/zero/src/queries.ts, which counts benchmark-visibility members the viewer can open, and against useBenchmarkTaxonomyFacets in web/src/data/hooks.ts, which uses GET /tasks/facets only when Zero has not answered, including the derived corpus. The rest of the note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8/sta-580-tasks-filters-zero"
+  at: "2026-12-07T18:14:47.180272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskFacets, Tasks tab filters and GET /tasks/facets. The zero-display-sync link is campaign keys. The note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent8/sta-580-tasks-filters-zero"
+  at: "2026-12-07T18:14:48.256386Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for taskFacets, Tasks filters and facet routes. The note only names zero-display-sync as a resource. The comparison was not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-580-tasks-filters-zero"
+  at: "2026-12-07T18:14:49.330471Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for facets, taskFacets and hooks.ts. The Capability label sentence does not say where the counts are read. The rest of the note was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent8/sta-580-tasks-filters-zero"
+  at: "2026-12-07T18:14:50.421796Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for GET /tasks/facets and the Tasks view. Facets still turn on with that view, and private forks stay out of the benchmark count. The rest of the note was not re-read."

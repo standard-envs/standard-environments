@@ -1,0 +1,112 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import * as datasetApi from "./dataset-client";
+import { queryKeys, useBenchmarkTaxonomyFacets } from "./hooks";
+
+const { zeroFacets } = vi.hoisted(() => ({ zeroFacets: vi.fn() }));
+
+vi.mock("@/lib/zero-reads", () => ({
+  useZeroTaskFacets: (...args: unknown[]) => zeroFacets(...args),
+  isZeroRevoked: (value: unknown) => typeof value === "object" && value !== null && "zeroReadRevokedAt" in value,
+  useZeroReadRevokedAt: () => undefined,
+  useZeroAgentVerdicts: () => undefined,
+  useZeroDataset: () => undefined,
+  useZeroDatasetFacets: () => undefined,
+  useZeroDatasets: () => undefined,
+  useZeroTaskDisplay: () => undefined,
+}));
+
+const DATASET = "58000000-0000-4000-8000-000000000008";
+
+/** Render the facet hook and show whether it is still waiting or what it settled. */
+function renderFacets(datasetId: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Show the hook's pending flag or its settled list. */
+  function Probe() {
+    const read = useBenchmarkTaxonomyFacets(datasetId, "domain", "dev-contributor", true);
+    return <span data-testid="out">{read.isPending && read.data === undefined ? "pending" : JSON.stringify(read.data)}</span>;
+  }
+  return render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+}
+
+it("hides the filters while Zero is pending and does not read REST", () => {
+  zeroFacets.mockReturnValue(ZERO_PENDING);
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets");
+  const view = renderFacets(DATASET);
+  expect(screen.getByTestId("out")).toHaveTextContent("pending");
+  expect(fetchFacets).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it("shows Zero's groups, nulls in the total, and does not read REST", () => {
+  zeroFacets.mockReturnValue([
+    { count: 4, domain: "billing" },
+    { count: 4, domain: "auth" },
+    { count: 3, domain: null },
+  ]);
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets");
+  const view = renderFacets(DATASET);
+  expect(screen.getByTestId("out")).toHaveTextContent(JSON.stringify({
+    items: [{ value: "auth", taskCount: 4 }, { value: "billing", taskCount: 4 }],
+    total: 11,
+    derived: false,
+    truncated: false,
+  }));
+  expect(fetchFacets).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it("reads REST when Zero is absent or the query was refused", async () => {
+  const rest = { items: [{ value: "ops", taskCount: 2 }], total: 2, derived: false, truncated: false };
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue(rest);
+  zeroFacets.mockReturnValue(undefined);
+  const absent = renderFacets(DATASET);
+  await waitFor(() => expect(fetchFacets).toHaveBeenCalledWith(DATASET, "domain", expect.any(AbortSignal)));
+  absent.unmount();
+
+  fetchFacets.mockClear();
+  zeroFacets.mockReturnValue({ zeroReadRevokedAt: 1 });
+  const refused = renderFacets(DATASET);
+  await waitFor(() => expect(fetchFacets).toHaveBeenCalledTimes(1));
+  refused.unmount();
+});
+
+it("never returns a REST count cached before revocation, then shows the read after it", async () => {
+  const cached = { items: [{ value: "auth", taskCount: 9 }], total: 9, derived: false, truncated: false };
+  const fresh = { items: [{ value: "auth", taskCount: 2 }], total: 2, derived: false, truncated: false };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(queryKeys.benchmarkTaxonomyFacets(DATASET, "domain", "dev-contributor"), cached, { updatedAt: Date.now() });
+  let resolveFresh: (value: typeof fresh) => void = () => undefined;
+  const pending = new Promise<typeof fresh>((resolve) => { resolveFresh = resolve; });
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(() => pending);
+  zeroFacets.mockReturnValue({ zeroReadRevokedAt: 50 });
+  /** Show the hook's data, or hidden when that data is absent. */
+  function Probe() {
+    const read = useBenchmarkTaxonomyFacets(DATASET, "domain", "dev-contributor", true);
+    return <span data-testid="out">{read.data === undefined ? "hidden" : JSON.stringify(read.data)}</span>;
+  }
+  const view = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+  try {
+    expect(screen.getByTestId("out")).toHaveTextContent("hidden");
+    await waitFor(() => expect(fetchFacets).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("out")).toHaveTextContent("hidden");
+    resolveFresh(fresh);
+    await waitFor(() => expect(screen.getByTestId("out")).toHaveTextContent('"taskCount":2'));
+  } finally {
+    view.unmount();
+    fetchFacets.mockRestore();
+  }
+});
+
+it("keeps the derived corpus on REST", async () => {
+  const rest = { items: [], total: 0, derived: true, truncated: false };
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue(rest);
+  zeroFacets.mockClear();
+  const view = renderFacets(datasetApi.DERIVED_CORPUS_ID);
+  expect(zeroFacets).toHaveBeenCalledWith(undefined, false);
+  await waitFor(() => expect(fetchFacets).toHaveBeenCalledWith(datasetApi.DERIVED_CORPUS_ID, "domain", expect.any(AbortSignal)));
+  view.unmount();
+});

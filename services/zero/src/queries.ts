@@ -173,8 +173,14 @@ const canonicalTaskArgs = z.object({
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
+/** Domain or category, the two fields used by benchmark task facets. */
+const taskFacetArgs = z.object({
+  datasetId: lowerUuid,
+  field: z.enum(['domain', 'category']),
+}).strict();
+type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datasetId: string};
 /** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
-const canonicalTaskRows = (args: z.output<typeof canonicalTaskArgs>, keys: string[] | undefined) => {
+const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
   if (args.q) for (const word of new Set(args.q.split(/\s+/).filter((word) => word.length > 0))) {
@@ -253,6 +259,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
   'datasets.viewerOnlyFacetMemberCount': viewerArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
+  'canonicalBenchmarks.taskFacets': taskFacetArgs,
 };
 // Review note (STA-220): mirrors `ACTIVITY_WINDOW_DAYS = 30` in `ge_api/services/activity.py`
 // and `WINDOWS = [7, 30]` in `activity.tsx`; Node cannot share Python constants without a generated JSON artifact.
@@ -451,6 +458,14 @@ export const queries = defineQueries({
         .related('forkFacts', facts => readyForkFacts(facts, ctx)).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
+    // Review finding (an empty complete group list should fall back to REST) stands invalid:
+    // canonicalTaskRows already filters datasetId, and an empty list is the count when no
+    // benchmark-visible member is open to the viewer. Treating empty as pending would send
+    // that benchmark to GET /tasks/facets on every visit.
+    taskFacets: defineQuery(taskFacetArgs, /** Benchmark-visible domain or category counts for tasks the viewer can open. */ ({args, ctx}) => {
+      const rows = canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('visibility', 'benchmark');
+      return rows.groupBy(args.field).count();
+    }),
   },
   tasks: {
     // A task is read through its stored keys (`task_keys.py`); a client has no keys and keeps what the server synced.

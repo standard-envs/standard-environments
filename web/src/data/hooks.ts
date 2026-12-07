@@ -1,10 +1,10 @@
 "use client";
 
-import { useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
-import { isQueryAccessRefused, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, useQueryScopeAccessRefused, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
@@ -78,6 +78,7 @@ import * as authoringApi from "./authoring-client";
 import * as fixtures from "./fixtures";
 import * as datasetApi from "./dataset-client";
 import { classifyDatasetFilters, datasetFacetsFromZero } from "./dataset-facets-zero";
+import { taskFacetsFromGroups } from "./task-facets-zero";
 import { useDatasetRestFallback } from "./dataset-zero-fallback";
 import {
   datasetCollectionFromZero,
@@ -952,26 +953,42 @@ export function useTaxonomyFacets(
   });
 }
 
-/** Read a benchmark's filter counts while its Tasks view is active. */
+/** Domain or category counts for one benchmark: Zero's groups when they are complete, else `GET /tasks/facets`.
+ *  A pending replica, or a revocation until its fresh REST read, keeps them hidden; the derived corpus stays on REST. */
 export function useBenchmarkTaxonomyFacets(
   datasetId: string,
   field: datasetApi.TaxonomyField,
   devUserId: string,
   enabled = true,
 ) {
-  return useQuery({
-    queryKey: queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId),
-    enabled,
-    queryFn: ({ signal }) =>
-      datasetApi.fetchBenchmarkTaxonomyFacets(
-        datasetId,
-        field,
-        signal,
-      ),
+  const derived = datasetId === datasetApi.DERIVED_CORPUS_ID;
+  const ask = Boolean(datasetId) && enabled && !derived ? { datasetId, field } : undefined;
+  const zero = useZeroTaskFacets(ask, ask !== undefined);
+  const groups = Array.isArray(zero) ? zero : undefined;
+  const facets = useMemo(() => (groups === undefined ? undefined : taskFacetsFromGroups(field, groups)), [field, groups]);
+  const revoked = isZeroRevoked(zero);
+  const revokedAt = revoked ? zero.zeroReadRevokedAt : undefined;
+  const queryKey = queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId);
+  const restEnabled = enabled && (derived || zero === undefined || revoked);
+  const resetting = useZeroRevocationReset(queryKey, revokedAt);
+  const rest = useQuery({
+    queryKey,
+    enabled: restEnabled && !resetting,
+    queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal),
     // Same rationale as the corpus taxonomy facets: this reads the benchmark's
     // own membership, so it is worth holding onto between visits.
-    staleTime: 5 * 60_000,
+    staleTime: revokedAt !== undefined ? 0 : 5 * 60_000,
   });
+  const revocationGate = useZeroRevocationGate({ queryKey, revokedAt, resetting, enabled: restEnabled, rest });
+  // Review finding (refetch on a Zero answer still calls GET /tasks/facets) stands invalid:
+  // the Tasks tab reads only `.data`, and no caller refetches this result. The spread keeps
+  // the query shape the pending and REST branches already return.
+  if (facets !== undefined) return { ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, status: "success" as const };
+  if (zero === ZERO_PENDING || revocationGate.awaitingFreshRest) {
+    return { ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, status: "pending" as const };
+  }
+  if (revocationGate.maskCachedData) return { ...rest, data: undefined };
+  return rest;
 }
 
 
