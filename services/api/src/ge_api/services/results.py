@@ -285,7 +285,11 @@ from ge_core.harbor.reward_errors import (
     invalid_reward_errors,
     normalize_reward_error_kind,
 )
-from ge_core.harbor.safe_read import ConfinedReadRefusedError, read_confined_text
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    read_confined_text,
+    resolve_chosen_root,
+)
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     checked_cache_writes,
@@ -604,7 +608,10 @@ def _read_trial_results(
         raw_root = Path(output_dir)
         if not raw_root.is_dir():
             return _TrialReadBatch([], 0)
-        root = raw_root.resolve()
+        try:
+            root = resolve_chosen_root(raw_root)
+        except OSError:
+            return _TrialReadBatch([], 0)
     parsed: list[tuple[TaskPath, dict[str, Any], UUID | None]] = []
     unreadable = 0
     result_paths: Iterable[TaskPath] = (
@@ -922,13 +929,15 @@ def _task_dir(
     digest = task_reference_digest(name)
     if digest is not None and digest in task_trees:
         return task_trees[digest]
-    root = task_bundle_root
-    if root is None or name in {"", ".", ".."}:
+    bundle_root = task_bundle_root
+    if bundle_root is None or name in {"", ".", ".."}:
         return None
     # Resolved containment: a symlinked bundle must not lead out of our root.
     try:
-        bundle = (root / name).resolve(strict=True)
-        contained = bundle.is_dir() and bundle.parent == root.resolve(strict=True)
+        bundle = (bundle_root / name).resolve(strict=True)
+        contained = bundle.is_dir() and bundle.parent == bundle_root.resolve(
+            strict=True
+        )
     except OSError:
         return None
     return bundle if contained else None
@@ -996,8 +1005,8 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
 def _read_lock_digest(
     lock_path: TaskPath, *, root: TaskPath | None = None
 ) -> str | None:
-    """`task.digest` from a trial's `lock.json`, None if it is missing or malformed;
-    any other read error propagates, so a storage outage stays retryable."""
+    """`task.digest` from `lock.json`, or None when missing, malformed, or refused;
+    storage read outages propagate so ingestion retries."""
     try:
         lock = json.loads(read_confined_text(lock_path, root=root or lock_path.parent))
     except (

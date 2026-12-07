@@ -34,7 +34,7 @@ from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
-from ge_core.harbor.safe_read import ConfinedReadRefusedError, read_confined_text
+from ge_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.task import (
     RUNG_TARGETS,
@@ -319,7 +319,7 @@ def run_rung(
             judge_env_file=judge_env_file,
         )
 
-        jobs_root = jobs_dir.resolve()
+        jobs_root = resolve_chosen_root(jobs_dir)
         trial_dir = _harbor.resolve_trial_dir(jobs_root)
         thrown = _trial_exception(trial_dir, root=jobs_root)
         if thrown is not None:
@@ -429,11 +429,6 @@ def _trial_exception(
     )
     try:
         payload = json.loads(read_confined_text(path, root=read_root, encoding="utf-8"))
-    except ConfinedReadRefusedError as exc:
-        return TrialException(
-            exception_type="InvalidResultFile",
-            detail=f"refused non-regular result.json: {exc}",
-        )
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):

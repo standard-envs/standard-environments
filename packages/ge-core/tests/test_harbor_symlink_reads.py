@@ -9,11 +9,19 @@ import os
 import signal
 import socket
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
-from ge_core.gcp_batch.usage import verifier_timeouts
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.usage import (
+    agent_output_counts,
+    failed_collection_count,
+    verifier_timeouts,
+)
 from ge_core.harbor import batch_evidence, safe_read
 from ge_core.harbor.attempt_outcome import (
     collect_agent_final_message,
@@ -341,11 +349,37 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
     with pytest.raises(IsADirectoryError), open_confined_bytes(root / "sub", root=root):
         pass
 
-    # gcp_batch.usage.verifier_timeouts refuses symlinked result.json.
+    # gcp_batch.usage counters refuse symlinked result.json.
     job_out = tmp_path / "job_out"
     (job_out / "t1").mkdir(parents=True)
     (job_out / "t1" / "result.json").symlink_to(secret)
     assert verifier_timeouts(job_out) == 0
+    assert agent_output_counts(job_out) == (1, 0)
+    assert failed_collection_count(job_out) == 0
+
+    # batch_evidence._trial_dirs refuses symlinked trial dirs and result.json,
+    # and read_batch_handle returns None on a symlink loop without crashing.
+    trial_uuid = "11111111-2222-3333-4444-555555555555"
+    outside_trial = tmp_path / "outside_batch_trial"
+    outside_trial.mkdir()
+    (outside_trial / "result.json").write_text(
+        json.dumps({"id": trial_uuid, "trial_name": "leaked"}), encoding="utf-8"
+    )
+    batch_out = tmp_path / "batch_out"
+    (batch_out / "t_file_link").mkdir(parents=True)
+    (batch_out / "t_file_link" / "result.json").symlink_to(
+        outside_trial / "result.json"
+    )
+    (batch_out / "t_dir_link").symlink_to(outside_trial)
+    assert batch_evidence._trial_dirs(batch_out) == {}
+
+    loop_a = tmp_path / "loop_a"
+    loop_b = tmp_path / "loop_b"
+    loop_a.symlink_to(loop_b)
+    loop_b.symlink_to(loop_a)
+    with pytest.raises(ConfinedReadRefusedError):
+        safe_read.resolve_chosen_root(loop_a)
+    assert batch_evidence.read_batch_handle(loop_a) is None
 
     # Operator-linked job_output still reads regular trials normally.
     real_out = tmp_path / "real_job_out"
@@ -397,26 +431,10 @@ def test_path_subclass_overriding_read_methods_cannot_bypass_confinement(
         read_confined_text(linked_root / "host.txt", root=linked_root)
 
 
-def test_non_posix_fallback_and_traversable_taskpath_support(
+def test_traversable_taskpath_and_inspect_batch_runs_refuse_linked_trial(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Non-POSIX fallback confines reads and non-Path Traversables open normally."""
-    root = tmp_path / "winroot"
-    (root / "sub").mkdir(parents=True)
-    good = root / "sub" / "ok.txt"
-    good.write_text("hello", encoding="utf-8")
-
-    monkeypatch.setattr(safe_read, "_USE_POSIX_DIR_FD", False)
-    assert read_confined_text(good, root=root) == "hello"
-    assert read_confined_bytes(good, root=root) == b"hello"
-    with pytest.raises(IsADirectoryError):
-        read_confined_text(root / "sub", root=root)
-    if os.name == "posix":
-        _, secret = _outside(tmp_path, "win-secret.txt", "SECRET")
-        link = root / "sub" / "link.txt"
-        link.symlink_to(secret)
-        with pytest.raises(ConfinedReadRefusedError):
-            read_confined_text(link, root=root)
+    """Non-Path Traversables open normally; linked trials are never batch_attested."""
 
     class _MemoryTraversable:
         """Minimal Traversable-like TaskPath backed by in-memory bytes."""
@@ -442,3 +460,98 @@ def test_non_posix_fallback_and_traversable_taskpath_support(
     assert safe_read.entry_present(mem) is True  # type: ignore[arg-type]
     assert read_confined_text(mem) == "traversable"  # type: ignore[arg-type]
     assert read_confined_bytes(mem) == b"traversable"  # type: ignore[arg-type]
+
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    # Build a valid Batch job tree and replace the grader trial with a symlink.
+    job_id = uuid4()
+    agent_tid = uuid4()
+    grader_tid = uuid4()
+    digest = "sha256:" + "1" * 64
+    job_dir = tmp_path / str(job_id)
+    agent_out = job_dir / "agent" / "jobs" / str(job_id)
+    grader_out = job_dir / "grader" / "jobs" / str(job_id)
+    agent_trial = agent_out / f"trial-{agent_tid.hex[:8]}"
+    (agent_trial / "artifacts").mkdir(parents=True)
+    (agent_trial / "artifacts" / "manifest.json").write_bytes(b'{"entries":[]}')
+    (agent_trial / "result.json").write_text(
+        json.dumps({"id": str(agent_tid), "verifier_result": {"rewards": {"r": 1.0}}}),
+        encoding="utf-8",
+    )
+    (agent_trial / "lock.json").write_text(
+        json.dumps({"task": {"name": "t", "digest": digest}}), encoding="utf-8"
+    )
+    outside_grader = tmp_path / "outside_grader_trial"
+    (outside_grader / "artifacts").mkdir(parents=True)
+    (outside_grader / "artifacts" / "manifest.json").write_bytes(b'{"entries":[]}')
+    (outside_grader / "result.json").write_text(
+        json.dumps({"id": str(grader_tid), "verifier_result": {"rewards": {"r": 1.0}}}),
+        encoding="utf-8",
+    )
+    (outside_grader / "lock.json").write_text(
+        json.dumps(
+            {
+                "task": {"name": "t", "digest": digest},
+                "source_trial": {
+                    "action": "regrade",
+                    "type": "local",
+                    "trial_id": str(agent_tid),
+                    "task": {"name": "t", "digest": digest},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    grader_out.mkdir(parents=True)
+    (grader_out / f"trial-{grader_tid.hex[:8]}").symlink_to(outside_grader)
+    for phase in ("agent", "grader"):
+        state = job_dir / phase / "evidence" / (".harbor-state-" + "a" * 32)
+        state.mkdir(parents=True)
+        (state / "hmac.key").write_bytes(b"k")
+        (state / "child-exit.json").write_text("{}", encoding="utf-8")
+    now = datetime(2026, 8, 28, tzinfo=UTC)
+    handle = GcpBatchHandle(
+        job_id=job_id,
+        project="p",
+        region="r",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(
+            job_name="projects/p/locations/r/jobs/ge-agent",
+            state="SUCCEEDED",
+            harbor_status="succeeded",
+            harbor_exit_code=0,
+            output_digest=batch_evidence.tree_digest(job_dir / "agent"),
+            created_at=now,
+            ended_at=now,
+        ),
+        grader=PhaseRecord(
+            job_name="projects/p/locations/r/jobs/ge-grader",
+            state="SUCCEEDED",
+            harbor_status="succeeded",
+            harbor_exit_code=0,
+            output_digest=batch_evidence.tree_digest(job_dir / "grader"),
+            created_at=now,
+            ended_at=now,
+        ),
+    )
+    (job_dir / "handle.json").write_text(handle.model_dump_json(), encoding="utf-8")
+
+    verdict = batch_evidence.inspect_batch_runs(
+        grader_out,
+        expected_platform_job_id=job_id,
+        trial_ids=[grader_tid],
+    )[grader_tid]
+    assert verdict.authority != "batch_attested"
+
+    # Even if phase-level digest checks pass, _trial_dirs refuses the linked
+    # trial so inspect_batch_runs still rejects it as batch_source_trial_mismatch.
+    monkeypatch.setattr(batch_evidence, "_job_reason", lambda *_args, **_kwargs: None)
+    verdict_after_job = batch_evidence.inspect_batch_runs(
+        grader_out,
+        expected_platform_job_id=job_id,
+        trial_ids=[grader_tid],
+    )[grader_tid]
+    assert verdict_after_job.authority == "invalid"
+    assert verdict_after_job.reason == "batch_source_trial_mismatch"

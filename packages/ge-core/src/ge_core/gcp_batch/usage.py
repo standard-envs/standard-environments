@@ -16,7 +16,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
-from ge_core.harbor.safe_read import read_confined_text
+from ge_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +98,10 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
 def verifier_timeouts(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose result.json records a verifier timeout;
     an unreadable result counts as none."""
-    root = job_output.resolve()
+    try:
+        root = resolve_chosen_root(job_output)
+    except OSError:
+        return 0
     found = 0
     # Review note (PR 1374): Harbor writes result.json only as `TrialResult` JSON
     # (trial.py, `model_dump_json`), an object whose `exception_info` is an object or
@@ -116,7 +119,10 @@ def verifier_timeouts(job_output: Path) -> int:
 def agent_output_counts(job_output: Path) -> tuple[int, int]:
     """Trials under Harbor's *job_output* with a result.json, and those recording no
     agent output (`agent_outputs_recorded`); an unreadable one is only a trial."""
-    root = job_output.resolve()
+    try:
+        root = resolve_chosen_root(job_output)
+    except OSError:
+        return 0, 0
     trials = without = 0
     for result in root.glob("*/result.json"):
         trials += 1
@@ -131,7 +137,10 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
 def failed_collection_count(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose agent finished without an exception but
     whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
-    root = job_output.resolve()
+    try:
+        root = resolve_chosen_root(job_output)
+    except OSError:
+        return 0
     found = 0
     for result in root.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):

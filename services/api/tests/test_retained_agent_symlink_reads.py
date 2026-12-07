@@ -156,6 +156,18 @@ def test_symlinked_step_keeps_coverage_incomplete_and_does_not_fallback(
     assert summary2 is not None
     assert summary2.get("total_prompt_tokens") is None
 
+    # A symlinked trial directory itself (with real steps/s1/agent beneath it)
+    # must be refused by both _agent_directories and _atif_document.
+    outside_trial = tmp_path / "outside_retained_trial"
+    (outside_trial / "steps" / "s1" / "agent").mkdir(parents=True)
+    (outside_trial / "steps" / "s1" / "agent" / "trajectory.json").write_text(
+        valid_atif, encoding="utf-8"
+    )
+    linked_trial = tmp_path / "trial_link"
+    linked_trial.symlink_to(outside_trial)
+    assert collect_retained_agent_metrics(linked_trial) is None
+    assert _atif_document(linked_trial / "steps" / "s1" / "agent") is None
+
 
 def test_results_ingest_helpers_refuse_symlinks(tmp_path: Path) -> None:
     """Ingest helpers refuse symlinked verifier dirs and lock.json files."""

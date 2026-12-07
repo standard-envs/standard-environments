@@ -35,6 +35,7 @@ from ge_core.harbor.safe_read import (
     open_confined_bytes,
     read_confined_bytes,
     read_confined_text,
+    resolve_chosen_root,
 )
 from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
@@ -151,7 +152,7 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
             path.unlink()
             dropped.append(str(path.relative_to(root)))
             continue
-        for secret in secrets:
+        for secret in sorted((s for s in secrets if s), key=len, reverse=True):
             text = text.replace(secret, _REDACTED)
         path.write_text(text, encoding="utf-8")
     for path in root.rglob("*"):
@@ -159,9 +160,6 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
             shutil.rmtree(root)
             raise ValueError("gateway smoke record still held key material")
     return dropped
-
-
-_TRIAL_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
 
 
 def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
@@ -205,25 +203,11 @@ def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
     return skipped
 
 
-def _reject_non_regular_trial_results(job_dir: Path) -> None:
-    """Fail if any trial-level ``result.json`` is a symlink or special file."""
-    for result_path in sorted(job_dir.rglob("result.json")):
-        relative = result_path.relative_to(job_dir)
-        if _TRIAL_SUBDIRS.intersection(relative.parts):
-            continue
-        st = os.lstat(result_path)
-        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
-            raise ValueError(
-                f"gateway smoke record refuses non-regular result.json: {result_path}"
-            )
-
-
 def _format_provenance_code_span(name: str, secrets: Sequence[str]) -> str:
     """Redact secrets, escape control chars, and wrap in a CommonMark code span."""
     redacted = name
-    for secret in secrets:
-        if secret:
-            redacted = redacted.replace(secret, _REDACTED)
+    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
+        redacted = redacted.replace(secret, _REDACTED)
     escaped = redacted.encode("unicode_escape").decode("ascii")
     fence = "`" * (
         max((len(m.group(0)) for m in re.finditer(r"`+", escaped)), default=0) + 1
@@ -243,8 +227,7 @@ def record_job(
 ) -> Path:
     """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``
     without the credential channels and with every *secret* redacted."""
-    resolved_job_dir = job_dir.resolve()
-    _reject_non_regular_trial_results(resolved_job_dir)
+    resolved_job_dir = resolve_chosen_root(job_dir)
     trials = resolve_trial_dirs(resolved_job_dir)
     starts = []
     for trial in trials:
@@ -417,8 +400,7 @@ async def run_gateway_smoke(
                 f"gateway smoke failed: {handle.error or handle.status.value}"
             )
         await runner.collect(handle)
-        output_dir = handle.output_dir.resolve()
-        _reject_non_regular_trial_results(output_dir)
+        output_dir = resolve_chosen_root(handle.output_dir)
         trials = resolve_trial_dirs(output_dir)
         if len(trials) != 1:
             raise ValueError(f"gateway smoke produced {len(trials)} trial results")

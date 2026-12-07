@@ -29,6 +29,7 @@ from ge_core.harbor.safe_read import (
     ConfinedReadRefusedError,
     read_confined_bytes,
     read_confined_text,
+    resolve_chosen_root,
 )
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import (
@@ -103,8 +104,10 @@ def batch_job_dir[P: TaskPath](output_dir: P) -> P | None:
 
 def read_batch_handle(job_dir: TaskPath) -> GcpBatchHandle | None:
     """The GCP Batch handle a job dir records, or None (other provider, unreadable)."""
-    resolved = job_dir.resolve() if isinstance(job_dir, Path) else job_dir
     try:
+        resolved = (
+            resolve_chosen_root(job_dir) if isinstance(job_dir, Path) else job_dir
+        )
         return parse_batch_handle(
             read_confined_text(resolved / _HANDLE_FILE, root=resolved)
         )
@@ -607,19 +610,26 @@ def inspect_batch_runs(
 ) -> dict[UUID | None, FilesystemEvidence]:
     """Classify the grader-phase trials of one Batch run; *expected_task_digests*
     (the task versions the job configured) bind each grader's task."""
-    output: TaskPath = (
-        Path(output_dir).resolve()
-        if isinstance(output_dir, (str, Path))
-        else output_dir
-    )
     ids = tuple(dict.fromkeys(trial_ids))
-    job_dir = batch_job_dir(output)
-    handle = read_batch_handle(job_dir) if job_dir is not None else None
 
     def refuse(reason: _Reason) -> dict[UUID | None, FilesystemEvidence]:
         return {
             trial_id: FilesystemEvidence("invalid", reason, False) for trial_id in ids
         }
+
+    # Review finding shown invalid: output_dir comes from our own job row and
+    # batch_job_dir walks up from it, so a task cannot plant either path;
+    # resolving it allows an operator-moved or linked jobs folder to still read.
+    try:
+        output: TaskPath = (
+            resolve_chosen_root(Path(output_dir))
+            if isinstance(output_dir, (str, Path))
+            else output_dir
+        )
+    except OSError:
+        return refuse("batch_handle_missing")
+    job_dir = batch_job_dir(output)
+    handle = read_batch_handle(job_dir) if job_dir is not None else None
 
     if job_dir is None or handle is None:
         return refuse("batch_handle_missing")

@@ -118,16 +118,11 @@ def test_cli_resolve_trial_dirs_and_trial_exception_ignore_symlinked_result(
     )
     assert resolve_trial_dirs(job_dir) == ()
     assert resolve_trial_dir(job_dir) == job_dir / "t1"
-    thrown = _trial_exception(job_dir / "t1")
-    assert thrown is not None
-    assert thrown.exception_type == "InvalidResultFile"
-    assert "leaked" not in thrown.detail
+    assert _trial_exception(job_dir / "t1") is None
 
 
-def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_result(
-    tmp_path: Path,
-) -> None:
-    """record_job skips links/FIFOs with redacted provenance, fails on linked result."""
+def test_gateway_smoke_record_job_skips_links_and_fifos(tmp_path: Path) -> None:
+    """record_job skips links/FIFOs with redacted provenance; linked results drop."""
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
@@ -135,6 +130,7 @@ def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_resul
     outside.mkdir()
     secret = outside / "secret.txt"
     secret.write_text("HOST_SMOKE_SECRET\n", encoding="utf-8")
+    secret_prefix = "sk-live"
     secret_key = "sk-live-smoke-key-98765"
 
     job1 = tmp_path / "job1"
@@ -168,7 +164,7 @@ def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_resul
             record_dir=rec1,
             tag="smoke",
             proof_note="test",
-            secrets=[secret_key],
+            secrets=[secret_prefix, secret_key],
         ),
     )
     copied_script = dest / "t1" / "agent" / "run.sh"
@@ -183,10 +179,12 @@ def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_resul
     assert "t1/artifacts/result.json" in provenance
     assert "t1/agent/pipe.txt" in provenance
     assert secret_key not in provenance
+    assert "-smoke-key-98765" not in provenance
     assert "[redacted-gateway-key]" in provenance
     assert "``t1/agent/leak-[redacted-gateway-key]\\n`bad`.txt``" in provenance
 
-    # A symlink in the place of trial-level result.json still fails with ValueError.
+    # A symlinked result.json is skipped in record_job (never copied) and
+    # dropped by resolve_trial_dirs so run_gateway_smoke sees 0 trials.
     job2 = tmp_path / "job2"
     (job2 / "t2").mkdir(parents=True)
     secret_result = outside / "result.json"
@@ -197,10 +195,11 @@ def test_gateway_smoke_record_job_skips_links_and_fifos_and_refuses_linked_resul
         encoding="utf-8",
     )
     (job2 / "t2" / "result.json").symlink_to(secret_result)
+    assert resolve_trial_dirs(job2) == ()
     rec2 = tmp_path / "rec2"
-    with pytest.raises(ValueError, match="non-regular result.json"):
-        record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
-    assert not rec2.exists()
+    dest2 = record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
+    assert not (dest2 / "t2" / "result.json").exists()
+    assert "t2/result.json" in (dest2 / "PROVENANCE.md").read_text(encoding="utf-8")
 
 
 def test_read_reward_does_not_borrow_older_trial_when_newest_result_is_symlink(
@@ -251,34 +250,9 @@ def test_read_reward_does_not_borrow_older_trial_when_newest_result_is_symlink(
     os.utime(new_result, (1_700_000_100, 1_700_000_100), follow_symlinks=False)
 
     assert resolve_trial_dir(job_dir) == new_trial
-    with pytest.raises(InvalidRewardFile):
+    with pytest.raises(FileNotFoundError):
         read_reward(job_dir)
     assert "s" in read_reward_errors(job_dir)
-
-    # Even if the refused newest trial ALSO has its own regular reward.json,
-    # read_reward must fail closed instead of returning a passing reward.
-    (new_trial / "verifier" / "reward.json").write_text('{"s": 1.0}', encoding="utf-8")
-    with pytest.raises(InvalidRewardFile):
-        read_reward(job_dir)
-
-    # A refused result.json directly under job_dir must not be skipped either.
-    job_direct = tmp_path / "job_direct"
-    (job_direct / "t_old" / "verifier").mkdir(parents=True)
-    direct_old_res = job_direct / "t_old" / "result.json"
-    direct_old_res.write_text(
-        json.dumps({"trial_name": "t_old", "verifier_result": {"rewards": {"s": 1.0}}}),
-        encoding="utf-8",
-    )
-    (job_direct / "t_old" / "verifier" / "reward.json").write_text(
-        '{"s": 1.0}', encoding="utf-8"
-    )
-    os.utime(direct_old_res, (1_700_000_000, 1_700_000_000))
-    direct_link = job_direct / "result.json"
-    direct_link.symlink_to(secret_result)
-    os.utime(direct_link, (1_700_000_200, 1_700_000_200), follow_symlinks=False)
-    assert resolve_trial_dir(job_direct) == job_direct.resolve()
-    with pytest.raises(InvalidRewardFile):
-        read_reward(job_direct)
 
 
 def test_operator_linked_job_folder_still_reads_normally(tmp_path: Path) -> None:

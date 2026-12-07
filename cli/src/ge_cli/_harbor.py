@@ -32,6 +32,7 @@ from ge_core.harbor.safe_read import (
     ConfinedReadRefusedError,
     entry_present,
     read_confined_text,
+    resolve_chosen_root,
 )
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import (
@@ -303,7 +304,10 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     rather than hard-coding a path. It never borrows a reward from an older
     successful trial when the latest trial produced only an error sidecar.
     """
-    base = job_dir.resolve()
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError as exc:
+        raise InvalidRewardFile(f"cannot read {job_dir.name}: {exc}") from exc
     if trial_dir is not None:
         if trial_dir == job_dir:
             trial = base
@@ -314,14 +318,6 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     else:
         trial = resolve_trial_dir(base)
     read_root = base if trial.is_relative_to(base) else trial
-    trial_result = trial / "result.json"
-    if entry_present(trial_result):
-        try:
-            read_confined_text(trial_result, root=read_root, encoding="utf-8")
-        except ConfinedReadRefusedError as exc:
-            raise InvalidRewardFile(f"cannot trust {trial_result.name}: {exc}") from exc
-        except OSError:
-            pass
     direct = trial / "verifier" / "reward.json"
     candidates = (
         [direct]
@@ -356,7 +352,10 @@ def read_reward_errors(
     job_dir: Path, *, trial_dir: Path | None = None
 ) -> dict[str, dict[str, object]]:
     """Collect every reward-error sidecar belonging to the newest trial."""
-    base = job_dir.resolve()
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return {}
     if trial_dir is not None:
         trial = (
             base / trial_dir.relative_to(job_dir)
@@ -384,7 +383,10 @@ _NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"
 
 def resolve_trial_dir(job_dir: Path) -> Path:
     """Resolve the newest completed Harbor trial before reading its artifacts."""
-    base = job_dir.resolve()
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return job_dir
     for result_path in _newest_first(base.rglob("result.json")):
         relative = result_path.relative_to(base)
         if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):
@@ -394,8 +396,8 @@ def resolve_trial_dir(job_dir: Path) -> Path:
                 read_confined_text(result_path, root=base, encoding="utf-8")
             )
         except ConfinedReadRefusedError:
-            # Keep a refused result.json as the selection boundary so read_reward
-            # fails closed instead of falling back to an older trial or raw reward.
+            # Keep a refused result.json as the newest selection boundary so
+            # read_reward never borrows a reward from an older completed trial.
             return result_path.parent
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
@@ -417,7 +419,10 @@ def resolve_trial_dir(job_dir: Path) -> Path:
 
 def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
     """Resolve completed Harbor trial roots, newest first."""
-    base = job_dir.resolve()
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return ()
     trials: list[Path] = []
     for result_path in _newest_first(base.rglob("result.json")):
         relative = result_path.relative_to(base)

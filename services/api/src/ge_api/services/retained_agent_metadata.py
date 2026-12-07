@@ -134,6 +134,8 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
 
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     """Bound expected step agents before choosing a single root fallback."""
+    if isinstance(trial_dir, Path) and trial_dir.is_symlink():
+        return []
     steps_root = trial_dir / "steps"
     if isinstance(steps_root, Path) and steps_root.is_symlink():
         return []
@@ -199,11 +201,29 @@ def _retained_session_paths(
             entries.close()
 
 
+def _trial_boundary(agent_dir: TaskPath) -> TaskPath:
+    """Enclosing trial dir for ``<trial>/agent`` or ``<trial>/steps/<s>/agent``."""
+    if not isinstance(agent_dir, Path):
+        return agent_dir
+    if agent_dir.name == "agent" and agent_dir.parent.parent.name == "steps":
+        return agent_dir.parent.parent.parent
+    if agent_dir.name == "agent":
+        return agent_dir.parent
+    return agent_dir
+
+
 def _local_agent_dir_is_linked(agent_dir: TaskPath) -> bool:
-    """True when a local agent dir or its step parent is a symlink."""
-    return isinstance(agent_dir, Path) and (
-        agent_dir.is_symlink() or agent_dir.parent.is_symlink()
-    )
+    """True when any segment from the trial boundary through *agent_dir* is linked."""
+    if not isinstance(agent_dir, Path):
+        return False
+    boundary = _trial_boundary(agent_dir)
+    current = agent_dir
+    while True:
+        if current.is_symlink():
+            return True
+        if current == boundary or current.parent == current:
+            return False
+        current = current.parent
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
@@ -212,7 +232,7 @@ def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
         return None
     path = agent_dir / "trajectory.json"
     try:
-        with open_confined_bytes(path, root=agent_dir) as stream:
+        with open_confined_bytes(path, root=_trial_boundary(agent_dir)) as stream:
             payload = stream.read(_MAX_ATIF_BYTES + 1)
         if len(payload) > _MAX_ATIF_BYTES:
             return None
@@ -234,7 +254,7 @@ def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None
                 if path.is_file():
                     remaining -= path.stat().st_size
             else:
-                with open_confined_bytes(path, root=agent) as stream:
+                with open_confined_bytes(path, root=_trial_boundary(agent)) as stream:
                     remaining -= os.fstat(stream.fileno()).st_size
         except OSError:
             continue
@@ -285,7 +305,9 @@ def _session_metrics(
                     invalid_usage = True
                     break
                 budget.remaining_bytes -= size
-            with open_confined_text(path, encoding="utf-8") as session:
+            with open_confined_text(
+                path, root=_trial_boundary(agent_dir), encoding="utf-8"
+            ) as session:
                 if not isinstance(path, ManifestPath):
                     size = os.fstat(session.fileno()).st_size
                     if size > budget.remaining_bytes:
