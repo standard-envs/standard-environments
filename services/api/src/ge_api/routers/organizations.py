@@ -124,6 +124,9 @@ async def invite_to_organization(
                     interval_seconds=api.identity_sync_interval_seconds,
                 )
                 # The email has gone out, so a refusal below must not undo its record.
+                # Review finding (that leaves the WorkOS invitation open), left as is:
+                # it is the platform owner's own, People can revoke it, and a retry
+                # sends no second email.
                 await session.commit()
         return await organizations.invite(
             session, caller, organization_id, body.email, body.role
