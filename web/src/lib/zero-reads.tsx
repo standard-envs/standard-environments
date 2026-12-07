@@ -475,6 +475,41 @@ export function useZeroGithubOrganizations(enabled: boolean): ZeroGithubGrant[] 
   return useZeroRows<ZeroGithubGrant>("github-organizations", openGithubOrganizations, pickGithubGrant, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "githubOrganizations.own" });
 }
 
+/** One account's role in a billing organization, with the published name; no email is replicated. */
+export type ZeroBillingMember = { organizationId: string; userId: string; role: string; createdAt: number; user?: { displayName?: string | null } | null };
+/** One pending invitation to a billing organization; its email reaches the organization's members and the invited account. */
+export type ZeroBillingInvitation = { invitationId: string; organizationId: string; email: string; role: string; createdAt: number };
+/** One billing organization as the replica lists it, with the viewer's own member row, which an admin or dev without one in `internal` lacks. */
+export type ZeroBillingOrganization = { organizationId: string; name: string; kind: string; createdAt: number; members?: ZeroBillingMember[] };
+/** One organization with every member and pending invitation, as `billingOrganizations.detail` returns it. */
+export type ZeroBillingDetail = ZeroBillingOrganization & { invitations?: ZeroBillingInvitation[] };
+/** One invitation to the viewer's own email, with the organization that sent it. */
+export type ZeroReceivedInvitation = ZeroBillingInvitation & { organization?: ZeroBillingOrganization | null };
+
+/** The billing organizations the viewer may use, live. */
+const openUsableOrganizations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.usable({}), { ttl: 60 }) as FileView;
+/** A billing organization row unchanged; the page maps it to its shape. */
+const pickBillingOrganization = (row: ZeroBillingOrganization) => row;
+/** The viewer's usable billing organizations; an empty list is an answer. */
+export function useZeroUsableOrganizations(enabled: boolean): ZeroBillingOrganization[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroBillingOrganization>("billing-organizations-usable", openUsableOrganizations, pickBillingOrganization, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "billingOrganizations.usable" });
+}
+
+/** The invitations sent to the viewer's own email, live. */
+const openReceivedInvitations = (zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.received({}), { ttl: 60 }) as FileView;
+/** An invitation row unchanged; the page maps it to its shape. */
+const pickReceivedInvitation = (row: ZeroReceivedInvitation) => row;
+/** The invitations the viewer can accept; an empty list is an answer. */
+export function useZeroReceivedInvitations(enabled: boolean): ZeroReceivedInvitation[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows<ZeroReceivedInvitation>("billing-organizations-received", openReceivedInvitations, pickReceivedInvitation, enabled, { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "billingOrganizations.received" });
+}
+
+/** One billing organization's members and pending invitations, live; REST answers when the replica cannot. */
+export function useZeroOrganizationDetail(organizationId: string | undefined, enabled: boolean): ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.billingOrganizations.detail({ organizationId: organizationId as string }), { ttl: 60 }), [organizationId]);
+  return useZeroDisplay(organizationId, materialize, enabled, "billingOrganizations.detail") as ZeroBillingDetail | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+}
+
 /** One account as the owner reads it. Email is on this row, not on `people.names`. */
 export type ZeroPersonAccount = { userId: string; displayName: string | null; email: string | null;
   githubUsername: string | null; linkedinUrl: string | null; websiteUrl: string | null; role: string;

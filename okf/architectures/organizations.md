@@ -24,6 +24,12 @@ covers:
   - "packages/ge-core/tests/test_organizations_metering_label.py"
   - "services/worker/tests/test_organizations_metering.py"
   - "services/zero/tests/billing-organizations.test.ts"
+  - "web/src/app/(app)/settings/organizations.tsx"
+  - "web/src/app/(app)/settings/organizations.test.tsx"
+  - "web/src/data/organizations-client.ts"
+  - "web/src/data/organizations-hooks.ts"
+  - "web/src/data/organizations-hooks.test.ts"
+  - "services/api/src/ge_api/docs_seed/settings-billing-organizations.json"
 sources:
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"
@@ -255,11 +261,48 @@ For `received`, the query server reads the viewer's own `users.email`, which is 
 publication. The browser runs the same query with its session's email, so when the two
 differ it shows no invitations.
 
+## Settings › Organizations (step 3, STA-65)
+
+The tab is section id `organizations` in `web/src/app/(app)/settings/settings-sections.ts`,
+open to every signed-in account (`audience: "all"`), at `settings?section=organizations`.
+Settings → Task orgs (`task-orgs`, `okf/architectures/task-orgs.md`) is a separate tab, and
+the old alias that sent `?section=organizations` there is gone.
+
+The page (`organizations.tsx`) shows one card per organization, with its name, kind and
+the viewer's role.
+
+| Card | What shows |
+| --- | --- |
+| `shared` | Members with a role menu and Remove (owner only), Leave on the viewer's own row, pending invitations with their email and Withdraw (owner only), and an Invite by email field with a role menu (owner only) |
+| `personal` | The name, kind and role. No member read is made |
+| `internal` | The name and kind. No member read is made, because the list is a 404 for everyone |
+
+A create form sits above the cards, and an Invitations to you list with Accept appears
+when the viewer's stored email has any. The page offers only what the viewer's role
+permits, and the API still decides each change: a refusal (409, 403, 503) shows its
+`detail` in one red line, a message several failed reads and writes share shows once, and typed
+text stays in place. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
+(its own slug, because `settings-organizations` is still the Task orgs guide), and its
+target keys are `settings-organizations`, `-create`, `-invitations` and `-members`.
+
+**Reads.** Zero answers first: `useBillingOrganizations` merges `billingOrganizations.usable`
+(the viewer's role is their own member row) with `.received`, and each shared card's
+`useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
+`GET /organizations/{id}/members`) answers only when no replica does, and again once, a
+single `PENDING_WRITE_MS` after a write the replica has not shown. Nothing re-reads on a
+timer. The browser runs `received` only when the identity carries an email. Local
+`dev_header` sign-in has none, so there the list (organizations and invitations) reads
+`GET /organizations`, and each card's members still read Zero.
+
+**Writes** go to the `/organizations` routes. Each answer stays over the replica's rows
+until the replica shows it (create, accept, invite, withdraw, role change, remove or
+leave), then the page refreshes the read once.
+
+Accepting needs an email WorkOS has verified, and local sign-in is `dev_header`, so a local
+run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
+
 ## Rollout boundary
 
-A launch request accepts `organization_id`, but no page sends it or reads the Zero
-queries yet. Still to come: the launch chooser, organization-visible runs, Settings →
-Compute usage grouping by organization, per-user invoice line items, and a billing
-Settings tab at `settings?section=organizations`. That URL still opens the task-org tab,
-now named Settings → Task orgs (section id `task-orgs`,
-`okf/architectures/task-orgs.md`), until the billing tab ships.
+A launch request accepts `organization_id`, but no page sends it yet. Still to come: the
+launch chooser, organization-visible runs, Settings → Compute usage grouping by
+organization, and per-user invoice line items.

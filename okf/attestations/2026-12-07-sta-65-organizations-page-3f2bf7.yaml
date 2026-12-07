@@ -1,0 +1,70 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:53.228604Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then checked its new Settings \u203a Organizations section against organizations.tsx, organizations-hooks.ts, organizations-client.ts, settings-sections.ts and the billingOrganizations queries in services/zero/src/queries.ts. Accept's success path was not run."
+  details: "STA-65-F: added the Settings \u203a Organizations section, the covers rows for the page, client, hooks and guide, and rewrote the Rollout boundary now that the tab exists."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:15:44.617618Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md, which each depends on, changed. Searched both for billingOrganizations, Billing organizations, settings-organizations, section=organizations and 'no page asks' and found no match. The rest of each note was not read."
+  details: "STA-65-F: zero-display-sync.md's Billing organizations paragraph now says Settings \u2192 Organizations reads the billing queries; neither note covers them."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:15:44.617618Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md, which each depends on, changed. Searched both for billingOrganizations, Billing organizations, settings-organizations, section=organizations and 'no page asks' and found no match. The rest of each note was not read."
+  details: "STA-65-F: zero-display-sync.md's Billing organizations paragraph now says Settings \u2192 Organizations reads the billing queries; neither note covers them."

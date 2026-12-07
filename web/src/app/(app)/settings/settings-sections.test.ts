@@ -51,8 +51,15 @@ describe("settings sections", () => {
   });
 });
 
-it("opens Task orgs from the old organizations link", () => {
-  expect(settingsSectionFrom("organizations")).toBe("task-orgs");
+it("opens Organizations, not Task orgs, from the organizations link", () => {
+  expect(settingsSectionFrom("organizations")).toBe("organizations");
+  expect(settingsSectionHref("organizations")).toBe("/settings?section=organizations");
+});
+
+it("shows Organizations to every account, since each has a personal one and the routes take any session", () => {
+  const organizations = SETTINGS_SECTIONS.find((section) => section.id === "organizations");
+  expect(organizations).toMatchObject({ label: "Organizations", audience: "all" });
+  expect(sectionVisibleTo("all", { isAdmin: false, isOwner: false, canWrite: false })).toBe(true);
 });
 
 it("sends a retired Private skill revisions link to the default section", () => {
