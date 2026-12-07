@@ -1,0 +1,14 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/codex-no-agents"
+  at: "2026-12-07T16:06:48.982819Z"
+  kind: reread
+  status: pass
+  method: "Read item 20 against CLAUDE.md Tests rule 8 as changed in this PR; the rest of the note was not reread."
+  details: "A Codex session that cannot write the test names it in the PR body instead of handing it to a Luna agent."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/codex-no-agents"
+  at: "2026-12-07T16:06:50.175761Z"
+  kind: reread
+  status: pass
+  method: "Read the first paragraph of Codex review and verification against CLAUDE.md Codex workflow rules 1 to 5 as changed in this PR; the rest of the note was not reread."
+  details: "Codex sessions start no agents unless the principal asks; the Git rule 6 review is the exception."

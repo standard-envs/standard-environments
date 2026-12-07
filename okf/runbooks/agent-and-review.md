@@ -111,9 +111,9 @@ The rules are in `CLAUDE.md`:
     such record is removed, never built around (`CLAUDE.md` Code rule 12, 2026-11-12).
 20. Never write a tautological test, one that still passes when the code under test is broken;
     a session that cannot write one catching a real break writes none and hands the test to a
-    Haiku subagent (Luna in Codex; an exception to Agents rule 1) that follows the
-    `test-driven-development` skill and checks its work with `test-guard` (`CLAUDE.md` Tests
-    rule 8, 2026-11-16).
+    Haiku subagent (an exception to Agents rule 1; a Codex session hands it to no one and
+    names the missing test in the PR body) that follows the `test-driven-development` skill
+    and checks its work with `test-guard` (`CLAUDE.md` Tests rule 8, 2026-11-16).
 21. A PR's fifth review round is its last (2026-11-16: PRs were taking whole days of review
     rounds): the session stops pushing fixes to it, tells the principal it is ready to merge
     and which valid findings remain (or merges it with their permission), and fixes those
