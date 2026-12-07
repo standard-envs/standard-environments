@@ -832,6 +832,35 @@ def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_returns_error(ren
     assert len(mailbox.posted) == 2
 
 
+def test_the_day_between_notices_starts_when_slack_took_the_last_one(renew, mailbox, monkeypatch) -> None:
+    """A minute spent on Gmail's refusal does not bring the next notice forward."""
+    clock = [datetime(2026, 12, 7, tzinfo=UTC)]
+    refuse = renew.__globals__["gmail_client"]
+
+    class Clock(datetime):
+        """The renewal's clock, which only this test moves."""
+
+        @classmethod
+        def now(cls, tz=None) -> datetime:  # noqa: ANN001
+            """The time this test set."""
+            return clock[0]
+
+    def slow(secrets):  # noqa: ANN001, ANN202
+        """Gmail refuses after a minute."""
+        clock[0] += timedelta(minutes=1)
+        return refuse(secrets)
+
+    monkeypatch.setitem(renew.__globals__, "datetime", Clock)
+    monkeypatch.setitem(renew.__globals__, "gmail_client", slow)
+    mailbox.down = True
+    told = renew(_context()).state["renew-slack-alerted-at"]
+    clock[0] += timedelta(days=1, seconds=-1)
+    base = _context()
+    state = {**base.state, "renew-slack-alerted-at": StateEntry(told, clock[0])}
+    renew(TriggerContext(base.plugin, base.project, state, base.token))
+    assert len(mailbox.posted) == 1
+
+
 def test_a_notice_slack_cannot_take_leaves_gmails_refusal_and_records_no_alert(renew, mailbox, caplog) -> None:
     """A failed Slack post does not record renew-slack-alerted-at and keeps Gmail's error."""
     mailbox.down, mailbox.slack_down = True, True

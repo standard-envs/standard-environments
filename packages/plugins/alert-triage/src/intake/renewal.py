@@ -67,7 +67,7 @@ def renew(context: TriggerContext) -> RenewResult:
             ):
                 # Review: "a stale failure restores the marker" was shown invalid: that
                 # failure also makes the watch due now, and a success then clears it.
-                state[SLACK_ALERTED_AT_KEY] = now.isoformat()
+                state[SLACK_ALERTED_AT_KEY] = datetime.now(UTC).isoformat()
             return RenewResult(state=state, error=error)
     return RenewResult(state=watch_state(context.state, (expires_at - RENEW_LEAD).isoformat()))
 
