@@ -392,6 +392,8 @@ class GeDockerClient(DockerClient):
                     hub_ip, link_gw = hub_session._attach_link_network(link_net)
                 except Exception:
                     with contextlib.suppress(Exception):
+                        hub_session._detach_link_network(link_net)
+                    with contextlib.suppress(Exception):
                         link_net.remove()
                     raise
                 hub_link = _HubLink(
@@ -659,11 +661,17 @@ class GeDockerSession(DockerSession):
                 raise RuntimeError("cannot attach agent link to destroyed hub")
             self._disconnect_none_unlocked()
             link_net.connect(self._owner)
-            hub_ip = _container_ip_on_network(self._owner, link_net.name)
-            link_gw = _network_gateway(link_net)
-            self._attached_links[link_net.name] = (link_net, link_gw)
-            if self._current_policy is not None:
-                self._apply_bypass_unlocked()
+            try:
+                hub_ip = _container_ip_on_network(self._owner, link_net.name)
+                link_gw = _network_gateway(link_net)
+                self._attached_links[link_net.name] = (link_net, link_gw)
+                if self._current_policy is not None:
+                    self._apply_bypass_unlocked()
+            except Exception:
+                self._attached_links.pop(link_net.name, None)
+                with contextlib.suppress(Exception):
+                    link_net.disconnect(self._owner, force=True)
+                raise
             return hub_ip, link_gw
 
     def _detach_link_network(self, link_net: Any) -> None:

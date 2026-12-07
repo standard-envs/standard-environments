@@ -247,6 +247,16 @@ def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
                     await asyncio.shield(self._ge_source_builder.close())
                     self._ge_source_builder = None
 
+        def agent_policy(self, policy: Any, name: str | None = None) -> Any:
+            """Unwrap Harbor 0.28 `PolicyResolution` from upstream `agent_policy`."""
+            res = super().agent_policy(policy, name)
+            return getattr(res, "policy", res)
+
+        def hub_policy(self, policy: Any) -> Any:
+            """Unwrap Harbor 0.28 `PolicyResolution` from upstream `hub_policy`."""
+            res = super().hub_policy(policy)
+            return getattr(res, "policy", res)
+
     _SUBCLASS_CACHE[team_cls] = _GeSourceAwareTeamEnvironment
     return _GeSourceAwareTeamEnvironment
 

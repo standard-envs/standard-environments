@@ -741,3 +741,64 @@ def test_team_environment_helpers_and_delegation(
     for bad_orch in ("../evil.py", "local.py", "/abs/path.py"):
         with pytest.raises(ValueError, match="bundled strategy"):
             admit_team_agent_kwargs({"orchestration": bad_orch})
+
+
+def test_failed_hub_attach_detaches_and_removes_link_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hub policy failure on link attach detaches hub and removes link."""
+    client, fake_docker, types_mod, _backend_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+    from bespokelabs.sandbox.exceptions import SandboxCreationError
+
+    hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
+    hub.expose_port(8080)
+
+    orig_exec = hub._owner.exec_run
+
+    def _fail_bypass(cmd: list[str], **kw: Any) -> Any:
+        """Fail when updating hub bypass rules on agent link attach."""
+        if cmd[:2] == ["network-policy", "bypass"]:
+            return _FakeExecResult(1, b"", b"simulated bypass failure")
+        return orig_exec(cmd, **kw)
+
+    hub._owner.exec_run = _fail_bypass
+
+    orig_create = fake_docker.networks.create
+
+    def _strict_create(
+        name: str, *, driver: str = "bridge", internal: bool = False
+    ) -> _FakeNetwork:
+        """Return a fake network that refuses remove() while endpoints remain."""
+        net = orig_create(name, driver=driver, internal=internal)
+        orig_remove = net.remove
+
+        def _strict_remove() -> None:
+            """Raise if any container is still connected."""
+            if net.connected:
+                raise RuntimeError(f"network {net.name} has active endpoints")
+            orig_remove()
+
+        net.remove = _strict_remove  # type: ignore[method-assign]
+        return net
+
+    fake_docker.networks.create = _strict_create  # type: ignore[method-assign]
+
+    with pytest.raises(SandboxCreationError, match="simulated bypass failure"):
+        client.create(
+            SandboxConfig(
+                network=NetworkPolicy("allowlist", domains=(hub._hub_hostname,))
+            )
+        )
+
+    assert hub._attached_links == {}
+    link_nets = [
+        n
+        for name, n in fake_docker.created_networks.items()
+        if name.startswith("ge-team-link-")
+    ]
+    assert len(link_nets) == 1
+    assert link_nets[0].connected == []
+    assert link_nets[0].removed is True
+    hub.destroy()

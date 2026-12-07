@@ -502,3 +502,71 @@ async def test_ge_team_environment_runs_task_image_builder_before_start(
     assert events[1] == ("start", False, "sha256:built-isolated-main")
     assert ("stop", True) in events
     assert ("close", True) in events
+
+
+def test_team_vm_resources_includes_larger_in_place_verifier_requirement() -> None:
+    """A team task with a larger in-place verifier sizes at least to it."""
+    task = DeclaredTask(
+        cpus=16,
+        memory_mib=65536,
+        task_cpus=1,
+        task_memory_mib=1024,
+        grader_cpus=16,
+        grader_memory_mib=65536,
+    )
+    cpus, mem = team_vm_resources(task, n_agents=2)
+    assert cpus >= 16
+    assert mem >= 65536
+    assert sized_for(
+        "n2-standard-4", cpus, mem, at_once=1, declared=True, reserve=True
+    ) in {
+        "n2-standard-32",
+        "n2-highmem-16",
+    }
+
+
+def test_ge_team_environment_unwraps_policy_resolution_from_upstream_methods(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`agent_policy` and `hub_policy` unwrap Harbor 0.28 `PolicyResolution` objects."""
+    import types as pytypes
+
+    from harbor.models.task.config import NetworkMode, NetworkPolicy
+    from harbor.trial.network_policy import PolicyResolution
+    from test_ge_docker_backend import _install_fake_bespokelabs
+
+    from ge_core.harbor.team_environment import GeTeamEnvironment
+
+    _install_fake_bespokelabs(monkeypatch)
+
+    class _FakeTeamEnv:
+        """Stub returning Harbor 0.28 PolicyResolution from agent_policy/hub_policy."""
+
+        def __init__(self, **_kwargs: Any) -> None:
+            """Accept arbitrary kwargs."""
+            return
+
+        def agent_policy(self, policy: NetworkPolicy, name: str | None = None) -> Any:
+            """Return a wrapped PolicyResolution like upstream with_hosts on 0.28."""
+            del name
+            return PolicyResolution(policy)
+
+        def hub_policy(self, policy: NetworkPolicy) -> Any:
+            """Return a wrapped PolicyResolution like upstream with_hosts on 0.28."""
+            return PolicyResolution(policy)
+
+    fake_mah = pytypes.ModuleType("multi_agent_harness")
+    fake_harbor = pytypes.ModuleType("multi_agent_harness.harbor")
+    fake_env = pytypes.ModuleType("multi_agent_harness.harbor.environment")
+    fake_env.TeamEnvironment = _FakeTeamEnv  # type: ignore[attr-defined]
+    for name, module in (
+        ("multi_agent_harness", fake_mah),
+        ("multi_agent_harness.harbor", fake_harbor),
+        ("multi_agent_harness.harbor.environment", fake_env),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    env: Any = GeTeamEnvironment(n_agents=2)
+    pol = NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["hub.local"])
+    assert env.agent_policy(pol, "agent-1") == pol
+    assert env.hub_policy(pol) == pol

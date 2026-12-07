@@ -331,8 +331,12 @@ def team_vm_resources(
     eff_hub_cpus = hub_cpus if hub_cpus and hub_cpus > 0 else agent_cpus
     eff_hub_mem = hub_memory_mib if hub_memory_mib and hub_memory_mib > 0 else agent_mem
     return (
-        n_agents * agent_cpus + eff_hub_cpus,
-        n_agents * agent_mem + eff_hub_mem,
+        max(n_agents * agent_cpus + eff_hub_cpus, task.cpus, task.grader_cpus),
+        max(
+            n_agents * agent_mem + eff_hub_mem,
+            task.memory_mib,
+            task.grader_memory_mib,
+        ),
     )
 
 
