@@ -879,7 +879,7 @@ async def test_ge_team_environment_resolves_frozen_images_for_hub_agents_and_ver
 
 
 def test_prime_docker_nft_tables_uses_unique_name_and_skips_rm_on_create_failure(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """`_prime_docker_nft_tables` uses unique names and only removes created nets."""
     import importlib.util
@@ -932,3 +932,6 @@ def test_prime_docker_nft_tables_uses_unique_name_and_skips_rm_on_create_failure
     mod._prime_docker_nft_tables("ge-minimal:0.1.0")
     assert len(calls) == 1
     assert calls[0][:3] == ["docker", "network", "create"]
+    err = capsys.readouterr().err
+    assert "failed to create nft prime network" in err
+    assert "exists" in err

@@ -1,35 +1,35 @@
 - note: "okf/architectures/harbor-fork-chain.md"
   by: "agent9/sta-571-team-runner-followup"
-  at: "2026-12-07T22:12:34.441071Z"
+  at: "2026-12-07T22:20:00.293441Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: diff inspection against origin/main"
-  details: "Follow-up moves /opt/ge/hub-runtime.tar into gcpbatch target and adds a comment in local_runner.py; these 5 architecture/runbook contracts are unchanged."
+  method: "Dependency-only: Searched git diff origin/main..HEAD across images/batch-runner/Dockerfile, packages/ge-core/src/ge_core/harbor/ge_docker_backend.py, packages/ge-core/src/ge_core/adapters/local_runner.py, and scripts/verify_team_docker_isolation.py; did not re-read these five notes."
+  details: "Follow-up moves /opt/ge/hub-runtime.tar into the gcpbatch Dockerfile stage, bounds _wait_sidecar_ready() to Harbor's 60 s egress sidecar readiness deadline, uses a unique prime network name in verify_team_docker_isolation.py, and adds OCR 4831605434 to the existing mixed-job comment in local_runner.py; two-vm-gcp-batch.md was updated and these five notes' contracts are unchanged."
 - note: "okf/architectures/live-events.md"
   by: "agent9/sta-571-team-runner-followup"
-  at: "2026-12-07T22:12:34.441071Z"
+  at: "2026-12-07T22:20:00.293441Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: diff inspection against origin/main"
-  details: "Follow-up moves /opt/ge/hub-runtime.tar into gcpbatch target and adds a comment in local_runner.py; these 5 architecture/runbook contracts are unchanged."
+  method: "Dependency-only: Searched git diff origin/main..HEAD across images/batch-runner/Dockerfile, packages/ge-core/src/ge_core/harbor/ge_docker_backend.py, packages/ge-core/src/ge_core/adapters/local_runner.py, and scripts/verify_team_docker_isolation.py; did not re-read these five notes."
+  details: "Follow-up moves /opt/ge/hub-runtime.tar into the gcpbatch Dockerfile stage, bounds _wait_sidecar_ready() to Harbor's 60 s egress sidecar readiness deadline, uses a unique prime network name in verify_team_docker_isolation.py, and adds OCR 4831605434 to the existing mixed-job comment in local_runner.py; two-vm-gcp-batch.md was updated and these five notes' contracts are unchanged."
 - note: "okf/architectures/platform-gateway.md"
   by: "agent9/sta-571-team-runner-followup"
-  at: "2026-12-07T22:12:34.441071Z"
+  at: "2026-12-07T22:20:00.293441Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: diff inspection against origin/main"
-  details: "Follow-up moves /opt/ge/hub-runtime.tar into gcpbatch target and adds a comment in local_runner.py; these 5 architecture/runbook contracts are unchanged."
+  method: "Dependency-only: Searched git diff origin/main..HEAD across images/batch-runner/Dockerfile, packages/ge-core/src/ge_core/harbor/ge_docker_backend.py, packages/ge-core/src/ge_core/adapters/local_runner.py, and scripts/verify_team_docker_isolation.py; did not re-read these five notes."
+  details: "Follow-up moves /opt/ge/hub-runtime.tar into the gcpbatch Dockerfile stage, bounds _wait_sidecar_ready() to Harbor's 60 s egress sidecar readiness deadline, uses a unique prime network name in verify_team_docker_isolation.py, and adds OCR 4831605434 to the existing mixed-job comment in local_runner.py; two-vm-gcp-batch.md was updated and these five notes' contracts are unchanged."
 - note: "okf/architectures/security-threat-model.md"
   by: "agent9/sta-571-team-runner-followup"
-  at: "2026-12-07T22:12:34.441071Z"
+  at: "2026-12-07T22:20:00.293441Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: diff inspection against origin/main"
-  details: "Follow-up moves /opt/ge/hub-runtime.tar into gcpbatch target and adds a comment in local_runner.py; these 5 architecture/runbook contracts are unchanged."
+  method: "Dependency-only: Searched git diff origin/main..HEAD across images/batch-runner/Dockerfile, packages/ge-core/src/ge_core/harbor/ge_docker_backend.py, packages/ge-core/src/ge_core/adapters/local_runner.py, and scripts/verify_team_docker_isolation.py; did not re-read these five notes."
+  details: "Follow-up moves /opt/ge/hub-runtime.tar into the gcpbatch Dockerfile stage, bounds _wait_sidecar_ready() to Harbor's 60 s egress sidecar readiness deadline, uses a unique prime network name in verify_team_docker_isolation.py, and adds OCR 4831605434 to the existing mixed-job comment in local_runner.py; two-vm-gcp-batch.md was updated and these five notes' contracts are unchanged."
 - note: "okf/runbooks/worker-loop.md"
   by: "agent9/sta-571-team-runner-followup"
-  at: "2026-12-07T22:12:34.441071Z"
+  at: "2026-12-07T22:20:00.293441Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: diff inspection against origin/main"
-  details: "Follow-up moves /opt/ge/hub-runtime.tar into gcpbatch target and adds a comment in local_runner.py; these 5 architecture/runbook contracts are unchanged."
+  method: "Dependency-only: Searched git diff origin/main..HEAD across images/batch-runner/Dockerfile, packages/ge-core/src/ge_core/harbor/ge_docker_backend.py, packages/ge-core/src/ge_core/adapters/local_runner.py, and scripts/verify_team_docker_isolation.py; did not re-read these five notes."
+  details: "Follow-up moves /opt/ge/hub-runtime.tar into the gcpbatch Dockerfile stage, bounds _wait_sidecar_ready() to Harbor's 60 s egress sidecar readiness deadline, uses a unique prime network name in verify_team_docker_isolation.py, and adds OCR 4831605434 to the existing mixed-job comment in local_runner.py; two-vm-gcp-batch.md was updated and these five notes' contracts are unchanged."

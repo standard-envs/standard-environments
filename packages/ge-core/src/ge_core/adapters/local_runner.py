@@ -658,10 +658,11 @@ class LocalHarborRunner:
         agents = config.get("agents", [])
         if not isinstance(agents, list):
             raise UnsafeModelRoute("Harbor agents must be a list")
-        # Review finding (headless Claude, 2026-12-07) asked to refuse mixed
-        # team/non-team jobs; declined per Code rule 14 (no unrequested refusal).
-        # is_team_job_config requires all agents to be team-agent so mixed jobs
-        # stay on the default environment path.
+        # Review findings (headless Claude & PR 3659 OCR 4831605434, 2026-12-07)
+        # asked to refuse mixed team/non-team jobs; declined per Code rule 14
+        # (no unrequested refusal). Harbor carries one shared environment block,
+        # so is_team_job_config requires all agents to be team-agent and mixed
+        # lists stay on the default environment path.
         for agent in agents:
             if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
                 raise UnsafeModelRoute("Harbor agent entry must name a harness")
@@ -701,10 +702,6 @@ class LocalHarborRunner:
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             if agent["name"] == TEAM_AGENT_NAME:
-                # Review note (PR 3659, OCR 4831605434): Harbor carries one shared
-                # environment per job, so mixed team-agent + ordinary-agent lists
-                # stay on the ordinary environment without adding a submission
-                # refusal (Code rule 14).
                 agent["import_path"] = TEAM_AGENT_IMPORT_PATH
             else:
                 binding = custom_agent_binding(agent["name"])
