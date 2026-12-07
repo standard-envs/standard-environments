@@ -3,6 +3,7 @@ milliseconds of each phase and kind of work, and for a timed housekeeping row's 
 
 from __future__ import annotations
 
+import logging
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
@@ -93,6 +94,16 @@ ROW_FIELDS: dict[str, tuple[tuple[Counted, ...], tuple[Lapped, ...]]] = {
         (*get_args(SweepStep), *get_args(LaneStep)),
     ),
 }
+
+
+@contextmanager
+def startup_pass(line: logging.Logger, name: str) -> Iterator[None]:
+    """Log elapsed wall time once a startup pass completes."""
+    started = time.monotonic()
+    yield
+    line.info(
+        "startup pass done pass=%s seconds=%.3f", name, time.monotonic() - started
+    )
 
 
 @contextmanager
