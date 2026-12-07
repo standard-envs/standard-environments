@@ -1074,10 +1074,10 @@ no transitive dependency versions change.
 
 ## 2026-12-07 draft pin move for agent token reporting (`F-agent-token-gap`)
 
-The pin moved temporarily from `463b2365` (`patched/v0.28.0`) to `32b8818f` (`fix/agent-token-gap`,
+The pin moved temporarily from `463b2365` (`patched/v0.28.0`) to `88191333` (`fix/agent-token-gap`,
 `harbor-patches#128`, `F-agent-token-gap` / `STA-521`) for gateway smoke verification prior to
 merging `harbor-patches#128`. `packages/ge-core/pyproject.toml`, `packages/ge-criteria/pyproject.toml`,
-and `uv.lock` move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `32b8818f`);
+and `uv.lock` move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `88191333`);
 no transitive dependency versions change.
 
 - **`swe-agent`** (`11a33102`): reads `tokens_sent`, `tokens_received`, and `instance_cost` from
@@ -1085,17 +1085,18 @@ no transitive dependency versions change.
 - **`hermes`** (`1aade483`): falls back to top-level session totals (`input_tokens +
   cache_read_tokens + cache_write_tokens`, `output_tokens`, `cache_read_tokens`) when per-message
   `usage` is absent, and propagates `n_cache_tokens` and resume deltas.
-- **`mcode`** (`3688c7fa`, `32b8818f`): parses `schemaVersion: 1` `mcode.jsonl` (`item.completed`,
-  `turn.completed`, `exec.completed`) alongside legacy `type == "message"`, writes ATIF
-  `trajectory.json`, and guards usage-only logs with no steps.
+- **`mcode`** (`3688c7fa`, `32b8818f`, `88191333`): parses `schemaVersion: 1` `mcode.jsonl`
+  (`item.completed`, `turn.completed`, `exec.completed`) alongside legacy `type == "message"`, writes
+  ATIF `trajectory.json`, guards usage-only logs with no steps, and ignores empty `usage: {}` dicts.
 - **`vibe`** (`be4d25b9`, `32b8818f`): discovers unified sessions under `vibe-home/logs/session/unified/<id>/`,
   parses `journal/*.jsonl` steps and `listing-summary.json` / `projection-state.json` `tokenUsage`,
   and falls back to unified `tokenUsage` when journals produce no steps.
-- **`aider`** (`874483e3`, `32b8818f`): implements `populate_context_post_run` over
-  `aider.chat.history.md` (with `aider.txt` fallback) for `Tokens:`/`Cost:` metrics, writes ATIF
-  `trajectory.json`, and tracks resume deltas across `# aider chat started at ` blocks.
+- **`aider`** (`874483e3`, `32b8818f`, `88191333`): implements `populate_context_post_run` over
+  `aider.chat.history.md` (with `aider.txt` fallback) for anchored `> Tokens:`/`> Cost:` metrics,
+  writes ATIF `trajectory.json` without turning auth errors into agent steps, and tracks resume
+  deltas across `# aider chat started at ` blocks.
 - **`openclaw`** (`cf8deb78`, `32b8818f`): parses `--json` envelopes followed by trailing log lines
   (requiring envelope keys so truncated fragments and log objects are ignored) and defaults
   `compat.supportsUsageInStreaming=true` on custom `baseUrl` OpenAI-completions entries.
-- Unit-tested in Harbor (`5063 passed, 256 skipped` in `tests/unit/agents/installed/`); gateway
+- Unit-tested in Harbor (`5066 passed, 256 skipped` in `tests/unit/agents/installed/`); gateway
   smokes on beast pending.

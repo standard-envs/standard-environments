@@ -450,9 +450,13 @@ build does not constitute a cloud rollout.
 ## Harbor 0.28 pin (2026-12-05)
 
 GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
-STA-377; GE's port is STA-378), now updated to `463b2365` (`patched/v0.28.0`,
-harbor-patches#127, `F-agent-install-drift`). [Harbor fork pin history](harbor-fork-pin-history.md)
-holds the error-policy, environment, and agent install-drift changes. For harnesses:
+STA-377; GE's port is STA-378), moved to `463b2365` (`harbor-patches#127`,
+`F-agent-install-drift`), and now carries the draft pin `88191333` (`harbor-patches#128`,
+`fix/agent-token-gap`, `F-agent-token-gap` / `STA-521`). [Harbor fork pin history](harbor-fork-pin-history.md)
+holds the error-policy, environment, install-drift, and token-reporting changes (`aider` and
+`mcode` now emit ATIF `trajectory.json` and `AgentContext` usage; `swe-agent`, `hermes`, `vibe`,
+and `openclaw` populate token/cache metrics from `model_stats`, session totals, unified stores,
+and trailing-log / streaming-usage envelopes, updating `openclaw`'s launch command and config). For harnesses:
 
 - **Two new agents (STA-478).** `opencode-v2` installs the official `@opencode/cli`
   2.x separately from `opencode`. Its inherited model connection and V2 provider
