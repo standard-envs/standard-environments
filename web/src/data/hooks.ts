@@ -772,6 +772,12 @@ function configuredQueryRetry(client: QueryClient, queryKey: readonly unknown[],
   return typeof retry === "function" ? retry(failures, error) : retry === true || (retry !== false && failures < retry);
 }
 
+/** A refused release was already refreshed by the API; retain configured retries for other errors. */
+function retryCardRead(client: QueryClient, queryKey: readonly unknown[], version: string | undefined, failures: number, error: Error): boolean {
+  return !(version && error instanceof api.ApiRequestError && error.status === 422)
+    && configuredQueryRetry(client, queryKey, failures, error);
+}
+
 /** Only the first load keeps the client default of two tries, and every read after the first outcome tries once.
  *  It reads the query's own success and error counts, so a re-read queued before the next render obeys too. */
 function firstLoadRetries(client: QueryClient, queryKey: readonly unknown[], failures: number, error: Error): boolean {
@@ -1216,6 +1222,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
         queryKey,
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           readCardRow(queryClient, devUserId, pick, credentials, signal, pluginPicks),
+        retry: (failures: number, error: Error) => retryCardRead(queryClient, queryKey, pick.harnessVersion, failures, error),
         staleTime: 0,
         // A row the pick has just read stays cached on mount; an invalidated
         // row refetches once so returning after refresh never stays stalled.
@@ -1248,12 +1255,14 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     // Always a fresh read (staleTime 0); an in-flight one is shared. The selector adds
     // or moves a target from the row this resolves with, read naming its sign-in.
     (name: string, credentialId = "", version?: string) => {
+      const queryKey = queryKeys.agentModels(devUserId, name, version, pluginPicks, credentialId);
       return queryClient.fetchQuery({
-        queryKey: queryKeys.agentModels(devUserId, name, version, pluginPicks, credentialId),
+        queryKey,
         queryFn: ({ signal }) =>
           readCardRow(
             queryClient, devUserId, { harness: name, harnessVersion: version }, credentialId,
             signal, pluginPicks),
+        retry: (failures, error) => retryCardRead(queryClient, queryKey, version, failures, error),
         staleTime: 0,
       });
     },
