@@ -207,19 +207,22 @@ it.each(["Standard custom", "Model"] as const)("asks for an allowed %s board aga
   expect(table()).not.toBeNull();
 });
 
-it.each(["Standard custom", "Standard dataset"] as const)("shows a %s board again on one Try again after its list and page were both refused", async (kind) => {
+it.each([
+  ["Standard custom", "Try again"], ["Standard dataset", "Try again"], ["Model", "Retry model group settings"], ["Model", "Retry model group leaderboard"],
+] as const)("shows a %s board again on one %s after its list and page were both refused", async (kind, button) => {
   synced.zero = pageReplica(() => undefined);
   let allowed = false;
   const { reads } = serve(() => allowed ? undefined : refusal());
   mount(<Board kind={kind} />, true);
-  await screen.findByRole("button", { name: "Try again" });
+  await screen.findByRole("button", { name: button });
   await settle();
 
   allowed = true;
   const made = reads.length;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: button }));
   await settle();
-  expect(reads.slice(made)).toEqual([`${ID} summary`, `${ID} page`]);
+  // Model groups read their setup again at every page change, this one included.
+  expect(reads.slice(made)).toEqual([`${ID} summary`, `${ID} page`, ...(kind === "Model" ? [`${ID} summary`] : [])]);
   expect(table()).not.toBeNull();
 });
 
