@@ -96,6 +96,14 @@ from ge_core.harbor.task_env import (
     job_required_host_vars,
     verifier_fills,
 )
+from ge_core.harbor.team_environment import (
+    TEAM_AGENT_IMPORT_PATH,
+    TEAM_AGENT_NAME,
+    TEAM_ENVIRONMENT_IMPORT_PATH,
+    admit_team_agent_kwargs,
+    is_team_job_config,
+    team_environment_kwargs,
+)
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
@@ -650,42 +658,55 @@ class LocalHarborRunner:
         agents = config.get("agents", [])
         if not isinstance(agents, list):
             raise UnsafeModelRoute("Harbor agents must be a list")
+        # Review finding (headless Claude, 2026-12-07) asked to refuse mixed
+        # team/non-team jobs; declined per Code rule 14 (no unrequested refusal).
+        # is_team_job_config requires all agents to be team-agent so mixed jobs
+        # stay on the default environment path.
         for agent in agents:
             if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
                 raise UnsafeModelRoute("Harbor agent entry must name a harness")
             if not _flat_scalar_mapping(agent.get("kwargs")):
                 raise UnsafeModelRoute("Harbor agent kwargs must be flat scalars")
             if agent.get("kwargs"):
-                version = _admit_harness_version(agent["name"], agent["kwargs"])
-                other, continuation = split_continuation_kwargs(
-                    agent["name"], agent["kwargs"]
-                )
-                # Declared, policy-admitted options reach Harbor (2026-09-14), plus
-                # the continuation row's exact shape when the job recorded it, and
-                # the run's sampling for an agent whose row takes it.
-                try:
-                    other, sampling = split_sampling_kwargs(agent["name"], other)
-                    agent["kwargs"] = {
-                        **admit_launch_options(agent["name"], other),
-                        **sampling,
-                    }
-                    if continuation:
-                        if agent["name"] not in _continuation_applied(config):
-                            raise LaunchOptionRefused(
-                                f"{agent['name']} continuation is not recorded"
+                if agent["name"] == TEAM_AGENT_NAME:
+                    try:
+                        agent["kwargs"] = admit_team_agent_kwargs(agent["kwargs"])
+                    except ValueError as exc:
+                        raise UnsafeModelRoute(str(exc)) from exc
+                else:
+                    version = _admit_harness_version(agent["name"], agent["kwargs"])
+                    other, continuation = split_continuation_kwargs(
+                        agent["name"], agent["kwargs"]
+                    )
+                    # Declared, policy-admitted options reach Harbor (2026-09-14), plus
+                    # the continuation row's exact shape when the job recorded it, and
+                    # the run's sampling for an agent whose row takes it.
+                    try:
+                        other, sampling = split_sampling_kwargs(agent["name"], other)
+                        agent["kwargs"] = {
+                            **admit_launch_options(agent["name"], other),
+                            **sampling,
+                        }
+                        if continuation:
+                            if agent["name"] not in _continuation_applied(config):
+                                raise LaunchOptionRefused(
+                                    f"{agent['name']} continuation is not recorded"
+                                )
+                            agent["kwargs"].update(
+                                admit_continuation_kwargs(agent["name"], continuation)
                             )
-                        agent["kwargs"].update(
-                            admit_continuation_kwargs(agent["name"], continuation)
-                        )
-                except LaunchOptionRefused as exc:
-                    raise UnsafeModelRoute(str(exc)) from exc
-                agent["kwargs"].update(version)
+                    except LaunchOptionRefused as exc:
+                        raise UnsafeModelRoute(str(exc)) from exc
+                    agent["kwargs"].update(version)
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
-            binding = custom_agent_binding(agent["name"])
-            if binding is not None:
-                load_custom_agent_class(binding)
-                agent["import_path"] = binding.import_path
+            if agent["name"] == TEAM_AGENT_NAME:
+                agent["import_path"] = TEAM_AGENT_IMPORT_PATH
+            else:
+                binding = custom_agent_binding(agent["name"])
+                if binding is not None:
+                    load_custom_agent_class(binding)
+                    agent["import_path"] = binding.import_path
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
@@ -697,15 +718,28 @@ class LocalHarborRunner:
             self._source_image_builds
             or "source_build_images" in spec.environment_kwargs
         )
-        environment["import_path"] = (
-            "ge_core.harbor.source_environment:SourceDockerEnvironment"
-            if source_image_builds
-            else (
-                "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
-                if environment["type"] == "docker"
-                else None
+        team_job = is_team_job_config(config)
+        if team_job:
+            # Team jobs use GeTeamEnvironment on gcpbatch/docker (handling both
+            # frozen digest aliases and on_demand isolated source builds).
+            # Review note (PR 3659, OCR 4830811805): LocalHarborRunner owns no
+            # egress-sidecar registry ref; GcpBatchRunner._platform_images()
+            # unconditionally stages sidecar_local_name() on every Batch VM, and
+            # _stage_frozen_images() already stages any sidecar passed in images.
+            environment["import_path"] = TEAM_ENVIRONMENT_IMPORT_PATH
+            environment["kwargs"] = team_environment_kwargs(
+                environment.get("kwargs") or {}
             )
-        )
+        else:
+            environment["import_path"] = (
+                "ge_core.harbor.source_environment:SourceDockerEnvironment"
+                if source_image_builds
+                else (
+                    "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
+                    if environment["type"] == "docker"
+                    else None
+                )
+            )
         setup_hosts = list(environment.get("extra_allowed_hosts") or [])
         model_hosts: set[str] = set()
         # Harbor applies these hosts only to allowlist and no-network tasks, whether
@@ -717,12 +751,19 @@ class LocalHarborRunner:
         for agent in agents:
             if agent["name"] in {"oracle", "nop"}:
                 continue
-            hosts = run_hosts(agent["name"], agent.get("model_name"), endpoints)
+            host_agent = (
+                (agent.get("kwargs") or {}).get("harness")
+                if agent["name"] == TEAM_AGENT_NAME
+                else agent["name"]
+            )
+            if not host_agent or host_agent in {"oracle", "nop"}:
+                continue
+            hosts = run_hosts(host_agent, agent.get("model_name"), endpoints)
             if hosts is None:
                 if not source_image_builds:
                     continue  # a prebuilt task runs it as before, with nothing added
                 raise UnsafeModelRoute(
-                    f"Source builds have no host coverage for {agent['name']}"
+                    f"Source builds have no host coverage for {host_agent}"
                 )
             setup_hosts.extend(hosts.setup)
             model_hosts.update(hosts.inference)
@@ -743,6 +784,11 @@ class LocalHarborRunner:
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],
             }
+        frozen_aliases = {
+            alias: ref
+            for alias, ref in frozen_images(spec.environment_kwargs).items()
+            if alias != ref
+        }
         if source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -756,21 +802,20 @@ class LocalHarborRunner:
                     self._source_build_registry_token_path
                 ),
             }
-        elif environment["type"] == "docker" and (
-            aliases := {
-                alias: ref
-                for alias, ref in frozen_images(spec.environment_kwargs).items()
-                if alias != ref
-            }
-        ):
+        elif not team_job and environment["type"] == "docker" and frozen_aliases:
             # The daemon is shared: builds and services read the digest, never the tag.
             # Review (Codex, PR 666) asked that admission also find aliases in files
             # with `!reset`/`!override`. Not here: that parser freezes images for
             # every lane and predates this; an alias it never froze has no digest
             # to pin, and no published compose file carries a tag.
             environment["import_path"] = _PINNED_ENVIRONMENT
-            environment["kwargs"] = {"frozen_images": aliases}
-        if environment["import_path"] is not None:
+            environment["kwargs"] = {"frozen_images": frozen_aliases}
+        if team_job and frozen_aliases:
+            environment["kwargs"] = {
+                **(environment.get("kwargs") or {}),
+                "frozen_images": frozen_aliases,
+            }
+        if not team_job and environment["import_path"] is not None:
             requested = HarborEnvironmentConfig.model_validate(environment)
             # Pinned Harbor rejects SSH on imports before building Docker; our adapter
             # restores the factory's request (stream or record) after that check.
@@ -783,7 +828,9 @@ class LocalHarborRunner:
                 "auto_mounting": True,
             }
         config["environment"] = environment
-        if self._n_concurrent_trials is not None:
+        if team_job:
+            config["n_concurrent_trials"] = 1
+        elif self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)
         return config
 
