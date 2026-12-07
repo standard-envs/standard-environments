@@ -96,3 +96,46 @@ def test_push_reports_a_refusal(tmp_path, monkeypatch):
     )
     assert result.exit_code != 0
     assert "nope" in result.output
+
+
+def test_push_scans_the_folder_before_uploading(tmp_path, monkeypatch):
+    """A credential in the folder is refused before any request leaves the CLI."""
+    (tmp_path / "config.py").write_text('TOKEN = "ghp_' + "a" * 36 + '"\n')
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "fixture")
+    )
+    sent: list[httpx.Request] = []
+
+    def request(request: httpx.Request) -> httpx.Response:
+        """Record a request that should never be sent."""
+        sent.append(request)
+        return httpx.Response(500)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(request))
+    )
+    result = CliRunner().invoke(
+        _mcp.app,
+        [
+            "push",
+            str(tmp_path),
+            "--name",
+            "weather",
+            "--group",
+            "atlas",
+            "--language",
+            "python",
+            "--transport",
+            "stdio",
+        ],
+    )
+    assert result.exit_code != 0
+    assert "credentials" in result.output.lower()
+    assert sent == []
+
+
+def test_pull_requires_a_destination():
+    """The destination has no default, as the harness pull's has none."""
+    result = CliRunner().invoke(_mcp.app, ["pull", "atlas-weather"])
+    assert result.exit_code == 2
+    assert "DESTINATION" in result.output.upper()

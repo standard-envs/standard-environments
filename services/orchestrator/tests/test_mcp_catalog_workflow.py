@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
+import pytest
 from temporalio import activity
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -69,6 +72,44 @@ async def test_the_client_starts_the_workflow() -> None:
         assert await handle.result() == RESULT
 
 
+async def test_a_second_start_asks_the_running_sync_for_one_more_pass() -> None:
+    """A trigger during a run is not dropped; the running workflow runs again."""
+    calls: list[bool] = []
+    first_started = asyncio.Event()
+    release = asyncio.Event()
+
+    @activity.defn(name="mcp_catalog_sync")
+    async def sync() -> dict:
+        """Hold the first pass until the second start has been signalled."""
+        calls.append(True)
+        if len(calls) == 1:
+            first_started.set()
+            await release.wait()
+        return RESULT
+
+    queue = f"mcp-{uuid4()}"
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[McpCatalogSyncWorkflow],
+            activities=[sync],
+        ),
+    ):
+        client = TemporalDatasetWorkflowClient(
+            TemporalSettings(dataset_task_queue=queue), client=env.client
+        )
+        handle = await client.start_mcp_catalog_sync()
+        await asyncio.wait_for(first_started.wait(), timeout=10)
+        await client.start_mcp_catalog_sync()
+        release.set()
+        result = await handle.result()
+
+    assert result == RESULT
+    assert calls == [True, True]
+
+
 async def test_the_activity_reads_the_configured_root(monkeypatch, tmp_path) -> None:
     """The activity uses the beast setting and returns the service tally."""
     from types import SimpleNamespace
@@ -100,3 +141,32 @@ async def test_the_activity_reads_the_configured_root(monkeypatch, tmp_path) -> 
 
     assert seen == [tmp_path]
     assert result == {"stored": 1, "unchanged": 0, "refused": [], "failed": []}
+
+
+async def test_the_activity_fails_when_a_server_failed(monkeypatch, tmp_path) -> None:
+    """A failed server fails the workflow instead of returning a clean-looking tally."""
+    from types import SimpleNamespace
+
+    from ge_api.services.mcp_catalog import SyncTally
+    from ge_orchestrator import dataset_activities as module
+
+    monkeypatch.setattr(
+        module,
+        "get_api_settings",
+        lambda: SimpleNamespace(mcp_catalog_index_root=tmp_path),
+    )
+    monkeypatch.setattr(
+        module,
+        "get_settings",
+        lambda: SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-")),
+    )
+    monkeypatch.setattr(module, "build_object_storage", lambda core: object())
+
+    async def sync(root, **kwargs):
+        """Return a tally naming one failed server."""
+        return SyncTally(stored=1, failed=(("g-b", "store down"),))
+
+    monkeypatch.setattr(module, "sync_catalog", sync)
+    activity = module.DatasetActivities(settings=SimpleNamespace())
+    with pytest.raises(ApplicationError, match="store down"):
+        await activity.mcp_catalog_sync()

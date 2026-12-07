@@ -1401,6 +1401,13 @@ class DatasetActivities:
             storage=build_object_storage(core),
             platform_key_prefix=core.identity.api_key_prefix,
         )
+        if tally.failed:
+            failed = "; ".join(f"{slug}: {reason}" for slug, reason in tally.failed)
+            count = len(tally.failed)
+            raise ApplicationError(
+                f"MCP catalogue sync failed for {count} server(s): {failed}",
+                non_retryable=True,
+            )
         return {
             "stored": tally.stored,
             "unchanged": tally.unchanged,

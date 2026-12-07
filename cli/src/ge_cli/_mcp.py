@@ -10,7 +10,7 @@ import typer
 
 from ge_cli import _push
 from ge_cli._harness import write_archive
-from ge_core.harness_package import local_files, pack
+from ge_core.harness_package import local_files, pack, scan_source
 
 app = typer.Typer(help="Push and pull catalogue MCP servers.", no_args_is_help=True)
 
@@ -44,7 +44,9 @@ def push(
     }
     try:
         login = _push.load_login()
-        data = pack(local_files(folder))
+        files = local_files(folder)
+        scan_source(files)
+        data = pack(files)
         with _push.client() as client:
             response = client.post(
                 f"{login.url}/mcp-catalog/servers",
@@ -65,7 +67,7 @@ def push(
 @app.command("pull")
 def pull(
     slug: str,
-    destination: Annotated[Path, typer.Argument()] = Path("."),
+    destination: Annotated[Path, typer.Argument()],
 ) -> None:
     """Download one catalogue server's current archive."""
     if destination.exists():

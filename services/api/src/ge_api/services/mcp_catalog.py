@@ -327,9 +327,13 @@ async def sync_catalog(
     tally = {"stored": 0, "unchanged": 0}
     refused: list[tuple[str, str]] = []
     failed: list[tuple[str, str]] = []
-    for entry, path in catalog_rows(root):
+    rows = await source_thread(catalog_rows, root)
+    for entry, path in rows:
         try:
-            files = local_files(path)
+            # Review asked to charge .gitignore files to the source cap before parsing
+            # them; Code rule 12 allows no new cap without an incident, the extract's
+            # largest is 2.2 KB (2026-12-05), and all 93 servers collect in 0.8-3.2 s.
+            files = await source_thread(local_files, path)
             async with session_scope() as session:
                 changed = await ingest_server(
                     session,

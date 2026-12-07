@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -501,6 +502,81 @@ async def test_sync_collects_a_server_the_index_places_outside_its_folder(
     tally = await mcp_catalog.sync_catalog(root, storage=Mock())
     assert tally.stored == 1
     assert collected == [("g-srv", {"main.py": b"x\n"})]
+
+
+async def test_the_sync_loop_tallies_refusals_and_failures_and_carries_on(
+    tmp_path, monkeypatch
+):
+    """A refused server and a failed one are named; later servers still sync."""
+    for name in ("a", "b", "c"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "main.py").write_bytes(b"x\n")
+    (tmp_path / "index.tsv").write_text(
+        HEADER
+        + "a\tg\ta\tpython\tstdio\t\t\t\tno\t\n"
+        + "b\tg\tb\tpython\tstdio\t\t\t\tno\t\n"
+        + "c\tg\tc\tpython\tstdio\t\t\t\tno\t\n"
+    )
+
+    @asynccontextmanager
+    async def scope():
+        yield Mock()
+
+    async def ingest(session, storage, entry, files, **kwargs):
+        """Refuse g-a, fail g-b, store g-c."""
+        if entry.slug == "g-a":
+            raise CredentialsFound("Remove credentials before uploading: x")
+        if entry.slug == "g-b":
+            raise RuntimeError("store down")
+        return True
+
+    monkeypatch.setattr(mcp_catalog, "session_scope", scope)
+    monkeypatch.setattr(mcp_catalog, "ingest_server", ingest)
+    tally = await mcp_catalog.sync_catalog(tmp_path, storage=Mock())
+
+    assert tally.stored == 1
+    assert tally.refused == (("g-a", "Remove credentials before uploading: x"),)
+    assert tally.failed == (("g-b", "store down"),)
+
+
+async def test_the_sync_walks_the_index_and_folders_off_the_event_loop(
+    tmp_path, monkeypatch
+):
+    """The index read and each folder walk run in a worker thread, not the loop."""
+    (tmp_path / "srv").mkdir()
+    (tmp_path / "srv" / "main.py").write_bytes(b"x\n")
+    (tmp_path / "index.tsv").write_text(
+        HEADER + "srv\tg\tsrv\tpython\tstdio\t\t\t\tno\t\n"
+    )
+    real_rows, real_files = mcp_catalog.catalog_rows, mcp_catalog.local_files
+    threads: list[threading.Thread] = []
+
+    def rows(root):
+        """Read the index off the event loop's thread."""
+        threads.append(threading.current_thread())
+        return real_rows(root)
+
+    def files(path):
+        """Collect one folder off the event loop's thread."""
+        threads.append(threading.current_thread())
+        return real_files(path)
+
+    @asynccontextmanager
+    async def scope():
+        yield Mock()
+
+    async def ingest(session, storage, entry, collected, **kwargs):
+        """Store without touching the database."""
+        return True
+
+    monkeypatch.setattr(mcp_catalog, "catalog_rows", rows)
+    monkeypatch.setattr(mcp_catalog, "local_files", files)
+    monkeypatch.setattr(mcp_catalog, "session_scope", scope)
+    monkeypatch.setattr(mcp_catalog, "ingest_server", ingest)
+    await mcp_catalog.sync_catalog(tmp_path, storage=Mock())
+
+    assert threads
+    assert all(thread is not threading.main_thread() for thread in threads)
 
 
 async def test_the_sync_command_parses_and_dispatches(tmp_path, monkeypatch):
