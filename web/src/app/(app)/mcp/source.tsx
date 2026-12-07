@@ -49,14 +49,15 @@ export function McpSource({
   initialPath?: string | null;
 }) {
   const { identity } = useIdentity();
-  const [prevInitialPath, setPrevInitialPath] = useState<string | null>(initialPath);
+  const [prevNav, setPrevNav] = useState({ slug, initialPath });
   const [selected, setSelected] = useState<string | null>(initialPath);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyTokenRef = useRef(0);
-  if (initialPath !== prevInitialPath) {
-    setPrevInitialPath(initialPath);
+  if (slug !== prevNav.slug || initialPath !== prevNav.initialPath) {
+    if (slug !== prevNav.slug) setCopiedSnippet(false);
+    setPrevNav({ slug, initialPath });
     setSelected(initialPath);
     setCopiedPath(null);
     setCopyError(null);
@@ -82,9 +83,9 @@ export function McpSource({
     [selected, tree.data],
   );
 
-  useEffect(/** Invalidate in-flight clipboard writes when the previewed or query path changes. */ () => {
+  useEffect(/** Invalidate in-flight clipboard writes when the server, previewed path, or query path changes. */ () => {
     copyTokenRef.current += 1;
-  }, [path, initialPath]);
+  }, [slug, path, initialPath]);
 
   const file = useQuery({
     queryKey: ["mcp-file", identity.userId, slug, tree.data?.revision, path],

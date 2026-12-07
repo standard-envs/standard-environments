@@ -8,6 +8,7 @@ export default async function McpServerPage({
   params: Promise<{ slug: string }>;
   searchParams: Promise<{ path?: string }>;
 }) {
+  const { slug } = await params;
   const query = await searchParams;
-  return <McpSource slug={(await params).slug} initialPath={query.path} />;
+  return <McpSource key={slug} slug={slug} initialPath={query.path} />;
 }

@@ -450,3 +450,92 @@ it("does not show Reading source tree while server metadata is pending or failed
   expect(await screen.findByText("Server missing")).toBeVisible();
   expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
 });
+
+it("resets snippet copy confirmation and file selection when slug changes", /** Verify navigating between servers resets copiedSnippet, selected file, and pending clipboard writes. */ async () => {
+  const user = userEvent.setup();
+  let resolveSlowSnippet: (() => void) | undefined;
+  let snippetCalls = 0;
+  vi.spyOn(navigator.clipboard, "writeText").mockImplementation(
+    /** Resolve first snippet copy immediately, then keep second snippet copy pending across slug navigation. */
+    () => {
+      snippetCalls += 1;
+      if (snippetCalls === 1) return Promise.resolve();
+      return new Promise<void>(/** Capture resolver for second snippet copy. */ (resolve) => {
+        resolveSlowSnippet = resolve;
+      });
+    },
+  );
+  const secondDigest = "sha256:" + "b".repeat(64);
+  const secondServer = {
+    ...sampleServer,
+    slug: "slack-mcp",
+    name: "Slack",
+    digest: secondDigest,
+  };
+  const secondTree = {
+    ...sampleTree,
+    repository: "slack-mcp",
+    revision: secondDigest,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Serve two MCP servers sharing README.md and src/index.ts paths. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(sampleTree);
+      if (url === "/api/ge/mcp-catalog/slack-mcp/tree") return Response.json(secondTree);
+      if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
+        const target = new URL(url, "http://localhost").searchParams.get("path");
+        return new Response(target === "src/index.ts" ? "export const github = true;\n" : "# GitHub MCP\n");
+      }
+      if (url.startsWith("/api/ge/mcp-catalog/slack-mcp/file?")) {
+        const target = new URL(url, "http://localhost").searchParams.get("path");
+        return new Response(target === "src/index.ts" ? "export const slack = true;\n" : "# Slack MCP\n");
+      }
+      if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(sampleServer);
+      if (url === "/api/ge/mcp-catalog/slack-mcp") return Response.json(secondServer);
+      return Response.json({ detail: "Not found" }, { status: 404 });
+    }),
+  );
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
+
+  await vi.waitFor(/** Wait for GitHub README preview to finish loading. */ () =>
+    expect(screen.getByRole("region", { name: "Preview README.md" })).toHaveTextContent("# GitHub MCP"),
+  );
+  await user.click(screen.getByRole("button", { name: "Copy snippet" }));
+  expect(await screen.findByRole("button", { name: "Copied snippet" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /src\s*\// }));
+  await user.click(screen.getByRole("button", { name: /index\.ts/ }));
+  await vi.waitFor(/** Wait for selected GitHub src/index.ts preview to finish loading. */ () =>
+    expect(screen.getByRole("region", { name: "Preview src/index.ts" })).toHaveTextContent("export const github = true;"),
+  );
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <McpSource slug="slack-mcp" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("heading", { name: "Slack" })).toBeVisible();
+  await vi.waitFor(/** Wait for Slack default README preview to load instead of stale src/index.ts. */ () =>
+    expect(screen.getByRole("region", { name: "Preview README.md" })).toHaveTextContent("# Slack MCP"),
+  );
+  expect(screen.getByRole("button", { name: "Copy snippet" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copied snippet" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Copy snippet" }));
+  rerender(
+    <QueryClientProvider client={client}>
+      <McpSource slug="github-mcp" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
+  resolveSlowSnippet?.();
+  await Promise.resolve();
+  expect(screen.getByRole("button", { name: "Copy snippet" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Copied snippet" })).not.toBeInTheDocument();
+});
