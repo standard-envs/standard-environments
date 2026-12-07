@@ -1,0 +1,24 @@
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/landing-astro2tsx"
+  at: "2026-12-07T18:45:37.279129Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because landing/pnpm-lock.yaml moved the transitive @astrojs/astro2tsx to 0.1.4. Searched each note for astro2tsx and emnapi with no hit; the lockfile still resolves undici 7.30.1 and 8.12.3, cross-spawn 7.1.2 and sharp 0.35.5. The notes were not otherwise re-read."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/landing-astro2tsx"
+  at: "2026-12-07T18:45:37.279129Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because landing/pnpm-lock.yaml moved the transitive @astrojs/astro2tsx to 0.1.4. Searched each note for astro2tsx and emnapi with no hit; the lockfile still resolves undici 7.30.1 and 8.12.3, cross-spawn 7.1.2 and sharp 0.35.5. The notes were not otherwise re-read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/landing-astro2tsx"
+  at: "2026-12-07T18:45:37.279129Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because landing/pnpm-lock.yaml moved the transitive @astrojs/astro2tsx to 0.1.4. Searched each note for astro2tsx and emnapi with no hit; the lockfile still resolves undici 7.30.1 and 8.12.3, cross-spawn 7.1.2 and sharp 0.35.5. The notes were not otherwise re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/landing-astro2tsx"
+  at: "2026-12-07T18:45:37.279129Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because landing/pnpm-lock.yaml moved the transitive @astrojs/astro2tsx to 0.1.4. Searched each note for astro2tsx and emnapi with no hit; the lockfile still resolves undici 7.30.1 and 8.12.3, cross-spawn 7.1.2 and sharp 0.35.5. The notes were not otherwise re-read."
