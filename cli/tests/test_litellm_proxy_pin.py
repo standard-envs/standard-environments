@@ -2,8 +2,9 @@
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -151,37 +152,32 @@ def test_the_overlay_requirements_refuse_missing_or_ambiguous_wheels(
     assert refused.value.code not in (0, None)
 
 
-WANT_OVERLAY = {"fastapi": "0.163.2", "pydantic": "2.14.4", "pydantic-core": "2.50.5"}
+WANT_OVERLAY = {
+    "fastapi": "0.163.2",
+    "pydantic": "2.14.4",
+    "pydantic-core": "2.50.5",
+    "typing-inspection": "0.4.4",
+    "typing-extensions": "4.16.0",
+}
+OLDER_BASE = {
+    "fastapi": "0.136.3",
+    "pydantic": "2.13.4",
+    "pydantic-core": "2.46.4",
+    "typing-inspection": "0.4.2",
+    "typing-extensions": "4.15.0",
+}
 
 
 @pytest.mark.parametrize(
     ("litellm", "installed", "problem"),
     [
-        (
-            "1.109.0",
-            {"fastapi": "0.136.3", "pydantic": "2.13.4", "pydantic-core": "2.46.4"},
-            None,
-        ),
-        (
-            "1.109.0",
-            {"fastapi": "0.163.2", "pydantic": "2.13.4", "pydantic-core": "2.46.4"},
-            None,
-        ),
-        (
-            "1.110.0",
-            {"fastapi": "0.136.3", "pydantic": "2.13.4", "pydantic-core": "2.46.4"},
-            "litellm 1.110.0",
-        ),
-        (
-            "1.109.0",
-            {"fastapi": "0.163.2", "pydantic": "2.14.4", "pydantic-core": "2.50.5"},
-            "plain mirror",
-        ),
-        (
-            "1.109.0",
-            {"fastapi": "0.170.0", "pydantic": "2.13.4", "pydantic-core": "2.46.4"},
-            "downgrade",
-        ),
+        ("1.109.0", OLDER_BASE, None),
+        ("1.109.0", {**OLDER_BASE, "fastapi": "0.163.2"}, None),
+        ("1.110.0", OLDER_BASE, "litellm 1.110.0"),
+        ("1.109.0", WANT_OVERLAY, "plain mirror"),
+        ("1.109.0", {**OLDER_BASE, "fastapi": "0.170.0"}, "downgrade"),
+        ("1.109.0", {**OLDER_BASE, "typing-inspection": "0.5.0"}, "downgrade"),
+        ("1.109.0", {**OLDER_BASE, "typing-extensions": "4.17.0"}, "downgrade"),
     ],
 )
 def test_the_base_must_be_the_pinned_litellm_and_need_non_downgrading_overlay(
@@ -356,6 +352,36 @@ def test_check_after_verifies_requires_dist_for_every_overlaid_package(
     assert problem is not None and "annotated-types 0.5.0" in problem
     assert checked == list(want)
 
+    checked.clear()
+    base["annotated-types"] = "0.7.0"
+    site_entries = [
+        f"{name.replace('-', '_')}-{ver}.dist-info" for name, ver in want.items()
+    ]
+    monkeypatch.setattr(overlay, "_site_entries", lambda: site_entries)
+    monkeypatch.setattr(overlay.metadata, "version", lambda name: want[name])
+    monkeypatch.setattr(
+        overlay,
+        "_module_version",
+        lambda name: (
+            want[name] if name in ("fastapi", "pydantic", "pydantic-core") else None
+        ),
+    )
+    openapi_calls: list[bool] = []
+
+    def fake_openapi() -> dict[str, dict[str, object]]:
+        """Record the proxy OpenAPI check and return one synthetic path."""
+        openapi_calls.append(True)
+        return {"paths": {"/health": {}}}
+
+    fake_proxy = SimpleNamespace(app=SimpleNamespace(openapi=fake_openapi))
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "litellm.proxy", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "litellm.proxy.proxy_server", fake_proxy)
+
+    assert overlay._check_after(want) is None
+    assert checked == list(want)
+    assert openapi_calls == [True]
+
 
 def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
     """A pre-release version is a normal comparison, not a traceback in the build."""
@@ -363,6 +389,8 @@ def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
         "fastapi": "0.164.0rc1",
         "pydantic": "2.15.0rc1",
         "pydantic-core": "2.51.0rc1",
+        "typing-inspection": "0.4.5rc1",
+        "typing-extensions": "4.17.0rc1",
     }
     found = overlay.base_problem("1.109.0", installed, "1.109.0", WANT_OVERLAY)
     assert "plain mirror" in (found or "")
@@ -431,15 +459,24 @@ def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
     _checkout(monkeypatch, "")
     monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
     built: list[bytes] = []
+    staged_reqs: list[str] = []
 
     def call(command: list[str]) -> int:
         """Edit the live Dockerfile mid-build, then read what the build would read."""
         (image / "Dockerfile").write_bytes(b"FROM edited\n")
         built.append(Path(command[command.index("--file") + 1]).read_bytes())
+        staged_reqs.append(
+            (Path(command[-1]) / "stage" / "requirements.txt").read_text()
+        )
         return 0
 
     monkeypatch.setattr(build.subprocess, "call", call)
     monkeypatch.setattr(build, "_pushed_ref", lambda metadata, tag: tag)
     assert build.main([]) == 0
     assert built == [b"FROM scratch\n"]
+    expected_reqs, _ = build.build_inputs()
+    assert staged_reqs == [expected_reqs]
+    assert set(overlay.parse_requirements(staged_reqs[0])) == {
+        name for name, _ in build.OVERLAY_SPECS
+    }
     assert build.source_digest() not in capsys.readouterr().out
