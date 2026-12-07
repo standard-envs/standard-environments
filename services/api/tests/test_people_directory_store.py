@@ -23,7 +23,11 @@ from ge_api.services.people import (
     store_invitation,
     store_pending_list,
 )
-from ge_api.services.workos_invitations import Invitation, InvitationRefused
+from ge_api.services.workos_invitations import (
+    Invitation,
+    InvitationRefused,
+    InvitationsUnavailable,
+)
 from ge_core.config import IdentitySettings
 
 INVITE = Invitation(
@@ -197,10 +201,17 @@ async def test_a_first_invitation_is_kept_when_the_list_arrives() -> None:
     assert not _replaced(session)
 
 
+@pytest.mark.parametrize(
+    "error",
+    [InvitationRefused("no"), InvitationsUnavailable("timeout")],
+    ids=["refused", "unavailable"],
+)
 async def test_a_refused_invitation_fetch_keeps_the_stored_list(
-    monkeypatch, caplog: pytest.LogCaptureFixture
+    monkeypatch,
+    caplog: pytest.LogCaptureFixture,
+    error: InvitationRefused | InvitationsUnavailable,
 ) -> None:
-    """A WorkOS refusal leaves the stored list and is logged."""
+    """A WorkOS refusal or outage stores the cursor, leaves the list, and raises."""
     session = MagicMock()
     session.__aenter__.return_value = session
     session.begin.return_value = session
@@ -224,9 +235,9 @@ async def test_a_refused_invitation_fetch_keeps_the_stored_list(
         "recover_missing_profiles",
         AsyncMock(return_value=0),
     )
-    refused = AsyncMock(side_effect=InvitationRefused("no"))
-    invitations = SimpleNamespace(pending=refused)
-    with caplog.at_level("WARNING"):
+    failed = AsyncMock(side_effect=error)
+    invitations = SimpleNamespace(pending=failed)
+    with caplog.at_level("WARNING"), pytest.raises(type(error)):
         await sync_identities(sessions, IDENTITY, "synthetic", invitations=invitations)
     tables = [
         getattr(getattr(call.args[0], "table", None), "name", None)

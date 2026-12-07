@@ -512,6 +512,36 @@ class DatabasePrincipalRepository:
                 )
         return recovered
 
+    async def refresh_existing_profile(self, provider: str, subject: str) -> bool:
+        """Refresh an existing active mapping from WorkOS; never create or resurrect."""
+        if self._workos_users is None:
+            return False
+        async with self._sessions() as session:
+            if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                return False
+            row = await session.get(Identity, (provider, subject))
+            stored = await session.get(User, row.user_id) if row is not None else None
+            if stored is None:
+                return False
+            user_id, lookup_email = stored.user_id, stored.email
+        profile = await self._workos_users.get(provider, subject, raise_on_error=True)
+        if profile is None:
+            return False
+        async with self._sessions() as session, session.begin():
+            await identity_lock(session, f"{provider}\n{subject}")
+            if await session.get(IdentityDeletion, (provider, subject)) is not None:
+                return False
+            current = await session.get(Identity, (provider, subject))
+            if current is None or current.user_id != user_id:
+                return False
+            return await apply_workos_profile(
+                session,
+                user_id,
+                profile,
+                token_email=None,
+                lookup_email=lookup_email,
+            )
+
     async def principal_for_identity(
         self, provider: str, subject: str, *, session_id: str | None = None
     ) -> Principal | None:

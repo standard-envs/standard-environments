@@ -1343,9 +1343,11 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has one unconditional row and four settings-gated rows.
+  awaiting them. The registry has one unconditional row and three settings-gated rows.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
-  via `wake_gateway_sync_asks` first, followed sequentially by `local-recovery`,
+  via `wake_gateway_sync_asks` first, followed sequentially by `workos_deletions` via
+  `reconcile_workos_deletions`, `workos_revocations` via `reconcile_workos_revocations`
+  (both no-op when WorkOS credentials are unset), `local-recovery`,
   `image-build-progress` via `recover_image_build_progress`,
   `campaign-reconcile` via `reconcile_campaigns_residual` (one read-only 7-arm `EXISTS` check
   when idle across live/unpublished campaigns, stale cells, deleted-trial/lost carries, missing
@@ -1359,9 +1361,11 @@ authorization and durable evidence rules.
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
   repair steps every 300 s while skipping remote provider scans. Control workers also run one
-  full `reconcile_campaigns` pass asynchronously at startup (with failure-only backoff). Secret GC and
-  harness release sync are enabled by default, while WorkOS identity sync and
-  plugin-trigger renewal need their settings. The 10 s
+  full `reconcile_campaigns` pass and one full `sync_workos_identities` pass asynchronously at
+  startup (both with failure-only backoff), and supervise `invitation_expiries` to delete expired
+  `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
+  Secret GC and harness release sync are enabled by default, while plugin-trigger renewal needs its
+  setting. The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this
   change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
   when it marked a live Task QA chat. It marks local launched plugin runs before cancelling
@@ -1385,22 +1389,24 @@ authorization and durable evidence rules.
   long, plus the run's own time; a run still open at a tick is not started again until it
   ends, within its activity's 30-minute limit and heartbeat timeout. The legacy
   `recover_local`, `sweep_batch_status`, `reconcile_relay_lapses`, `reconcile_orphans`,
-  `relaunch_review_runners`, and `close_usage_attempts` sweep entry points remain
-  callable for histories already open at deploy.
+  `relaunch_review_runners`, `close_usage_attempts`, and `sync_workos_identities` sweep
+  entry points remain callable for histories already open at deploy.
   Analysis and custom-benchmark delete routes wake every exact workflow concurrently after
   commit; `remote-lane-reconcile`'s local-recovery step signals a deleted row's still-open
   workflow when that wake failed and wakes held group heads, so both wait for its next run.
   `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
   stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
   (`wake_dispatcher` starts one).
-- WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
-  service and its shell loop are deleted). A signed `user.deleted` webhook
-  (`web/src/app/api/workos/webhook/route.ts` relays it to
-  `services/api/src/ge_api/routers/workos_webhook.py`) is a hint that runs the Events API
-  catch-up `IdentityLifecycle.drain` from its stored cursor. A webhook WorkOS never delivers
-  is recovered by the registry's `workos-identity` row (`JobService.sync_workos_identities`,
-  cadence `GE_API_IDENTITY_SYNC_INTERVAL_SECONDS`, 300 s by default), which also fills
-  missing profiles. The CLI follow-up timer in
+- WorkOS identity sync no longer has a standalone schedule row or timer (the `identity-sync`
+  compose service was deleted earlier and the `workos-identity` row was retired in STA-577).
+  Signed `user.deleted`, `session.revoked`, `user.updated`, and `invitation.{created,accepted,resent,revoked}`
+  webhooks (`web/src/app/api/workos/webhook/route.ts` relays them to
+  `services/api/src/ge_api/routers/workos_webhook.py`) act as hints that read authoritative
+  WorkOS APIs (`IdentityLifecycle.drain`, `drain_revocations`, `WorkOSUsers.get`,
+  `WorkOSInvitations.pending`). Missed deletion and revocation webhooks are recovered by
+  `remote-lane-reconcile`'s `workos_deletions` and `workos_revocations` steps; profiles and
+  pending invitations also sync once at control-worker startup (`sync_workos_identities`), and
+  `invitation_expiries` deletes expired invitations at their stored `expires_at`. The CLI follow-up timer in
   `infra/systemd/user/ge-cli-run-followup.timer` also reruns
   `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
   runs.

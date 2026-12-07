@@ -5,27 +5,49 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import NamedTuple, cast
+from typing import Literal, NamedTuple, cast
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.deps import ApiConfig, CoreServices
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import (
     IdentityLifecycle,
     SessionRevokedEvent,
     WorkOSEventFeed,
 )
-from ge_api.services.people import store_directory_state
+from ge_api.services.people import (
+    InvitationSnapshotOutcome,
+    begin_invitation_snapshot,
+    store_directory_state,
+)
+from ge_api.services.workos_invitations import WorkOSInvitations
+from ge_api.services.workos_users import WorkOSUsers
 from ge_api.services.workos_webhook import event_type, signature_matches
 from ge_core.adapters.oidc_identity import workos_provider
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workos", tags=["workos"], include_in_schema=False)
+
+
+class _UpdatedUser(BaseModel):
+    """Subject id carried by a `user.updated` hint."""
+
+    id: str = Field(pattern=r"^user_[A-Za-z0-9]+$")
+
+
+class _UserUpdatedEvent(BaseModel):
+    """Minimal validated hint shape for `user.updated`; body fields are not applied."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    event: Literal["user.updated"]
+    data: _UpdatedUser
 
 
 def _value(secret: SecretStr | None) -> str | None:
@@ -54,6 +76,8 @@ class _Hint(NamedTuple):
     provider: str
     configured: bool
     interval_seconds: int
+    api_key: str = ""
+    transport: httpx.AsyncBaseTransport | None = None
 
 
 async def _drain_deletions(hint: _Hint) -> int:
@@ -88,9 +112,48 @@ async def _drain_revocations(hint: _Hint) -> int:
     return status.HTTP_200_OK
 
 
+async def _refresh_user_profile(hint: _Hint) -> int:
+    """Fetch the authoritative WorkOS user and update only an existing account."""
+    try:
+        event = _UserUpdatedEvent.model_validate_json(hint.body)
+    except ValidationError:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid user event") from None
+    repository = DatabasePrincipalRepository(
+        hint.sessions,
+        workos_users=WorkOSUsers(hint.api_key, hint.provider, transport=hint.transport),
+    )
+    await repository.refresh_existing_profile(hint.provider, event.data.id)
+    return status.HTTP_200_OK
+
+
+async def _refresh_invitations(hint: _Hint) -> int:
+    """Fetch the authoritative pending invitation list; retry if epoch moved."""
+    async with hint.sessions() as session, session.begin():
+        captured, token = await begin_invitation_snapshot(session)
+    pending = await WorkOSInvitations(hint.api_key, transport=hint.transport).pending()
+    async with hint.sessions() as session, session.begin():
+        outcome = await store_directory_state(
+            session,
+            provider=hint.provider,
+            configured=hint.configured,
+            interval_seconds=hint.interval_seconds,
+            pending=pending,
+            replace_epoch=captured,
+            snapshot_token=token,
+        )
+    if outcome is InvitationSnapshotOutcome.EPOCH_MOVED:
+        return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_200_OK
+
+
 HINTS: dict[str, Callable[[_Hint], Awaitable[int]]] = {
     "user.deleted": _drain_deletions,
+    "user.updated": _refresh_user_profile,
     "session.revoked": _drain_revocations,
+    "invitation.created": _refresh_invitations,
+    "invitation.accepted": _refresh_invitations,
+    "invitation.resent": _refresh_invitations,
+    "invitation.revoked": _refresh_invitations,
 }
 
 
@@ -131,6 +194,8 @@ async def workos_webhook(
                 provider=provider,
                 configured=bool(identity.workos_client_id),
                 interval_seconds=api.identity_sync_interval_seconds,
+                api_key=key,
+                transport=transport,
             )
         )
     except HTTPException:

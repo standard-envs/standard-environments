@@ -201,6 +201,8 @@ async def test_reconcile_steps_isolate_individual_recovery_failures(
     service.wake_gateway_sync_asks.side_effect = lambda: (
         ran.append("gateway_sync_asks") or 1
     )
+    service.reconcile_workos_deletions.return_value = None
+    service.reconcile_workos_revocations.return_value = None
     service.reconcile_remote_lanes.side_effect = lambda: ran.append("remote_lanes") or 3
     service.reconcile_campaigns_residual.return_value = 0
     service.close_usage_attempts.return_value = 0
@@ -334,6 +336,8 @@ async def test_slow_human_reviews_runs_after_gateway_image_and_remote_steps(
         return _step
 
     service.wake_gateway_sync_asks.side_effect = _make_fast("gateway_sync_asks", 1)
+    service.reconcile_workos_deletions.return_value = None
+    service.reconcile_workos_revocations.return_value = None
     service.recover_image_build_progress.side_effect = _make_fast(
         "image_build_progress", 2
     )

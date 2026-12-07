@@ -11,8 +11,6 @@ from temporalio.client import Client, ScheduleListActionStartWorkflow
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError, RPCStatusCode
 
-from ge_api.settings import ApiSettings
-from ge_core.config import IdentitySettings
 from ge_worker.settings import DEFAULT_RECONCILE_INTERVAL_SECONDS, WorkerSettings
 from ge_worker.workflows.payloads import ReconcileInput, ReconcileRow
 
@@ -67,20 +65,7 @@ class Sweep:
             )
 
 
-def identity_sync_every(
-    api: ApiSettings, identity: IdentitySettings
-) -> timedelta | None:
-    """The identity sync's cadence, or None while the WorkOS key or client is unset."""
-    key = api.workos_api_key
-    if key is None or not key.get_secret_value() or not identity.workos_client_id:
-        return None
-    return timedelta(seconds=api.identity_sync_interval_seconds)
-
-
-def housekeeping(
-    settings: WorkerSettings,
-    identity_sync: timedelta | None = None,
-) -> tuple[Sweep, ...]:
+def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     """The Schedule rows; the reconcile interval paces the estate."""
     reconcile_seconds = settings.reconcile_interval_seconds
     if reconcile_seconds <= 0:
@@ -94,7 +79,8 @@ def housekeeping(
             reconcile,
             "reconcile_remote_lanes",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
-            "Re-sends revoke and delete wakes, wakes syncs, seals missed reviews and "
+            "Re-sends revoke and delete wakes, catches up lost WorkOS deletion and "
+            "revocation webhooks, wakes syncs, seals missed reviews and "
             "builds, wakes local exits and held heads, repairs missed campaign cells "
             "and comparisons, releases orphaned workflows, closes open usage attempts, "
             "folds Activity count deltas and prunes launch buckets, "
@@ -121,17 +107,6 @@ def housekeeping(
                 "collect_orphaned_secrets",
                 Kind.OUTSIDE_SYSTEM,
                 "A crash leaves unreferenced vault objects and sends no message.",
-            )
-        )
-    if identity_sync is not None:
-        # Recovers a lost `user.deleted` webhook and fills profiles WorkOS has not sent.
-        rows.append(
-            Sweep(
-                "workos-identity",
-                identity_sync,
-                "sync_workos_identities",
-                Kind.OUTSIDE_SYSTEM,
-                "WorkOS can lose a `user.deleted` webhook.",
             )
         )
     if settings.harness_release_sync_interval_seconds > 0:
@@ -208,12 +183,11 @@ async def ensure_reconcile(
     *,
     deployment: str,
     dispatcher_id: str,
-    identity_sync: timedelta | None = None,
 ) -> None:
     """Delete this deployment's retired recurring Schedules (or a pre-deployment,
     unsuffixed one) and end its retired workflows, then start its one reconcile loop
     or hand the running one the current registry."""
-    rows = housekeeping(settings, identity_sync)
+    rows = housekeeping(settings)
     await _end_retired_workflows(client, task_queue)
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None

@@ -98,6 +98,8 @@ async def test_reconcile_isolates_local_recovery_and_remote_lane_failures(
         prepare_human_reviews=AsyncMock(return_value=0),
         recover_image_build_progress=AsyncMock(return_value=0),
         wake_gateway_sync_asks=AsyncMock(return_value=0),
+        reconcile_workos_deletions=AsyncMock(return_value=None),
+        reconcile_workos_revocations=AsyncMock(return_value=None),
         reconcile_campaigns_residual=AsyncMock(return_value=0),
         close_usage_attempts=AsyncMock(return_value=0),
         relaunch_review_runners=AsyncMock(return_value=0),

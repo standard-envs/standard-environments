@@ -636,7 +636,10 @@ default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
 harness-version freeze pins the newest npm release, the trigger renewal
 (`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
-7 days), and the WorkOS identity sync (`workos-identity`, only when configured). Note that
+7 days). Note that `workos-identity` is retired (STA-577) into control-worker startup
+(`sync_workos_identities`) plus `remote-lane-reconcile`'s `workos_deletions` and
+`workos_revocations` steps (with `invitation_expiries` deleting expired `people_invitations` at
+their stored `expires_at` and webhooks refreshing profiles and invitations on change),
 `campaign-reconcile` is retired into startup plus `remote-lane-reconcile`'s `campaigns`
 step (deadlines live in `campaign_expiries` and follow/publish asks in `campaign_follows`),
 and `orphan-reconcile`, `usage-close`, and `review-runner-relaunch` are folded into
