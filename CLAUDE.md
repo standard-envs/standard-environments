@@ -141,7 +141,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Codex workflow
 
 1. Launch the main Codex session on `gpt-6-astra`, which owns task boundaries, the work, its evidence and the final report; repository instructions cannot change an already-running session's model.
-2. A Codex session does the work itself and starts no agents, teams, workflows or headless agent sessions unless the principal asks for them in that session (2026-12-07: delegated agents used up the Codex quota); the single review session in Git rule 6 is the one exception.
+2. A Codex session does the work itself and starts no agents, teams, workflows or headless agent sessions unless the principal asks for them in that session; the single review session in Git rule 6 is the one exception.
 3. When the principal asks for agents, start only as many as they asked for, on `gpt-6-luna` at `xhigh` for bounded work and `gpt-6.1-sol` at `high` for difficult work unless they name another model, each with its worktree path, owned files, expected behavior and verification command, on files no other agent edits, and told to start no agents.
 4. Report an unavailable requested model instead of silently substituting one.
 5. Run the independent headless review in Git rule 6 on Luna `xhigh`, applying PR Review Toolkit's `code-reviewer` instructions and only the additional review aspects relevant to the diff in that same session.
