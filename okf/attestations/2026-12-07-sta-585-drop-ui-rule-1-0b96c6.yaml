@@ -1,0 +1,56 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-585-drop-ui-rule-1"
+  at: "2026-12-07T22:33:26.233560Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (UI rule 1 dropped, rules renumbered, comment and doc text repointed). Searched each note for 'UI rule', 'UI section', 'button styling', 'looks like a button', 'CLAUDE.md UI' and '## UI': no match. The notes themselves were not read."
+  details: "STA-585: CLAUDE.md UI rule 1 dropped; old rules 2 and 3 are now 1 and 2. No behavior changed."

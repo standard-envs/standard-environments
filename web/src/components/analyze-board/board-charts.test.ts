@@ -323,7 +323,7 @@ it("leaves the rerun rule to pass@k's bars, not the consistency sector's blurb",
   expect(SECTORS.find((s) => s.id === "reliability")!.blurb).not.toMatch(/reran/);
 });
 
-it("draws the bar pickers' cards under their title alone, with no caption on their figures (UI rule 3)", () => {
+it("draws the bar pickers' cards under their title alone, with no caption on their figures (UI rule 2)", () => {
   for (const id of ["t-task", "b-task", "q-cover", "r-passk"]) {
     const card = CARDS.find((c) => c.id === id)!;
     expect([id, card.sub, card.why]).toEqual([id, undefined, undefined]);

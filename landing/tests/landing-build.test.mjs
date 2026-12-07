@@ -107,7 +107,7 @@ test("on a phone the Rank heading stays stuck to the top while the leaderboard s
 test("a sort heading has no border but tints on hover and keyboard focus, so it still reads as pressable", () => {
   const css = readAssets(site.out, ".css");
   const rule = css.match(/\.tableWrap \.sortButton\{[^}]*\}/)?.[0] ?? "";
-  // These headings are a recorded exception to UI rule 1's visible button border (DESIGN.md).
+  // These headings are borderless buttons, as DESIGN.md records.
   assert.doesNotMatch(rule, /[{;]border(-(top|right|bottom|left|width|style|color))?:/, "no border of any style on a sort heading");
   assert.doesNotMatch(rule, /[{;]background(-color)?:/, "the resting heading stays transparent, so the tint shows");
   assert.match(rule, /padding:/);
@@ -162,7 +162,7 @@ test(
 
 test(
   "the landing page drops retired copy, diagram captions, eager slide loads, and static slide aria-pressed attributes",
-  /** Guard against retired landing claims, UI rule 3 diagram captions, and invalid slide/video markup. */
+  /** Guard against retired landing claims, UI rule 2 diagram captions, and invalid slide/video markup. */
   () => {
     const index = readBuilt(site.out, "index.html");
     assert.doesNotMatch(index, /every model and harness at once/i, "retired 'every model and harness at once' copy remains");
@@ -185,7 +185,7 @@ test(
     assert.doesNotMatch(index, /Code review|Open Code Review|Alert triage/, "internal admin plugins leaked onto the public landing page");
     assert.doesNotMatch(index, /deckWide/, "a full-width card still spans the whole screen");
     assert.doesNotMatch(index, /0 reward hacking/, "diagram overclaims zero reward hacking instead of validity screening");
-    assert.doesNotMatch(index, /Re-test on every model release, harness bump, or prompt PR/, "BespokeDiagram renders a bottom caption line (UI rule 3)");
+    assert.doesNotMatch(index, /Re-test on every model release, harness bump, or prompt PR/, "BespokeDiagram renders a bottom caption line (UI rule 2)");
     assert.doesNotMatch(
       readFileSync(new URL("../src/components/FeatureFrames.astro", import.meta.url), "utf8"),
       /type\s+SlideDeck\b/,
@@ -200,7 +200,7 @@ test(
     );
     assert.equal(stackLabel?.getAttribute("font-weight"), "600");
     for (const diagram of document.querySelectorAll("figure.diagram")) {
-      assert.equal(diagram.querySelector("figcaption"), null, "a landing diagram renders a visitor-facing figcaption (UI rule 3)");
+      assert.equal(diagram.querySelector("figcaption"), null, "a landing diagram renders a visitor-facing figcaption (UI rule 2)");
     }
     for (const slide of document.querySelectorAll("img.slideImg")) {
       assert.equal(slide.getAttribute("loading"), "lazy", "below-the-fold slideshow images must load lazily");

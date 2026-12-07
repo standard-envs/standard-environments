@@ -97,7 +97,7 @@ export function reserveImageLoad(start: () => void): () => void {
 /** Use the same bounded backoff for editor and reader image loads. */
 export function docsImageRetryDelay(attempt: number): number { return 1000 * 2 ** attempt + Math.floor(Math.random() * 250); }
 
-/** Notice for an image or video that cannot be shown, in the error status color (UI rule 2). */
+/** Notice for an image or video that cannot be shown, in the error status color (UI rule 1). */
 function MediaUnavailable({ kind, retry }: { kind: "Image" | "Video"; retry?: ReactNode }) {
   return retry ? <p role="alert" className="text-err">{kind} unavailable. {retry}</p> : <p className="text-err">{kind} unavailable</p>;
 }

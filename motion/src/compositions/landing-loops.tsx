@@ -34,7 +34,7 @@ function CampaignBoardStage({ atFrame, opacity = 1 }: { readonly atFrame: number
   const pledged = tiles.filter(/** Count non-open tiles. */ (tile) => tile.state !== "open").length;
   const running = tiles.filter(/** Count running tiles. */ (tile) => tile.state === "running").length;
   const standing = campaignStanding(tiles, []);
-  // Review (PR 2300, provisional badge under UI rule 3), shown invalid: as recorded in
+  // Review (PR 2300, provisional badge under UI rule 2), shown invalid: as recorded in
   // okf/runbooks/motion-graphics.md, the principal requested this real /campaigns/[id] top section
   // (scoreboard.tsx:29-38), where provisional and running-now reflect the 6 still-running fixture
   // tasks across frames 96..239 rather than an author-added caption around a figure.

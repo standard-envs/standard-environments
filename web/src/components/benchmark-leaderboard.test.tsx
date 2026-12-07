@@ -24,7 +24,7 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { BenchmarkLeaderboard } from "./benchmark-leaderboard";
 
-/** The classes the shared small button carries, so a clickable without them reads as text (UI rule 1). */
+/** The classes the shared small button carries, so a clickable without them reads as text. */
 const BUTTON_CLASSES = buttonVariants({ size: "sm" }).split(" ");
 
 /** Provide independent score/progress endpoints from the same benchmark fixture. */

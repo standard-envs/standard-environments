@@ -332,7 +332,7 @@ function targetKindLabel(kind: Analysis["targetKind"]): string {
   return "Jobs";
 }
 
-/** Semantic color class for an analysis row's status (UI rule 2). */
+/** Semantic color class for an analysis row's status (UI rule 1). */
 function statusTone(status: Analysis["status"]): string {
   if (status === "ready") return "text-ok";
   if (status === "failed") return "text-err";
