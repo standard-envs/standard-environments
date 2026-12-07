@@ -16,12 +16,20 @@ from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID
 
+import sqlalchemy as sa
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.async_tasks import await_without_cancelling
-from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial, UserCredential
-from ge_api.services.credentials import live_secrets
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobProviderPhase,
+    JobSubmission,
+    PluginRunGatewayRoute,
+    Trial,
+    UserCredential,
+)
+from ge_api.services.credentials import live_secrets, secret_reference_attributes
 from ge_api.services.job_log_redaction import (
     JobLogRedactionMissing,
     JobLogRedactionUncertified,
@@ -109,6 +117,47 @@ class LogReadAdmission:
 LOG_READS = LogReadAdmission()
 
 
+async def plugin_gateway_secret_refs(
+    session: AsyncSession, job_id: UUID
+) -> tuple[str, ...]:
+    """Return every role gateway secret ref registered for *job_id* in one query."""
+    columns = [
+        getattr(PluginRunGatewayRoute, attr)
+        for attr in secret_reference_attributes(PluginRunGatewayRoute)
+    ]
+    result = await session.execute(
+        sa.select(*columns)
+        .where(PluginRunGatewayRoute.run_id == job_id)
+        .order_by(PluginRunGatewayRoute.role)
+    )
+    refs = [ref for row in result.all() for ref in row if ref is not None]
+    return tuple(dict.fromkeys(refs))
+
+
+async def gateway_redaction_materials(
+    session: AsyncSession, store: SecretStore, job: JobSubmission
+) -> list[str]:
+    """Resolve every gateway role secret for *job*; skip deleted vault blobs."""
+    refs: list[str] = []
+    gateway_route = getattr(job, "gateway_route", None)
+    if gateway_route is not None:
+        if gateway_route.job_id != job.job_id:
+            logger.warning(
+                "gateway route job mismatch for %s: %s",
+                job.job_id,
+                gateway_route.job_id,
+            )
+        for attr in secret_reference_attributes(JobGatewayRoute):
+            ref = getattr(gateway_route, attr, None)
+            if ref is not None:
+                refs.append(ref)
+    refs.extend(await plugin_gateway_secret_refs(session, job.job_id))
+    materials: list[str] = []
+    for ref in dict.fromkeys(refs):
+        materials.extend(await _vault_material(store, ref))
+    return materials
+
+
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
@@ -123,15 +172,7 @@ async def credential_scrubber(
         captured = None
     by_pattern = job.log_redaction_by_pattern
     materials = list(captured or [])
-    gateway_route = getattr(job, "gateway_route", None)
-    if gateway_route is not None:
-        if gateway_route.job_id != job.job_id:
-            logger.warning(
-                "gateway route job mismatch for %s: %s",
-                job.job_id,
-                gateway_route.job_id,
-            )
-        materials.extend(await _vault_material(store, gateway_route.secret_ref))
+    materials.extend(await gateway_redaction_materials(session, store, job))
     if captured is not None and not by_pattern:
         return scrubber_for_materials(materials)
     ids = {

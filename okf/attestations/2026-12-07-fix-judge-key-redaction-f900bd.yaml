@@ -1,0 +1,119 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:29.727668Z"
+  kind: reread
+  status: pass
+  method: "Read the edited redaction paragraphs against secret_reference_attributes in credentials.py, plugin_gateway_secret_refs/gateway_redaction_materials/credential_scrubber in job_logs.py, and _run_redaction_secrets/_live_preview_scrubber/_credential_provenance/finish/_ack_terminal in services/worker/src/ge_worker/service.py; other note sections were not re-read."
+  details: "Added gateway_redaction_materials and plugin_gateway_secret_refs so worker ingest/previews and API scrubbers read all _SECRET_REFERENCE_COLUMNS columns on JobGatewayRoute and all PluginRunGatewayRoute role refs per job before route release deletes the virtual keys, skipping deleted blobs cleanly after release."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:29.727668Z"
+  kind: reread
+  status: pass
+  method: "Read the edited redaction paragraphs against secret_reference_attributes in credentials.py, plugin_gateway_secret_refs/gateway_redaction_materials/credential_scrubber in job_logs.py, and _run_redaction_secrets/_live_preview_scrubber/_credential_provenance/finish/_ack_terminal in services/worker/src/ge_worker/service.py; other note sections were not re-read."
+  details: "Added gateway_redaction_materials and plugin_gateway_secret_refs so worker ingest/previews and API scrubbers read all _SECRET_REFERENCE_COLUMNS columns on JobGatewayRoute and all PluginRunGatewayRoute role refs per job before route release deletes the virtual keys, skipping deleted blobs cleanly after release."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:29.727668Z"
+  kind: reread
+  status: pass
+  method: "Read the edited redaction paragraphs against secret_reference_attributes in credentials.py, plugin_gateway_secret_refs/gateway_redaction_materials/credential_scrubber in job_logs.py, and _run_redaction_secrets/_live_preview_scrubber/_credential_provenance/finish/_ack_terminal in services/worker/src/ge_worker/service.py; other note sections were not re-read."
+  details: "Added gateway_redaction_materials and plugin_gateway_secret_refs so worker ingest/previews and API scrubbers read all _SECRET_REFERENCE_COLUMNS columns on JobGatewayRoute and all PluginRunGatewayRoute role refs per job before route release deletes the virtual keys, skipping deleted blobs cleanly after release."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/live-events.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:12:31.399966Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 12 notes with rg for _SECRET_REFERENCE_COLUMNS, secret_reference_attributes, credential_scrubber, _run_redaction_secrets, judge_secret_ref, gateway_redaction_materials, plugin_gateway_secret_refs, scrub, and redaction, plus read the matching passages in adr-0008 and dataset-loading-pipeline; no claim outside the 3 updated notes changed. Full note bodies outside those matches were not re-read."
+  details: "Named by impact check because credentials.py gained secret_reference_attributes, job_logs.py gained gateway_redaction_materials/plugin_gateway_secret_refs, and worker/service.py wired them into redaction."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:30:15.820715Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited redaction paragraphs in run-submission.md (lines 3610-3630) against job_logs.py and service.py (_credential_provenance, _run_redaction_secrets, _live_preview_scrubber); other note sections were not re-read."
+  details: "Clarified that judge-only plugin routes covered by gateway_redaction_materials require a bound JUDGE credential."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "agent7/fix-judge-key-redaction"
+  at: "2026-12-07T08:30:47.160393Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the entire runbook (lines 1-70) against the diff in test_durability.py, which only added session.execute.return_value = SimpleNamespace(all=lambda: []) to test_running_poll_serves_shape_scrubbed_preview_after_revocation; FakeRunner, gcpbatch handle guards, and rollback poll-order fixtures were unchanged and worker/testing code was not re-read for this runbook."
+  details: "test_durability.py only gained a session.execute mock return value in test_running_poll_serves_shape_scrubbed_preview_after_revocation; nothing documented by worker-poll-order-test.md changed."

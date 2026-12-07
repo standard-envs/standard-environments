@@ -159,6 +159,7 @@ from ge_api.services.job_log_redaction import (
 from ge_api.services.job_logs import (
     LOCAL_SHIP_LANES,
     REMOTE_PHASE_LANES,
+    gateway_redaction_materials,
     lane_output_storage_for,
 )
 from ge_api.services.job_serving_providers import record_job_serving_providers
@@ -6252,11 +6253,9 @@ class JobService:
                     include_revoked=True,
                 )
             )
-        if job.gateway_route is not None:
-            with contextlib.suppress(SecretNotFound):
-                secrets.append(
-                    await self._services.secrets.get(job.gateway_route.secret_ref)
-                )
+        secrets.extend(
+            await gateway_redaction_materials(session, self._services.secrets, job)
+        )
         # An unreadable capture raises into the caller's retry or skip path.
         secrets.extend(await self._captured_redaction_materials(session, job))
         return secrets
