@@ -19,6 +19,7 @@ from ge_core.harbor.attempt_outcome import (
     GATEWAY_USAGE_KEY,
     GRADER_EXCEPTION_TYPES,
     USAGE_FIELDS,
+    VERIFIER_ONLY_EXCEPTIONS,
     AttemptFailure,
     _amount,
     _recorded_costs,
@@ -46,18 +47,7 @@ def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
 
 #: Grader exceptions no agent phase raises, by Harbor's and SE's error tables: only
 #: these may be admitted as grading-only, since a shared type cannot prove its phase.
-GRADING_ONLY_TYPES = frozenset(
-    {
-        "AddTestsDirError",
-        "DownloadVerifierDirError",
-        "RewardFileEmptyError",
-        "RewardFileNotFoundError",
-        "TaskImageBuildSetupError",
-        "VerifierOutputParseError",
-        "VerifierTimeoutError",
-        "VerifierTransportError",
-    }
-)
+GRADING_ONLY_TYPES = VERIFIER_ONLY_EXCEPTIONS
 
 
 def _record_proves_agent(record: Mapping[str, Any]) -> bool:

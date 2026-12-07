@@ -1802,17 +1802,26 @@ def test_a_counted_step_only_error_requires_a_successful_grade(kind, invalid) ->
 
 
 @pytest.mark.parametrize(
-    ("exception_type", "retryable"),
+    ("exception_type", "detail", "retryable"),
     [
-        ("VerifierTimeoutError", False),
-        ("RewardFileNotFoundError", False),
-        ("AddTestsDirError", True),
+        ("VerifierTimeoutError", "no reward", False),
+        ("RewardFileNotFoundError", "no reward", False),
+        ("AddTestsDirError", "no reward", True),
+        ("JudgeCliStaleError", "judge_cli_stale: codex 0.1.0 is below 0.2.0", False),
+        ("JudgeCliCheckFailedError", "judge_cli_check_failed: exit 1: boom", False),
+        (
+            "AddRewardkitDirError",
+            "Failed to add the pinned rewardkit to environment.",
+            True,
+        ),
     ],
 )
-def test_a_step_whose_grader_raised_fails_the_verifier_phase(exception_type, retryable):
+def test_a_step_whose_grader_raised_fails_the_verifier_phase(
+    exception_type, detail, retryable
+):
     """Harbor records a step's grader exception in the step; it is not an agent's, and
     whether a retry can help is Harbor's row for it."""
-    info = {"exception_type": exception_type, "exception_message": "no reward"}
+    info = {"exception_type": exception_type, "exception_message": detail}
     trial = {"step_results": [_step("security"), _step("validator", info, None)]}
 
     failure = classify_step_failures(trial)
@@ -1820,6 +1829,7 @@ def test_a_step_whose_grader_raised_fails_the_verifier_phase(exception_type, ret
     assert failure is not None
     assert (failure.phase, failure.code) == ("verifier", VERIFIER_NOT_SCORED)
     assert failure.retryable is retryable
+    assert detail in (failure.message or "")
 
 
 def test_a_step_grader_image_setup_failure_keeps_its_phase_and_retry() -> None:
@@ -2156,6 +2166,9 @@ def test_a_step_whose_regrade_harbor_refused_fails_on_its_evidence() -> None:
         ("RegradeError", "source_evidence_invalid"),
         ("RewardFileNotFoundError", "verifier_not_scored"),
         ("VerifierTimeoutError", "verifier_not_scored"),
+        ("JudgeCliStaleError", "verifier_not_scored"),
+        ("JudgeCliCheckFailedError", "verifier_not_scored"),
+        ("AddRewardkitDirError", "verifier_not_scored"),
         ("RuntimeError", "grader_exception"),
         (None, "grader_exception"),
     ],

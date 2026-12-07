@@ -316,16 +316,14 @@ _IMAGE_BUILD_FAILURES = {
     "TaskImageBuildError": TASK_IMAGE_BUILD_FAILED,
 }
 
-#: Harbor exceptions raised at the grader stage, which name a verifier-phase failure.
-#: Review (1863, derive from Harbor): its causes name no stage. Only 4 of these are
-#: VERIFIER_FAILED at 0.25, 2 share SANDBOX_FAILED with agent setup, 3 have no row;
-#: 0.28 has no cause, so `test_error_policy.py` holds the four 0.25 rows here.
-GRADER_EXCEPTION_TYPES = frozenset(
+#: Harbor exceptions raised only at the verifier stage (shared by outcome and regrade).
+VERIFIER_ONLY_EXCEPTIONS = frozenset(
     {
+        "AddRewardkitDirError",
         "AddTestsDirError",
-        "ApiUsageLimitError",
         "DownloadVerifierDirError",
-        REGRADE_ERROR,
+        "JudgeCliCheckFailedError",
+        "JudgeCliStaleError",
         "RewardFileEmptyError",
         "RewardFileNotFoundError",
         "TaskImageBuildSetupError",
@@ -334,6 +332,15 @@ GRADER_EXCEPTION_TYPES = frozenset(
         "VerifierTransportError",
     }
 )
+
+#: Harbor exceptions raised at the grader stage, which name a verifier-phase failure.
+#: Review (1863, derive from Harbor): its causes name no stage. Only 4 of these are
+#: VERIFIER_FAILED at 0.25, 2 share SANDBOX_FAILED with agent setup, 3 have no row;
+#: 0.28 has no cause, so `test_error_policy.py` holds the four 0.25 rows here.
+GRADER_EXCEPTION_TYPES = VERIFIER_ONLY_EXCEPTIONS | {
+    "ApiUsageLimitError",
+    REGRADE_ERROR,
+}
 
 #: Marks a synthetic zero caused only by timeouts. The timeout counts read it.
 TIMEOUT_ZERO_KEY = "_ge_timeout_zero"

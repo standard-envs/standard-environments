@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix/judge-cli-phase"
+  at: "2026-12-07T09:35:12.857977Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-stage job failure, failed attempt (step), and source-agent cut/proof passages (lines 280-315, 435-500, 1445-1495) of okf/architectures/run-outcome-classification.md against VERIFIER_ONLY_EXCEPTIONS and GRADER_EXCEPTION_TYPES in attempt_outcome.py, GRADING_ONLY_TYPES in regrade_policy.py, and harbor.verifier.verifier (0.28.0); test_attempt_outcome.py, test_regrade_policy.py, test_error_policy.py, test_retry_policy.py, and test_attempt_outcome_backfill_helpers.py pass (699 tests); the rest of the note was not re-read."
+  details: "F-judge-cli-phase (2026-12-07): extracted VERIFIER_ONLY_EXCEPTIONS shared by attempt_outcome.GRADER_EXCEPTION_TYPES and regrade_policy.GRADING_ONLY_TYPES, adding JudgeCliStaleError, JudgeCliCheckFailedError, and AddRewardkitDirError; updated the grader-stage job failure section to name VERIFIER_ONLY_EXCEPTIONS, GRADING_ONLY_TYPES reuse, single-step and step verifier_not_scored classification, proved source-trial regrade admission, and retryability (JudgeCliStaleError/JudgeCliCheckFailedError false; AddRewardkitDirError retried via unknown policy)."
