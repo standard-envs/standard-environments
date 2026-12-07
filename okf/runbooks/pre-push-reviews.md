@@ -589,20 +589,15 @@ up to four. It waits for the first lane's slot of ten
 (`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
 free at that moment, never waiting for one. Its memory and CPU scope is sized from the
 slots free just before the run starts inside it, since the run takes its slots there.
-A lane's worker id is `gw<n>` and its `GE_API_TEST_DATABASE_URL` is the caller's own
-URL with the database renamed `ge_test_slot_u<euid>` after the lock's owner and a
-`database` or `dbname` query key dropped, because the driver applies the query over the path (the
-default server when the caller set none). Its database is therefore `ge_test_slot_u<euid>_gw<n>`,
-a name only the holder of that account's slot `n` uses, so another run does not drop it
-and two accounts on one server never share one. The gate ignores the caller's database name;
-a plain pytest run still uses it. `slot_environment` in `scripts/suite_lock.py` sets
-both variables for every slot holder: the push gate, `merge_check` and the
-`suite_lock.py --` wrapper. A run that holds no slot keeps its own database.
-No suite creates that database any more: STA-107 removed the `database_url`,
-`migrated_database` and `session` fixtures with every test that used them, and STA-464
-removed the Zero suite's temporary migrated copy, so the URL is only a name.
+A lane's worker id is `gw<n>`, the index of the slot it holds, and `slot_environment` in
+`scripts/suite_lock.py` sets it for every slot holder: the push gate, `merge_check` and the
+`suite_lock.py --` wrapper. A lane exports no database name and leaves the caller's
+`GE_API_TEST_DATABASE_URL` as it was, because no suite creates a database any more: STA-107
+removed the `database_url`, `migrated_database` and `session` fixtures with every test that
+used them, STA-464 removed the Zero suite's temporary migrated copy, and STA-503 removed the
+`ge_test_slot_u<euid>` URL the lanes used to export.
 
-Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage and holds only its lane slot. The bounded runner does not take the lock back; the classifier does, before its next command after pytest (web checks, node package checks or the next group's tree). A push with no such command finishes without waiting behind other pushes for the lock, and a later group whose only command is the bounded runner does not retake it, because the runner would release it at once. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not use one worker database. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` and the `ge_test_slot_u<euid>` database on the caller's server for the command, so a plain pytest does not use the unsuffixed shared database.
+Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage and holds only its lane slot. The bounded runner does not take the lock back; the classifier does, before its next command after pytest (web checks, node package checks or the next group's tree). A push with no such command finishes without waiting behind other pushes for the lock, and a later group whose only command is the bounded runner does not retake it, because the runner would release it at once. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not run together. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` for the command, leaving `GE_API_TEST_DATABASE_URL` as the caller set it.
 
 The fast hook tests run its shell with mocked Git, interpreter and temporary-file
 commands to check ref forwarding and the lock wrapper. Separate tests exercise the real
@@ -823,10 +818,8 @@ including `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to t
 scratch before importing or executing the merged gate. The one value it does not inherit is
 `UV_PROJECT_ENVIRONMENT`: the check binds it to the merge tree's own `.venv` for tier 1 and
 for the gate subprocess, whatever the caller exported, and a `.venv` symlink in the merge
-tree exits 1. Its lanes run on the slot
-database like any gate's (`ge_test_slot_u<euid>_gw<n>` on the caller's server), not on the
-caller's database name, so a run outside the slot does not drop a lane's database
-mid-check, as happened in #2370's check on 2026-11-20. A conflict (`git merge-tree` exit 1) exits 1 before
+tree exits 1. Its lanes take worker ids from the slots they hold,
+like any gate's. A conflict (`git merge-tree` exit 1) exits 1 before
 anything runs. It then runs this checkout's `scripts/polling_policy.py --check-diff` from the branch tip to
 the merge result, as the hook does for a pushed range, and exits 1 when that
 refuses new polling, since a `--no-verify` push skipped that check. The script sits

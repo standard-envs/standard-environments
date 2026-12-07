@@ -636,7 +636,7 @@ def _suite_root(environment: dict[str, str] | None = None) -> Path:
 
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
-# HeldSlots; a missing map skips the pid rewrite and the slot database.
+# HeldSlots; a missing map skips the pid rewrite.
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -711,15 +711,7 @@ def run(
                     chunk = pending.pop(0)
                     started += 1
                     log = Path(logs, f"chunk{started}.log")
-                    # `environment` names the server only; a held slot takes the
-                    # slot's database name.
-                    identity = (
-                        slot_environment(
-                            lane, environment.get("GE_API_TEST_DATABASE_URL")
-                        )
-                        if holders and lane in holders
-                        else {"PYTEST_XDIST_WORKER": f"gw{lane}"}
-                    )
+                    identity = slot_environment(lane)
                     with stops.starting_lane():
                         process = subprocess.Popen(
                             [

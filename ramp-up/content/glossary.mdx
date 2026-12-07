@@ -62,11 +62,11 @@ One line per term, in alphabetical order. Terms are the ones this guide uses.
 - **Task**: a Harbor task bundle (instruction, environment, `task.toml`, verifier), content-addressed by `archive_digest`.
 - **Temporal**: the durable workflow engine supplying loops, timers and retries; not the source of truth.
 - **`terminal_status`**: the verdict committed before ingest; `status` takes the terminal value only after cleanup and `ack`.
-- **Test database (`ge_test_<ticket>`)**: your own local Postgres database named in `GE_API_TEST_DATABASE_URL`; xdist adds `_gwN` per worker.
 - **Trial**: one attempt by one harness on one task; carries the outcome and criterion scores.
 - **Verifier**: the network-isolated step in which `ge-rewardkit` runs the task's `@criterion` graders and writes reward files.
 - **Void**: a trial where Harbor raised or a reward dimension errored and nothing failed the attempt; computed by a SQL CASE, not by `attempt_outcome.py`.
 - **Wake**: a signal that rouses a waiting workflow early; only a speed-up (a lost one costs at most 30 or 60 s).
 - **Wire / zod**: the snake_case JSON from the API and the schema library that validates it in `web/src/data/*-client.ts`.
+- **Worker id (`gw<n>`)**: the name a test lane runs under; the pre-push gate gives each lane the id of the slot it holds. No test uses a database (CLAUDE.md Tests rule 5).
 - **WorkOS**: the production OIDC identity provider; the bridge forwards its bearer token when enabled.
 - **xdist**: pytest's parallel runner; the gate uses `-n auto --dist worksteal`.

@@ -25,7 +25,7 @@ These are the project's engineering rules. Every change is expected to follow th
 
 **R-10.** A test assertion must not be weakened to make a test pass.
 
-**R-11.** Tests that need a database must use a dedicated test database whose name starts with `ge_test`, set through `GE_API_TEST_DATABASE_URL`, never the application database.
+**R-11.** No test uses a database: a test mocks the session instead of creating a `ge_test_*` database.
 
 ## Dependencies and migrations
 

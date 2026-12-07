@@ -10,7 +10,7 @@ The days below are a suggested pacing, not a measured one. The order follows the
 | --- | --- | --- |
 | 1 | [Home](/), [Get it running](/get-running), then [the API request path](/tour/api-request-path) steps 1-3 | why `POST /jobs` answers 202 with a `pending` row and nothing else; which setup steps fail without Harbor access |
 | 2 | API path steps 4-5, then [the web data layer](/tour/web-data-layer) | the ordered file list for a new job field; why an unknown wire field silently disappears; page or module |
-| 3 | [Contribution loop](/tour/contribution-loop) | which checks your PR triggers; which OKF note you must edit or attest; how `ge_test_<ticket>` is created |
+| 3 | [Contribution loop](/tour/contribution-loop) | which checks your PR triggers; which OKF note you must edit or attest; how a test gets its data |
 | 4 | [Job lifecycle](/tour/job-lifecycle) | what each `Phase` means and which row columns decide it; why a crash mid-launch never double-runs Harbor |
 | 5 | [Results ingest](/tour/results-ingest), then start the first slice | the four outcomes and who decides each; where a criterion score originates |
 
@@ -30,7 +30,7 @@ Each one says what you should see. "Predicted" means derived from the code, not 
 | 6 | Watch one row walk through every phase, then crash and resume | [Job lifecycle, Try it](/tour/job-lifecycle#try-it) | phase column `ADMIT, ADMIT, ADMIT, LAUNCH, POLL, TERMINALIZE, DONE`; `job_launch count = 2 \| job_recover_launch = 1`; `attempts = 1` after the orphan restart |
 | 7 | Run the outcome classifier suite and flip one counter | [Results ingest, Try it](/tour/results-ingest#try-it) | `128 passed, 2 failed` on Windows (symlinks), `0 failed` on macOS/Linux; changing case 3's `n_output_tokens` to `1` flips it from failed to scored (predicted) |
 
-Exercises 5 and 6 need a POSIX machine (or WSL) with `uv`, `make` and a Postgres you own, plus Harbor access for anything that imports `ge_core`. Use only your own `ge_test_<ticket>` database; never the database named in `.env`.
+Exercises 5 and 6 need a POSIX machine (or WSL) with `uv` and `make`, plus Harbor access for anything that imports `ge_core`; exercise 6 also needs a Postgres you own. Use only a database of your own, never the one named in `.env`.
 
 <Callout type="info">
 **Before your first push.** Fast-forward the root `main`, never commit on `main`, run `uv run ruff format .`, keep ruff, mypy, `tsc` and eslint clean, give every function a docstring (comments and docstrings at most 2 lines), write a test that fails before your fix, re-export `openapi.json`, attest or edit the OKF notes your diff touches, and run the headless review that produces the receipt. The gate runs once, on the first push.
