@@ -179,15 +179,21 @@ class McpCatalogSyncWorkflow:
 
     @workflow.run
     async def run(self) -> dict:
-        """Run the ingest until no event asked for another pass."""
+        """Run the ingest until no event asked for another pass; a failed pass still
+        runs the pass an event asked for, and fails only if that pass fails too."""
         while True:
             self.asked = False
-            tally = await workflow.execute_activity(
-                "mcp_catalog_sync",
-                start_to_close_timeout=dataset_queue.MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT,
-                retry_policy=RetryPolicy(maximum_attempts=1),
-                result_type=dict,
-            )
+            try:
+                tally = await workflow.execute_activity(
+                    "mcp_catalog_sync",
+                    start_to_close_timeout=dataset_queue.MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT,
+                    retry_policy=RetryPolicy(maximum_attempts=1),
+                    result_type=dict,
+                )
+            except ActivityError:
+                if not self.asked:
+                    raise
+                continue
             if not self.asked:
                 return tally
 

@@ -13,7 +13,6 @@ CATALOG_SYNC_TIMEOUT = CATALOG_SYNC_ACTIVITY_TIMEOUT + timedelta(seconds=10)
 #: its 16,270,799 archive bytes uploaded from beast to the CAS bucket in 1.8 s
 #: (9.2 MB/s), so 9.4 s end to end. Two minutes leaves about 12.7x.
 MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT = timedelta(minutes=2)
-MCP_CATALOG_SYNC_TIMEOUT = MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT + timedelta(seconds=10)
 #: The submit-time registry probe, local or on the dataset worker; past it the
 #: caller fails open.
 IMAGE_LIVENESS_TIMEOUT = timedelta(seconds=30)
@@ -22,6 +21,5 @@ __all__ = [
     "CATALOG_SYNC_ACTIVITY_TIMEOUT",
     "CATALOG_SYNC_TIMEOUT",
     "MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT",
-    "MCP_CATALOG_SYNC_TIMEOUT",
     "IMAGE_LIVENESS_TIMEOUT",
 ]

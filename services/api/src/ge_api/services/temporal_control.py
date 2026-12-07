@@ -429,12 +429,13 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         """Start the MCP catalogue sync on the dataset worker; a running sync gets
         this event's ask for one more pass, and the caller does not wait for it."""
         client = await self._client()
+        # Review finding shown invalid: the SDK drops positional arguments a no-arg
+        # workflow cannot take (verified with a no-arg workflow and a non-empty dict).
         return await client.start_workflow(
             "McpCatalogSyncWorkflow",
             {},
             id="mcp-catalog-sync",
             task_queue=self._settings.dataset_task_queue,
-            execution_timeout=dataset_queue.MCP_CATALOG_SYNC_TIMEOUT,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             start_signal="ask",
         )

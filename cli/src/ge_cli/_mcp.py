@@ -25,6 +25,8 @@ def push(
     upstream: Annotated[str | None, typer.Option()] = None,
     version_or_pin: Annotated[str | None, typer.Option()] = None,
     tool_count: Annotated[int | None, typer.Option(min=0)] = None,
+    # Review finding shown invalid: Typer renders this as the pair
+    # `--needs-credentials/--no-needs-credentials`, so false is sendable.
     needs_credentials: Annotated[bool | None, typer.Option()] = None,
 ) -> None:
     """Upload one server directory as an immutable catalogue version."""

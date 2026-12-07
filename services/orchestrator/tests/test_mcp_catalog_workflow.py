@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 from temporalio import activity
+from temporalio.client import WorkflowFailureError
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -108,6 +109,69 @@ async def test_a_second_start_asks_the_running_sync_for_one_more_pass() -> None:
 
     assert result == RESULT
     assert calls == [True, True]
+
+
+async def test_a_failed_pass_runs_the_ask_that_arrived_during_it() -> None:
+    """A failed pass that was asked for another does not drop the event."""
+    calls: list[bool] = []
+    first_started = asyncio.Event()
+    release = asyncio.Event()
+
+    @activity.defn(name="mcp_catalog_sync")
+    async def sync() -> dict:
+        """Fail the held first pass, then return the tally on the asked pass."""
+        calls.append(True)
+        if len(calls) == 1:
+            first_started.set()
+            await release.wait()
+            raise ApplicationError("store down", non_retryable=True)
+        return RESULT
+
+    queue = f"mcp-{uuid4()}"
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[McpCatalogSyncWorkflow],
+            activities=[sync],
+        ),
+    ):
+        client = TemporalDatasetWorkflowClient(
+            TemporalSettings(dataset_task_queue=queue), client=env.client
+        )
+        handle = await client.start_mcp_catalog_sync()
+        await asyncio.wait_for(first_started.wait(), timeout=10)
+        await client.start_mcp_catalog_sync()
+        release.set()
+        result = await handle.result()
+
+    assert result == RESULT
+    assert calls == [True, True]
+
+
+async def test_a_failed_pass_with_no_ask_fails_the_workflow() -> None:
+    """A failed pass with no event waiting fails the workflow."""
+
+    @activity.defn(name="mcp_catalog_sync")
+    async def sync() -> dict:
+        """Fail every pass."""
+        raise ApplicationError("store down", non_retryable=True)
+
+    queue = f"mcp-{uuid4()}"
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[McpCatalogSyncWorkflow],
+            activities=[sync],
+        ),
+    ):
+        with pytest.raises(WorkflowFailureError):
+            await env.client.execute_workflow(
+                "McpCatalogSyncWorkflow", {}, id=f"mcp-{uuid4()}", task_queue=queue
+            )
 
 
 async def test_the_activity_reads_the_configured_root(monkeypatch, tmp_path) -> None:
