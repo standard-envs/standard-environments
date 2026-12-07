@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from ge_cli._gate import _trial_exception
-from ge_cli._gateway_smoke import record_job
+from ge_cli._gateway_smoke import _copy_regular_tree, record_job
 from ge_cli._harbor import (
     InvalidRewardFile,
     read_reward,
@@ -200,6 +200,15 @@ def test_gateway_smoke_record_job_skips_links_and_fifos(tmp_path: Path) -> None:
     dest2 = record_job(job2, record_dir=rec2, tag="smoke", proof_note="test")
     assert not (dest2 / "t2" / "result.json").exists()
     assert "t2/result.json" in (dest2 / "PROVENANCE.md").read_text(encoding="utf-8")
+
+    # An existing destination holding files fails without removing or modifying it.
+    existing_dest = tmp_path / "existing_record"
+    existing_dest.mkdir()
+    sentinel = existing_dest / "keep.txt"
+    sentinel.write_text("first-run\n", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        _copy_regular_tree(job1, existing_dest)
+    assert sentinel.read_text(encoding="utf-8") == "first-run\n"
 
 
 def test_read_reward_does_not_borrow_older_trial_when_newest_result_is_symlink(

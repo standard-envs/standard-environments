@@ -18,7 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 import typer
@@ -381,12 +381,8 @@ _TRIAL_RESULT_KEYS = frozenset(
 _NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
 
 
-def resolve_trial_dir(job_dir: Path) -> Path:
-    """Resolve the newest completed Harbor trial before reading its artifacts."""
-    try:
-        base = resolve_chosen_root(job_dir)
-    except ConfinedReadRefusedError:
-        return job_dir
+def _iter_trial_results(base: Path) -> Iterator[tuple[Path, bool]]:
+    """Yield newest-first ``(trial_dir, refused)`` for trial-level ``result.json``."""
     for result_path in _newest_first(base.rglob("result.json")):
         relative = result_path.relative_to(base)
         if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):
@@ -396,13 +392,24 @@ def resolve_trial_dir(job_dir: Path) -> Path:
                 read_confined_text(result_path, root=base, encoding="utf-8")
             )
         except ConfinedReadRefusedError:
-            # Keep a refused result.json as the newest selection boundary so
-            # read_reward never borrows a reward from an older completed trial.
-            return result_path.parent
+            yield result_path.parent, True
+            continue
         except (OSError, UnicodeError, json.JSONDecodeError):
             continue
         if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
-            return result_path.parent
+            yield result_path.parent, False
+
+
+def resolve_trial_dir(job_dir: Path) -> Path:
+    """Resolve the newest completed Harbor trial before reading its artifacts."""
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return job_dir
+    for trial_dir, _refused in _iter_trial_results(base):
+        # Keep a refused result.json as the newest selection boundary so
+        # read_reward never borrows a reward from an older completed trial.
+        return trial_dir
 
     # Unit fixtures and interrupted Harbor versions may lack a result document.
     # In that compatibility case only, anchor to the newest verifier artifact.
@@ -423,20 +430,9 @@ def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
         base = resolve_chosen_root(job_dir)
     except ConfinedReadRefusedError:
         return ()
-    trials: list[Path] = []
-    for result_path in _newest_first(base.rglob("result.json")):
-        relative = result_path.relative_to(base)
-        if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):
-            continue
-        try:
-            payload = json.loads(
-                read_confined_text(result_path, root=base, encoding="utf-8")
-            )
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            continue
-        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
-            trials.append(result_path.parent)
-    return tuple(trials)
+    return tuple(
+        trial_dir for trial_dir, refused in _iter_trial_results(base) if not refused
+    )
 
 
 def _newest_first(paths: Iterable[Path]) -> list[Path]:

@@ -195,6 +195,8 @@ def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
             else:
                 skipped.append(rel)
 
+    dst_root.parent.mkdir(parents=True, exist_ok=True)
+    dst_root.mkdir(exist_ok=False)
     try:
         _copy_dir(src_root, dst_root)
     except BaseException:
@@ -243,7 +245,10 @@ def record_job(
     dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
     if dest.exists():
         raise ValueError(f"gateway smoke record already exists: {dest}")
-    skipped = _copy_regular_tree(resolved_job_dir, dest)
+    try:
+        skipped = _copy_regular_tree(resolved_job_dir, dest)
+    except FileExistsError as exc:
+        raise ValueError(f"gateway smoke record already exists: {dest}") from exc
     dropped = _scrub_secrets(dest, secrets)
     lines = [
         "# Provenance",

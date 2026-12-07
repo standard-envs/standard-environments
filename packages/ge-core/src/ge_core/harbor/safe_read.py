@@ -18,6 +18,9 @@ _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_NON_REGULAR_OPEN_ERRNOS = tuple(
+    code for code in (errno.ENXIO, getattr(errno, "EOPNOTSUPP", None)) if code
+)
 
 
 class ConfinedReadRefusedError(OSError):
@@ -116,9 +119,9 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                     raise ConfinedReadRefusedError(
                         errno.ELOOP, f"{path} is a link", os.fspath(path)
                     ) from exc
-                if exc.errno == errno.ENXIO:
+                if exc.errno in _NON_REGULAR_OPEN_ERRNOS:
                     raise ConfinedReadRefusedError(
-                        errno.ENXIO,
+                        exc.errno,
                         f"{path} is not a regular file",
                         os.fspath(path),
                     ) from exc
@@ -136,9 +139,9 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                 raise ConfinedReadRefusedError(
                     errno.ELOOP, f"{path} is a link", os.fspath(path)
                 ) from exc
-            if exc.errno == errno.ENXIO:
+            if exc.errno in _NON_REGULAR_OPEN_ERRNOS:
                 raise ConfinedReadRefusedError(
-                    errno.ENXIO,
+                    exc.errno,
                     f"{path} is not a regular file",
                     os.fspath(path),
                 ) from exc

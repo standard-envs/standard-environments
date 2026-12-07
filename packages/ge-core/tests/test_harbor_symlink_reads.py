@@ -355,7 +355,36 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
     (job_out / "t1" / "result.json").symlink_to(secret)
     assert verifier_timeouts(job_out) == 0
     assert agent_output_counts(job_out) == (1, 0)
-    assert failed_collection_count(job_out) == 0
+
+    # Use an exception-free completed result with missing manifest so an
+    # unconfined read would count failed_collection_count == 1.
+    _, secret_lost = _outside(
+        tmp_path,
+        "lost-result.json",
+        json.dumps({"agent_result": {"n_input_tokens": 10}, "exception_info": None}),
+    )
+    job_lost = tmp_path / "job_lost"
+    (job_lost / "t1").mkdir(parents=True)
+    (job_lost / "t1" / "result.json").symlink_to(secret_lost)
+    assert failed_collection_count(job_lost) == 0
+
+    # Simulate macOS EOPNOTSUPP when opening a Unix domain socket.
+    real_open = os.open
+
+    def _eopnotsupp_on_leaf(path_arg, flags, *args, **kwargs):
+        """Raise EOPNOTSUPP on leaf opens while letting directory walks succeed."""
+        if not (flags & getattr(os, "O_DIRECTORY", 0)):
+            raise OSError(errno.EOPNOTSUPP, "Operation not supported on socket")
+        return real_open(path_arg, flags, *args, **kwargs)
+
+    with monkeypatch.context() as mac_patch:
+        mac_patch.setattr(safe_read.os, "open", _eopnotsupp_on_leaf)
+        with pytest.raises(ConfinedReadRefusedError):
+            read_confined_text(good, root=root)
+        with pytest.raises(ConfinedReadRefusedError):
+            read_confined_text(good)
+        mac_patch.setattr(batch_evidence, "read_confined_text", read_confined_text)
+        assert batch_evidence._read_present_json(good, root=root) is None
 
     # batch_evidence._trial_dirs refuses symlinked trial dirs and result.json,
     # and read_batch_handle returns None on a symlink loop without crashing.
