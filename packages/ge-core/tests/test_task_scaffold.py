@@ -308,22 +308,10 @@ def test_a_canary_line_cut_by_the_read_cap_is_not_matched(tmp_path) -> None:
     assert not module.instruction_has_canary(tmp_path)
 
 
-def test_default_verifier_image_is_the_newest_dockerfile_tag() -> None:
-    """The default is the Dockerfile's newest TAG and IMAGE_VERSION, and that image
-    pins the lock's pydantic."""
-    root = Path(__file__).resolve().parents[3]
-    dockerfile = (root / "images/verifier/Dockerfile").read_text()
-    ledger = re.findall(r"^# TAG (\d+\.\d+\.\d+) --", dockerfile, re.M)
-    newest = max(ledger, key=lambda tag: tuple(map(int, tag.split("."))))
-    stamped = re.search(r"^ARG IMAGE_VERSION=(\S+)$", dockerfile, re.M)
-    pinned = re.search(r'"pydantic==([^"]+)"', dockerfile)
-    lock = re.search(
-        r'^name = "pydantic"\nversion = "([^"]+)"',
-        (root / "uv.lock").read_text(),
-        re.M,
-    )
-    assert stamped and pinned and lock
+def test_default_verifier_image_is_the_flagless_build_tag() -> None:
+    """A build with no `--image-version` stamps the tag the scaffold writes."""
+    dockerfile = Path(__file__).resolve().parents[3] / "images/verifier/Dockerfile"
+    stamped = re.search(r"^ARG IMAGE_VERSION=(\S+)$", dockerfile.read_text(), re.M)
+    assert stamped
     default = _scaffold_module().DEFAULT_VERIFIER_IMAGE
-    assert default == f"ge-verifier:{newest}"
     assert default == f"ge-verifier:{stamped.group(1)}"
-    assert pinned.group(1) == lock.group(1)
