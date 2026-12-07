@@ -38,7 +38,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 5. No test uses a database: STA-107 removed the database fixtures, so a test mocks the session instead of creating a `ge_test_*` database.
 6. Before blaming a change for a red test, re-run it alone on `main`.
 7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
-8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (Luna in Codex; an exception to Agents rule 1) that follows the `test-driven-development` skill and checks its work with `test-guard`.
+8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (an exception to Agents rule 1; a Codex session writes it itself) that follows the `test-driven-development` skill and checks its work with `test-guard`.
 9. Every new test runs in under a second: unit-test the function with mocks, never build real database rows, boards or API flows where a mock exercises the same behavior, and an existing test file averaging over five seconds a test is deleted, not sped up, with its behavior rewritten later under this rule, and this rule wins over any skill that prefers real code to mocks, including rule 8's `test-driven-development` (STA-107).
 
 ## Evidence
@@ -127,7 +127,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 ## Agents
 
 1. Agents a Claude Code session delegates to run on Sonnet 5.5 unless the principal names another model, and never spawn subagents, teams or workflows, unless requested.  When spawning agents, always make sure they do not spawn additional agents under them.  You are the main orchestrator.
-2. Codex sessions follow the Codex workflow below and are not bound by rule 1.
+2. Codex sessions follow the Codex workflow below instead of rule 1, and start no agents unless the principal asks for them in that session.
 3. No long command holds a session in the foreground: the gate, a push that runs it, a test suite, a build, a server or a headless review is started as a background process with a watcher on its output, and the session stays free while it runs.
 4. A dev server meant to outlive the command that starts it runs in its own session, `nohup perl -MPOSIX -e 'fork and exit; setsid() > 0 or die "setsid: $!"; exec @ARGV' mise run web >/dev/null 2>&1 &`, and is stopped with `kill -TERM -<pid of its mise run web>`.
 5. Only the root checkout serves web on :3000 and the API on :8001; a worktree server takes its own ports from `okf/runbooks/isolated-worktree-dev-stack.md` (`PORT=3090` before the command above), and a session working in a worktree never stops or restarts the root checkout's servers.
@@ -140,24 +140,21 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## Codex workflow
 
-1. Launch the main Codex orchestrator on `gpt-6-astra`, which owns task boundaries, delegation, integration, evidence and the final report; repository instructions cannot change an already-running session's model.
-2. Delegate bounded work with a clear expected result and an established implementation pattern to `gpt-6-luna` at `xhigh`, including routine edits, focused tests, documentation and review triage.
-3. Delegate work with uncertain causes, interacting components, new interfaces, concurrency, migrations, authorization or data-integrity consequences to `gpt-6.1-sol` at `high`, even when the diff is small.
-4. Escalate a Luna task to Sol when it finds ambiguity that affects behavior or cannot make progress after one attempted fix, passing its evidence instead of restarting the investigation.
-5. Give each worker the worktree path, owned files, expected behavior, relevant constraints and verification command, and tell it not to delegate further.
-6. Use a fresh worker context with explicit model and reasoning settings and keep parallel workers on disjoint files.
-7. Keep trivial operations in the orchestrator when delegation would cost more than the work, and report unavailable requested models instead of silently substituting one.
-8. Run the independent headless review in Git rule 6 on Luna `xhigh`, applying PR Review Toolkit's `code-reviewer` instructions and only the additional review aspects relevant to the diff in that same session.
-9. Resolve PR Review Toolkit from the installed plugin registry, including the Claude plugin registry when Codex has no copy, and read its agent Markdown as review instructions rather than assuming Claude slash commands execute in Codex.
-10. The review session must report the plugin path and aspects actually read, review the merge-base diff with related code as needed, and return evidence-backed findings without spawning agents, editing files or running another review of itself.
-11. If PR Review Toolkit is unavailable, use an installed Cursor Thermos review plugin after reading its entrypoint, or report that neither requested plugin is available before using native Codex review alone.
-12. Select tests by changed files and directly affected behavior rather than package ownership, retain relevant shared contracts, and report when a necessary language check such as `tsc` must cover the project because it cannot safely check individual files.
-13. Do not run the selected gate manually and again through the push, and record the exact scope, commands, results and skips rather than describing a selected gate as a full gate.
-14. After opening or updating a PR, use authenticated GitHub events for automatic monitoring once that replacement exists; until then, keep the legacy repeating watcher and its Stop-hook registration disarmed, override the arming instructions in `okf/runbooks/pre-push-reviews.md`, and take a single `scripts/watch_pr.py --once` snapshot only on opening, updating or explicitly checking the PR.
-15. Process new or edited comments and current-head review results once, route bounded fixes to Luna and difficult fixes to Sol, and preserve the same state file for later events or manual snapshots without scheduling repeated reads.
-16. Wait for Codex review of the current head to finish and address its findings before reporting review completion; a quiet watcher, an old-head review, an absent check or exhausted quota is not completion, and a timeout or unavailable reviewer must be reported explicitly.
-17. Monitoring only observes GitHub and grants no authority to merge, enable auto-merge or update the base branch.
-18. Report automatic monitoring as unavailable and stopped until authenticated event delivery replaces the legacy poller, distinguish a manual snapshot from a subscription, and name any missing current-head review evidence.
+1. Launch the main Codex session on `gpt-6-astra`, which owns task boundaries, the work, its evidence and the final report; repository instructions cannot change an already-running session's model.
+2. A Codex session does the work itself and starts no agents, teams, workflows or headless agent sessions unless the principal asks for them in that session (2026-12-07: delegated agents used up the Codex quota); the single review session in Git rule 6 is the one exception.
+3. When the principal asks for agents, start only as many as they asked for, on `gpt-6-luna` at `xhigh` for bounded work and `gpt-6.1-sol` at `high` for difficult work unless they name another model, each with its worktree path, owned files, expected behavior and verification command, on files no other agent edits, and told to start no agents.
+4. Report an unavailable requested model instead of silently substituting one.
+5. Run the independent headless review in Git rule 6 on Luna `xhigh`, applying PR Review Toolkit's `code-reviewer` instructions and only the additional review aspects relevant to the diff in that same session.
+6. Resolve PR Review Toolkit from the installed plugin registry, including the Claude plugin registry when Codex has no copy, and read its agent Markdown as review instructions rather than assuming Claude slash commands execute in Codex.
+7. The review session must report the plugin path and aspects actually read, review the merge-base diff with related code as needed, and return evidence-backed findings without spawning agents, editing files or running another review of itself.
+8. If PR Review Toolkit is unavailable, use an installed Cursor Thermos review plugin after reading its entrypoint, or report that neither requested plugin is available before using native Codex review alone.
+9. Select tests by changed files and directly affected behavior rather than package ownership, retain relevant shared contracts, and report when a necessary language check such as `tsc` must cover the project because it cannot safely check individual files.
+10. Do not run the selected gate manually and again through the push, and record the exact scope, commands, results and skips rather than describing a selected gate as a full gate.
+11. After opening or updating a PR, use authenticated GitHub events for automatic monitoring once that replacement exists; until then, keep the legacy repeating watcher and its Stop-hook registration disarmed, override the arming instructions in `okf/runbooks/pre-push-reviews.md`, and take a single `scripts/watch_pr.py --once` snapshot only on opening, updating or explicitly checking the PR.
+12. Process new or edited comments and current-head review results once, fix valid findings in the session itself, and preserve the same state file for later events or manual snapshots without scheduling repeated reads.
+13. Wait for Codex review of the current head to finish and address its findings before reporting review completion; a quiet watcher, an old-head review, an absent check or exhausted quota is not completion, and a timeout or unavailable reviewer must be reported explicitly.
+14. Monitoring only observes GitHub and grants no authority to merge, enable auto-merge or update the base branch.
+15. Report automatic monitoring as unavailable and stopped until authenticated event delivery replaces the legacy poller, distinguish a manual snapshot from a subscription, and name any missing current-head review evidence.
 
 
 ## Behavior guidelines to operate with maximum efficiency
