@@ -113,6 +113,7 @@ from ge_api.services.credentials import (
     live_secrets,
     lock_credential_admission_scope,
     lock_secret_registry,
+    read_current_secret,
     refresh_due_sign_ins,
     resolve_gateway_api_key,
     resolve_job_credentials,
@@ -6259,7 +6260,10 @@ class JobService:
             ):
                 continue
             with contextlib.suppress(SecretNotFound):
-                secrets.append(await self._services.secrets.get(credential.secret_ref))
+                _, secret = await read_current_secret(
+                    session, self._services.secrets, credential
+                )
+                secrets.append(secret)
         if job.submitted_by is not None:
             secrets.extend(
                 await live_secrets(

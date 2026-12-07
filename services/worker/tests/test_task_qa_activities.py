@@ -1,6 +1,7 @@
 """Conversation generations are isolated from other workers and container leases."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_core.adapters.cloud_run_jobs import CloudRunJobError
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.secrets import SecretNotFound
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.metering import task_qa_attempt_key
 from ge_worker.plugin_runs import STARTED_CANCELLED
@@ -422,6 +424,8 @@ async def _cancelled_after_run(
     details: ActivityCancellationDetails | None,
     stop: BaseException | None = None,
     write: BaseException | None = None,
+    store: MagicMock | None = None,
+    secrets: MagicMock | None = None,
 ) -> BaseException:
     """What Task QA's launch raises when its handle write after `:run` raises *write* (a
     cancel with *details* by default) and the always-tried stop raises *stop*."""
@@ -454,8 +458,8 @@ async def _cancelled_after_run(
     deps = SimpleNamespace(
         sessions=sessions,
         jobs=jobs,
-        store=MagicMock(get=AsyncMock(return_value="stored")),
-        secrets=MagicMock(ensure_secret=AsyncMock(return_value="v1")),
+        store=store or MagicMock(get=AsyncMock(return_value="stored")),
+        secrets=secrets or MagicMock(ensure_secret=AsyncMock(return_value="v1")),
         job_account="qa@p.iam.gserviceaccount.com",
         cas_bucket="cas",
         cas_project="p",
@@ -473,7 +477,7 @@ async def _cancelled_after_run(
         patch.object(
             task_qa, "claim_credential_use", AsyncMock(return_value="sec-ref")
         ),
-        patch.object(task_qa, "agent_secret", return_value="secret"),
+        patch.object(task_qa, "agent_secret", side_effect=lambda *args: args[-1]),
         patch.object(task_qa, "cloud_run_recorder"),
         patch("temporalio.activity.cancellation_details", return_value=details),
         pytest.raises((asyncio.CancelledError, ApplicationError)) as caught,
@@ -482,6 +486,25 @@ async def _cancelled_after_run(
 
     jobs.cancel.assert_awaited_once_with(EXECUTION)
     return caught.value
+
+
+async def test_a_chat_launches_on_what_replaced_the_sign_in_it_claimed() -> None:
+    """A sign-in replaced between the claim and the vault read is claimed again, and
+    the container is handed the new secret and the ref it hands a refresh back to."""
+    store = MagicMock(get=AsyncMock(side_effect=[SecretNotFound("sec-ref"), "new"]))
+    secrets = MagicMock(ensure_secret=AsyncMock(return_value="v1"))
+    with patch(
+        "ge_api.services.credentials.claim_credential_use",
+        AsyncMock(return_value="new-ref"),
+    ):
+        await _cancelled_after_run(None, store=store, secrets=secrets)
+
+    assert [call.args for call in store.get.await_args_list] == [
+        ("sec-ref",),
+        ("new-ref",),
+    ]
+    handed = json.loads(secrets.ensure_secret.await_args.args[1])
+    assert (handed["credential"], handed["source_ref"]) == ("new", "new-ref")
 
 
 @LAUNCH_CANCELS

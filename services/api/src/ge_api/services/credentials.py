@@ -2446,6 +2446,50 @@ async def claim_credential_use(
     return credential.secret_ref
 
 
+async def claimed_secret(
+    sessions: async_sessionmaker[AsyncSession],
+    store: SecretStore,
+    credential_id: UUID,
+    ref: str,
+) -> tuple[str, str]:
+    """A launch's claimed ref and its secret, claimed again in a new transaction when a
+    replacement deleted the secret first."""
+    while True:
+        try:
+            return ref, await store.get(ref)
+        except SecretNotFound:
+            async with sessions() as session, session.begin():
+                current = await claim_credential_use(
+                    session, credential_id, prepared_ref=ref
+                )
+            if current == ref:
+                raise
+            ref = current
+
+
+async def read_current_secret(
+    session: AsyncSession, store: SecretStore, credential: UserCredential
+) -> tuple[str, str]:
+    """A loaded credential's ref and secret, following the stored row when a replacement
+    deleted the secret it was loaded with."""
+    ref = credential.secret_ref
+    while True:
+        try:
+            return ref, await store.get(ref)
+        except SecretNotFound:
+            # Nothing replaces a revoked credential's secret.
+            if credential.revoked_at is not None:
+                raise
+            current = await session.scalar(
+                sa.select(UserCredential.secret_ref).where(
+                    UserCredential.credential_id == credential.credential_id
+                )
+            )
+            if current is None or current == ref:
+                raise
+            ref = current
+
+
 async def resolve_for_run(
     session: AsyncSession,
     store: SecretStore,
@@ -2552,9 +2596,10 @@ async def live_secrets(
     secrets: list[str] = []
     for credential in credentials:
         try:
-            secrets.append(await store.get(credential.secret_ref))
+            _, secret = await read_current_secret(session, store, credential)
         except SecretNotFound:
             continue
+        secrets.append(secret)
     return secrets
 
 

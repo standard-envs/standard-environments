@@ -29,7 +29,11 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
-from ge_api.services.credentials import live_secrets, secret_reference_attributes
+from ge_api.services.credentials import (
+    live_secrets,
+    read_current_secret,
+    secret_reference_attributes,
+)
 from ge_api.services.job_log_redaction import (
     JobLogRedactionMissing,
     JobLogRedactionUncertified,
@@ -184,7 +188,9 @@ async def credential_scrubber(
             job.submitted_by is not None and credential.user_id != job.submitted_by
         ):
             continue
-        materials.extend(await _vault_material(store, credential.secret_ref))
+        with suppress(SecretNotFound):
+            _, secret = await read_current_secret(session, store, credential)
+            materials.append(secret)
     if job.submitted_by:
         materials.extend(
             await live_secrets(

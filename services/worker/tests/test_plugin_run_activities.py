@@ -55,6 +55,7 @@ from ge_core.ports.gateway_route import (
     GatewayUsage,
     LoginModelRegistration,
 )
+from ge_core.ports.secrets import SecretNotFound
 from ge_core.run_plugins import DEFAULT_ROLE, plugin, role_route_id
 from ge_core.storage_stream import CorruptObject
 from ge_worker import plugin_runs
@@ -791,6 +792,10 @@ class _Role:
     model: str
     credential: object
     base_url: str | None
+    run: object = None
+    provider: object = None
+    kind: object = None
+    runtime: object = None
 
 
 #: A cancel during launch, as the SDK reports it, and what the launch must raise.
@@ -813,6 +818,8 @@ async def _launch_stopped_after_run(
     details: ActivityCancellationDetails | None,
     write: BaseException | None = None,
     stop: BaseException | None = None,
+    store: MagicMock | None = None,
+    secrets: MagicMock | None = None,
 ) -> ApplicationError:
     """What a plugin run's launch raises when the handle write after `:run` raises
     *write* (a cancel with *details* by default) and the stop raises *stop*."""
@@ -852,7 +859,8 @@ async def _launch_stopped_after_run(
     deps = SimpleNamespace(
         sessions=sessions,
         jobs=jobs,
-        secrets=MagicMock(ensure_secret=AsyncMock(return_value="v1")),
+        store=store or MagicMock(get=AsyncMock(return_value="{}")),
+        secrets=secrets or MagicMock(ensure_secret=AsyncMock(return_value="v1")),
         job_account=JOB_ACCOUNT,
         secret_project="p",
         cas_bucket="cas",
@@ -874,7 +882,7 @@ async def _launch_stopped_after_run(
         patch.object(
             plugin_runs, "claim_credential_use", AsyncMock(return_value="sec-ref")
         ),
-        patch.object(plugin_runs, "_role_secret", AsyncMock(return_value="{}")),
+        patch.object(plugin_runs, "agent_secret", side_effect=lambda *args: args[-1]),
         patch.object(plugin_runs, "PluginOrder", MagicMock()),
         patch.object(plugin_runs, "_unset_fields", return_value=set()),
         patch.object(plugin_runs, "cloud_run_recorder"),
@@ -887,6 +895,25 @@ async def _launch_stopped_after_run(
 
     jobs.cancel.assert_awaited_once_with(EXECUTION)
     return caught.value
+
+
+async def test_a_run_launches_on_what_replaced_the_sign_in_it_claimed() -> None:
+    """A sign-in replaced between the claim and the vault read is claimed again, and
+    the launch records the new ref, which a refreshed sign-in is handed back to."""
+    store = MagicMock(get=AsyncMock(side_effect=[SecretNotFound("sec-ref"), "new"]))
+    secrets = MagicMock(ensure_secret=AsyncMock(return_value="v1"))
+    with patch(
+        "ge_api.services.credentials.claim_credential_use",
+        AsyncMock(return_value="new-ref"),
+    ):
+        raised = await _launch_stopped_after_run(None, store=store, secrets=secrets)
+
+    assert [call.args for call in store.get.await_args_list] == [
+        ("sec-ref",),
+        ("new-ref",),
+    ]
+    assert secrets.ensure_secret.await_args.args[1] == b"new"
+    assert Launched.model_validate(raised.details[0]).secret_ref == "new-ref"
 
 
 @LAUNCH_CANCELS

@@ -778,6 +778,7 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
     from unittest.mock import AsyncMock
 
     from ge_core.models.credential import CredentialRole
+    from ge_core.ports.secrets import SecretNotFound
     from ge_worker import service as worker_service
 
     opaque = "NulPr3v0pAqUeK3y9mLx2Qv7Wz4Tn8"
@@ -786,6 +787,7 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
         credential_id=credential_id,
         user_id="deleted-owner",
         secret_ref="vault:bound-opaque",
+        revoked_at=None,
     )
     job = SimpleNamespace(
         job_id=uuid4(),
@@ -816,6 +818,21 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
     _, terminal_scrub, provenance_id = await svc._credential_provenance(session, job)
     assert provenance_id is None
     assert opaque not in terminal_scrub(f"agent printed {opaque}")
+
+    # A sign-in replaced after its row was read is still masked, by what replaced it.
+    current = "R3pl4c3d0pAqUeK3y9mLx2Qv7Wz4Tn8"
+
+    async def vault(ref: str) -> str:
+        """The replaced blob is gone; the current one reads."""
+        if ref == "vault:bound-opaque":
+            raise SecretNotFound(ref)
+        return current
+
+    secrets.get = AsyncMock(side_effect=vault)
+    session.scalar = AsyncMock(return_value="vault:replacement")
+    replaced_scrub = await svc._live_preview_scrubber(session, job)
+    assert replaced_scrub is not None
+    assert current not in replaced_scrub(f"agent printed {current}")
 
 
 @pytest.mark.anyio
@@ -886,7 +903,12 @@ async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
 
     # Case 2: Judge-only PluginRunGatewayRoute under a bound JUDGE JobCredential.
     judge_cred_id = uuid4()
-    judge_cred = SimpleNamespace(user_id="owner", secret_ref="vault:judge-byok")
+    judge_cred = SimpleNamespace(
+        credential_id=judge_cred_id,
+        user_id="owner",
+        secret_ref="vault:judge-byok",
+        revoked_at=None,
+    )
     job_plugin = SimpleNamespace(
         job_id=uuid4(),
         submitted_by="owner",
@@ -898,6 +920,7 @@ async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
     )
     session_plugin = SimpleNamespace(
         get=AsyncMock(return_value=judge_cred),
+        scalar=AsyncMock(return_value="vault:judge-byok"),
         execute=AsyncMock(
             return_value=SimpleNamespace(all=lambda: [("vault:plugin-judge",)])
         ),
