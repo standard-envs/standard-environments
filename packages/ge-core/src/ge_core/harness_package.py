@@ -451,8 +451,6 @@ def local_files(root: Path) -> SourceFiles:
 
     # Each folder the filter keeps must be the one the walk lists: walking by path can
     # list a link swapped in after the check, and either walk skips one in silence.
-    # The no-fwalk walk re-checks a folder at descent and after each by-path read, so a
-    # swap during the loop is refused (reproduced); one read's gap needs a dir handle.
     kept: dict[str, os.stat_result] = {}
     # Where the walk has folder descriptors, every check and read goes through them, so
     # a link swapped in after a check cannot send a read outside the tree.
@@ -499,8 +497,10 @@ def local_files(root: Path) -> SourceFiles:
                     "Source tree exceeds expanded size or file count limit"
                 )
             files[relative] = _read_checked(entry, directory_fd, metadata, relative)
-            # By path the read went through the folder's name, so the folder must still
-            # be the one listed: one swapped for a link before the file's check refuses.
+            # Review (2026-12-06), shown invalid: only a platform without os.fwalk walks
+            # by path: a user's own Windows machine collecting their own tree, never the
+            # server. A folder swapped and restored around this check needs a folder
+            # handle os.open cannot use there; a folder left swapped is refused here.
             if directory_fd is None and not os.path.samestat(
                 os.lstat(directory), listed
             ):

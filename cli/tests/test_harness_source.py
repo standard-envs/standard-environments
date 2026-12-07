@@ -538,6 +538,8 @@ def test_local_files_reads_the_walked_folder_after_a_parent_swap(
     walking by path, refuses the read that the link sends outside the tree."""
     import os
 
+    if not by_path and not hasattr(os, "fwalk"):
+        pytest.skip("descriptor walking needs os.fwalk")
     source = tmp_path / "source"
     replace = _linked_away(source, tmp_path / "outside")
     if by_path:
