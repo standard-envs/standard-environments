@@ -1913,12 +1913,9 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
         async with sessions() as session:
             await mark_every_round_registry(session)
             await session.commit()
-    with startup_pass(_drain_line, "refresh_all_publication_run_counts"):
-        await refresh_all_publication_run_counts(sessions)
-    with startup_pass(_drain_line, "refresh_all_canonical_task_counts"):
-        await refresh_all_canonical_task_counts(sessions)
-    with startup_pass(_drain_line, "reconcile_publication_current_flags"):
-        await reconcile_publication_current_flags(sessions)
+    await refresh_all_publication_run_counts(sessions)
+    await refresh_all_canonical_task_counts(sessions)
+    await reconcile_publication_current_flags(sessions)
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (

@@ -40,3 +40,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched both notes for startup, score projection, canonical task counts, backend end, dispose_engine; no affected claim found; notes not reread against source. Impact names them through zero-display-sync."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/sta-462-startup-passes"
+  at: "2026-12-07T17:05:10.799396Z"
+  kind: reread
+  status: pass
+  method: "Read revised startup timing passage against all four calls of run_startup_reconcile_pass in publication_ranking.py and canonical_task_counts.py, the shared helper and _project_queued; mocked skip/done failed on prior code then passed, failed pass logs no done, no production timings verified. Rest of note not reread."

@@ -19,7 +19,6 @@ from ge_api.db.tables import CustomBenchmarkTaskMember
 from ge_api.services import (
     canonical_task_counts,
     lock_order,
-    pass_timing,
     publication_ranking,
 )
 from ge_api.services.task_access import edits_through_shares
@@ -336,15 +335,10 @@ async def test_startup_custom_pass_reads_only_pending_readiness(
 @pytest.mark.parametrize("fails", [False, True])
 async def test_startup_runs_the_custom_pass_after_the_canonical_work(
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
     fails: bool,
 ) -> None:
-    """A failing custom pass follows the canonical one and emits no completion line."""
+    """A failing custom pass follows the canonical one."""
     seen: list[str] = []
-    clock = iter(range(10))
-    monkeypatch.setattr(
-        pass_timing, "time", SimpleNamespace(monotonic=lambda: next(clock))
-    )
 
     async def passes(*_args: object, lock_name: str, **_kwargs: object) -> int:
         """Record the pass's lock name, then fail the custom pass when asked."""
@@ -367,16 +361,6 @@ async def test_startup_runs_the_custom_pass_after_the_canonical_work(
         "pass ge.canonical_task_counts.startup",
         "pass ge.custom_member_counts.startup",
     ]
-    expected = ["startup pass done pass=ge.canonical_task_counts.startup seconds=1.000"]
-    if not fails:
-        expected.append(
-            "startup pass done pass=ge.custom_member_counts.startup seconds=1.000"
-        )
-    assert [
-        record.getMessage()
-        for record in caplog.records
-        if record.getMessage().startswith("startup pass done ")
-    ] == expected
 
 
 @pytest.mark.asyncio

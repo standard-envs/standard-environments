@@ -1103,4 +1103,13 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
         for record in caplog.records
         if record.getMessage().startswith("startup pass done ")
     ]
-    assert lines == [f"startup pass done pass={name} seconds=1.000" for name in order]
+    reconciles = {
+        "refresh_all_publication_run_counts",
+        "refresh_all_canonical_task_counts",
+        "reconcile_publication_current_flags",
+    }
+    assert lines == [
+        f"startup pass done pass={name} seconds=1.000"
+        for name in order
+        if name not in reconciles
+    ]
