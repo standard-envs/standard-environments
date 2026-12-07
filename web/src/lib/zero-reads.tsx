@@ -1037,7 +1037,6 @@ export function useZeroCustomMemberList(
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
   return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
 }
-/** Sync visible-page custom member task documents (`state = 'ready'`, v1) through Zero. */
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */

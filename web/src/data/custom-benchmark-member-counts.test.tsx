@@ -163,7 +163,7 @@ it("does not treat a missing replica member as launchable", /** A stale order en
   expect(result.current.isMemberReadinessKnown(TASK_A)).toBe(false);
 });
 
-it("uses complete Zero facts without requesting counts or warming task documents", /** Complete facts need no extra reads. */ async () => {
+it("uses complete Zero facts without requesting counts", /** Complete facts need no extra reads. */ async () => {
   const row = {
     ...zeroMember(0, TASK_A, "alpha", "Alpha Task"),
     signedInRunCount: 3,
