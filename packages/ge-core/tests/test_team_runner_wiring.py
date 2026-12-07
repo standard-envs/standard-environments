@@ -876,3 +876,62 @@ async def test_ge_team_environment_resolves_frozen_images_for_hub_agents_and_ver
         ("team", mirror, mirror, mirror, mirror),
         ("verifier", mirror),
     ]
+
+
+def test_prime_docker_nft_tables_uses_unique_name_and_skips_rm_on_create_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`_prime_docker_nft_tables` uses unique names and only removes created nets."""
+    import importlib.util
+    import types as pytypes
+
+    script_path = (
+        Path(__file__).resolve().parents[3]
+        / "scripts"
+        / "verify_team_docker_isolation.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "verify_team_docker_isolation", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "verify_team_docker_isolation", mod)
+    spec.loader.exec_module(mod)
+
+    calls: list[list[str]] = []
+
+    def _ok_run(cmd: list[str], **_kw: Any) -> Any:
+        """Record docker invocations and report success."""
+        calls.append(list(cmd))
+        return pytypes.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(mod.subprocess, "run", _ok_run)
+    mod._prime_docker_nft_tables("ge-minimal:0.1.0")
+    mod._prime_docker_nft_tables("ge-minimal:0.1.0")
+
+    creates = [c for c in calls if c[:3] == ["docker", "network", "create"]]
+    rms = [c for c in calls if c[:3] == ["docker", "network", "rm"]]
+    assert len(creates) == 2
+    assert len(rms) == 2
+    name1, name2 = creates[0][-1], creates[1][-1]
+    assert name1.startswith("ge-team-nft-prime-")
+    assert name2.startswith("ge-team-nft-prime-")
+    assert name1 != name2
+    assert rms[0][-1] == name1
+    assert rms[1][-1] == name2
+
+    calls.clear()
+
+    def _fail_create(cmd: list[str], **_kw: Any) -> Any:
+        """Fail network creation so rm must not delete a pre-existing network."""
+        calls.append(list(cmd))
+        rc = 1 if cmd[:3] == ["docker", "network", "create"] else 0
+        return pytypes.SimpleNamespace(returncode=rc, stdout="", stderr="exists")
+
+    monkeypatch.setattr(mod.subprocess, "run", _fail_create)
+    mod._prime_docker_nft_tables("ge-minimal:0.1.0")
+    assert len(calls) == 1
+    assert calls[0][:3] == ["docker", "network", "create"]
+    err = capsys.readouterr().err
+    assert "failed to create nft prime network" in err
+    assert "exists" in err

@@ -825,3 +825,148 @@ def test_destroy_cleans_up_sidecar_and_networks_even_if_container_remove_raises(
     assert link_net.removed is True
     assert hub._attached_links == {}
     hub.destroy()
+
+
+def test_wait_sidecar_ready_times_out_closes_stream_and_cleans_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A silent sidecar log stream times out, closes the stream, and cleans up."""
+    import threading
+
+    client, fake_docker, types_mod, backend_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+    from bespokelabs.sandbox.exceptions import SandboxCreationError
+
+    assert backend_mod._SIDECAR_READY_TIMEOUT_SEC == 60.0
+    monkeypatch.setattr(backend_mod, "_SIDECAR_READY_TIMEOUT_SEC", 0.05)
+
+    class _StalledStream:
+        """Fake CancellableStream that blocks until closed without emitting ready."""
+
+        def __init__(self) -> None:
+            """Initialize close event and state."""
+            self.closed = False
+            self._unblock = threading.Event()
+
+        def __iter__(self) -> _StalledStream:
+            """Return iterator."""
+            return self
+
+        def __next__(self) -> bytes:
+            """Block until closed, then end iteration."""
+            self._unblock.wait(timeout=5.0)
+            raise StopIteration
+
+        def close(self) -> None:
+            """Mark stream closed and unblock the reader thread."""
+            self.closed = True
+            self._unblock.set()
+
+    stream = _StalledStream()
+    orig_run = fake_docker.containers.run
+
+    def _run_stalled(*args: Any, **kwargs: Any) -> _FakeContainer:
+        """Return a sidecar whose followed log stream never emits ready."""
+        container = orig_run(*args, **kwargs)
+        if str(kwargs.get("name", "")).startswith("ge-team-netns-"):
+            container.logs = lambda **_kw: stream  # type: ignore[method-assign]
+        return container
+
+    fake_docker.containers.run = _run_stalled  # type: ignore[method-assign]
+
+    with pytest.raises(SandboxCreationError, match="did not become ready"):
+        client.create(SandboxConfig(network=NetworkPolicy("public")))
+
+    assert stream._unblock.wait(timeout=1.0) is True
+    assert stream.closed is True
+    sidecars = [
+        c
+        for c in fake_docker.created_containers.values()
+        if c.name.startswith("ge-team-netns-")
+    ]
+    assert len(sidecars) == 1
+    assert sidecars[0].removed is True
+    egress_nets = [
+        n
+        for name, n in fake_docker.created_networks.items()
+        if name.startswith("ge-team-egress-")
+    ]
+    assert len(egress_nets) == 1
+    assert egress_nets[0].removed is True
+
+
+def test_wait_sidecar_ready_bounds_stalled_logs_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`owner.logs()` itself is bounded by the sidecar readiness deadline."""
+    import threading
+    import time
+
+    _client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
+    release = threading.Event()
+    late_closed = threading.Event()
+
+    class _LateStream:
+        """Stream returned after the deadline expires."""
+
+        def __iter__(self) -> _LateStream:
+            """Return iterator."""
+            return self
+
+        def __next__(self) -> bytes:
+            """Yield nothing."""
+            raise StopIteration
+
+        def close(self) -> None:
+            """Record that the late stream was closed immediately."""
+            late_closed.set()
+
+    class _SlowOwner:
+        """Fake container whose logs() API call blocks past the readiness timeout."""
+
+        status = "running"
+
+        def logs(self, **_kw: Any) -> _LateStream:
+            """Block until released, then return a stream."""
+            release.wait(timeout=2.0)
+            return _LateStream()
+
+        def reload(self) -> None:
+            """No-op reload."""
+
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="did not become ready"):
+        backend_mod._wait_sidecar_ready(_SlowOwner(), timeout=0.05)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5
+    release.set()
+    assert late_closed.wait(timeout=1.0) is True
+
+
+def test_wait_sidecar_ready_eof_does_not_call_blocking_reload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Log-stream EOF fails immediately without starting a blocking `reload()` call."""
+    _client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
+    reload_called = False
+
+    class _EofOwner:
+        """Container whose log stream hits EOF without emitting the ready marker."""
+
+        status = "exited"
+
+        def logs(self, **_kw: Any) -> Any:
+            """Yield an error line then EOF without the ready marker."""
+            return iter([b"sidecar crashed early\n"])
+
+        def reload(self) -> None:
+            """Record if a blocking Docker inspect was started after EOF."""
+            nonlocal reload_called
+            reload_called = True
+
+    with pytest.raises(
+        RuntimeError, match="egress sidecar exited before ready.*sidecar crashed early"
+    ):
+        backend_mod._wait_sidecar_ready(_EofOwner(), timeout=0.5)
+    assert reload_called is False

@@ -37,6 +37,9 @@ from ge_core.harbor.team_environment import GE_DOCKER_BACKEND_NAME
 BACKEND_NAME = GE_DOCKER_BACKEND_NAME
 _HUB_HOST_SUFFIX = ".ge.internal"
 _SIDECAR_READY_MARKER = "harbor-docker-egress-control-sidecar ready:"
+# Matches Harbor's DockerEnvironment._wait_until_egress_sidecar_ready
+# default timeout (harbor/environments/docker/docker.py:1565, timeout_sec=60).
+_SIDECAR_READY_TIMEOUT_SEC: float = 60.0
 _HUB_PORT_TABLE = "ge_team_hub_port"
 _DEFAULT_HUB_RUNTIME_TAR = "/opt/ge/hub-runtime.tar"
 _PRIVATE_DENY_CIDRS: tuple[str, ...] = (
@@ -93,22 +96,75 @@ def _container_ip_on_network(container: Any, network_name: str) -> str:
     return str(addr)
 
 
-def _wait_sidecar_ready(owner: Any) -> None:
-    """Block on the sidecar log stream until its FIFO-driven ready line arrives."""
-    buf = ""
-    for chunk in owner.logs(stream=True, follow=True):
-        text = (
-            chunk.decode("utf-8", errors="replace")
-            if isinstance(chunk, bytes)
-            else str(chunk)
+def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
+    """Wait on the sidecar log stream until ready arrives or *timeout* expires."""
+    effective_timeout = _SIDECAR_READY_TIMEOUT_SEC if timeout is None else timeout
+    done = threading.Event()
+    stream_lock = threading.Lock()
+    stream_ref: list[Any] = []
+    cancelled = False
+    chunks: list[str] = []
+    ready = False
+    stream_error: list[BaseException] = []
+
+    def _close_stream(stream: Any) -> None:
+        """Best-effort close of a Docker log stream."""
+        close_fn = getattr(stream, "close", None)
+        if callable(close_fn):
+            with contextlib.suppress(Exception):
+                close_fn()
+
+    def _consume() -> None:
+        """Open and read the log stream until ready, EOF, error, or cancellation."""
+        nonlocal ready
+        try:
+            stream = owner.logs(stream=True, follow=True)
+            with stream_lock:
+                if cancelled:
+                    _close_stream(stream)
+                    return
+                stream_ref.append(stream)
+            for chunk in stream:
+                text = (
+                    chunk.decode("utf-8", errors="replace")
+                    if isinstance(chunk, bytes)
+                    else str(chunk)
+                )
+                chunks.append(text)
+                if _SIDECAR_READY_MARKER in "".join(chunks):
+                    ready = True
+                    return
+        except BaseException as exc:  # noqa: BLE001
+            stream_error.append(exc)
+        finally:
+            done.set()
+
+    reader = threading.Thread(target=_consume, daemon=True)
+    reader.start()
+    try:
+        finished = done.wait(timeout=effective_timeout)
+    finally:
+        with stream_lock:
+            cancelled = True
+            active = stream_ref[0] if stream_ref else None
+        if active is not None:
+            _close_stream(active)
+    if not finished:
+        if active is not None:
+            reader.join(timeout=1.0)
+        buf = "".join(chunks)
+        raise RuntimeError(
+            f"egress sidecar did not become ready within {effective_timeout:g}s: "
+            f"{buf[-400:]}"
         )
-        buf += text
-        if _SIDECAR_READY_MARKER in buf:
-            return
-    owner.reload()
-    raise RuntimeError(
-        f"egress sidecar exited before ready (status={owner.status}): {buf[-400:]}"
-    )
+    if ready:
+        return
+    if stream_error:
+        raise RuntimeError(
+            f"egress sidecar log stream failed before ready: {stream_error[0]}"
+        ) from stream_error[0]
+    buf = "".join(chunks)
+    raise RuntimeError(f"egress sidecar exited before ready: {buf[-400:]}")
 
 
 def _run_sidecar_cmd(

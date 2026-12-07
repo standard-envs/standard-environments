@@ -21,8 +21,6 @@ ARG BUILDX_VERSION=v0.36.1
 ARG BUILDX_SHA256=48af8a397ebd60178778bf63611dbcebe5f5e7a9be90eb9147b24b9587455778
 ARG DENO_VERSION=v2.9.5
 ARG DENO_SHA256=8b010a3b1a4a0188a67cdb8a7a27348b2a501af78aec7fc74f2ace167368d530
-ARG HUB_UV_VERSION=0.11.28
-ARG HUB_UV_SHA256=e490a6464492183c5d4534a5527fb4440f7f2bb2f228162ad7e4afe076dc0224
 ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
 ARG HARBOR_COMMIT
@@ -80,8 +78,29 @@ RUN set -eux; \
     harbor --version; \
     python -c "import harbor, google.cloud.storage, docker, bespokelabs.sandbox, bespokelabs.sandbox.backends.docker, multi_agent_harness.harbor.environment, multi_agent_harness.harbor.agent; print('toolchain ok')"
 
+# Review notes (PR 3677, OCR 4833170075 & 4833525970): this LABEL block
+# (including org.opencontainers.image.title="ge-batch-runner") predates PR #3677
+# on the shared toolchain stage, and provenance labels stay here by contract
+# (test_build_batch_runner_image_script.py:test_the_dockerfile_runner_targets_start_the_bootstrap).
+LABEL org.opencontainers.image.title="ge-batch-runner" \
+      ge.harbor.commit="${HARBOR_COMMIT}" \
+      ge.bespokelabs_sandbox.commit="${BESPOKELABS_SANDBOX_COMMIT}" \
+      ge.multi_agent_harness.commit="${MULTI_AGENT_HARNESS_COMMIT}" \
+      ge.requirements="${GE_REQUIREMENTS}" \
+      ge.bootstrap="${GE_BOOTSTRAP}" \
+      ge.recipe="${GE_RECIPE}" \
+      ge.source_commit="${GE_SOURCE_COMMIT}" \
+      ge.source_branch="${GE_SOURCE_BRANCH}" \
+      ge.built_at="${GE_BUILT_AT}"
+
+RUN mkdir -p /work
+WORKDIR /work
+
+FROM toolchain AS gcpbatch
+ARG HUB_UV_VERSION=0.11.28
+ARG HUB_UV_SHA256=e490a6464492183c5d4534a5527fb4440f7f2bb2f228162ad7e4afe076dc0224
 # Bake multi-agent-harness's hub runtime (uv, Python 3.12, hub-constraints venv)
-# once into /opt/ge/hub-runtime.tar so trials never fetch from astral.sh or PyPI.
+# only in gcpbatch so catalogsync does not inherit the unused ~66 MiB archive.
 RUN set -eux; \
     BUILD_DIR=/var/cache/ge-hub-build; \
     mkdir -p "${BUILD_DIR}/uv-extract" "${BUILD_DIR}/uv-cache" /opt/multi-agent-harness/bin; \
@@ -98,22 +117,6 @@ RUN set -eux; \
       "multi-agent-harness[hub] @ file://${HUB_WHEEL}"; \
     tar -cf /opt/ge/hub-runtime.tar -C / opt/multi-agent-harness; \
     rm -rf "${BUILD_DIR}" /opt/multi-agent-harness
-
-LABEL org.opencontainers.image.title="ge-batch-runner" \
-      ge.harbor.commit="${HARBOR_COMMIT}" \
-      ge.bespokelabs_sandbox.commit="${BESPOKELABS_SANDBOX_COMMIT}" \
-      ge.multi_agent_harness.commit="${MULTI_AGENT_HARNESS_COMMIT}" \
-      ge.requirements="${GE_REQUIREMENTS}" \
-      ge.bootstrap="${GE_BOOTSTRAP}" \
-      ge.recipe="${GE_RECIPE}" \
-      ge.source_commit="${GE_SOURCE_COMMIT}" \
-      ge.source_branch="${GE_SOURCE_BRANCH}" \
-      ge.built_at="${GE_BUILT_AT}"
-
-RUN mkdir -p /work
-WORKDIR /work
-
-FROM toolchain AS gcpbatch
 ENTRYPOINT ["python", "/opt/ge/runner_bootstrap.py", "ge_core.gcp_batch.runner"]
 
 # A Cloud Run Job has no worker to ship its code, so this one target bakes it.

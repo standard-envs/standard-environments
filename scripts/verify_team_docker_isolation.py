@@ -22,7 +22,9 @@ import ipaddress
 import json
 import socketserver
 import subprocess
+import sys
 import threading
+import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -92,12 +94,21 @@ def _docker_net_ids() -> set[str]:
 
 def _prime_docker_nft_tables(image: str) -> None:
     """Run one tiny bridged container so Docker finishes one-time `ip raw` nft init."""
-    name = "ge-team-nft-prime"
-    subprocess.run(
+    name = f"ge-team-nft-prime-{uuid.uuid4().hex[:8]}"
+    created = subprocess.run(
         ["docker", "network", "create", "--driver", "bridge", name],
         capture_output=True,
+        text=True,
         check=False,
     )
+    if created.returncode != 0:
+        detail = (created.stderr or created.stdout or "").strip()
+        print(
+            f"[WARN] failed to create nft prime network {name} "
+            f"(rc={created.returncode}): {detail}",
+            file=sys.stderr,
+        )
+        return
     try:
         subprocess.run(
             [
