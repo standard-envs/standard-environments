@@ -4,7 +4,7 @@
   kind: reread
   status: pass
   method: "Read item 20 against CLAUDE.md Tests rule 8 as changed in this PR; the rest of the note was not reread."
-  details: "A Codex session writes the test itself instead of handing it to a Luna agent."
+  details: "A Codex session that cannot write the test names it in the PR body instead of handing it to a Luna agent."
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "claude/codex-no-agents"
   at: "2026-12-07T16:06:50.175761Z"
