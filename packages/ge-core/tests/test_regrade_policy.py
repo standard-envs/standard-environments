@@ -899,3 +899,35 @@ def test_a_lost_collection_needs_recorded_agent_output_and_no_exception(
     assert not collection_lost(
         failed, {**ran, "step_results": [{**ran, "exception_info": raised}]}
     )
+
+
+@pytest.mark.parametrize(
+    "exception_type",
+    ["JudgeCliStaleError", "JudgeCliCheckFailedError", "AddRewardkitDirError"],
+)
+def test_verifier_stage_cli_and_rewardkit_errors_admit_regrade_with_proof(
+    exception_type: str,
+) -> None:
+    """Verifier-only setup/judge-CLI exceptions never prove agent failure, so a proved
+    single-step or multi-step source trial admits grading-only regrade."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    single = _one_trial_source(exception_info={"exception_type": exception_type})
+    assert source_agent_refusal(single, 2) is None
+    assert (
+        source_agent_refusal(single) == "retained source agent outcome is unavailable"
+    )
+
+    stepped = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": exception_type},
+            }
+        ]
+    )
+    assert source_agent_refusal(stepped, 2) is None
+    assert (
+        source_agent_refusal(stepped) == "retained source agent outcome is unavailable"
+    )

@@ -461,13 +461,29 @@ job from its stored trials lives in `ge_api.services.job_demotion`: `all_attempt
 and `attempts_failure` (the ticket 166 demotion `_demote_failed_attempts` calls) beside
 it. `grading_exception_reason` maps Harbor's `RegradeError` to
 `source_evidence_invalid` (the recorded run lacks an input the verifier declares), a
-Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES`) to `verifier_not_scored`, and any
-other exception to `grader_exception`. The job is retryable when a judge's reward error
-failed it or Harbor's error policy row for the exception says a retry can help
-(`grading_failure_is_retryable`): since issue 1863 a `VerifierTimeoutError` is not retried;
-Harbor 0.28's table also names `JudgeCliStaleError` and `JudgeCliCheckFailedError` as not
-retryable, while `AddTestsDirError`, `DownloadVerifierDirError` and any exception the table
-does not name are retried. The job's `last_error` carries `<type>: <message>`; the runs page and a run group's child row render it in a failure trace whose label names the job's stage and reason and whose sentence comes from `web/src/data/failure-reasons.ts` (`FAILURE_REASON_LABEL`). `RunRead.failure_trial_id` correlates `last_error` to the matching trial (or lone trial; `None` when several trials disagree or the matching trial is hidden from the viewer in `subset_run_read` or in the `GET /runs` fallback `viewer_failure_trials`, which matches over every trial and drops a hidden match instead of naming another trial), and adding it to `RunRead` bumps `run_list_rows.SHAPE` so stored rows backfill automatically without a new migration. A message that says the task's own reference solution failed gets that meaning instead: no attempt can be scored until the task's tests or environment are fixed, so the trace names a task defect, not the agent's result. Like any `last_error`, that text is public
+Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES`, which extends
+`GRADING_ONLY_TYPES` with `ApiUsageLimitError` and `RegradeError`) to
+`verifier_not_scored`, and any other exception to `grader_exception`.
+`GRADING_ONLY_TYPES` (`attempt_outcome.py`, imported by `regrade_policy.py`, holding
+`AddRewardkitDirError`, `AddTestsDirError`, `DownloadVerifierDirError`,
+`JudgeCliCheckFailedError`, `JudgeCliStaleError`, `RewardFileEmptyError`,
+`RewardFileNotFoundError`, `TaskImageBuildSetupError`, `VerifierOutputParseError`,
+`VerifierTimeoutError`, and `VerifierTransportError` — where `TaskImageBuildSetupError`
+classifies in phase `agent` on agent image builds and `verifier` on `tests:` builds,
+which is why source proof is required) makes single-step jobs failing through
+`job_demotion` fail at the `grader` stage and multi-step and Batch-attestation attempts
+fail in the `verifier` phase (`verifier_not_scored`) when raising
+`JudgeCliStaleError`, `JudgeCliCheckFailedError`, or `AddRewardkitDirError`. Proved
+single-step source trials and proved final-step failures whose `step_results` list matches
+every declared step in `task.toml` (`harbor_regrade_refusal`) admit grading-only regrade
+(`source_agent_refusal`); a multi-step failure on an earlier step stops remaining steps and
+still fails `harbor_regrade_refusal`. The job is retryable
+when a judge's reward error failed it or Harbor's error policy row for the exception says a
+retry can help (`grading_failure_is_retryable`): since issue 1863 a `VerifierTimeoutError` is
+not retried; Harbor 0.28's table also names `JudgeCliStaleError` and
+`JudgeCliCheckFailedError` as not retryable, while `AddTestsDirError`,
+`DownloadVerifierDirError`, and exceptions the table does not name (such as
+`AddRewardkitDirError`) are retried. The job's `last_error` carries `<type>: <message>`; the runs page and a run group's child row render it in a failure trace whose label names the job's stage and reason and whose sentence comes from `web/src/data/failure-reasons.ts` (`FAILURE_REASON_LABEL`). `RunRead.failure_trial_id` correlates `last_error` to the matching trial (or lone trial; `None` when several trials disagree or the matching trial is hidden from the viewer in `subset_run_read` or in the `GET /runs` fallback `viewer_failure_trials`, which matches over every trial and drops a hidden match instead of naming another trial), and adding it to `RunRead` bumps `run_list_rows.SHAPE` so stored rows backfill automatically without a new migration. A message that says the task's own reference solution failed gets that meaning instead: no attempt can be scored until the task's tests or environment are fixed, so the trace names a task defect, not the agent's result. Like any `last_error`, that text is public
 wherever the run row is (`run_public_read`, the part of `run_read` every viewer gets), though it can name the operator's checkout paths or a
 command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
 read. Trial pages and the trial stream still blank attempt messages for non-owners on every lane (`trial_read`, `_attempt_failure` in `trial_stream.py`): a reader through a share sees the code and phase. Only a failure with no recorded exception keeps
@@ -732,7 +748,16 @@ Rules that keep it honest:
   message. The generic `batch grader did not score` stays when an incomplete
   grader printed nothing and the trial has no exception type, or the type is
   the agent's own exit. Otherwise that message is `batch grader did not score:`
-  plus the type and its recorded message.
+  plus the type and its recorded message, and both that blank-stdout path and the
+  last-line-with-exception path read Harbor's `retry_can_help` table only for
+  `GRADER_EXCEPTION_TYPES` other than `RewardFileNotFoundError` (`JudgeCliStaleError`,
+  `JudgeCliCheckFailedError`, `VerifierTimeoutError`, `RewardFileEmptyError`,
+  `VerifierOutputParseError`, and `RegradeError` stay non-retryable, while
+  `AddRewardkitDirError`, `AddTestsDirError`, `DownloadVerifierDirError`,
+  `TaskImageBuildSetupError`, `VerifierTransportError`, and `ApiUsageLimitError` keep
+  `retry_can_help`; `RewardFileNotFoundError` with or without stdout and every exception
+  outside `GRADER_EXCEPTION_TYPES`, such as `CancelledError` or `AuthenticationError`,
+  stay retryable as before).
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

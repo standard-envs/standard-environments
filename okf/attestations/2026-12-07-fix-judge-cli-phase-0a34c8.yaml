@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/fix/judge-cli-phase"
+  at: "2026-12-07T10:09:31.119476Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-stage job failure, failed attempt (step), batch_grader_incomplete, and source-agent cut/proof passages (lines 280-315, 435-500, 705-765, 1445-1495) of okf/architectures/run-outcome-classification.md against GRADING_ONLY_TYPES, GRADER_EXCEPTION_TYPES, _grader_retryable, _last_line_with_exception and classify_grader_attestation in attempt_outcome.py, GRADING_ONLY_TYPES and harbor_regrade_refusal in regrade_policy.py, and harbor.verifier.verifier (0.28.0); touched pytest suites pass after the final edit; the rest of the note was not re-read."
+  details: "F-judge-cli-phase (2026-12-07): moved GRADING_ONLY_TYPES into attempt_outcome.py as the single shared set (adding JudgeCliStaleError, JudgeCliCheckFailedError, and AddRewardkitDirError alongside TaskImageBuildSetupError and the existing verifier exceptions) backing both GRADER_EXCEPTION_TYPES and regrade_policy; scoped classify_grader_attestation retry_can_help lookup to GRADER_EXCEPTION_TYPES other than RewardFileNotFoundError via _grader_retryable (keeping RewardFileNotFoundError and non-grader exceptions such as CancelledError retryable while flipping JudgeCliStaleError, JudgeCliCheckFailedError, VerifierTimeoutError, RewardFileEmptyError, VerifierOutputParseError, and RegradeError on Batch)."

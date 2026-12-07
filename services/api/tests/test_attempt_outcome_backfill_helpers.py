@@ -441,3 +441,47 @@ def test_a_job_error_repeats_an_attempts_failure_by_message_or_counted_type(
 ) -> None:
     """An empty error, its own message, or the counted type that opens it repeats."""
     assert _repeats_failure(error, own) is repeats
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "detail", "retryable"),
+    [
+        ("JudgeCliStaleError", "judge_cli_stale: agy 0.1.0 is below 0.2.0", False),
+        ("JudgeCliCheckFailedError", "judge_cli_check_failed: exit 1: boom", False),
+        (
+            "AddRewardkitDirError",
+            "Failed to add the pinned rewardkit to environment.",
+            True,
+        ),
+    ],
+)
+def test_single_step_verifier_exceptions_label_verifier_not_scored(
+    exception_type: str, detail: str, retryable: bool
+) -> None:
+    """Single-step trials whose agent ran read as verifier_not_scored."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.job_demotion import _trials_failure
+
+    job = SimpleNamespace(
+        job_id=uuid4(), retry_of_trial_id=None, source_agent_job_id=None
+    )
+    trial = SimpleNamespace(
+        exception_type=exception_type,
+        harbor_payload={
+            "agent_result": {"n_input_tokens": 5},
+            "agent_execution": {"finished_at": "2026-12-07T00:00:00Z"},
+            "exception_info": {
+                "exception_type": exception_type,
+                "exception_message": detail,
+            },
+        },
+    )
+
+    failure = _trials_failure(job, [trial], reward_error=False)
+
+    assert failure.stage == "grader"
+    assert failure.reason == "verifier_not_scored"
+    assert failure.retryable is retryable
+    assert failure.error == f"{exception_type}: {detail}"
