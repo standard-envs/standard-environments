@@ -336,6 +336,8 @@ export function useRefreshComparisonMetadata(changedAt: number, summaryKey: Quer
   }, [changedAt, client, keys]);
 }
 
+// Review finding (a row already there at mount asks nothing) shown invalid: the read was refused while
+// Zero held that row, so asking again repeats it. A row that leaves and returns counts as delivered.
 /** Read a hidden scope again when Zero's row appears or changes version. A query the server did not refuse
  *  itself (it had answered, or a purge cleared it) is also read once when its scope hides. */
 export function useReadRefusedAgain(refused: boolean, query: UseQueryResult<unknown, Error>, row: { pageId: string } | undefined): void {

@@ -69,6 +69,9 @@ function isRestSuccess(event: Extract<QueryCacheNotifyEvent, { type: "updated" }
   return event.action.type === "success" && !event.action.manual;
 }
 
+// Review findings (cached successes skipped; subscribed in a render) shown invalid: the app shell's
+// `BenchmarkSession` records from the client's first mount, so no refusal and success come earlier,
+// and it installs this same listener, once for the client's life.
 /** *client*'s answers, recorded from the first call for as long as the client lives. */
 function answersOf(client: QueryClient): Answers {
   const known = answersByClient.get(client);
@@ -141,6 +144,9 @@ export function maskRefusedQueryResult<
   return { ...result, data: undefined, isPlaceholderData: false };
 }
 
+// Review finding (a leaderboard's late sibling read lifts its refusal) shown invalid: a scope's older key
+// loses its one reader, which cancels its read. Task QA, mounted while hidden, keeps a custom list's
+// read; `BenchmarkSession` cancels that at the refusal. Fencing would hide cached siblings after access returns.
 /** Subscribe to scope refusals; optionally fence sibling data generations and cancel their in-flight reads. */
 export function useQueryScopeAccessRefused(
   scopeKey: QueryKey,
