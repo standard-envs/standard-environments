@@ -1,0 +1,25 @@
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/fix-aikido-67190000"
+  at: "2026-12-06T23:28:24.503090Z"
+  kind: reread
+  status: pass
+  method: "Written from the Aikido mail (DKIM/SPF/DMARC pass), GitHub advisory API for GHSA-2xm2-c8xx-p9vh, GHSA-7jmm-cgrp-9cvh, GHSA-v2cv-hgj4-927q and GHSA-mp3j-8555-cjpj, PyPI upload times, the uv.lock diff, the floor test red then green, uv sync --locked and the roots.pem of the 1.83.1 wheel and installed 1.83.2."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/fix-aikido-67190000"
+  at: "2026-12-06T23:28:25.515465Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole runbook against this fix; steps 1-7 were followed as written; added that OSV can lack a GitHub advisory and that an older listed cutoff moves to just after the chosen release."
+  details: "Two lines: OSV gap (grpcio GHSA-2xm2-c8xx-p9vh 404) and moving an older exclude-newer-package cutoff."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-aikido-67190000"
+  at: "2026-12-06T23:28:26.571491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed; searched both for grpc and exclude-newer and found neither; the change moves one [tool.uv.exclude-newer-package] cutoff; neither note was re-read in full."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix-aikido-67190000"
+  at: "2026-12-06T23:28:26.571491Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because pyproject.toml changed; searched both for grpc and exclude-newer and found neither; the change moves one [tool.uv.exclude-newer-package] cutoff; neither note was re-read in full."

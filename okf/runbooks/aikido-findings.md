@@ -25,6 +25,7 @@ related:
   - "okf/research/aikido-2026-10-23.md"
   - "okf/research/aikido-2026-10-25.md"
   - "okf/research/aikido-undici-2026-11-03.md"
+  - "okf/research/aikido-grpcio-2026-12-06.md"
   - "okf/runbooks/pre-push-reviews.md"
 depends_on: []
 implements: []
@@ -43,6 +44,7 @@ Human sessions and the alert-triage bot follow them alike.
   The issue page on `app.aikido.dev` lists the advisories Aikido groups under the issue and the version it recommends.
   On the current Free plan the Aikido REST API refuses every read with HTTP 402, so the page is the source.
 - Take the advisory detail from the maintainer's advisories, GitHub advisories or OSV, and read each advisory's affected ranges per major line.
+  OSV can lack an advisory GitHub has: on 2026-12-06 it returned 404 for grpcio's GHSA-2xm2-c8xx-p9vh, so an empty OSV answer is checked against GitHub's advisory database.
   Aikido's recommended version names one line. The fix covers every affected line (#1439: 7.30.1 for 7.x and 8.12.2 for 8.x).
 - The email text only points to the issue; the facts come from the issue page and the advisories.
 
@@ -88,6 +90,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
   `scripts/check_dependency_policy.py` refuses anything looser.
 - A transitive Python copy gets no pin: step 6 moves its lockfile entry to the chosen release, and the floor row from step 5 keeps it there.
   When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
+  An older cutoff already listed for the package blocks even a fix past 14 days, so it moves to just after the chosen release too (grpcio's 2026-08-30 quarantine cutoff moved for 1.83.2 on 2026-12-06).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
   - pnpm roots (`web`, `landing`, `ramp-up`, `motion`, `scripts/polling_guard/parser`) keep overrides under `pnpm.overrides`;
