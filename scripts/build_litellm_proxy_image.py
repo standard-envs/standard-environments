@@ -21,7 +21,7 @@ LOCK = REPO_ROOT / "infra" / "litellm" / "uv.lock"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 #: Pure-Python wheels; `uv pip --only-binary` installs the matching universal wheel.
 WHEEL_SUFFIX = "-py3-none-any.whl"
-#: Overlay packages in install order: (package, universal wheel?).
+#: Overlay packages staged into requirements.txt: (package, universal wheel?).
 OVERLAY_SPECS: tuple[tuple[str, bool], ...] = (
     ("fastapi", True),
     ("pydantic", True),

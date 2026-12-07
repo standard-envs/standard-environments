@@ -175,9 +175,36 @@ OLDER_BASE = {
         ("1.109.0", {**OLDER_BASE, "fastapi": "0.163.2"}, None),
         ("1.110.0", OLDER_BASE, "litellm 1.110.0"),
         ("1.109.0", WANT_OVERLAY, "plain mirror"),
-        ("1.109.0", {**OLDER_BASE, "fastapi": "0.170.0"}, "downgrade"),
-        ("1.109.0", {**OLDER_BASE, "typing-inspection": "0.5.0"}, "downgrade"),
-        ("1.109.0", {**OLDER_BASE, "typing-extensions": "4.17.0"}, "downgrade"),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "fastapi": "0.170.0"},
+            "the base ships fastapi 0.170.0, "
+            "newer than lock 0.163.2: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "pydantic": "2.15.0"},
+            "the base ships pydantic 2.15.0, "
+            "newer than lock 2.14.4: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "pydantic-core": "2.51.0"},
+            "the base ships pydantic-core 2.51.0, "
+            "newer than lock 2.50.5: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "typing-inspection": "0.5.0"},
+            "the base ships typing-inspection 0.5.0, "
+            "newer than lock 0.4.4: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "typing-extensions": "4.17.0"},
+            "the base ships typing-extensions 4.17.0, "
+            "newer than lock 4.16.0: refusing to downgrade",
+        ),
     ],
 )
 def test_the_base_must_be_the_pinned_litellm_and_need_non_downgrading_overlay(
