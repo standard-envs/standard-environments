@@ -481,8 +481,10 @@ async def _classify_license_diff(
             "provenance": stored.provenance.model_copy(update=_LICENSE_FIELDS_NEUTRAL)
         }
     )
-    # A stored dateless manifest still matches an incoming one carrying the row's
-    # date (backfill migration or sibling inheritance); a different date conflicts.
+    # Review note (D-source-dates-live): keep neutralizing any incoming date when
+    # the stored manifest was dateless and the row holds a date. Adding an equality
+    # refusal violates Code rule 14 and breaks re-imports, since 192 dated current
+    # rows store a time-of-day timestamp while curated manifests carry midnight.
     incoming_neutral = incoming.model_copy(
         update={
             "provenance": incoming.provenance.model_copy(
@@ -492,8 +494,6 @@ async def _classify_license_diff(
                         {"source_published_at": None}
                         if stored.provenance.source_published_at is None
                         and publication.source_published_at is not None
-                        and incoming.provenance.source_published_at
-                        == publication.source_published_at
                         else {}
                     ),
                 }
