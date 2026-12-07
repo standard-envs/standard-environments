@@ -132,10 +132,7 @@ export function McpSource({
   return (
     <div data-docs-target="mcp-source" tabIndex={-1} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1500px] space-y-5 p-6">
-        <Link
-          href="/mcp"
-          className="inline-flex items-center rounded-md border border-border bg-panel px-3 py-1.5 text-sm font-medium text-accent"
-        >
+        <Link href="/mcp" className="text-sm text-muted">
           ← MCP
         </Link>
 
@@ -159,7 +156,7 @@ export function McpSource({
             )}
           </div>
 
-          <div className="flex flex-wrap gap-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
             {tree.data && (
               <a
                 href={mcpArchiveUrl(slug)}
@@ -173,7 +170,7 @@ export function McpSource({
                 href={upstream}
                 target="_blank"
                 rel="noreferrer"
-                className="rounded-md border border-border bg-panel px-3 py-1.5 font-medium text-accent"
+                className="text-accent"
               >
                 Upstream ↗
               </a>

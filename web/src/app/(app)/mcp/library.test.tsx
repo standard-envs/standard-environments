@@ -90,8 +90,12 @@ function renderLibrary() {
 it("owns its scroll container and renders the MCP catalogue columns", /** Verify scroll layout, columns, and unknown credentials state. */ async () => {
   const { container } = renderLibrary();
   expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
-  expect(await screen.findByRole("link", { name: "GitHub" })).toHaveAttribute("href", "/mcp/github-mcp");
-  expect(screen.getByRole("link", { name: "GitHub" })).toHaveClass("border", "bg-panel");
+  const githubLink = await screen.findByRole("link", { name: "GitHub" });
+  expect(githubLink).toHaveAttribute("href", "/mcp/github-mcp");
+  expect(githubLink).toHaveClass("font-medium", "hover:text-accent");
+  expect(githubLink).not.toHaveClass("border");
+  expect(githubLink).not.toHaveClass("bg-panel");
+  expect(githubLink).not.toHaveClass("rounded-md");
   expect(screen.getByRole("searchbox", { name: "Search MCP servers" })).not.toHaveAttribute("maxLength");
   expect(screen.getByText("modelcontextprotocol/servers")).toBeVisible();
   expect(screen.getByText("typescript")).toBeVisible();
