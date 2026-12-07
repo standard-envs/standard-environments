@@ -206,6 +206,19 @@ def test_the_dockerfile_runner_targets_start_the_bootstrap() -> None:
         assert f"ARG {name}\n" in toolchain, f"{name} is passed but never declared"
 
 
+def test_hub_runtime_tar_lives_only_in_gcpbatch_target() -> None:
+    """`/opt/ge/hub-runtime.tar` is baked in `gcpbatch` so `catalogsync` stays lean."""
+    mod = _load()
+    dockerfile = mod.DOCKERFILE.read_text()
+    toolchain = dockerfile.split("AS toolchain\n", 1)[1].split("\nFROM ", 1)[0]
+    gcpbatch = dockerfile.split("AS gcpbatch\n", 1)[1].split("\nFROM ", 1)[0]
+    catalogsync = dockerfile.split("AS catalogsync\n", 1)[1]
+    assert "/opt/ge/hub-runtime.tar" not in toolchain
+    assert "HUB_UV_VERSION" not in toolchain
+    assert "/opt/ge/hub-runtime.tar" in gcpbatch
+    assert "/opt/ge/hub-runtime.tar" not in catalogsync
+
+
 _FORK_URL = "https://github.com/davidbzyk/harbor-patches"
 _FORK_COMMIT = "104d81c8e098c5604a10f609503c6536d19f7516"
 #: The filenames `uv build` produces at the pinned fork commit.

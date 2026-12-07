@@ -825,3 +825,71 @@ def test_destroy_cleans_up_sidecar_and_networks_even_if_container_remove_raises(
     assert link_net.removed is True
     assert hub._attached_links == {}
     hub.destroy()
+
+
+def test_wait_sidecar_ready_times_out_closes_stream_and_cleans_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A silent sidecar log stream times out, closes the stream, and cleans up."""
+    import threading
+
+    client, fake_docker, types_mod, backend_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+    from bespokelabs.sandbox.exceptions import SandboxCreationError
+
+    assert backend_mod._SIDECAR_READY_TIMEOUT_SEC == 60.0
+    monkeypatch.setattr(backend_mod, "_SIDECAR_READY_TIMEOUT_SEC", 0.05)
+
+    class _StalledStream:
+        """Fake CancellableStream that blocks until closed without emitting ready."""
+
+        def __init__(self) -> None:
+            """Initialize close event and state."""
+            self.closed = False
+            self._unblock = threading.Event()
+
+        def __iter__(self) -> _StalledStream:
+            """Return iterator."""
+            return self
+
+        def __next__(self) -> bytes:
+            """Block until closed, then end iteration."""
+            self._unblock.wait(timeout=5.0)
+            raise StopIteration
+
+        def close(self) -> None:
+            """Mark stream closed and unblock the reader thread."""
+            self.closed = True
+            self._unblock.set()
+
+    stream = _StalledStream()
+    orig_run = fake_docker.containers.run
+
+    def _run_stalled(*args: Any, **kwargs: Any) -> _FakeContainer:
+        """Return a sidecar whose followed log stream never emits ready."""
+        container = orig_run(*args, **kwargs)
+        if str(kwargs.get("name", "")).startswith("ge-team-netns-"):
+            container.logs = lambda **_kw: stream  # type: ignore[method-assign]
+        return container
+
+    fake_docker.containers.run = _run_stalled  # type: ignore[method-assign]
+
+    with pytest.raises(SandboxCreationError, match="did not become ready"):
+        client.create(SandboxConfig(network=NetworkPolicy("public")))
+
+    assert stream.closed is True
+    sidecars = [
+        c
+        for c in fake_docker.created_containers.values()
+        if c.name.startswith("ge-team-netns-")
+    ]
+    assert len(sidecars) == 1
+    assert sidecars[0].removed is True
+    egress_nets = [
+        n
+        for name, n in fake_docker.created_networks.items()
+        if name.startswith("ge-team-egress-")
+    ]
+    assert len(egress_nets) == 1
+    assert egress_nets[0].removed is True

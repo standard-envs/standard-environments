@@ -701,6 +701,10 @@ class LocalHarborRunner:
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             if agent["name"] == TEAM_AGENT_NAME:
+                # Review note (PR 3659, OCR 4831605434): Harbor carries one shared
+                # environment per job, so mixed team-agent + ordinary-agent lists
+                # stay on the ordinary environment without adding a submission
+                # refusal (Code rule 14).
                 agent["import_path"] = TEAM_AGENT_IMPORT_PATH
             else:
                 binding = custom_agent_binding(agent["name"])
