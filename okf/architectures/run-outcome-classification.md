@@ -538,7 +538,7 @@ computes no multi-step mean, so a trial stored under an earlier pin keeps the re
 graded with until it is regraded ([harbor-fork-chain.md](harbor-fork-chain.md)). Since
 `harbor-patches#129` (Harbor pin `41ce858c`, 2026-12-07), `EgressPolicyFatalError` clears
 `verifier_result` and aborts remaining steps while leaving earlier `step_results` rewards intact;
-`reward_dimensions.py` (`collect_reward_dimensions`) and ingestion (`results._ingest_rewards`)
+`reward_dimensions.py` (`is_fatal_egress_trial` used by `collect_reward_dimensions`) and ingestion (`results._ingest_rewards`)
 treat `EgressPolicyFatalError` in the trial's `exception_info` or any `step_results` entry as
 voiding every reward dimension (`{}, False`, with `authoritative = True` so previously ingested
 step `TrialReward` rows are deleted).

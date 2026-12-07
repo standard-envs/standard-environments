@@ -8,7 +8,7 @@ tags:
   - harbor
   - pin
   - history
-timestamp: "2026-12-07T03:58:00Z"
+timestamp: "2026-12-07T16:36:00Z"
 status: stable
 sources:
   - "packages/ge-core/pyproject.toml"
@@ -1086,6 +1086,6 @@ The pin moves from `463b2365` (`patched/v0.28.0`, `#127`) to `41ce858c4c04a070e1
   - **`build_single_model_usage`**: returns `{}` when `n_input_tokens` or `n_output_tokens` is `None`.
 - **`harbor-patches#132` (`3b5881a75`)**: sets `LITELLM_MODE=PRODUCTION`.
 - **`harbor-patches#131` (`bc392f458`) & `#133` (`a3e9a8906`)**: `claude-code` step total fallback and unknown resumed Claude cost (`None`).
-- **`harbor-patches#129` (`12e03d30f`, fatal egress policy):** adds `EgressPolicyFatalError` to `NEVER_RETRY_EXCEPTIONS`, clears `verifier_result` on trial-level fatal egress failure, and exits `MultiStepTrial._run_step` early. GE's `collect_reward_dimensions` (`packages/ge-core/src/ge_core/harbor/reward_dimensions.py`) and `results._ingest_rewards` (`services/api/src/ge_api/services/results.py`) now fail closed (`{}, False`, with `authoritative=True` deletion of prior `TrialReward` rows) when `EgressPolicyFatalError` appears in either `exception_info` or any `step_results`, preventing prior step rewards from persisting.
+- **`harbor-patches#129` (`12e03d30f`, fatal egress policy):** adds `EgressPolicyFatalError` to `NEVER_RETRY_EXCEPTIONS`, clears `verifier_result` on trial-level fatal egress failure, and exits `MultiStepTrial._run_step` early. GE's shared helper `is_fatal_egress_trial` (`packages/ge-core/src/ge_core/harbor/reward_dimensions.py`) feeds both `collect_reward_dimensions` and `results._ingest_rewards` (`services/api/src/ge_api/services/results.py`), failing closed (`{}, False`, with `authoritative=True` deletion of prior `TrialReward` rows) whenever `EgressPolicyFatalError` appears in either root `exception_info` or any `step_results` entry.
 - **`harbor-patches#130` (`228d954c7`) & `#134` (`41ce858c4`, confined host I/O & verifier reward decode):** confines host log/verifier I/O and raises `VerifierOutputParseError` when a reward text or JSON file contains non-UTF-8 bytes, which GE classifies as `grader` / `verifier_not_scored` (`retry_can_help == False`, `reward_counts == False`).
-- **GE test contract updates:** `packages/ge-core/tests/test_harbor_pin_refusals.py` (`_single_step_trial` sets `agent_environment.egress_policy_failed = False`), `packages/ge-core/tests/test_harbor_pin_artifacts.py` + `test_attempt_outcome.py` (non-UTF-8 `VerifierOutputParseError` pin & outcome contracts), `packages/ge-core/tests/test_reward_dimensions.py`, and `services/api/tests/test_agent_scoring_ingest.py` (`861 passed` across the affected `ge-core` and `ge_api` suites).
+- **GE test contract updates:** `packages/ge-core/tests/test_harbor_pin_refusals.py` (`_single_step_trial` sets `agent_environment.egress_policy_failed = False`), `packages/ge-core/tests/test_harbor_pin_artifacts.py` + `test_attempt_outcome.py` (non-UTF-8 `VerifierOutputParseError` pin & outcome contracts), `packages/ge-core/tests/test_reward_dimensions.py`, and `services/api/tests/test_agent_scoring_ingest.py`.

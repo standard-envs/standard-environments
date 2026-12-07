@@ -12,11 +12,20 @@ from harbor.environments.base import EgressPolicyFatalError
 _FATAL_EGRESS_ERROR = EgressPolicyFatalError.__name__
 
 
-def _is_fatal_egress_error(record: Mapping[str, Any]) -> bool:
-    info = record.get("exception_info")
-    return (
-        isinstance(info, Mapping) and info.get("exception_type") == _FATAL_EGRESS_ERROR
-    )
+def is_fatal_egress_trial(trial_result: Mapping[str, Any]) -> bool:
+    """Return whether a trial or any step recorded EgressPolicyFatalError."""
+    steps = trial_result.get("step_results") or []
+    if not isinstance(steps, list):
+        raise ValueError("step_results must be an array")
+    for record in (trial_result, *steps):
+        if isinstance(record, Mapping):
+            info = record.get("exception_info")
+            if (
+                isinstance(info, Mapping)
+                and info.get("exception_type") == _FATAL_EGRESS_ERROR
+            ):
+                return True
+    return False
 
 
 def collect_reward_dimensions(
@@ -25,13 +34,9 @@ def collect_reward_dimensions(
     failed_attempt_rewrite: bool = False,
 ) -> tuple[dict[str, float], bool]:
     """Return finite reward dimensions and whether any explicit reward map exists."""
-    steps = trial_result.get("step_results") or []
-    if not isinstance(steps, list):
-        raise ValueError("step_results must be an array")
-    if _is_fatal_egress_error(trial_result) or any(
-        isinstance(step, Mapping) and _is_fatal_egress_error(step) for step in steps
-    ):
+    if is_fatal_egress_trial(trial_result):
         return {}, False
+    steps = trial_result.get("step_results") or []
 
     dimensions: dict[str, float] = {}
     authoritative = False
