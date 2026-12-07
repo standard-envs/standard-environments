@@ -18,6 +18,9 @@ _O_CLOEXEC = getattr(os, "O_CLOEXEC", 0)
 _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+# Review finding shown invalid: open(2) documents ENXIO only for FIFOs,
+# missing devices and sockets, and EOPNOTSUPP only for O_TMPFILE (plus macOS
+# sockets); neither is documented for a regular file opened read-only.
 _NON_REGULAR_OPEN_ERRNOS = tuple(
     code for code in (errno.ENXIO, getattr(errno, "EOPNOTSUPP", None)) if code
 )
@@ -39,100 +42,68 @@ def resolve_chosen_root(root: Path) -> Path:
         ) from exc
 
 
-def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
-    """Open *path* as a regular file without following symlinks or blocking on FIFOs."""
-    if root is not None:
-        try:
-            parts = path.relative_to(root).parts
-        except ValueError as exc:
+def _open_dir_nofollow(
+    target: str | os.PathLike[str],
+    *,
+    path: Path,
+    label: str,
+    dir_fd: int | None = None,
+) -> int:
+    """Open directory *target* without following links, refusing link errors."""
+    flags = os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC
+    try:
+        if dir_fd is None:
+            return os.open(target, flags)
+        return os.open(target, flags, dir_fd=dir_fd)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
             raise ConfinedReadRefusedError(
-                errno.EACCES, f"{path} escapes root {root}", os.fspath(path)
+                errno.ELOOP, f"{path}: {label} is a link", os.fspath(path)
             ) from exc
-        if not parts or any(
-            not part or part in {".", ".."} or "\x00" in part for part in parts
-        ):
-            raise ConfinedReadRefusedError(
-                errno.EACCES, f"{path} is not a descendant of {root}", os.fspath(path)
-            )
-        try:
-            cur_fd = os.open(
-                os.fspath(root),
-                os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC,
-            )
-        except OSError as exc:
-            if exc.errno == errno.ELOOP:
-                raise ConfinedReadRefusedError(
-                    errno.ELOOP,
-                    f"{path}: root {root} is a link",
-                    os.fspath(path),
-                ) from exc
-            if exc.errno == errno.ENOTDIR:
-                try:
-                    root_st = os.lstat(root)
-                except OSError:
-                    raise exc from None
-                if stat.S_ISLNK(root_st.st_mode):
-                    raise ConfinedReadRefusedError(
-                        errno.ELOOP,
-                        f"{path}: root {root} is a link",
-                        os.fspath(path),
-                    ) from exc
-            raise
-        try:
-            for index, part in enumerate(parts[:-1]):
-                traversed = root.joinpath(*parts[: index + 1])
-                try:
-                    nxt_fd = os.open(
-                        part,
-                        os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW | _O_CLOEXEC,
-                        dir_fd=cur_fd,
-                    )
-                except OSError as exc:
-                    if exc.errno == errno.ELOOP:
-                        raise ConfinedReadRefusedError(
-                            errno.ELOOP,
-                            f"{path}: parent {traversed} is a link",
-                            os.fspath(path),
-                        ) from exc
-                    if exc.errno == errno.ENOTDIR:
-                        try:
-                            parent_st = os.lstat(part, dir_fd=cur_fd)
-                        except OSError:
-                            raise exc from None
-                        if stat.S_ISLNK(parent_st.st_mode):
-                            raise ConfinedReadRefusedError(
-                                errno.ELOOP,
-                                f"{path}: parent {traversed} is a link",
-                                os.fspath(path),
-                            ) from exc
-                    raise
-                os.close(cur_fd)
-                cur_fd = nxt_fd
+        if exc.errno == errno.ENOTDIR:
             try:
-                fd = os.open(
-                    parts[-1],
-                    os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
-                    dir_fd=cur_fd,
+                st = (
+                    os.lstat(target)
+                    if dir_fd is None
+                    else os.lstat(target, dir_fd=dir_fd)
                 )
-            except OSError as exc:
-                if exc.errno == errno.ELOOP:
-                    raise ConfinedReadRefusedError(
-                        errno.ELOOP, f"{path} is a link", os.fspath(path)
-                    ) from exc
-                if exc.errno in _NON_REGULAR_OPEN_ERRNOS:
-                    raise ConfinedReadRefusedError(
-                        exc.errno,
-                        f"{path} is not a regular file",
-                        os.fspath(path),
-                    ) from exc
-                raise
-        finally:
+            except OSError:
+                raise exc from None
+            if stat.S_ISLNK(st.st_mode):
+                raise ConfinedReadRefusedError(
+                    errno.ELOOP, f"{path}: {label} is a link", os.fspath(path)
+                ) from exc
+        raise
+
+
+def _open_local_confined_fd(path: Path, *, root: Path) -> int:
+    """Open *path* beneath *root* as a regular file without following links."""
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError as exc:
+        raise ConfinedReadRefusedError(
+            errno.EACCES, f"{path} escapes root {root}", os.fspath(path)
+        ) from exc
+    if not parts or any(
+        not part or part in {".", ".."} or "\x00" in part for part in parts
+    ):
+        raise ConfinedReadRefusedError(
+            errno.EACCES, f"{path} is not a descendant of {root}", os.fspath(path)
+        )
+    cur_fd = _open_dir_nofollow(os.fspath(root), path=path, label=f"root {root}")
+    try:
+        for index, part in enumerate(parts[:-1]):
+            traversed = root.joinpath(*parts[: index + 1])
+            nxt_fd = _open_dir_nofollow(
+                part, path=path, label=f"parent {traversed}", dir_fd=cur_fd
+            )
             os.close(cur_fd)
-    else:
+            cur_fd = nxt_fd
         try:
             fd = os.open(
-                os.fspath(path),
+                parts[-1],
                 os.O_RDONLY | _O_NONBLOCK | _O_NOFOLLOW | _O_CLOEXEC,
+                dir_fd=cur_fd,
             )
         except OSError as exc:
             if exc.errno == errno.ELOOP:
@@ -146,6 +117,8 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                     os.fspath(path),
                 ) from exc
             raise
+    finally:
+        os.close(cur_fd)
 
     try:
         st = os.fstat(fd)
@@ -172,16 +145,15 @@ def entry_present(path: TaskPath) -> bool:
 
 
 @contextmanager
-def open_confined_bytes(
-    path: TaskPath, *, root: TaskPath | None = None
-) -> Iterator[BinaryIO]:
+def open_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> Iterator[BinaryIO]:
     """Open *path* in binary read mode, refusing local symlinks and special files."""
     if not isinstance(path, Path):
         with path.open("rb") as stream:
             yield stream
         return
-    local_root = root if isinstance(root, Path) else None
-    fd = _open_local_confined_fd(path, root=local_root)
+    if not isinstance(root, Path):
+        raise TypeError(f"local confined read requires a Path root: {path}")
+    fd = _open_local_confined_fd(path, root=root)
     with os.fdopen(fd, "rb") as stream:
         yield stream
 
@@ -190,7 +162,7 @@ def open_confined_bytes(
 def open_confined_text(
     path: TaskPath,
     *,
-    root: TaskPath | None = None,
+    root: TaskPath | None,
     encoding: str = "utf-8",
     errors: str = "strict",
 ) -> Iterator[TextIO]:
@@ -206,7 +178,7 @@ def open_confined_text(
         yield text
 
 
-def read_confined_bytes(path: TaskPath, *, root: TaskPath | None = None) -> bytes:
+def read_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> bytes:
     """Read raw bytes from *path*, refusing local symlinks and special files."""
     with open_confined_bytes(path, root=root) as stream:
         return stream.read()
@@ -215,7 +187,7 @@ def read_confined_bytes(path: TaskPath, *, root: TaskPath | None = None) -> byte
 def read_confined_text(
     path: TaskPath,
     *,
-    root: TaskPath | None = None,
+    root: TaskPath | None,
     encoding: str = "utf-8",
     errors: str = "strict",
 ) -> str:

@@ -809,7 +809,7 @@ def _read_trial_results(
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,
                     agent_lock_digest=(
-                        _read_lock_digest(agent_trial / "lock.json")
+                        _read_lock_digest(agent_trial / "lock.json", root=batch_root)
                         if agent_trial is not None and read_agent_lock
                         else None
                     ),
@@ -954,6 +954,9 @@ def _collect_reward_details[P: TaskPath](
     """Read root and step details, in any registered format, by TrialReward's names."""
     read_root = root or trial_dir
     steps_dir = trial_dir / "steps"
+    # Review finding shown invalid: Harbor creates each step directory on the host
+    # so a task cannot replace steps/ with a link, and returning {} for the whole
+    # trial on invalid details matches main's InvalidVerifierDetails contract.
     if isinstance(steps_dir, Path) and steps_dir.is_symlink():
         logger.warning("invalid symlinked steps directory at %s", steps_dir)
         return {}
