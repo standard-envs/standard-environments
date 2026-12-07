@@ -283,9 +283,11 @@ forms; a clean result is not proof that a file has no polling.
 
 ## Codex review and verification
 
-The orchestrator uses Astra; bounded tasks and review triage use Luna at `xhigh`,
-and tasks requiring investigation across components use Sol at `high`.
-CLAUDE.md's Codex workflow defines escalation and worker ownership.
+The main session uses Astra, does the work itself and starts no agents unless the
+principal asks for them in that session (2026-12-07). Agents the principal asks for use
+Luna at `xhigh` for bounded work and Sol at `high` for difficult work, and start none of
+their own (CLAUDE.md's Codex workflow rules 2 and 3). The independent review below is
+the one exception.
 These instructions select models for new sessions; they do not switch an existing session.
 
 The independent Luna review reads PR Review Toolkit's installed `code-reviewer`
