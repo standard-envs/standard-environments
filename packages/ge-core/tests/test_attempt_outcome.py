@@ -744,14 +744,15 @@ def test_typed_call_count_pins_the_exact_bounded_atif_bytes(tmp_path, monkeypatc
     assert attempt_outcome.collect_agent_model_call_evidence(tmp_path) == (None, None)
 
 
-def test_generic_typed_call_reader_keeps_existing_symlink_diagnostics(tmp_path):
+def test_generic_typed_call_reader_refuses_symlinked_trajectory(tmp_path):
+    """Refuse symlinked agent/trajectory.json rather than following it off-tree."""
     from ge_core.harbor.attempt_outcome import collect_agent_model_calls
 
     (tmp_path / "agent").mkdir()
     target = tmp_path / "original.json"
     target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
     (tmp_path / "agent/trajectory.json").symlink_to(target)
-    assert collect_agent_model_calls(tmp_path) == 1
+    assert collect_agent_model_calls(tmp_path) is None
 
 
 @pytest.mark.parametrize("score", [0.0, 0.5])

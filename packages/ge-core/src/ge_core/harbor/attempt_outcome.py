@@ -36,6 +36,7 @@ from ge_core.harbor.reward_errors import (
     normalize_reward_error_kind,
     parse_reward_errors,
 )
+from ge_core.harbor.safe_read import open_confined_bytes
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.verifier_details import UNSCORED_KEY
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
@@ -920,9 +921,7 @@ def collect_verifier_stdout(trial_dir: TaskPath) -> str | None:
     """The tail of `verifier/test-stdout.txt` under a trial dir; absent is None."""
     path = trial_dir / "verifier" / "test-stdout.txt"
     try:
-        if not path.is_file():
-            return None
-        with path.open("rb") as handle:
+        with open_confined_bytes(path, root=trial_dir) as handle:
             size = handle.seek(0, 2)
             handle.seek(max(0, size - _MAX_VERIFIER_STDOUT_BYTES))
             return handle.read().decode("utf-8", errors="replace")
@@ -967,9 +966,11 @@ def collect_agent_final_message(trial_dir: TaskPath) -> str | None:
     """Read `agent/trajectory.json` under a trial directory; absent is None."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
-        if not path.is_file() or path.stat().st_size > _MAX_TRAJECTORY_BYTES:
+        with open_confined_bytes(path, root=trial_dir) as stream:
+            payload = stream.read(_MAX_TRAJECTORY_BYTES + 1)
+        if len(payload) > _MAX_TRAJECTORY_BYTES:
             return None
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(payload.decode("utf-8"))
     except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
         return None
     if not isinstance(document, Mapping):
@@ -983,9 +984,7 @@ def collect_agent_model_call_evidence(
     """Count typed calls and pin the exact bounded ATIF bytes used for them."""
     path = trial_dir / "agent" / "trajectory.json"
     try:
-        if not path.is_file() or path.stat().st_size > _MAX_TRAJECTORY_BYTES:
-            return None, None
-        with path.open("rb") as stream:
+        with open_confined_bytes(path, root=trial_dir) as stream:
             payload = stream.read(_MAX_TRAJECTORY_BYTES + 1)
         if len(payload) > _MAX_TRAJECTORY_BYTES:
             return None, None

@@ -6,7 +6,10 @@ import asyncio
 import json
 import logging
 import math
+import os
+import re
 import shutil
+import stat
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +29,13 @@ from ge_core.harbor.harness_registry import (
     record_gateway_smoke_proof,
     refresh_harness_registry,
     trial_agent_tokens,
+)
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    open_confined_bytes,
+    read_confined_bytes,
+    read_confined_text,
+    resolve_chosen_root,
 )
 from ge_core.models.model_shapes import is_self_hosted_judge_route
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
@@ -142,7 +152,7 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
             path.unlink()
             dropped.append(str(path.relative_to(root)))
             continue
-        for secret in secrets:
+        for secret in sorted((s for s in secrets if s), key=len, reverse=True):
             text = text.replace(secret, _REDACTED)
         path.write_text(text, encoding="utf-8")
     for path in root.rglob("*"):
@@ -150,6 +160,67 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
             shutil.rmtree(root)
             raise ValueError("gateway smoke record still held key material")
     return dropped
+
+
+def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
+    """Copy regular files under *src_root* to *dst_root*, skipping links/specials."""
+    skipped: list[str] = []
+
+    def _copy_dir(src_dir: Path, dst_dir: Path) -> None:
+        """Recursively stream regular files from *src_dir* into *dst_dir*."""
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        # Review finding shown invalid: no container can swap a directory here.
+        # record_job runs after the job succeeded and was collected, when Harbor
+        # has removed the trial's containers; another process of the same user is
+        # outside what this guards against.
+        for entry in sorted(src_dir.iterdir()):
+            if entry.name in _CHANNEL_NAMES:
+                continue
+            rel = entry.relative_to(src_root).as_posix()
+            st = os.lstat(entry)
+            if stat.S_ISLNK(st.st_mode):
+                skipped.append(rel)
+                continue
+            target = dst_dir / entry.name
+            if stat.S_ISDIR(st.st_mode):
+                _copy_dir(entry, target)
+            elif stat.S_ISREG(st.st_mode):
+                try:
+                    with open_confined_bytes(entry, root=src_root) as src_stream:
+                        file_stat = os.fstat(src_stream.fileno())
+                        with target.open("wb") as dst_stream:
+                            shutil.copyfileobj(src_stream, dst_stream)
+                    os.chmod(target, stat.S_IMODE(file_stat.st_mode) & 0o777)
+                    os.utime(target, ns=(file_stat.st_atime_ns, file_stat.st_mtime_ns))
+                except ConfinedReadRefusedError:
+                    target.unlink(missing_ok=True)
+                    skipped.append(rel)
+                    continue
+            else:
+                skipped.append(rel)
+
+    dst_root.parent.mkdir(parents=True, exist_ok=True)
+    dst_root.mkdir(exist_ok=False)
+    try:
+        _copy_dir(src_root, dst_root)
+    except BaseException:
+        shutil.rmtree(dst_root, ignore_errors=True)
+        raise
+    return skipped
+
+
+def _format_provenance_code_span(name: str, secrets: Sequence[str]) -> str:
+    """Redact secrets, escape control chars, and wrap in a CommonMark code span."""
+    redacted = name
+    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
+        redacted = redacted.replace(secret, _REDACTED)
+    escaped = redacted.encode("unicode_escape").decode("ascii")
+    fence = "`" * (
+        max((len(m.group(0)) for m in re.finditer(r"`+", escaped)), default=0) + 1
+    )
+    if escaped.startswith(("`", " ")) or escaped.endswith(("`", " ")):
+        return f"{fence} {escaped} {fence}"
+    return f"{fence}{escaped}{fence}"
 
 
 def record_job(
@@ -162,10 +233,15 @@ def record_job(
 ) -> Path:
     """Copy one finished Harbor job to ``<record_dir>/<day>__<tag>/<start>``
     without the credential channels and with every *secret* redacted."""
-    trials = resolve_trial_dirs(job_dir)
+    resolved_job_dir = resolve_chosen_root(job_dir)
+    trials = resolve_trial_dirs(resolved_job_dir)
     starts = []
     for trial in trials:
-        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        payload = json.loads(
+            read_confined_text(
+                trial / "result.json", root=resolved_job_dir, encoding="utf-8"
+            )
+        )
         stamp = payload.get("started_at") or payload.get("finished_at")
         if stamp:
             starts.append(datetime.fromisoformat(str(stamp).replace("Z", "+00:00")))
@@ -173,7 +249,10 @@ def record_job(
     dest = record_dir / f"{started:%Y-%m-%d}__{tag}" / f"{started:%Y-%m-%d__%H-%M-%S}"
     if dest.exists():
         raise ValueError(f"gateway smoke record already exists: {dest}")
-    shutil.copytree(job_dir, dest, ignore=shutil.ignore_patterns(*_CHANNEL_NAMES))
+    try:
+        skipped = _copy_regular_tree(resolved_job_dir, dest)
+    except FileExistsError as exc:
+        raise ValueError(f"gateway smoke record already exists: {dest}") from exc
     dropped = _scrub_secrets(dest, secrets)
     lines = [
         "# Provenance",
@@ -184,7 +263,11 @@ def record_job(
         "",
     ]
     for trial in sorted(trials):
-        payload = json.loads((trial / "result.json").read_text(encoding="utf-8"))
+        payload = json.loads(
+            read_confined_text(
+                trial / "result.json", root=resolved_job_dir, encoding="utf-8"
+            )
+        )
         agent = payload.get("agent_info") or {}
         model = (agent.get("model_info") or {}).get("name")
         rewards = (payload.get("verifier_result") or {}).get("rewards")
@@ -195,7 +278,12 @@ def record_job(
             f"finished {payload.get('finished_at')}, "
             f"rewards {rewards}, exception {payload.get('exception_info')}"
         )
-    lines.extend(f"- Dropped (held gateway key material): `{name}`" for name in dropped)
+    for name in dropped:
+        entry = _format_provenance_code_span(name, secrets)
+        lines.append(f"- Dropped (held gateway key material): {entry}")
+    for name in skipped:
+        entry = _format_provenance_code_span(name, secrets)
+        lines.append(f"- Skipped (symlink or non-regular entry): {entry}")
     (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return dest
 
@@ -321,10 +409,11 @@ async def run_gateway_smoke(
                 f"gateway smoke failed: {handle.error or handle.status.value}"
             )
         await runner.collect(handle)
-        trials = resolve_trial_dirs(handle.output_dir)
+        output_dir = resolve_chosen_root(handle.output_dir)
+        trials = resolve_trial_dirs(output_dir)
         if len(trials) != 1:
             raise ValueError(f"gateway smoke produced {len(trials)} trial results")
-        result_bytes = (trials[0] / "result.json").read_bytes()
+        result_bytes = read_confined_bytes(trials[0] / "result.json", root=output_dir)
         proof = gateway_smoke_proof_from_trial_result(
             result_bytes,
             harness=harness,

@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import os
 import re
-import stat
 from collections.abc import Generator, Iterable, Iterator, Mapping
-from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import Any, TextIO, cast
+from typing import Any, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
 from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.safe_read import (
+    open_confined_bytes,
+    open_confined_text,
+    read_confined_text,
+)
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
@@ -105,6 +108,8 @@ def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
             yield from steps.iterdir_unordered()
         return
     assert isinstance(steps, Path)
+    if steps.is_symlink():
+        return
     try:
         with os.scandir(steps) as entries:
             for disk_entry in entries:
@@ -117,9 +122,7 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
     """The steps the trial's `result.json` says started no agent; none if unreadable."""
     path = trial_dir / "result.json"
     try:
-        if not path.is_file():
-            return set()
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(read_confined_text(path, root=trial_dir))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return set()
     steps = document.get("step_results") if isinstance(document, Mapping) else None
@@ -131,17 +134,30 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
 
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     """Bound expected step agents before choosing a single root fallback."""
+    if isinstance(trial_dir, Path) and trial_dir.is_symlink():
+        return []
+    steps_root = trial_dir / "steps"
+    if isinstance(steps_root, Path) and steps_root.is_symlink():
+        return []
     try:
         entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
     except OSError:
         return []
     if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
         return []
-    steps = [path for path in sorted(entries) if path.is_dir()]
+    # Keep linked step dirs so complete_metrics sees incomplete coverage and
+    # never falls back to root agent/; readers still refuse to traverse them.
+    steps = [
+        path
+        for path in sorted(entries)
+        if (isinstance(path, Path) and path.is_symlink()) or path.is_dir()
+    ]
     if steps:
         skipped = _steps_without_agent(trial_dir)
         return [step / "agent" for step in steps if step.name not in skipped]
     root = trial_dir / "agent"
+    if isinstance(root, Path) and root.is_symlink():
+        return [root]
     return [root] if root.is_dir() else []
 
 
@@ -185,28 +201,42 @@ def _retained_session_paths(
             entries.close()
 
 
-@contextmanager
-def _open_retained_session(path: TaskPath) -> Iterator[TextIO]:
-    """Reject local special files and symlinks without blocking on a raced FIFO."""
-    if isinstance(path, ManifestPath):
-        with path.open(encoding="utf-8") as stream:
-            yield stream
-        return
-    assert isinstance(path, Path)
-    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-    with os.fdopen(descriptor, encoding="utf-8") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise OSError("retained session is not a regular file")
-        yield stream
+def _trial_boundary(agent_dir: TaskPath) -> TaskPath:
+    """Enclosing trial dir for ``<trial>/agent`` or ``<trial>/steps/<s>/agent``."""
+    if not isinstance(agent_dir, Path):
+        return agent_dir
+    if agent_dir.name == "agent" and agent_dir.parent.parent.name == "steps":
+        return agent_dir.parent.parent.parent
+    if agent_dir.name == "agent":
+        return agent_dir.parent
+    return agent_dir
+
+
+def _local_agent_dir_is_linked(agent_dir: TaskPath) -> bool:
+    """True when any segment from the trial boundary through *agent_dir* is linked."""
+    if not isinstance(agent_dir, Path):
+        return False
+    boundary = _trial_boundary(agent_dir)
+    current = agent_dir
+    while True:
+        if current.is_symlink():
+            return True
+        if current == boundary or current.parent == current:
+            return False
+        current = current.parent
 
 
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
     """Read one bounded retained trajectory without trusting its shape."""
+    if _local_agent_dir_is_linked(agent_dir):
+        return None
     path = agent_dir / "trajectory.json"
     try:
-        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
+        with open_confined_bytes(path, root=_trial_boundary(agent_dir)) as stream:
+            payload = stream.read(_MAX_ATIF_BYTES + 1)
+        if len(payload) > _MAX_ATIF_BYTES:
             return None
-        document = json.loads(path.read_text(encoding="utf-8"))
+        document = json.loads(payload.decode("utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     return document if isinstance(document, Mapping) else None
@@ -216,10 +246,16 @@ def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None
     """Bound all retained step trajectories before parsing any of their payloads."""
     remaining = _MAX_ATIF_BYTES
     for agent in agents:
+        if _local_agent_dir_is_linked(agent):
+            continue
         path = agent / "trajectory.json"
         try:
-            if path.is_file():
-                remaining -= path.stat().st_size
+            if isinstance(path, ManifestPath):
+                if path.is_file():
+                    remaining -= path.stat().st_size
+            else:
+                with open_confined_bytes(path, root=_trial_boundary(agent)) as stream:
+                    remaining -= os.fstat(stream.fileno()).st_size
         except OSError:
             continue
         if remaining < 0:
@@ -242,6 +278,8 @@ def _session_metrics(
         if session_budget is not None
         else _RetainedSessionBudget.create()
     )
+    if _local_agent_dir_is_linked(agent_dir):
+        return {}
     if budget.remaining_files <= 0 or budget.remaining_bytes <= 0:
         return {}
     if paths is None:
@@ -260,13 +298,23 @@ def _session_metrics(
         latest = None
         session_id = path.name
         try:
-            size = path.stat().st_size
-            if size > budget.remaining_bytes:
-                budget.remaining_bytes = 0
-                invalid_usage = True
-                break
-            budget.remaining_bytes -= size
-            with _open_retained_session(path) as session:
+            if isinstance(path, ManifestPath):
+                size = path.stat().st_size
+                if size > budget.remaining_bytes:
+                    budget.remaining_bytes = 0
+                    invalid_usage = True
+                    break
+                budget.remaining_bytes -= size
+            with open_confined_text(
+                path, root=_trial_boundary(agent_dir), encoding="utf-8"
+            ) as session:
+                if not isinstance(path, ManifestPath):
+                    size = os.fstat(session.fileno()).st_size
+                    if size > budget.remaining_bytes:
+                        budget.remaining_bytes = 0
+                        invalid_usage = True
+                        break
+                    budget.remaining_bytes -= size
                 for line in session:
                     try:
                         event = json.loads(line)

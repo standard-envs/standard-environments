@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ge_core.harbor.safe_read import entry_present, open_confined_bytes
 from ge_core.task_tree import ManifestPath, TaskPath
 
 logger = logging.getLogger(__name__)
@@ -394,23 +395,29 @@ def _inside(task_dir: TaskPath, relative: str) -> TaskPath | None:
         return None
 
 
-def _read_json(path: TaskPath | None, limit: int) -> object | None:
+def _read_json(
+    path: TaskPath | None, limit: int, *, root: TaskPath | None = None
+) -> object | None:
     """The JSON at *path* read under *limit*; None when absent or invalid."""
     if path is None:
         return None
     try:
-        if path.stat().st_size > limit:
+        with open_confined_bytes(path, root=root) as stream:
+            payload = stream.read(limit + 1)
+        if len(payload) > limit:
             logger.warning("verifier document over %d bytes at %s", limit, path)
             return None
-        return json.loads(path.read_text())
+        return json.loads(payload.decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         logger.warning("unreadable verifier document at %s", path)
         return None
 
 
-def _read_object(path: TaskPath | None, limit: int) -> Mapping[str, Any] | None:
+def _read_object(
+    path: TaskPath | None, limit: int, *, root: TaskPath | None = None
+) -> Mapping[str, Any] | None:
     """The JSON object at *path*, or None when it is not an object."""
-    document = _read_json(path, limit)
+    document = _read_json(path, limit, root=root)
     return document if isinstance(document, Mapping) else None
 
 
@@ -420,21 +427,27 @@ def detail_format(verifier_dir: TaskPath) -> VerifierDetailFormat | None:
         (
             row
             for row in VERIFIER_DETAIL_FORMATS
-            if (verifier_dir / row.filename).is_file()
+            if entry_present(verifier_dir / row.filename)
         ),
         None,
     )
 
 
 def collect_verifier_details(
-    verifier_dir: TaskPath, *, task_dir: TaskPath | None
+    verifier_dir: TaskPath,
+    *,
+    task_dir: TaskPath | None,
+    root: TaskPath | None = None,
 ) -> dict[str, Any] | None:
     """RewardKit-shaped details, or None when the grader wrote no details file."""
+    if isinstance(verifier_dir, Path) and verifier_dir.is_symlink():
+        raise InvalidVerifierDetails(f"verifier directory is a link: {verifier_dir}")
     row = detail_format(verifier_dir)
     if row is None:
         return None
     path = verifier_dir / row.filename
-    document = _read_json(path, MAX_DETAILS_BYTES)
+    read_root = root if root is not None else verifier_dir
+    document = _read_json(path, MAX_DETAILS_BYTES, root=read_root)
     if document is None:
         raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
     companion = (

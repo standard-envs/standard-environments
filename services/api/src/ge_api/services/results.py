@@ -285,6 +285,11 @@ from ge_core.harbor.reward_errors import (
     invalid_reward_errors,
     normalize_reward_error_kind,
 )
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    read_confined_text,
+    resolve_chosen_root,
+)
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     checked_cache_writes,
@@ -595,11 +600,18 @@ def _read_trial_results(
     the agent trial's lock only with *read_agent_lock*, since a failed read raises."""
     if output_dir is None:
         return _TrialReadBatch([], 0)
-    root: TaskPath = (
-        output_dir if isinstance(output_dir, ManifestPath) else Path(output_dir)
-    )
-    if not root.is_dir():
-        return _TrialReadBatch([], 0)
+    if isinstance(output_dir, ManifestPath):
+        root: TaskPath = output_dir
+        if not root.is_dir():
+            return _TrialReadBatch([], 0)
+    else:
+        raw_root = Path(output_dir)
+        if not raw_root.is_dir():
+            return _TrialReadBatch([], 0)
+        try:
+            root = resolve_chosen_root(raw_root)
+        except OSError:
+            return _TrialReadBatch([], 0)
     parsed: list[tuple[TaskPath, dict[str, Any], UUID | None]] = []
     unreadable = 0
     result_paths: Iterable[TaskPath] = (
@@ -609,7 +621,7 @@ def _read_trial_results(
     )
     for result_path in result_paths:
         try:
-            raw_payload = json.loads(result_path.read_text())
+            raw_payload = json.loads(read_confined_text(result_path, root=root))
         except (OSError, json.JSONDecodeError, RecursionError):
             logger.warning("skipping unreadable trial result at %s", result_path)
             unreadable += 1
@@ -685,7 +697,7 @@ def _read_trial_results(
     session_budget = _RetainedSessionBudget.create()
     for result_path, payload, trial_id in parsed:
         evidence = evidence_by_trial_id[trial_id]
-        digest = _read_lock_digest(result_path.parent / "lock.json")
+        digest = _read_lock_digest(result_path.parent / "lock.json", root=root)
         if digest:
             payload["_lock_task_digest"] = digest
         reward_errors = None
@@ -712,6 +724,7 @@ def _read_trial_results(
                 result_path.parent,
                 task_trees=task_trees,
                 task_bundle_root=task_bundle_root,
+                root=root,
             )
             # An ordinary completed filesystem snapshot remains authoritative
             # even when no details file exists, so replay clears stale rows.
@@ -901,24 +914,30 @@ def _task_dir(
     trial_dir: TaskPath,
     task_trees: Mapping[str, TaskPath],
     task_bundle_root: Path | None,
+    *,
+    root: TaskPath | None = None,
 ) -> TaskPath | None:
     """The trial's task: one of the job's own stored tasks, or a directory under a
     root the caller names; the trial's recorded path only picks among them."""
     try:
-        config = json.loads((trial_dir / "config.json").read_text())
+        config = json.loads(
+            read_confined_text(trial_dir / "config.json", root=root or trial_dir)
+        )
         name = Path(config["task"]["path"]).name
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     digest = task_reference_digest(name)
     if digest is not None and digest in task_trees:
         return task_trees[digest]
-    root = task_bundle_root
-    if root is None or name in {"", ".", ".."}:
+    bundle_root = task_bundle_root
+    if bundle_root is None or name in {"", ".", ".."}:
         return None
     # Resolved containment: a symlinked bundle must not lead out of our root.
     try:
-        bundle = (root / name).resolve(strict=True)
-        contained = bundle.is_dir() and bundle.parent == root.resolve(strict=True)
+        bundle = (bundle_root / name).resolve(strict=True)
+        contained = bundle.is_dir() and bundle.parent == bundle_root.resolve(
+            strict=True
+        )
     except OSError:
         return None
     return bundle if contained else None
@@ -930,16 +949,26 @@ def _collect_reward_details[P: TaskPath](
     task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
     task_tree: TaskPath | None = None,
+    root: TaskPath | None = None,
 ) -> dict[str, Any] | None:
     """Read root and step details, in any registered format, by TrialReward's names."""
+    read_root = root or trial_dir
+    steps_dir = trial_dir / "steps"
+    if isinstance(steps_dir, Path) and steps_dir.is_symlink():
+        logger.warning("invalid symlinked steps directory at %s", steps_dir)
+        return {}
     verifiers = [
         trial_dir / "verifier",
-        *sorted(path for path in trial_dir.glob("steps/*/verifier") if path.is_dir()),
+        *sorted(
+            path
+            for path in trial_dir.glob("steps/*/verifier")
+            if (isinstance(path, Path) and path.is_symlink()) or path.is_dir()
+        ),
     ]
     task_dir = (
         task_tree
         if task_tree is not None
-        else _task_dir(trial_dir, task_trees or {}, task_bundle_root)
+        else _task_dir(trial_dir, task_trees or {}, task_bundle_root, root=read_root)
     )
     found = False
     collected: dict[str, Any] = {}
@@ -949,7 +978,9 @@ def _collect_reward_details[P: TaskPath](
             task_dir / "steps" / prefix if task_dir is not None and prefix else task_dir
         )
         try:
-            document = collect_verifier_details(verifier, task_dir=companion_root)
+            document = collect_verifier_details(
+                verifier, task_dir=companion_root, root=read_root
+            )
         except InvalidVerifierDetails:
             logger.warning("invalid verifier details at %s", verifier)
             return {}
@@ -971,12 +1002,20 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
     return value
 
 
-def _read_lock_digest(lock_path: TaskPath) -> str | None:
-    """`task.digest` from a trial's `lock.json`, None if it is missing or malformed;
-    any other read error propagates, so a storage outage stays retryable."""
+def _read_lock_digest(
+    lock_path: TaskPath, *, root: TaskPath | None = None
+) -> str | None:
+    """`task.digest` from `lock.json`, or None when missing, malformed, or refused;
+    storage read outages propagate so ingestion retries."""
     try:
-        lock = json.loads(lock_path.read_text())
-    except (FileNotFoundError, ValueError, RecursionError):
+        lock = json.loads(read_confined_text(lock_path, root=root or lock_path.parent))
+    except (
+        FileNotFoundError,
+        ConfinedReadRefusedError,
+        IsADirectoryError,
+        ValueError,
+        RecursionError,
+    ):
         return None
     task = lock.get("task") if isinstance(lock, dict) else None
     return _digest(task.get("digest")) if isinstance(task, dict) else None

@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
+from ge_core.harbor.safe_read import read_confined_text, resolve_chosen_root
 
 logger = logging.getLogger(__name__)
 
@@ -97,13 +98,20 @@ def vm_memory_mib(meminfo: str) -> tuple[int, int] | None:
 def verifier_timeouts(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose result.json records a verifier timeout;
     an unreadable result counts as none."""
+    try:
+        root = resolve_chosen_root(job_output)
+    except OSError:
+        return 0
     found = 0
     # Review note (PR 1374): Harbor writes result.json only as `TrialResult` JSON
     # (trial.py, `model_dump_json`), an object whose `exception_info` is an object or
     # null, so a scalar or list here is no shape Harbor produces.
-    for result in job_output.glob("*/result.json"):
+    for result in root.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
-            info = json.loads(result.read_text()).get("exception_info") or {}
+            info = (
+                json.loads(read_confined_text(result, root=root)).get("exception_info")
+                or {}
+            )
             found += info.get("exception_type") == "VerifierTimeoutError"
     return found
 
@@ -111,11 +119,15 @@ def verifier_timeouts(job_output: Path) -> int:
 def agent_output_counts(job_output: Path) -> tuple[int, int]:
     """Trials under Harbor's *job_output* with a result.json, and those recording no
     agent output (`agent_outputs_recorded`); an unreadable one is only a trial."""
+    try:
+        root = resolve_chosen_root(job_output)
+    except OSError:
+        return 0, 0
     trials = without = 0
-    for result in job_output.glob("*/result.json"):
+    for result in root.glob("*/result.json"):
         trials += 1
         with contextlib.suppress(OSError, ValueError):
-            recorded = json.loads(result.read_text())
+            recorded = json.loads(read_confined_text(result, root=root))
             without += isinstance(recorded, Mapping) and not agent_outputs_recorded(
                 recorded
             )
@@ -125,10 +137,14 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
 def failed_collection_count(job_output: Path) -> int:
     """Trials under Harbor's *job_output* whose agent finished without an exception but
     whose artifacts Harbor's regrade refuses (`collection_failed`; 3a9217b9)."""
+    try:
+        root = resolve_chosen_root(job_output)
+    except OSError:
+        return 0
     found = 0
-    for result in job_output.glob("*/result.json"):
+    for result in root.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
-            recorded = json.loads(result.read_text())
+            recorded = json.loads(read_confined_text(result, root=root))
             # Review finding shown invalid: only the split agent phase reads this count
             # (`_collection_lost_every_gradable_trial`), and that phase runs with its
             # verifier disabled (`_agent_config`), so no verifier exception reaches it.

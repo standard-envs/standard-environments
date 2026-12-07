@@ -523,7 +523,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
         session_bytes = (tmp_path / "trial-0/agent/sessions/run.jsonl").stat().st_size
         monkeypatch.setattr(retained_readers, "_MAX_ATIF_BYTES", 2 * session_bytes)
     opened = []
-    original = retained_readers._open_retained_session
+    original = retained_readers.open_confined_text
 
     def open_session(path, *args, **kwargs):
         """Count session objects actually opened, excluding trajectory metadata."""
@@ -531,7 +531,7 @@ def test_ingestion_session_budget_is_shared_without_discarding_atif(
             opened.append(path)
         return original(path, *args, **kwargs)
 
-    monkeypatch.setattr(retained_readers, "_open_retained_session", open_session)
+    monkeypatch.setattr(retained_readers, "open_confined_text", open_session)
     candidates = results._read_trial_results(tmp_path).candidates
     assert len(opened) == 2
     assert [candidate.evidence.atif_final_metrics for candidate in candidates] == [

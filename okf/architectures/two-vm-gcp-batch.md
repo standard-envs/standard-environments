@@ -560,8 +560,12 @@ source-evidence check applies (#2472); old replacements are not backfilled. This
 source evidence, not a `batch_attested` stamp for the replacement's grader. A storage
 outage while reading it (the agent phase's manifest, or the trial's `result.json` and
 `lock.json`) records nothing: the retry answers 503 "Can't reach task storage right now;
-retry in a moment.", and the operator retries once the store answers. A missing file or
-unparsable JSON still records unknown.
+retry in a moment.", and the operator retries once the store answers. A missing file,
+unparsable JSON, or a local symlink/non-regular file refused by `ge_core.harbor.safe_read`
+(`ConfinedReadRefusedError`, confined to the trial, phase, or job root across
+`batch_evidence._read_json`, `_read_present_json`, `read_batch_handle`, artifact manifest
+comparison, and cancellation checks) still records a final unknown or unattested outcome
+rather than retrying forever.
 
 Nothing of a finished phase is materialised on the worker since SN-U11
 (2026-10-01): `_materialise`, its per-job `.materialise.lock` and the race it

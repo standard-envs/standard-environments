@@ -18,7 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 import typer
@@ -28,6 +28,12 @@ from ge_core.credential_channel import (
     read_role_credential_channel,
 )
 from ge_core.harbor.reward_errors import collect_reward_errors
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    entry_present,
+    read_confined_text,
+    resolve_chosen_root,
+)
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -298,17 +304,32 @@ def read_reward(job_dir: Path, *, trial_dir: Path | None = None) -> dict[str, fl
     rather than hard-coding a path. It never borrows a reward from an older
     successful trial when the latest trial produced only an error sidecar.
     """
-    trial = trial_dir or resolve_trial_dir(job_dir)
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError as exc:
+        raise InvalidRewardFile(f"cannot read {job_dir.name}: {exc}") from exc
+    if trial_dir is not None:
+        if trial_dir == job_dir:
+            trial = base
+        elif trial_dir.is_relative_to(job_dir):
+            trial = base / trial_dir.relative_to(job_dir)
+        else:
+            trial = trial_dir
+    else:
+        trial = resolve_trial_dir(base)
+    read_root = base if trial.is_relative_to(base) else trial
     direct = trial / "verifier" / "reward.json"
     candidates = (
-        [direct] if direct.is_file() else _newest_first(trial.rglob("reward.json"))
+        [direct]
+        if entry_present(direct) or (trial / "verifier").is_symlink()
+        else _newest_first(trial.rglob("reward.json"))
     )
     if not candidates:
         raise FileNotFoundError(f"no reward.json found under {job_dir}")
 
     path = candidates[0]
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_confined_text(path, root=read_root, encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise InvalidRewardFile(f"cannot read {path.name}: {exc}") from exc
     if not isinstance(data, dict):
@@ -331,7 +352,18 @@ def read_reward_errors(
     job_dir: Path, *, trial_dir: Path | None = None
 ) -> dict[str, dict[str, object]]:
     """Collect every reward-error sidecar belonging to the newest trial."""
-    trial = trial_dir or resolve_trial_dir(job_dir)
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return {}
+    if trial_dir is not None:
+        trial = (
+            base / trial_dir.relative_to(job_dir)
+            if trial_dir.is_relative_to(job_dir)
+            else trial_dir
+        )
+    else:
+        trial = resolve_trial_dir(base)
     return collect_reward_errors(trial)
 
 
@@ -346,44 +378,70 @@ _TRIAL_RESULT_KEYS = frozenset(
 )
 
 
+_NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
+
+
+def _iter_trial_results(base: Path) -> Iterator[tuple[Path, bool]]:
+    """Yield newest-first ``(trial_dir, refused)`` for trial-level ``result.json``."""
+    # Review finding shown invalid: a linked trial directory needs no handling.
+    # Harbor creates each trial directory on the host and mounts only agent,
+    # verifier and artifacts from inside it, so a task cannot replace one;
+    # rglob does not follow such a link either.
+    for result_path in _newest_first(base.rglob("result.json")):
+        relative = result_path.relative_to(base)
+        if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):
+            continue
+        try:
+            payload = json.loads(
+                read_confined_text(result_path, root=base, encoding="utf-8")
+            )
+        except ConfinedReadRefusedError:
+            yield result_path.parent, True
+            continue
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            continue
+        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
+            yield result_path.parent, False
+
+
 def resolve_trial_dir(job_dir: Path) -> Path:
     """Resolve the newest completed Harbor trial before reading its artifacts."""
-    trials = resolve_trial_dirs(job_dir)
-    if trials:
-        return trials[0]
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return job_dir
+    for trial_dir, _refused in _iter_trial_results(base):
+        # Keep a refused result.json as the newest selection boundary so
+        # read_reward never borrows a reward from an older completed trial.
+        return trial_dir
 
     # Unit fixtures and interrupted Harbor versions may lack a result document.
     # In that compatibility case only, anchor to the newest verifier artifact.
     artifacts = _newest_first(
         [
-            *job_dir.rglob("reward.json"),
-            *job_dir.rglob("reward-errors.json"),
+            *base.rglob("reward.json"),
+            *base.rglob("reward-errors.json"),
         ]
     )
     if artifacts:
-        return _trial_dir_for(artifacts[0], job_dir)
-    return job_dir
+        return _trial_dir_for(artifacts[0], base)
+    return base
 
 
 def resolve_trial_dirs(job_dir: Path) -> tuple[Path, ...]:
     """Resolve completed Harbor trial roots, newest first."""
-    trials: list[Path] = []
-    for result_path in _newest_first(job_dir.rglob("result.json")):
-        relative = result_path.relative_to(job_dir)
-        if "steps" in relative.parts or "verifier" in relative.parts:
-            continue
-        try:
-            payload = json.loads(result_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError):
-            continue
-        if isinstance(payload, dict) and _TRIAL_RESULT_KEYS.intersection(payload):
-            trials.append(result_path.parent)
-    return tuple(trials)
+    try:
+        base = resolve_chosen_root(job_dir)
+    except ConfinedReadRefusedError:
+        return ()
+    return tuple(
+        trial_dir for trial_dir, refused in _iter_trial_results(base) if not refused
+    )
 
 
 def _newest_first(paths: Iterable[Path]) -> list[Path]:
-    """Materialize paths in descending mtime order."""
-    return sorted(paths, key=lambda path: path.stat().st_mtime, reverse=True)
+    """Materialize paths in descending mtime order without following symlinks."""
+    return sorted(paths, key=lambda path: path.lstat().st_mtime, reverse=True)
 
 
 def _trial_dir_for(artifact: Path, job_dir: Path) -> Path:

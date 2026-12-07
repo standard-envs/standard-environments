@@ -220,12 +220,16 @@ def test_reward_details_are_read_by_a_failing_verifier_and_a_failing_merge(
     monkeypatch.setattr(
         results,
         "collect_verifier_details",
-        lambda verifier, task_dir: (_ for _ in ()).throw(InvalidVerifierDetails("bad")),
+        lambda verifier, task_dir, root=None: (_ for _ in ()).throw(
+            InvalidVerifierDetails("bad")
+        ),
     )
     assert results._collect_reward_details(trial_dir) == {}
 
     monkeypatch.setattr(
-        results, "collect_verifier_details", lambda verifier, task_dir: {"x": 1}
+        results,
+        "collect_verifier_details",
+        lambda verifier, task_dir, root=None: {"x": 1},
     )
     monkeypatch.setattr(
         results,
@@ -243,7 +247,9 @@ def test_reward_details_are_read_by_a_failing_verifier_and_a_failing_merge(
     )
     assert results._collect_reward_details(trial_dir) == {"x": 1}
     monkeypatch.setattr(
-        results, "collect_verifier_details", lambda verifier, task_dir: None
+        results,
+        "collect_verifier_details",
+        lambda verifier, task_dir, root=None: None,
     )
     assert results._collect_reward_details(trial_dir) is None
 
