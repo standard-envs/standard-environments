@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { mcpSourceTreeSchema } from "@/data/mcp-catalog-client";
@@ -130,24 +130,25 @@ it("hides unsafe upstream links and emits url for HTTP and SSE transports", /** 
   expect(screen.queryByRole("button", { name: "Copy snippet" })).not.toBeInTheDocument();
 });
 
-it("prefers recorded entrypoints over README.md, and falls back to README.md when entrypoints is empty", /** Verify default file selection precedence between entrypoints and README fallback. */ async () => {
+it("opens the recorded README entrypoint first, and falls back to the first file when entrypoints is empty", /** Verify default file selection uses the shallowest README entrypoint from mcp_tree or the first sorted file. */ async () => {
   const trees = [
     {
       ...sampleTree,
-      paths: ["README.md", "src/index.ts"],
-      entrypoints: ["src/index.ts"],
+      paths: ["a-first.txt", "docs/README.md", "src/index.ts"],
+      sizes: { "a-first.txt": 10, "docs/README.md": 18, "src/index.ts": 24 },
+      entrypoints: ["docs/README.md"],
     },
     {
       ...sampleTree,
-      paths: ["a-first.txt", "README.md"],
-      sizes: { "a-first.txt": 10, "README.md": 18 },
+      paths: ["a-first.txt", "src/index.ts"],
+      sizes: { "a-first.txt": 10, "src/index.ts": 24 },
       entrypoints: [],
     },
   ];
   for (const treeFixture of trees) {
     vi.stubGlobal(
       "fetch",
-      vi.fn(/** Serve tree with custom entrypoints and revision-pinned file text. */ async (url: string) => {
+      vi.fn(/** Serve tree with production mcp_tree entrypoint shapes and revision-pinned file text. */ async (url: string) => {
         if (url === "/api/ge/mcp-catalog/github-mcp/tree") return Response.json(treeFixture);
         if (url.startsWith("/api/ge/mcp-catalog/github-mcp/file?")) {
           const params = new URL(url, "http://localhost").searchParams;
@@ -155,7 +156,7 @@ it("prefers recorded entrypoints over README.md, and falls back to README.md whe
             return Response.json({ detail: "Missing or wrong revision" }, { status: 400 });
           }
           const target = params.get("path");
-          return new Response(target === "src/index.ts" ? "export const ok = true;\n" : "# GitHub MCP\n");
+          return new Response(target === "docs/README.md" ? "# Docs README\n" : "first file\n");
         }
         if (url === "/api/ge/mcp-catalog/github-mcp") return Response.json(sampleServer);
         return Response.json({ detail: "Not found" }, { status: 404 });
@@ -166,7 +167,7 @@ it("prefers recorded entrypoints over README.md, and falls back to README.md whe
         <McpSource slug="github-mcp" />
       </QueryClientProvider>,
     );
-    const expectedPath = treeFixture.entrypoints[0] ?? "README.md";
+    const expectedPath = treeFixture.entrypoints[0] ?? "a-first.txt";
     expect(await screen.findByRole("region", { name: `Preview ${expectedPath}` })).toBeVisible();
     unmount();
   }
@@ -277,13 +278,13 @@ it("reports distinct clipboard denial guidance for file vs snippet copies", /** 
   );
 });
 
-it("ignores late clipboard completion after switching files", /** Verify an in-flight copy from README does not mark a newly opened file as Copied. */ async () => {
+it("ignores late clipboard rejection after switching files", /** Verify an in-flight copy rejection from README does not surface an alert on a newly opened file. */ async () => {
   const user = userEvent.setup();
-  let resolveCopy: (() => void) | undefined;
+  let rejectCopy: ((error: Error) => void) | undefined;
   vi.spyOn(navigator.clipboard, "writeText").mockImplementation(
-    /** Keep the clipboard write pending until manually resolved. */
-    () => new Promise<void>(/** Capture resolver callback. */ (resolve) => {
-      resolveCopy = resolve;
+    /** Keep the clipboard write pending until manually rejected. */
+    () => new Promise<void>(/** Capture reject callback. */ (_resolve, reject) => {
+      rejectCopy = reject;
     }),
   );
   renderSource();
@@ -293,10 +294,12 @@ it("ignores late clipboard completion after switching files", /** Verify an in-f
   await user.click(screen.getByRole("button", { name: /index\.ts/ }));
   await screen.findByRole("region", { name: "Preview src/index.ts" });
   expect(await screen.findByRole("button", { name: "Copy" })).toBeVisible();
-  resolveCopy?.();
-  await Promise.resolve();
+  await act(async () => {
+    rejectCopy?.(new Error("denied"));
+    await Promise.resolve();
+  });
   expect(screen.getByRole("button", { name: "Copy" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Copied" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("surfaces HTTP error details when metadata or source tree requests fail", /** Verify explicit error alerts for server and tree load failures. */ async () => {
@@ -534,8 +537,10 @@ it("resets snippet copy confirmation and file selection when slug changes", /** 
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
-  resolveSlowSnippet?.();
-  await Promise.resolve();
+  await act(async () => {
+    resolveSlowSnippet?.();
+    await Promise.resolve();
+  });
   expect(screen.getByRole("button", { name: "Copy snippet" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Copied snippet" })).not.toBeInTheDocument();
 });

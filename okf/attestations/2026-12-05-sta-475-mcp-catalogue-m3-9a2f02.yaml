@@ -2,11 +2,26 @@
   by: "antigravity/sta-475-mcp-catalogue-m3"
   at: "2026-12-05T21:53:56.681402Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read okf/architectures/rest-inventory.md lines 1-45; ran pnpm rest-inventory and rest-inventory:check confirming only mcp-catalog-client.ts unresolved entry was added to web/rest-inventory.json."
+  details: "Retraction: Retracted earlier partial read (lines 1-45) that inaccurately described rest-inventory.json changes after M1 rebase."
 - note: "okf/architectures/harness-library.md"
   by: "antigravity/sta-475-mcp-catalogue-m3"
   at: "2026-12-06T08:20:52.206111Z"
   kind: reread
   status: pass
   method: "Read okf/architectures/harness-library.md line 37 and harnesses/source.tsx lines 70-120; extracted shared selectSourcePath into web/src/components/source-browser.tsx with unchanged selection precedence (verified harnesses/source.test.tsx)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "antigravity/sta-475-mcp-catalogue-m3"
+  at: "2026-12-07T17:49:03.767962Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/rest-inventory.md lines 1-61 and okf/architectures/mcp-catalog.md lines 1-37 in full against git diff origin/main -- web/rest-inventory.json, routers/mcp_catalog.py, web/src/data/mcp-catalog-client.ts, and web/src/app/(app)/mcp/{library,source}.tsx; updated line 53 of rest-inventory.md and line 37 of mcp-catalog.md."
+  details: "Updated rest-inventory.md for the six mcp-catalog read rows now naming mcp-catalog-client.ts (3 page-read, 3 file-or-stream) and mcp-catalog.md for the live /mcp and /mcp/[slug] pages."
+- note: "okf/architectures/mcp-catalog.md"
+  by: "antigravity/sta-475-mcp-catalogue-m3"
+  at: "2026-12-07T17:49:03.767962Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/rest-inventory.md lines 1-61 and okf/architectures/mcp-catalog.md lines 1-37 in full against git diff origin/main -- web/rest-inventory.json, routers/mcp_catalog.py, web/src/data/mcp-catalog-client.ts, and web/src/app/(app)/mcp/{library,source}.tsx; updated line 53 of rest-inventory.md and line 37 of mcp-catalog.md."
+  details: "Updated rest-inventory.md for the six mcp-catalog read rows now naming mcp-catalog-client.ts (3 page-read, 3 file-or-stream) and mcp-catalog.md for the live /mcp and /mcp/[slug] pages."

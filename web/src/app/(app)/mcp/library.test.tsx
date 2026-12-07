@@ -198,3 +198,16 @@ it("maps /mcp and /mcp/[slug] to their docs targets cleanly", /** Verify mcp-lib
   expect(docsTargetHostsPath("mcp-source", "/mcp")).toBe(true);
   expect(docsTargetHostsPath("mcp-source", "/mcp/github-mcp")).toBe(true);
 });
+
+it("shows an empty-catalogue message instead of a search mismatch when no servers are stored", /** Verify [] response with empty search reports an empty catalogue rather than a search miss. */ async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(/** Return an empty MCP catalogue list. */ async (url: string) => {
+      if (url === "/api/ge/mcp-catalog") return Response.json([]);
+      return Response.json({ detail: "Not found" }, { status: 404 });
+    }),
+  );
+  renderLibrary();
+  expect(await screen.findByText("No MCP servers in the catalogue yet.")).toBeVisible();
+  expect(screen.queryByText("No MCP servers match your search.")).not.toBeInTheDocument();
+});

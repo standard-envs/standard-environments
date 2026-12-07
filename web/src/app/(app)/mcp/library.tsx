@@ -44,16 +44,24 @@ function McpCatalogueBody({
   isPending,
   hasData,
   hasError,
+  totalCount,
   items,
 }: {
   isPending: boolean;
   hasData: boolean;
   hasError: boolean;
+  totalCount: number;
   items: McpServer[];
 }) {
   if (!hasData && isPending) return <p className="text-sm text-muted">Loading MCP servers…</p>;
   if (!hasData && hasError) return null;
-  if (items.length === 0) return <p className="text-sm text-muted">No MCP servers match your search.</p>;
+  if (items.length === 0) {
+    return (
+      <p className="text-sm text-muted">
+        {totalCount === 0 ? "No MCP servers in the catalogue yet." : "No MCP servers match your search."}
+      </p>
+    );
+  }
 
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
@@ -157,6 +165,7 @@ export function McpLibrary() {
             isPending={catalog.isPending}
             hasData={catalog.data !== undefined}
             hasError={!!catalog.error}
+            totalCount={catalog.data?.length ?? 0}
             items={items}
           />
         </div>
