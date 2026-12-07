@@ -517,6 +517,9 @@ async def dispose_engine() -> None:
         try:
             loop = asyncio.get_running_loop()
             ends = [task for task in _ends if task.get_loop() is loop]
+            # Review note: a cancelled dispose cancels these ends with the gather.
+            # Shielding them would keep `_end_backend` on this engine after the
+            # finally below closes it. STA-462 ruling 2 (2026-12-07) keeps this.
             await asyncio.gather(*ends, return_exceptions=True)
         finally:
             if engine is not None:
