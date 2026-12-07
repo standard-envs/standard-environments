@@ -210,6 +210,8 @@ async def _backfill_task_taxonomy(
             continue
         name = definition.catalog_dataset_id
         rows = await _catalog_rows(session, name)
+        # Review (2026-12-07, #3682): audits describe the first read; late blanks count
+        # as skipped. A full post-lock read would extend writer lock time (STA-514).
         if rows:
             datasets.append(TaxonomyDatasetAudit(name, len(rows)))
         pending_rows = [
