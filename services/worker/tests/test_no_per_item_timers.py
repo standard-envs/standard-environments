@@ -75,6 +75,9 @@ ALLOWED = {
     "main.py:_sync_platform_catalogs_at_start": (
         "a failed start-up public list fetch's retry backoff"
     ),
+    "main.py:_sync_workos_identities_at_start": (
+        "a failed start-up identity sync's retry backoff"
+    ),
     "main.py:_sync_harness_releases_at_start": (
         "a failed start-up harness release fetch's retry backoff"
     ),
