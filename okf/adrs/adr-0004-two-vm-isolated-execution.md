@@ -89,3 +89,7 @@ Readiness computed before publication trust is attached cannot remain cached aft
 the verifier changes. This affects image selection, not agent/grader VM isolation.
 
 Both phases now select verified provider-specific runner publications through the Temporal preparation workflow. Image recovery does not share agent and grader VMs or their credentials; GCP still creates each phase separately.
+
+## Multi-sandbox team runs (2026-12-07, STA-571)
+
+Like `[[steps]]` and shared-verifier tasks (`two-vm-gcp-batch.md`), multi-sandbox team runs (`team-agent`) grade the hub's repository and board state in place (`graded_in_place=True`, `at_once=1`) on the agent VM, using `ge-docker` per-container egress-sidecar network namespaces and per-agent `--internal` hub links so agents remain isolated from peers, host gateways, metadata, and hub secrets. Standard single-agent tasks remain strictly two-VM isolated.

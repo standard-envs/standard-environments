@@ -47,3 +47,108 @@
   status: pass
   method: "Read 'Phase 1: The Agent Virtual Machine' (VM sizing, at_once, waves), 'Multi-step and shared-verifier tasks run as one phase' (graded_in_place), 'Runner image and per-job code (2026-09-23)', and 'Multi-Sandbox Team Runner' against gcp_batch_runner.py, shape.py, images/batch-runner/Dockerfile, scripts/build_batch_runner_image.py, team_environment.py, and ge_docker_backend.py; proved all 4 GcpBatchRunner team tests red-then-green, built batch-runner --no-push with offline GE_RUNNER_BUILD_BACKENDS (no setuptools), measured put_archive 0.65s, and ran isolation script (15 passed, 5 skipped, 0 failed)."
   details: "Updated existing graded-in-place, VM sizing/waves, and runner-image sections plus the team runner section so none understate team-agent behavior or source-staged bespokelabs-sandbox."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:15:44.316846Z"
+  kind: reread
+  status: pass
+  method: "Read the Phase-scoped credentials on the batch lane control row against gcp_batch_runner.py, local_runner.py, and ge_docker_backend.py; updated the graded-in-place sentence to include team-agent runs and ge-docker netns-sidecar isolation."
+  details: "Updated graded-in-place control note for STA-571 team runs."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:03.780062Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked diff of lane-contract.md and searched compute-usage-metering.md body; team runs reuse gcpbatch metering unchanged and no claim in this note moved."
+  details: "No metering contract or pricing claim changed by STA-571 PR 1."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:06.156019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked pyproject.toml and uv.lock diff; only docker==7.1.0 was added and the Harbor fork pin is untouched."
+  details: "Harbor fork chain and pin history unchanged by STA-571 PR 1."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:06.156019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked pyproject.toml and uv.lock diff; only docker==7.1.0 was added and the Harbor fork pin is untouched."
+  details: "Harbor fork chain and pin history unchanged by STA-571 PR 1."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:08.180837Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked local_runner.py diff against body references in live-events.md, platform-gateway.md, and worker-loop.md; local_runner.py only adds team-agent environment/kwargs rendering in _render_config without altering live watchers, gateway routes, or worker loops."
+  details: "No live-events, platform-gateway, or worker-loop claim changed by STA-571 PR 1."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:08.180837Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked local_runner.py diff against body references in live-events.md, platform-gateway.md, and worker-loop.md; local_runner.py only adds team-agent environment/kwargs rendering in _render_config without altering live watchers, gateway routes, or worker loops."
+  details: "No live-events, platform-gateway, or worker-loop claim changed by STA-571 PR 1."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:08.180837Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked local_runner.py diff against body references in live-events.md, platform-gateway.md, and worker-loop.md; local_runner.py only adds team-agent environment/kwargs rendering in _render_config without altering live watchers, gateway routes, or worker loops."
+  details: "No live-events, platform-gateway, or worker-loop claim changed by STA-571 PR 1."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:16:10.133800Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked uv.lock diff; only docker==7.1.0 (published 2024-05-23, passing check_dependency_policy.py) was added, touching no package or setup step named in these notes."
+  details: "Lockfile addition of docker==7.1.0 moves no claim in these research notes or runbooks."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:17:16.533437Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0004 in full against gcp_batch_runner.py and two-vm-gcp-batch.md; added the multi-sandbox team runs in-place grading note while confirming standard single-agent tasks remain two-VM isolated."
+  details: "Recorded STA-571 team-agent graded-in-place exception on ADR-0004."
