@@ -138,3 +138,17 @@
   status: pass
   method: "Read the registry count and settings-gated row passage against schedules.housekeeping and test_schedules: remote lane reconcile is unconditional; secret GC, plugin renewal and WorkOS identity are gated. Other sections were not reread."
   details: "The removed harness release schedule leaves three settings-gated rows."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:49:52.458855Z"
+  kind: reread
+  status: pass
+  method: "Read the call-site and kind rules against the generated inventory row, OpenAPI POST and client.ts refreshHarnessReleases call; the route is a write with that client file. Other sections were not reread."
+  details: "The refresh endpoint adds one generated inventory row."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T19:16:38.293718Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh transaction, concurrent sharing, cancellation and event passages against _sync_one, _shared_sync, refresh_missing_picks and _write_releases; the separate-process advisory lock and database clock ordering remain. Other sections were not reread."
+  details: "Release the request and clock sessions before download and share only the in-flight harness sync within a process."

@@ -98,9 +98,6 @@ async def test_sync_notifies_only_when_live_versions_change(
         version=version, artifact=None, deprecated=deprecated, published_at=stamp
     )
     monkeypatch.setattr(harness_releases, "database_now", AsyncMock(return_value=stamp))
-    monkeypatch.setattr(
-        harness_releases, "fetch_releases", AsyncMock(return_value=[release])
-    )
     notify = AsyncMock()
     monkeypatch.setattr(live_changes, "notify_platform_model_pages", notify)
     listed = SimpleNamespace(
@@ -109,8 +106,8 @@ async def test_sync_notifies_only_when_live_versions_change(
     session = AsyncMock()
     session.scalar.return_value = None
     session.execute.side_effect = [None, listed, None, None]
-    outcome = await harness_releases._sync_one(
-        session, row=HARNESS_RELEASES["codex"], http=AsyncMock()
+    outcome = await harness_releases._write_releases(
+        session, row=HARNESS_RELEASES["codex"], releases=[release], fetched_at=stamp
     )
     assert outcome.synced == 1
     assert notify.await_count == int(changed)
@@ -181,12 +178,18 @@ async def test_one_failed_registry_does_not_stop_another(
 
     rows = {name: SimpleNamespace(harness=name) for name in ("codex", "gemini-cli")}
     monkeypatch.setattr(harness_releases, "HARNESS_RELEASES", rows)
-    outcomes = [
-        harness_releases.HarnessSyncOutcome("codex", None, "offline"),
-        harness_releases.HarnessSyncOutcome("gemini-cli", 1),
-    ]
-    monkeypatch.setattr(harness_releases, "_sync_one", AsyncMock(side_effect=outcomes))
+    monkeypatch.setattr(harness_releases, "database_now", AsyncMock())
+    monkeypatch.setattr(
+        harness_releases,
+        "fetch_releases",
+        AsyncMock(side_effect=[ValueError("offline"), [object()]]),
+    )
+    monkeypatch.setattr(
+        harness_releases,
+        "_write_releases",
+        AsyncMock(return_value=harness_releases.HarnessSyncOutcome("gemini-cli", 1)),
+    )
     report = await harness_releases.sync_harness_releases(session, http=AsyncMock())
     assert report.failed == ("codex",)
     assert report.outcomes[1].synced == 1
-    assert committed == ["commit", "commit"]
+    assert committed == ["commit"]

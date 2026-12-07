@@ -4,16 +4,13 @@ Exits non-zero naming any harness that failed; the rest still commit."""
 
 import asyncio
 
-import httpx
-
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.services.harness_releases import sync_harness_releases
 
 
 async def run() -> int:
     try:
-        async with httpx.AsyncClient(timeout=15.0) as http:
-            report = await sync_harness_releases(get_sessionmaker(), http=http)
+        report = await sync_harness_releases(get_sessionmaker())
     finally:
         await dispose_engine()
     for outcome in report.outcomes:

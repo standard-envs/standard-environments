@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_core.adapters.release_sources import fetch_releases
 from ge_core.harbor.harness_releases import (
     HARNESS_RELEASES,
+    CatalogRelease,
     HarnessRelease,
     harness_release,
     release_digests_value,
@@ -103,24 +105,15 @@ def _with_new_platforms(
     return {**recorded, "platform_digests": {**digests, **held}}
 
 
-async def _sync_one(
+async def _write_releases(
     session: AsyncSession,
     *,
     row: HarnessRelease,
-    http: httpx.AsyncClient,
+    releases: list[CatalogRelease],
+    fetched_at: datetime,
 ) -> HarnessSyncOutcome:
+    """Apply one fetched listing under its harness lock."""
     harness, package, source = row.harness, row.package, row.source.value
-    fetched_at = await database_now(session)
-    try:
-        releases = await fetch_releases(row, http)
-    except (ValueError, httpx.HTTPError) as exc:
-        return HarnessSyncOutcome(harness=harness, synced=None, error=str(exc))
-    if not releases:
-        # Fail closed like the CheaperInference sync: a transient empty
-        # or unparseable listing must not retire the working catalog.
-        return HarnessSyncOutcome(
-            harness=harness, synced=None, error=f"{package} lists no stable release"
-        )
     # Overlapping syncs apply one at a time, and a body fetched before the last
     # applied one is stale: `last_seen_at` records when each applied body was fetched.
     await session.execute(
@@ -214,28 +207,77 @@ async def _sync_one(
     return HarnessSyncOutcome(harness=harness, synced=len(releases))
 
 
+async def _sync_one(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    row: HarnessRelease,
+    http: httpx.AsyncClient | None,
+) -> HarnessSyncOutcome:
+    """Stamp, fetch without a DB session, then apply a harness listing."""
+    async with sessions() as session:
+        fetched_at = await database_now(session)
+    owned = http is None
+    client = http or httpx.AsyncClient(timeout=15.0)
+    try:
+        try:
+            releases = await fetch_releases(row, client)
+        except (ValueError, httpx.HTTPError) as exc:
+            return HarnessSyncOutcome(harness=row.harness, synced=None, error=str(exc))
+    finally:
+        if owned:
+            await client.aclose()
+    if not releases:
+        return HarnessSyncOutcome(
+            harness=row.harness,
+            synced=None,
+            error=f"{row.package} lists no stable release",
+        )
+    async with sessions() as session, session.begin():
+        return await _write_releases(
+            session, row=row, releases=releases, fetched_at=fetched_at
+        )
+
+
+_inflight: dict[tuple[Any, str], asyncio.Task[HarnessSyncOutcome]] = {}
+
+
+async def _shared_sync(
+    sessions: async_sessionmaker[AsyncSession],
+    row: HarnessRelease,
+    http: httpx.AsyncClient | None,
+) -> HarnessSyncOutcome:
+    """Share only the running sync for this database and harness."""
+    bind = getattr(sessions, "kw", {}).get("bind", sessions)
+    key = (bind, row.harness)
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(_sync_one(sessions, row=row, http=http))
+        _inflight[key] = task
+
+        def forget(finished: asyncio.Task[HarnessSyncOutcome]) -> None:
+            """Discard the task on completion, including when all waiters have left."""
+            if _inflight.get(key) is finished:
+                del _inflight[key]
+            if not finished.cancelled():
+                finished.exception()
+
+        task.add_done_callback(forget)
+    return await asyncio.shield(task)
+
+
 async def sync_harness_releases(
     sessions: async_sessionmaker[AsyncSession],
     *,
     http: httpx.AsyncClient | None = None,
     harnesses: Collection[str] | None = None,
 ) -> HarnessSyncReport:
-    """Sync every `HARNESS_RELEASES` row, each in its own transaction, so one
-    harness's failure never stops the rest."""
-    owned = http is None
-    client = http or httpx.AsyncClient(timeout=15.0)
+    """Sync each selected harness independently, sharing any in-flight sync."""
     outcomes: list[HarnessSyncOutcome] = []
-    try:
-        for row in HARNESS_RELEASES.values():
-            if harnesses is not None and row.harness not in harnesses:
-                continue
-            async with sessions() as session, session.begin():
-                outcome = await _sync_one(session, row=row, http=client)
-            outcomes.append(outcome)
-        return HarnessSyncReport(outcomes=tuple(outcomes))
-    finally:
-        if owned:
-            await client.aclose()
+    for row in HARNESS_RELEASES.values():
+        if harnesses is not None and row.harness not in harnesses:
+            continue
+        outcomes.append(await _shared_sync(sessions, row, http))
+    return HarnessSyncReport(outcomes=tuple(outcomes))
 
 
 def _ordered_live_releases(harness: str) -> sa.Select[tuple[HarnessReleaseRow]]:
@@ -313,6 +355,7 @@ async def refresh_missing_picks(
                 and not await is_cataloged(session, harness, pick)
             ):
                 attempted.add(harness)
+                await session.commit()
                 await refresh_harness_on_miss(session, harness)
 
 

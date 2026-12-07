@@ -8708,10 +8708,7 @@ class JobService:
     ) -> int:
         """Refresh the release catalog a launch pins its harness CLI from; a failed
         harness keeps its rows and fails the pass once the others have committed."""
-        async with httpx.AsyncClient(timeout=15.0) as http:
-            report = await sync_harness_releases(
-                self._sessionmaker, http=http, harnesses=harnesses
-            )
+        report = await sync_harness_releases(self._sessionmaker, harnesses=harnesses)
         if report.failed:
             raise HarnessCatalogUnavailable(report)
         return sum(outcome.synced or 0 for outcome in report.outcomes)
