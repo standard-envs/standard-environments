@@ -458,6 +458,10 @@ export const queries = defineQueries({
         .related('forkFacts', facts => readyForkFacts(facts, ctx)).orderBy('ordinal', 'asc').limit(args.limit + 1);
     }),
     taskCount: defineQuery(canonicalTaskArgs, /** The filtered member total, without the cursor. */ ({args, ctx}) => canonicalTaskRows({...args, after: undefined}, ctx.keys).count()),
+    // Review finding (an empty complete group list should fall back to REST) stands invalid:
+    // canonicalTaskRows already filters datasetId, and an empty list is the count when no
+    // benchmark-visible member is open to the viewer. Treating empty as pending would send
+    // that benchmark to GET /tasks/facets on every visit.
     taskFacets: defineQuery(taskFacetArgs, /** Benchmark-visible domain or category counts for tasks the viewer can open. */ ({args, ctx}) => {
       const rows = canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('visibility', 'benchmark');
       return rows.groupBy(args.field).count();

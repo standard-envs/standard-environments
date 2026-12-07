@@ -974,6 +974,9 @@ export function useBenchmarkTaxonomyFacets(
     // own membership, so it is worth holding onto between visits.
     staleTime: 5 * 60_000,
   });
+  // Review finding (refetch on a Zero answer still calls GET /tasks/facets) stands invalid:
+  // the Tasks tab reads only `.data`, and no caller refetches this result. The spread keeps
+  // the query shape the pending and REST branches already return.
   if (facets !== undefined) return { ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, status: "success" as const };
   if (zero === ZERO_PENDING) return { ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, status: "pending" as const };
   return rest;

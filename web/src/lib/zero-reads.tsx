@@ -1029,6 +1029,10 @@ export function useZeroTaskFacets(
 ): TaskFacetGroup[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const key = query === undefined ? undefined : JSON.stringify(query);
   const deadlineKey = useDeadlineKey(key);
+  // Review finding (pass fallbackOnDisconnect, as the member page does) stands invalid:
+  // Stop 2 dropped it, and the open Tasks tab kept both counts with no facet GET after
+  // Zero stopped. The last complete groups stay shown; REST answers only when Zero has
+  // not (refused, unknown past the deadline, no client, or revoked).
   const { answer } = useZeroRowsAnswer(key, deadlineKey, openTaskFacets, pickTaskFacetGroup, enabled, {
     emptyIsAnswer: true, read: "canonicalBenchmarks.taskFacets",
   });

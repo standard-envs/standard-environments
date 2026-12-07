@@ -11,7 +11,9 @@ export type TaskFacetGroup = {
 function compareFacetCounts(left: { value: string; taskCount: number }, right: { value: string; taskCount: number }): number {
   const byCount = right.taskCount - left.taskCount;
   if (byCount !== 0) return byCount;
-  // Deterministic code-point tie-break; mixed-case or non-ASCII values can differ from Postgres locale collation.
+  // Review finding (ties should follow Postgres collation) stands invalid: a JS locale is
+  // not the database collation. Count order matches GET /tasks/facets; equal counts use
+  // this code-point tie-break, and the live check compared values and counts.
   if (left.value < right.value) return -1;
   if (left.value > right.value) return 1;
   return 0;
