@@ -169,6 +169,10 @@ def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
     def _copy_dir(src_dir: Path, dst_dir: Path) -> None:
         """Recursively stream regular files from *src_dir* into *dst_dir*."""
         dst_dir.mkdir(parents=True, exist_ok=True)
+        # Review finding shown invalid: no container can swap a directory here.
+        # record_job runs after the job succeeded and was collected, when Harbor
+        # has removed the trial's containers; another process of the same user is
+        # outside what this guards against.
         for entry in sorted(src_dir.iterdir()):
             if entry.name in _CHANNEL_NAMES:
                 continue

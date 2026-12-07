@@ -383,6 +383,10 @@ _NON_TRIAL_RESULT_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"
 
 def _iter_trial_results(base: Path) -> Iterator[tuple[Path, bool]]:
     """Yield newest-first ``(trial_dir, refused)`` for trial-level ``result.json``."""
+    # Review finding shown invalid: a linked trial directory needs no handling.
+    # Harbor creates each trial directory on the host and mounts only agent,
+    # verifier and artifacts from inside it, so a task cannot replace one;
+    # rglob does not follow such a link either.
     for result_path in _newest_first(base.rglob("result.json")):
         relative = result_path.relative_to(base)
         if _NON_TRIAL_RESULT_SUBDIRS.intersection(relative.parts):

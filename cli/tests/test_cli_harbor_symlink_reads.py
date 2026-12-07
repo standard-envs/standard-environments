@@ -1,4 +1,4 @@
-"""Tests for symlink- and FIFO-safe CLI Harbor readers and record_job (PR B)."""
+"""Tests for symlink- and FIFO-safe CLI Harbor readers and record_job."""
 
 from __future__ import annotations
 
@@ -298,3 +298,30 @@ def test_operator_linked_job_folder_still_reads_normally(tmp_path: Path) -> None
     rec = tmp_path / "rec_linked"
     dest = record_job(linked_job, record_dir=rec, tag="linked", proof_note="ok")
     assert (dest / "t1" / "result.json").is_file()
+
+
+def test_trial_discovery_ignores_regular_nested_result_files(tmp_path: Path) -> None:
+    """Regular TrialResult-shaped result.json under artifacts/ or agent/ is ignored."""
+    job_dir = tmp_path / "job"
+    trial = job_dir / "t1"
+    (trial / "artifacts").mkdir(parents=True)
+    (trial / "agent").mkdir(parents=True)
+    payload = json.dumps(
+        {
+            "id": "1",
+            "trial_name": "t1",
+            "agent_info": {"name": "codex"},
+            "verifier_result": {"rewards": {"score": 1.0}},
+        }
+    )
+    top_result = trial / "result.json"
+    top_result.write_text(payload, encoding="utf-8")
+    os.utime(top_result, (1_700_000_000, 1_700_000_000))
+
+    for idx, subdir in enumerate(("artifacts", "agent"), start=1):
+        nested = trial / subdir / "result.json"
+        nested.write_text(payload, encoding="utf-8")
+        os.utime(nested, (1_700_000_000 + idx * 10, 1_700_000_000 + idx * 10))
+
+    assert resolve_trial_dirs(job_dir) == (trial.resolve(),)
+    assert resolve_trial_dir(job_dir) == trial.resolve()

@@ -1,4 +1,4 @@
-"""Tests for symlink- and FIFO-safe retained agent metadata and ingest reads (PR B)."""
+"""Tests for symlink- and FIFO-safe retained agent metadata and ingest reads."""
 
 from __future__ import annotations
 

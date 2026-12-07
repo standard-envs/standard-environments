@@ -1,4 +1,4 @@
-"""Tests for symlink-, socket-, and FIFO-safe GE Harbor readers (PR B)."""
+"""Tests for symlink-, socket-, and FIFO-safe GE Harbor readers."""
 
 from __future__ import annotations
 
