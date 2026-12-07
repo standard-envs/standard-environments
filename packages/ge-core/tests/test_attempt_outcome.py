@@ -2326,3 +2326,142 @@ def test_unprefixed_grader_refusal_does_not_match_a_prose_mention() -> None:
         )
         is None
     )
+
+
+def test_unprefixed_grader_refusal_names_a_judge_cli_exit() -> None:
+    """Job 81ef18bd's line, with the CLI JSON after it, stays the short message.
+    The session id is a same-length stand-in; the rest is the retained line."""
+    from ge_core.harbor.attempt_outcome import (
+        MAX_MESSAGE_CHARS,
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+        classify_verifier_phase,
+    )
+
+    line = (
+        "NOT SCORED: judge CLI exited 1: "
+        '{"duration_api_ms":0,"stop_reason":"stop_sequence",'
+        '"session_id":"00000000-0000-4000-8000-000000000000","total_cost_usd":0,'
+        '"usage":{"output_tokens_details":{"thinking_tokens":0},"input_tokens":0,'
+        '"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0,'
+        '"server_tool_use":{"web_sear'
+    )
+    stdout = f"LiteLLM: falling back to local backup\n{line}\n"
+    for failure in (
+        classify_grader_attestation("batch_grader_incomplete", verifier_stdout=stdout),
+        classify_verifier_phase({"verifier_result": None}, stdout),
+    ):
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == line
+        assert failure.message is not None
+        assert len(failure.message) <= MAX_MESSAGE_CHARS
+        assert "sk-" not in failure.message
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": {"rewards": {"reward": 1.0}}}, stdout
+        )
+        is None
+    )
+
+
+def test_unprefixed_grader_refusal_names_an_oversized_claude_prompt() -> None:
+    """Job c89553fb's line names the 131072-byte argument limit."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+        classify_verifier_phase,
+    )
+
+    line = (
+        "NOT SCORED: answer is too long for a claude-code judge: "
+        "its prompt is one argument of at most 131072 bytes"
+    )
+    stdout = f"LiteLLM: falling back to local backup\n{line}\n"
+    for failure in (
+        classify_grader_attestation("batch_grader_incomplete", verifier_stdout=stdout),
+        classify_verifier_phase({"verifier_result": None}, stdout),
+    ):
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == line
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": {"rewards": {"reward": 1.0}}}, stdout
+        )
+        is None
+    )
+
+
+def test_unscored_stdout_without_a_refusal_names_its_last_line() -> None:
+    """Stdout with no refusal still names its last line, on both grader branches."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    stdout = "collecting tests\n../tests/test_outputs.py .\n"
+    expected = "grader did not score; its last output: ../tests/test_outputs.py ."
+    for reason in ("batch_grader_incomplete", "batch_regrade_agent_elsewhere"):
+        failure = classify_grader_attestation(reason, verifier_stdout=stdout)
+        assert failure is not None
+        assert failure.code == VERIFIER_NOT_SCORED
+        assert failure.message == expected
+    blank = classify_grader_attestation(
+        "batch_grader_incomplete", verifier_stdout="   \n"
+    )
+    assert blank is not None
+    assert blank.message == "batch grader did not score"
+    errored = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="ERROR judge refused the key\n../tests/test_outputs.py .\n",
+    )
+    assert errored is not None
+    assert errored.message == "ERROR judge refused the key"
+
+
+def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
+    """The loaded trial already holds the exception, so a blank stdout names it."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=None,
+        exception_info={
+            "exception_type": "JudgeCliStaleError",
+            "exception_message": "the judge cli is stale",
+        },
+    )
+    assert failure is not None
+    assert failure.code == VERIFIER_NOT_SCORED
+    assert failure.message == (
+        "batch grader did not score: JudgeCliStaleError: the judge cli is stale"
+    )
+    named = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="../tests/test_outputs.py .\n",
+        exception_info={"exception_type": "JudgeCliStaleError"},
+    )
+    assert named is not None
+    assert named.message == (
+        "grader did not score; its last output: ../tests/test_outputs.py ."
+    )
+
+
+def test_a_batch_grader_names_a_judge_credential_without_a_refusal_line() -> None:
+    """A judge CLI auth failure is named even with no NOT SCORED line."""
+    from ge_core.harbor.attempt_outcome import (
+        JUDGE_CREDENTIAL_UNUSABLE,
+        classify_grader_attestation,
+    )
+
+    stdout = "Agent CLI 'claude' exited with code 1: 401 Unauthorized\n"
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete", verifier_stdout=stdout
+    )
+    assert failure is not None
+    assert failure.code == JUDGE_CREDENTIAL_UNUSABLE
+    assert failure.retryable is False

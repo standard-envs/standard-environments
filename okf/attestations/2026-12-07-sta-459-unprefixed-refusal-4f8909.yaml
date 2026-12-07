@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T05:33:35.091129Z"
+  kind: reread
+  status: pass
+  method: "Read the incomplete-grader paragraphs against classify_grader_attestation, _verifier_detail and results.py; the rest of the note was not reread."
+  details: "Non-empty stdout is named, a last line says grader did not score, and an absent stdout names the loaded exception."

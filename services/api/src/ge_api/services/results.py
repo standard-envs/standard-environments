@@ -2298,6 +2298,7 @@ async def ingest_trial_result(
             # finished run, so an exception does not unscore it here.
             scored=error_zero is not None
             or holds_rewards(scrubbed_trial.get("verifier_result")),
+            exception_info=exception_info,
         )
     )
     if attempt_failure is not None and attempt_failure.message:

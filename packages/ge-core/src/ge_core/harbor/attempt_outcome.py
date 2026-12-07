@@ -729,18 +729,36 @@ def _not_scored_failure(verifier_stdout: str) -> AttemptFailure:
 
 
 def classify_grader_attestation(
-    reason: str | None, *, verifier_stdout: str | None = None, scored: bool = False
+    reason: str | None,
+    *,
+    verifier_stdout: str | None = None,
+    scored: bool = False,
+    exception_info: Mapping[str, Any] | None = None,
 ) -> AttemptFailure | None:
     """A grader attested incomplete, or an unscored regrade, failed in the verifier
-    phase; its retained stdout, when readable, names why."""
+    phase; retained stdout names why, else the trial's own exception."""
     if reason == "batch_regrade_agent_elsewhere":
         if not scored and verifier_stdout and verifier_stdout.strip():
             return _not_scored_failure(verifier_stdout)
         return None
     if reason != "batch_grader_incomplete":
         return None
-    if verifier_stdout and _NOT_SCORED_LINE.search(verifier_stdout):
+    if verifier_stdout and verifier_stdout.strip():
         return _not_scored_failure(verifier_stdout)
+    kind = (
+        exception_info.get("exception_type")
+        if isinstance(exception_info, Mapping)
+        else None
+    )
+    if isinstance(kind, str) and kind.strip():
+        return AttemptFailure(
+            "verifier",
+            VERIFIER_NOT_SCORED,
+            exception_detail(
+                kind.strip(), exception_info, prefix="batch grader did not score: "
+            ),
+            True,
+        )
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
     )
@@ -788,8 +806,8 @@ def classify_grader_refusal(
 
 
 def _verifier_detail(stdout: str) -> str:
-    """The judge's last ERROR line when there is one, else the grader's refusal line
-    (plus the exception that ends its traceback), else the last line it printed."""
+    """The judge's last ERROR line, else the grader's refusal line, else its last
+    line named as output rather than as a verdict."""
     lines = [line.strip(" |+-") for line in stdout.splitlines() if line.strip()]
     errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
     if not errors:
@@ -800,8 +818,15 @@ def _verifier_detail(stdout: str) -> str:
         chosen = errors[-1]
     elif refusals and _EXCEPTION_LINE.match(last):
         chosen = f"{refusals[0]} {last}"
+    elif refusals:
+        chosen = refusals[0]
     else:
-        chosen = refusals[0] if refusals else last
+        quoted = " ".join(last.split())
+        chosen = (
+            f"grader did not score; its last output: {quoted}"
+            if quoted
+            else NOT_SCORED_MARK
+        )
     return bounded_message(" ".join(chosen.split()) or NOT_SCORED_MARK)
 
 
