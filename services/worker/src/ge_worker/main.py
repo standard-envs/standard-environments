@@ -938,6 +938,9 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            # Review finding shown invalid (2026-12-07): periodic registry checks
+            # violate Code rule 10; npm offers no webhook. Withdrawals change the
+            # default, not exact cataloged admission; startup and admin Refresh resync.
             harness_sync = (
                 asyncio.create_task(_sync_harness_releases_at_start(service))
                 if "control" in queues
