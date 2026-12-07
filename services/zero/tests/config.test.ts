@@ -3,7 +3,7 @@ import test from 'node:test';
 // Tied to pinned @rocicorp/zero 1.12.0 layout; package exports omit internal options helpers.
 import {parseOptions} from '../node_modules/@rocicorp/zero/out/shared/src/options.js';
 import {ZERO_ENV_VAR_PREFIX, zeroOptions} from '../node_modules/@rocicorp/zero/out/zero-cache/src/config/zero-config.js';
-import {queryServerPort, replicaDirectory, swapEnvironment, zeroEnvironment} from '../src/config.ts';
+import {epochEnvironment, queryServerPort, replicaDirectory, swapEnvironment, zeroEnvironment} from '../src/config.ts';
 
 test('query listener avoids the real cache and change-streamer port collision', () => {
   assert.equal(queryServerPort({}), 4870);
@@ -40,6 +40,13 @@ test('zeroEnvironment sets fast single-container swap defaults parsed by Zero', 
   assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 5000);
   assert.equal(parsed.replicationLag.reportIntervalMs, 10_000);
   assert.equal(parsed.changeStreamer.startupDelayMs, 15_000);
+});
+
+test("Zero's replication epoch is the generation of the publication state the launcher read", /** Verify the env name and value against Zero options. */ () => {
+  const env = {...zeroEnvironment({ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test', ZERO_UPSTREAM_PG_REPLICATION_EPOCH: '3'},
+    '/data/operators', 4912), ...epochEnvironment(`${'ab'.repeat(32)}:41`)};
+  const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env, argv: []});
+  assert.equal(parsed.upstream.pgReplicationEpoch, 41);
 });
 
 test('operator swap timing values override zeroEnvironment defaults', /** Verify each swap env var yields to an operator setting. */ () => {

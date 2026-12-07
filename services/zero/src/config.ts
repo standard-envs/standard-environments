@@ -80,6 +80,11 @@ export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirector
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`};
 }
 
+/** Run Zero on the generation of the launcher's publication state, so replicas copied before a change are never restored. */
+export function epochEnvironment(published: string): NodeJS.ProcessEnv {
+  return {ZERO_UPSTREAM_PG_REPLICATION_EPOCH: published.slice(published.lastIndexOf(':') + 1)};
+}
+
 /** Keep SQLite spill files and operator databases on the replica disk. */
 export function storageEnvironment(directory: string): NodeJS.ProcessEnv {
   return {ZERO_STORAGE_DB_TMP_DIR: directory, SQLITE_TMPDIR: directory, TMPDIR: directory};
