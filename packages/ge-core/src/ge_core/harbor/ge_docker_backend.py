@@ -352,6 +352,14 @@ class GeDockerClient(DockerClient):
             with contextlib.suppress(Exception):
                 net = client.networks.get(link_name)
                 session._attached_links[link_name] = (net, link_gw)
+        exposed_port = data.get("exposed_port")
+        if (
+            isinstance(exposed_port, int)
+            and not isinstance(exposed_port, bool)
+            and session._hub_hostname
+        ):
+            session._exposed_port = exposed_port
+            self._register_exposed_hub(session, session._hub_hostname, exposed_port)
         return session
 
     def create(self, config: SandboxConfig) -> GeDockerSession:
@@ -766,6 +774,7 @@ class GeDockerSession(DockerSession):
             "owner_id": self._owner.id if self._owner else None,
             "short_id": self._short_id,
             "hub_hostname": self._hub_hostname,
+            "exposed_port": self._exposed_port,
             "egress_network_name": (
                 self._egress_network.name if self._egress_network is not None else None
             ),
@@ -782,26 +791,28 @@ class GeDockerSession(DockerSession):
         self._alive = False
         if self._exposed_port is not None:
             self._backend_client._unregister_hub(self._hub_hostname)
-        super().destroy()
-        if self._owner is not None:
-            with contextlib.suppress(Exception):
-                self._owner.remove(force=True)
-            self._owner = None
-        if self._hub_link is not None:
-            if self._hub_link.hub is not None:
+        try:
+            super().destroy()
+        finally:
+            if self._owner is not None:
                 with contextlib.suppress(Exception):
-                    self._hub_link.hub._detach_link_network(self._hub_link.network)
-            with contextlib.suppress(Exception):
-                self._hub_link.network.remove()
-            self._hub_link = None
-        if self._egress_network is not None:
-            with contextlib.suppress(Exception):
-                self._egress_network.remove()
-            self._egress_network = None
-        for net, _ in list(self._attached_links.values()):
-            with contextlib.suppress(Exception):
-                net.remove()
-        self._attached_links.clear()
+                    self._owner.remove(force=True)
+                self._owner = None
+            if self._hub_link is not None:
+                if self._hub_link.hub is not None:
+                    with contextlib.suppress(Exception):
+                        self._hub_link.hub._detach_link_network(self._hub_link.network)
+                with contextlib.suppress(Exception):
+                    self._hub_link.network.remove()
+                self._hub_link = None
+            if self._egress_network is not None:
+                with contextlib.suppress(Exception):
+                    self._egress_network.remove()
+                self._egress_network = None
+            for net, _ in list(self._attached_links.values()):
+                with contextlib.suppress(Exception):
+                    net.remove()
+            self._attached_links.clear()
 
 
 def register_ge_docker_backend() -> None:

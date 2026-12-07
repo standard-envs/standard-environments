@@ -761,3 +761,67 @@ def test_failed_hub_attach_detaches_and_removes_link_network(
     assert link_nets[0].connected == []
     assert link_nets[0].removed is True
     hub.destroy()
+
+
+def test_resume_reregisters_exposed_hub_for_subsequent_agents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`resume()` restores `exposed_port` and re-registers the hub for new agents."""
+    client, fake_docker, types_mod, backend_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+
+    hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
+    hub.expose_port(8080)
+    hub_state = hub.session_state()
+
+    client2 = backend_mod.GeDockerClient(sidecar_image="harbor-egress-sidecar:test")
+    monkeypatch.setattr(client2, "_connect", lambda: fake_docker)
+    resumed_hub = client2.resume(hub_state)
+    agent = client2.create(
+        SandboxConfig(
+            network=NetworkPolicy("allowlist", domains=(resumed_hub._hub_hostname,))
+        )
+    )
+    assert resumed_hub._exposed_port == 8080
+    assert agent._hub_link is not None
+    assert agent._hub_link.hub is resumed_hub
+    assert agent._hub_link.hub_port == 8080
+    agent.destroy()
+    resumed_hub.destroy()
+
+
+def test_destroy_cleans_up_sidecar_and_networks_even_if_container_remove_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`destroy()` removes sidecar and networks even if container removal fails."""
+    client, _fake_docker, types_mod, _backend_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+
+    hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
+    hub.expose_port(8080)
+    agent = client.create(
+        SandboxConfig(
+            network=NetworkPolicy(
+                "allowlist", domains=(hub._hub_hostname, "example.com")
+            )
+        )
+    )
+    owner = agent._owner
+    egress_net = agent._egress_network
+    link_net = agent._hub_link.network
+
+    def _boom(*_a: Any, **_kw: Any) -> None:
+        """Simulate transient Docker API failure on workload container removal."""
+        raise RuntimeError("transient docker remove error")
+
+    agent._container.remove = _boom  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="transient docker remove error"):
+        agent.destroy()
+
+    assert owner.removed is True
+    assert egress_net.removed is True
+    assert link_net.removed is True
+    assert hub._attached_links == {}
+    hub.destroy()

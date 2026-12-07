@@ -722,6 +722,10 @@ class LocalHarborRunner:
         if team_job:
             # Team jobs use GeTeamEnvironment on gcpbatch/docker (handling both
             # frozen digest aliases and on_demand isolated source builds).
+            # Review note (PR 3659, OCR 4830811805): LocalHarborRunner owns no
+            # egress-sidecar registry ref; GcpBatchRunner._platform_images()
+            # unconditionally stages sidecar_local_name() on every Batch VM, and
+            # _stage_frozen_images() already stages any sidecar passed in images.
             environment["import_path"] = TEAM_ENVIRONMENT_IMPORT_PATH
             environment["kwargs"] = team_environment_kwargs(
                 environment.get("kwargs") or {}
