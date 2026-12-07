@@ -791,10 +791,12 @@ async def test_publish_locked_inherits_earliest_sibling_source_published_at(
     assert len(publications) == 1
     assert publications[0].source_published_at == sibling_date
     session.scalar.assert_awaited_once()
-    query_sql = str(session.scalar.await_args.args[0])
+    compiled = session.scalar.await_args.args[0].compile()
+    query_sql = str(compiled)
     assert "min(" in query_sql.lower()
-    assert "canonical_dataset_publications.source_published_at" in query_sql
-    assert "canonical_dataset_publications.name" in query_sql
+    assert "canonical_dataset_publications.source_published_at IS NOT NULL" in query_sql
+    assert "canonical_dataset_publications.name =" in query_sql
+    assert list(compiled.params.values()) == [validated.manifest.dataset.name]
 
 
 async def test_publish_locked_keeps_manifest_source_published_at_without_sibling_lookup(

@@ -164,9 +164,17 @@ def test_source_published_dates_backfill_migration_sql_and_dates(
 
     assert len(executed) == 3
     assert "min(source_published_at)" in executed[0]
-    assert "p.source_published_at IS NULL" in executed[0]
-    assert "p.source_published_at IS NULL" in executed[1]
-    assert "AT TIME ZONE 'UTC'" in executed[2]
+    assert executed[0].endswith(
+        "WHERE p.name = s.name AND p.source_published_at IS NULL"
+    )
+    assert executed[1].endswith(
+        "WHERE p.name = v.name AND p.source_published_at IS NULL"
+    )
+    assert executed[2].endswith(
+        "WHERE p.name = v.name "
+        "AND (p.source_published_at IS NULL "
+        "OR (p.source_published_at AT TIME ZONE 'UTC')::date = v.old_day)"
+    )
     assert "dolphinbench/dolphinbench" in executed[2]
     assert "swtbench/swtbench" in executed[2]
     assert "terminal-bench-4/terminal-bench-4" in executed[2]
