@@ -148,8 +148,8 @@ the verifier from `tests/Dockerfile` (unchanged). dacode and frontier-swe-v2 nam
 own grader image and bring their tests, and about 0.3% (metrollm, ainsteinbench) have no
 verifier definition and now reuse the agent image.
 
-The scaffold stamps `harbor_version` from `HARBOR_PINNED_VERSION` in
-`ge_core/harbor/pin.py`.
+The scaffold stamps `harbor_version` from `pinned_harbor_version()` in
+`ge_core/harbor/pin.py`, which reads the installed Harbor distribution.
 
 ## A new task is stored from memory (2026-10-01)
 
@@ -179,5 +179,5 @@ The 0.25 pin brings four upstream rules a task author meets.
   overlaps, Compose privileges and bind mounts, unpinned images and Python dependencies, and
   a verifier that installs or downloads at run time.
 
-The scaffold's `harbor_version` stamp is `0.25.0`. Its generated TOML validates against the
+At that move the scaffold's `harbor_version` stamp was `0.25.0`. Its generated TOML validates against the
 installed `TaskConfig` in the scaffold tests, as at every pin move.
