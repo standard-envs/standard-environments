@@ -386,6 +386,7 @@ async def store_views(session: AsyncSession) -> bool:
             pools,
             month_views,
             await month_close(session, month),
+            # Organization rows are only ever inserted, so these copies cannot go stale.
             await organization_facts(session, month_views),
         )
         stmt = insert(ComputeUsageMonthView).values(
