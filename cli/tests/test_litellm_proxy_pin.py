@@ -29,7 +29,7 @@ overlay = _load("images/litellm-proxy/check_overlay.py")
 
 
 def test_the_pinned_proxy_image_matches_its_source() -> None:
-    """Fail when the proxy image's sources or locked FastAPI changed after its build."""
+    """Fail when the proxy image's sources or locked overlay packages changed."""
     # Review finding declined: no offline test can tie the recorded hash to the pushed
     # digest, as with the facade's pin (STA-376); the build prints both for a rebuild.
     recorded = RECORDED.findall(VARIABLES.read_text())
@@ -41,7 +41,7 @@ def test_the_pinned_proxy_image_matches_its_source() -> None:
 
 
 def test_the_gateway_runs_the_proxy_image_not_the_plain_mirror() -> None:
-    """`litellm_image` names our overlay, so a revert cannot bring back old FastAPI."""
+    """`litellm_image` names our overlay, so a revert cannot bring back old packages."""
     match = IMAGE.search(VARIABLES.read_text())
     assert match and "/litellm-proxy@sha256:" in match[1], match and match[1]
 
@@ -104,6 +104,31 @@ def test_the_overlay_requirements_carry_universal_and_linux_x86_64_wheel_hashes(
         "typing-inspection==0.4.4 --hash=sha256:typing-inspection-0\n"
         "typing-extensions==4.16.0 --hash=sha256:typing-extensions-0\n"
     )
+
+
+def test_check_overlay_derives_targets_from_staged_requirements() -> None:
+    """Overlay targets come from staged requirements.txt alone, not duplicated lists."""
+    parsed = overlay.parse_requirements(build.overlay_requirements(_lock()))
+    assert parsed == {
+        "fastapi": "0.163.2",
+        "pydantic": "2.14.4",
+        "pydantic-core": "2.50.5",
+        "typing-inspection": "0.4.4",
+        "typing-extensions": "4.16.0",
+    }
+    assert not hasattr(overlay, "OVERLAY_ENV")
+    dockerfile = (ROOT / build.DOCKERFILE).read_text()
+    assert re.findall(r"^ARG\s+(\w+)", dockerfile, re.M) == [
+        "LITELLM_VERSION",
+        "GE_SOURCE_COMMIT",
+    ]
+
+
+@pytest.mark.parametrize("bad", ["", "\n", "fastapi>=0.163.2 --hash=sha256:0\n"])
+def test_parse_requirements_refuses_empty_or_unpinned_lines(bad: str) -> None:
+    """Malformed staged requirements fail the build instead of silently skipping."""
+    with pytest.raises(ValueError):
+        overlay.parse_requirements(bad)
 
 
 @pytest.mark.parametrize(

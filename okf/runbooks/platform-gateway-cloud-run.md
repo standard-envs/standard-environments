@@ -270,8 +270,8 @@ at the mirror and retire the overlay together, deleting `images/litellm-proxy/`,
 `scripts/build_litellm_proxy_image.py`, `cli/tests/test_litellm_proxy_pin.py` with its
 entries in `scripts/run_touched_tests.py` and `cli/tests/test_prepush_scope.py`, its two
 rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from`
-comment in `variables.tf`. Read upstream's FastAPI at the new tag first:
-`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
+comment in `variables.tf`. Read upstream's overlay packages at the new tag first:
+`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "(fastapi|pydantic|pydantic-core|typing-inspection|typing-extensions)"$'`.
 
 The facade image (`runtime_proxy_image`) is built the same way with
 `scripts/build_gateway_runtime_image.py` and held by `cli/tests/test_gateway_runtime_pin.py`.

@@ -21,13 +21,13 @@ LOCK = REPO_ROOT / "infra" / "litellm" / "uv.lock"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 #: Pure-Python wheels; `uv pip --only-binary` installs the matching universal wheel.
 WHEEL_SUFFIX = "-py3-none-any.whl"
-#: Overlay packages in install order: (package, universal wheel?, build arg).
-OVERLAY_SPECS: tuple[tuple[str, bool, str], ...] = (
-    ("fastapi", True, "FASTAPI_VERSION"),
-    ("pydantic", True, "PYDANTIC_VERSION"),
-    ("pydantic-core", False, "PYDANTIC_CORE_VERSION"),
-    ("typing-inspection", True, "TYPING_INSPECTION_VERSION"),
-    ("typing-extensions", True, "TYPING_EXTENSIONS_VERSION"),
+#: Overlay packages in install order: (package, universal wheel?).
+OVERLAY_SPECS: tuple[tuple[str, bool], ...] = (
+    ("fastapi", True),
+    ("pydantic", True),
+    ("pydantic-core", False),
+    ("typing-inspection", True),
+    ("typing-extensions", True),
 )
 
 
@@ -91,18 +91,14 @@ def overlay_requirements(lock: dict[str, Any]) -> str:
     """The pip requirements file for every overlaid package, with lock hashes."""
     return "".join(
         package_requirement(lock, name, universal=universal)
-        for name, universal, _ in OVERLAY_SPECS
+        for name, universal in OVERLAY_SPECS
     )
 
 
-def build_inputs() -> tuple[str, dict[str, str], str]:
-    """The overlay requirements text, overlay versions by arg name, and LiteLLM pin."""
+def build_inputs() -> tuple[str, str]:
+    """The overlay requirements text and pinned LiteLLM version."""
     lock = tomllib.loads(LOCK.read_text())
-    requirements = overlay_requirements(lock)
-    versions = {
-        arg: locked_package(lock, name)["version"] for name, _, arg in OVERLAY_SPECS
-    }
-    return requirements, versions, locked_package(lock, "litellm")["version"]
+    return overlay_requirements(lock), locked_package(lock, "litellm")["version"]
 
 
 def _image_files() -> dict[str, bytes]:
@@ -124,7 +120,7 @@ def source_digest() -> str:
     """SHA-256 of the image's inputs; `infra/litellm/gcp/variables.tf` records it."""
     # Review finding declined: this script is not hashed, as with the facade's. The
     # install flags live in the Dockerfile, so the digest names the image's inputs.
-    requirements, _, litellm = build_inputs()
+    requirements, litellm = build_inputs()
     return _digest(_image_files(), requirements, litellm)
 
 
@@ -155,7 +151,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     _require_clean_checkout(args.allow_dirty, not args.no_push)
 
-    requirements, versions, litellm = build_inputs()
+    requirements, litellm = build_inputs()
     files = _image_files()
     digest = _digest(files, requirements, litellm)
     with tempfile.TemporaryDirectory(prefix="litellm-proxy-") as tmp:
@@ -180,11 +176,6 @@ def main(argv: list[str] | None = None) -> int:
             str(dockerfile),
             "--build-arg",
             f"LITELLM_VERSION={litellm}",
-            *[
-                arg
-                for key, value in versions.items()
-                for arg in ("--build-arg", f"{key}={value}")
-            ],
             "--build-arg",
             f"GE_SOURCE_COMMIT={source_commit}",
         ]

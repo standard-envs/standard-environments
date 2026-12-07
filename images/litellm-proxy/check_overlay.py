@@ -16,14 +16,25 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-#: (distribution name, env var, module name when __version__ is exported else None).
-OVERLAY_ENV: tuple[tuple[str, str, str | None], ...] = (
-    ("fastapi", "FASTAPI_VERSION", "fastapi"),
-    ("pydantic", "PYDANTIC_VERSION", "pydantic"),
-    ("pydantic-core", "PYDANTIC_CORE_VERSION", "pydantic_core"),
-    ("typing-inspection", "TYPING_INSPECTION_VERSION", None),
-    ("typing-extensions", "TYPING_EXTENSIONS_VERSION", None),
-)
+
+def parse_requirements(text: str) -> dict[str, str]:
+    """Parse staged `name==version --hash=...` lines into `{name: version}`."""
+    want: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        req = Requirement(line.split()[0])
+        specs = list(req.specifier)
+        if len(specs) != 1 or specs[0].operator != "==":
+            raise ValueError(f"expected exact == pin in staged requirement: {line!r}")
+        name = str(canonicalize_name(req.name))
+        if name in want:
+            raise ValueError(f"duplicate staged requirement for {name}")
+        want[name] = specs[0].version
+    if not want:
+        raise ValueError("staged requirements.txt contains no packages")
+    return want
 
 
 def base_problem(
@@ -104,6 +115,14 @@ def _site_entries() -> list[str]:
     return [entry.name for site in site_dirs for entry in site.iterdir()]
 
 
+def _module_version(package: str) -> str | None:
+    """Import *package*'s module and return its `__version__` string, if defined."""
+    version = getattr(
+        importlib.import_module(package.replace("-", "_")), "__version__", None
+    )
+    return version if isinstance(version, str) else None
+
+
 def _check_after(want: dict[str, str]) -> str | None:
     """Verify every overlaid package's dist-info, deps, versions, and OpenAPI."""
     versions = {
@@ -111,23 +130,18 @@ def _check_after(want: dict[str, str]) -> str | None:
         for dist in metadata.distributions()
     }
     unmet: list[str] = []
-    for package, _, _ in OVERLAY_ENV:
+    for package in want:
         unmet.extend(requirement_problems(metadata.requires(package) or [], versions))
     if unmet:
         return "; ".join(unmet)
     entries = _site_entries()
-    for package, _, module_name in OVERLAY_ENV:
-        module_version = (
-            importlib.import_module(module_name).__version__
-            if module_name is not None
-            else None
-        )
+    for package, version in want.items():
         problem = swap_problem(
             package,
             entries,
             metadata.version(package),
-            module_version,
-            want[package],
+            _module_version(package),
+            version,
         )
         if problem is not None:
             return problem
@@ -140,7 +154,7 @@ def _check_after(want: dict[str, str]) -> str | None:
 def main(argv: list[str]) -> int:
     """Run the `before` or `after` check, printing the problem and returning 1."""
     want_litellm = os.environ["LITELLM_VERSION"]
-    want = {package: os.environ[env_var] for package, env_var, _ in OVERLAY_ENV}
+    want = parse_requirements(Path(__file__).with_name("requirements.txt").read_text())
     if argv == ["before"]:
         installed = {package: metadata.version(package) for package in want}
         problem = base_problem(
