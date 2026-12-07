@@ -1074,29 +1074,36 @@ no transitive dependency versions change.
 
 ## 2026-12-07 draft pin move for agent token reporting (`F-agent-token-gap`)
 
-The pin moved temporarily from `463b2365` (`patched/v0.28.0`) to `88191333` (`fix/agent-token-gap`,
+The pin moved temporarily from `463b2365` (`patched/v0.28.0`) to `4972f4dd` (`fix/agent-token-gap`,
 `harbor-patches#128`, `F-agent-token-gap` / `STA-521`) for gateway smoke verification prior to
 merging `harbor-patches#128`. `packages/ge-core/pyproject.toml`, `packages/ge-criteria/pyproject.toml`,
-and `uv.lock` move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `88191333`);
+and `uv.lock` move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `4972f4dd`);
 no transitive dependency versions change.
 
-- **`swe-agent`** (`11a33102`): reads `tokens_sent`, `tokens_received`, and `instance_cost` from
-  `info.model_stats` with top-level `info` fallback, and preserves `self.model_name`.
-- **`hermes`** (`1aade483`): falls back to top-level session totals (`input_tokens +
+- **`swe-agent`** (`11a33102`, `d4d2d571`): reads `tokens_sent`, `tokens_received`, and `instance_cost`
+  from `info.model_stats` with top-level `info` fallback, preserves `self.model_name`, and keeps
+  missing/unknown metrics (`0` or `0.0` with `api_calls != 0`, including tool-call-only replies
+  where SWE-agent writes `tokens_received=0`) as `None`.
+- **`hermes`** (`1aade483`, `d4d2d571`, `4972f4dd`): falls back to top-level session totals (`input_tokens +
   cache_read_tokens + cache_write_tokens`, `output_tokens`, `cache_read_tokens`) when per-message
-  `usage` is absent, and propagates `n_cache_tokens` and resume deltas.
-- **`mcode`** (`3688c7fa`, `32b8818f`, `88191333`): parses `schemaVersion: 1` `mcode.jsonl`
+  `usage` is absent, preserves measured zero cache, leaves missing/partial metrics as `None`
+  (requiring uncached input across all usage records for prompt totals and returning `None` on resume
+  when a previous count was `None`), propagates `n_cache_tokens`, and sets resume `model_usage`.
+- **`mcode`** (`3688c7fa`, `32b8818f`, `88191333`, `d4d2d571`): parses `schemaVersion: 1` `mcode.jsonl`
   (`item.completed`, `turn.completed`, `exec.completed`) alongside legacy `type == "message"`, writes
-  ATIF `trajectory.json`, guards usage-only logs with no steps, and ignores empty `usage: {}` dicts.
+  ATIF `trajectory.json`, guards usage-only logs with no steps, ignores empty `usage: {}` dicts, and
+  preserves `None` when any usage record lacks uncached input or output.
 - **`vibe`** (`be4d25b9`, `32b8818f`): discovers unified sessions under `vibe-home/logs/session/unified/<id>/`,
   parses `journal/*.jsonl` steps and `listing-summary.json` / `projection-state.json` `tokenUsage`,
   and falls back to unified `tokenUsage` when journals produce no steps.
-- **`aider`** (`874483e3`, `32b8818f`, `88191333`): implements `populate_context_post_run` over
+- **`aider`** (`874483e3`, `32b8818f`, `88191333`, `d4d2d571`, `4972f4dd`): implements `populate_context_post_run` over
   `aider.chat.history.md` (with `aider.txt` fallback) for anchored `> Tokens:`/`> Cost:` metrics,
-  writes ATIF `trajectory.json` without turning auth errors into agent steps, and tracks resume
-  deltas across `# aider chat started at ` blocks.
-- **`openclaw`** (`cf8deb78`, `32b8818f`): parses `--json` envelopes followed by trailing log lines
-  (requiring envelope keys so truncated fragments and log objects are ignored) and defaults
-  `compat.supportsUsageInStreaming=true` on custom `baseUrl` OpenAI-completions entries.
-- Unit-tested in Harbor (`5066 passed, 256 skipped` in `tests/unit/agents/installed/`); gateway
-  smokes on beast pending.
+  writes ATIF `trajectory.json` without turning auth errors into agent steps, preserves measured
+  zero cache, returns `None` when a resumed history is shorter or any token block lacks `Cost:`, and
+  tracks resume deltas (including `context.model_usage`) across `# aider chat started at ` blocks.
+- **`openclaw`** (`cf8deb78`, `32b8818f`, `d4d2d571`, `4972f4dd`): parses `--json` envelopes followed by trailing log lines
+  (requiring envelope keys so truncated fragments and log objects are ignored), defaults
+  `compat.supportsUsageInStreaming=true` on custom `baseUrl` OpenAI-completions entries, preserves
+  measured zero cache and `None` for missing/partial usage, and records `usage.cost.total` only when
+  `totalOrigin == "provider-billed"`.
+- Unit-tested in Harbor (`5168 passed, 258 skipped` in `tests/unit/agents/installed/` + `tests/unit/utils/`).

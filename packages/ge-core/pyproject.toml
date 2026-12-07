@@ -84,8 +84,8 @@ dependencies = [
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
     # Draft pin on harbor-patches#128 (fix/agent-token-gap): report tokens/ATIF for 6 agents (#127 base).
-    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@8819133317420e2313b4dff83781a1f52681c529",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@8819133317420e2313b4dff83781a1f52681c529#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@4972f4dd684b1f69e8a717f161be324d645e8cbe",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@4972f4dd684b1f69e8a717f161be324d645e8cbe#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pathspec==1.1.1",
