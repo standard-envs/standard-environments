@@ -204,7 +204,7 @@ Skill2Env was removed on 2026-11-21 (#2571), including its `skill2env` batch ima
 
 ## Pin move history
 
-Current pin: `463b2365a3356bed0cef00eddc23f1dc290905a9` (`2026-12-06`, `harbor-patches#127`, `patched/v0.28.0`, `F-agent-install-drift`): fixes install drift across `hermes` (`HERMES_HOME` exported before `install.sh`, `--skip-computer-use`, pinned `v0.23.3`), `openhands` (`'mcp<2.0'` across pip/git specs), `trae-agent` (`e839e559ac` + `--with 'pydantic<2.14.0'`), and `kimi-cli` (`1.51.0`). The pin before it, `6d79379682fafda4f44d8aa4258c9f0de924006f` (`2026-12-05`, `harbor-patches#126`), replayed the fork's patches onto upstream Harbor v0.28.0 as `patched/v0.28.0` (STA-377/STA-378). See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
+Current pin: `32b8818f1978df4a012262336f6614584a4e7394` (`2026-12-07`, draft pin on `harbor-patches#128`, `fix/agent-token-gap`, `F-agent-token-gap` / `STA-521`): fixes missing token/cost reporting and ATIF trajectory emission across `swe-agent`, `hermes`, `mcode`, `vibe`, `aider`, and `openclaw` (off `463b2365`). The pin before it, `463b2365a3356bed0cef00eddc23f1dc290905a9` (`2026-12-06`, `harbor-patches#127`, `patched/v0.28.0`, `F-agent-install-drift`), fixed install drift across `hermes`, `openhands`, `trae-agent`, and `kimi-cli`. See [harbor-fork-pin-history.md](harbor-fork-pin-history.md).
 
 Earlier dated pin-move narratives (2026-10-29 through 2026-12-02) live in [Harbor fork pin history](harbor-fork-pin-history.md).
 
