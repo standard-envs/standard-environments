@@ -38,3 +38,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named by ge-okf impact because live-events.md and temporal-orchestration.md changed; searched both files for plugin-trigger, plugin_trigger, renew, trigger_renewals, RenewResult, and RENEW_AT_KEY with zero matches; not re-read otherwise."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T19:31:37.870463Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on storing a renewal against plugin_events.py (store_renewal_state), plugin_sign_in.py (_finish), plugin_triggers.py (_run_plugin_renew) and alert-triage's sources.py (save_sources). The rest of each note was not read."
+  details: "STA-579: a renewal that ends, worked or failed, after renew-at moved makes its plugin due now."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T19:31:37.870463Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on storing a renewal against plugin_events.py (store_renewal_state), plugin_sign_in.py (_finish), plugin_triggers.py (_run_plugin_renew) and alert-triage's sources.py (save_sources). The rest of each note was not read."
+  details: "STA-579: a renewal that ends, worked or failed, after renew-at moved makes its plugin due now."

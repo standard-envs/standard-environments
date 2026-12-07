@@ -212,32 +212,24 @@ async def _run_plugin_renew(
     token: Callable[[], str],
     state: Mapping[str, StateEntry],
 ) -> tuple[RenewResult, datetime | None]:
-    """Invoke *renew*, keep non-stale state, and return `(result, future_renew_at)`."""
+    """Invoke *renew*, store how it ended, and return `(result, future_renew_at)`."""
     result = await asyncio.to_thread(
         renew, TriggerContext(item.name, project, state, token)
     )
     to_store = dict(result.state)
     next_due: datetime | None = None
-    if to_store:
-        async with sessionmaker() as session:
-            now: datetime | None = None
-            if RENEW_AT_KEY in to_store:
-                now = await database_now(session)
-                parsed = _parse_renew_at(
-                    {RENEW_AT_KEY: StateEntry(to_store[RENEW_AT_KEY], now)}
-                )
-                if parsed is None or parsed <= now:
-                    del to_store[RENEW_AT_KEY]
-                else:
-                    next_due = parsed
-            if to_store:
-                stored = await store_renewal_state(
-                    session, item.name, to_store, renew_at_value(state)
-                )
-                await session.commit()
-                if not stored:
-                    assert now is not None
-                    next_due = now
+    async with sessionmaker() as session:
+        if RENEW_AT_KEY in to_store:
+            now = await database_now(session)
+            parsed = _parse_renew_at(
+                {RENEW_AT_KEY: StateEntry(to_store[RENEW_AT_KEY], now)}
+            )
+            if parsed is None or parsed <= now:
+                del to_store[RENEW_AT_KEY]
+            else:
+                next_due = parsed
+        await store_renewal_state(session, item.name, to_store, renew_at_value(state))
+        await session.commit()
     return result, next_due
 
 

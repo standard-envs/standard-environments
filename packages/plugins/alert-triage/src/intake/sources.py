@@ -215,6 +215,8 @@ def save_sources(context: TriggerContext, rows: Sequence[Mapping[str, Any]]) -> 
                     raise SourceError("", "Gmail refused to change filters: sign in again to grant it") from error
                 raise
             watch_senders(gmail, context.project, senders_from_rows(after))
+            # Review: "this save renews twice" was shown invalid: a renewal already running can put the old
+            # labels back after this watch, so the worker's renewal from the saved list must come last.
             saved_state = {STATE_KEY: json.dumps(after), **watch_state(context.state, datetime.now(UTC))}
             return SourcesSaved(saved_state, _view(gmail, after, needs_sign_in=False))
     except ConsentError as error:

@@ -4,6 +4,7 @@ launcher, and the intake's event key is unique per plugin."""
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
@@ -169,31 +170,46 @@ async def store_renewal_state(
     name: str,
     values: Mapping[str, str],
     seen_renew_at: str | None,
-) -> bool:
-    """Write *values*, saving `renew-at` only if stored equals *seen_renew_at*."""
+) -> None:
+    """Store how a renewal ended. If `renew-at` is not the *seen_renew_at* it started
+    from, its late call may have undone a newer one, so the plugin is due now."""
     others = {key: value for key, value in values.items() if key != RENEW_AT_KEY}
+    # Review: "a stale failure's Slack marker hides a reminder" was shown invalid: the
+    # marker is written only for a post Slack took, and one post a day is the rule.
     if others:
         await store_trigger_state(session, name, others)
-    if RENEW_AT_KEY not in values:
-        return True
-    stmt = insert(PluginTriggerState).values(
-        plugin=name, key=RENEW_AT_KEY, value=values[RENEW_AT_KEY]
-    )
-    upsert = (
-        stmt.on_conflict_do_nothing(index_elements=["plugin", "key"])
-        if seen_renew_at is None
-        else stmt.on_conflict_do_update(
-            index_elements=["plugin", "key"],
-            set_={"value": values[RENEW_AT_KEY], "updated_at": sa.func.now()},
-            where=PluginTriggerState.value == seen_renew_at,
+    written = None
+    if RENEW_AT_KEY in values:
+        stmt = insert(PluginTriggerState).values(
+            plugin=name, key=RENEW_AT_KEY, value=values[RENEW_AT_KEY]
         )
-    ).returning(PluginTriggerState.key)
-    stored = (await session.scalar(upsert)) is not None
-    if stored:
+        written = await session.scalar(
+            (
+                stmt.on_conflict_do_nothing(index_elements=["plugin", "key"])
+                if seen_renew_at is None
+                else stmt.on_conflict_do_update(
+                    index_elements=["plugin", "key"],
+                    set_={"value": values[RENEW_AT_KEY], "updated_at": sa.func.now()},
+                    where=PluginTriggerState.value == seen_renew_at,
+                )
+            ).returning(PluginTriggerState.key)
+        )
+    if written is None:
+        written = await session.scalar(
+            sa.update(PluginTriggerState)
+            .where(
+                PluginTriggerState.plugin == name,
+                PluginTriggerState.key == RENEW_AT_KEY,
+                PluginTriggerState.value.is_distinct_from(seen_renew_at),
+            )
+            .values(value=datetime.now(UTC).isoformat(), updated_at=sa.func.now())
+            .returning(PluginTriggerState.key)
+            .execution_options(synchronize_session=False)
+        )
+    if written is not None:
         await session.execute(
             sa.select(sa.func.pg_notify(QUEUE_CHANNEL, trigger_renew_subject(name)))
         )
-    return stored
 
 
 __all__ = [
