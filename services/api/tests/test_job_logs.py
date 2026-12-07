@@ -29,6 +29,22 @@ def isolated_log_admission(monkeypatch):
     )
 
 
+def _empty_execute() -> AsyncMock:
+    """Return an AsyncSession.execute stub yielding zero plugin gateway rows."""
+    return AsyncMock(return_value=SimpleNamespace(all=lambda: []))
+
+
+def _assert_plugin_route_query(stmt, job_id) -> None:
+    """Verify the plugin-route query filters by *job_id* without a role filter."""
+    compiled = stmt.compile()
+    sql = str(compiled)
+    assert "WHERE " in sql, sql
+    where_clause = sql.split("WHERE ", 1)[1].split(" ORDER BY ", 1)[0]
+    assert "plugin_run_gateway_routes.run_id =" in where_clause, where_clause
+    assert job_id in compiled.params.values()
+    assert "role" not in where_clause.lower(), where_clause
+
+
 @pytest.mark.anyio
 async def test_retained_pretrial_log_is_bounded_and_scrubbed(tmp_path):
     storage = LocalFileStorage(tmp_path / "cas")
@@ -82,6 +98,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         get=AsyncMock(return_value=job),
         scalars=AsyncMock(return_value=[]),
         scalar=AsyncMock(return_value=False),
+        execute=_empty_execute(),
     )
     app = FastAPI()
     app.include_router(router)
@@ -301,6 +318,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
         scalars=AsyncMock(side_effect=[[], [credential]]),
+        execute=_empty_execute(),
     )
     store = SimpleNamespace(
         get=AsyncMock(return_value=token_json if subscription else opaque)
@@ -466,6 +484,7 @@ async def test_rotated_subscription_logs_still_serve_masked_by_live_keys_and_sha
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
         scalars=AsyncMock(return_value=[]),
+        execute=_empty_execute(),
     )
     store = SimpleNamespace(get=AsyncMock(return_value=new_token))
     app = FastAPI()
@@ -526,6 +545,7 @@ async def test_a_pattern_scrubbed_run_serves_its_log_without_a_key_copy(
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
         scalars=AsyncMock(return_value=[]),
+        execute=_empty_execute(),
     )
 
     async def vault(ref):
@@ -581,7 +601,9 @@ async def test_a_pattern_scrubbed_run_keeps_reading_once_its_key_is_revoked(
         log_redaction_by_pattern=True,
         credential_for=lambda role: credential_id,
     )
-    session = SimpleNamespace(get=AsyncMock(return_value=credential))
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=credential), execute=_empty_execute()
+    )
     monkeypatch.setattr(
         job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
     )
@@ -651,7 +673,7 @@ async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
         """Fail as a lost blob or an unreachable vault does."""
         raise SecretNotFound(ref) if vault_error == "missing" else OSError("down")
 
-    session = SimpleNamespace(get=get)
+    session = SimpleNamespace(get=get, execute=_empty_execute())
     store = SimpleNamespace(get=vault)
     monkeypatch.setattr(
         job_logs,
@@ -698,7 +720,9 @@ async def test_a_mismatched_gateway_route_still_masks_its_secret(monkeypatch):
         AsyncMock(return_value=[capture]),
     )
     scrubber, _ = await job_logs.credential_scrubber(
-        SimpleNamespace(get=get), SimpleNamespace(get=vault), job
+        SimpleNamespace(get=get, execute=_empty_execute()),
+        SimpleNamespace(get=vault),
+        job,
     )
     masked = scrubber(f"capture {capture} route {secret}")
     assert capture not in masked
@@ -749,7 +773,9 @@ async def test_a_missing_regrade_source_job_falls_back_to_submitter_keys(monkeyp
     )
     monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=live))
     built = await job_logs.build_run_scrubber_with_fingerprint(
-        SimpleNamespace(get=get), SimpleNamespace(get=AsyncMock()), job.job_id
+        SimpleNamespace(get=get, execute=_empty_execute()),
+        SimpleNamespace(get=AsyncMock()),
+        job.job_id,
     )
     assert built is not None
     masked = built[0](
@@ -807,7 +833,9 @@ async def test_job_logs_route_masks_a_regrade_source_credential(tmp_path, monkey
 
     logs = await get_job_logs(
         SimpleNamespace(user_id="grader", is_admin=False),
-        SimpleNamespace(get=get, scalars=AsyncMock(return_value=[])),
+        SimpleNamespace(
+            get=get, scalars=AsyncMock(return_value=[]), execute=_empty_execute()
+        ),
         SimpleNamespace(
             settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
         ),
@@ -854,7 +882,9 @@ async def test_a_missing_source_fallback_outage_returns_unavailable(
     monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(side_effect=outage))
     logs = await get_job_logs(
         SimpleNamespace(user_id="grader", is_admin=False),
-        SimpleNamespace(get=get, scalars=AsyncMock(return_value=[])),
+        SimpleNamespace(
+            get=get, scalars=AsyncMock(return_value=[]), execute=_empty_execute()
+        ),
         SimpleNamespace(
             settings=None, secrets=SimpleNamespace(get=AsyncMock()), storage=None
         ),
@@ -900,7 +930,7 @@ async def test_null_submitter_still_masks_bound_vault_credentials(monkeypatch):
         assert ref == "vault:bound-opaque"
         return opaque
 
-    session = SimpleNamespace(get=get)
+    session = SimpleNamespace(get=get, execute=_empty_execute())
     store = SimpleNamespace(get=vault)
     monkeypatch.setattr(
         job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
@@ -1152,7 +1182,11 @@ async def test_log_route_serves_a_shipped_docker_job_once_the_folder_is_gone(
     async def scalars(stmt):  # noqa: ANN001 -- only the phases query names a job
         return [phase] if "job_provider_phases" in str(stmt).lower() else []
 
-    session = SimpleNamespace(get=AsyncMock(return_value=job), scalars=scalars)
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=job),
+        scalars=scalars,
+        execute=_empty_execute(),
+    )
     settings = Settings(storage=StorageSettings(root=tmp_path / "cas"))
     app = FastAPI()
     app.include_router(router)
@@ -1322,7 +1356,9 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
         external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
     )
     session = SimpleNamespace(
-        get=AsyncMock(return_value=job), scalars=AsyncMock(return_value=[])
+        get=AsyncMock(return_value=job),
+        scalars=AsyncMock(return_value=[]),
+        execute=_empty_execute(),
     )
     store = SimpleNamespace(get=AsyncMock(return_value=key))
     if not available:
@@ -1394,7 +1430,8 @@ async def test_captured_context_scrubs_original_tokens_without_current_credentia
         job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=[material])
     )
     session = SimpleNamespace(
-        get=AsyncMock(side_effect=AssertionError("must not read rotated metadata"))
+        get=AsyncMock(side_effect=AssertionError("must not read rotated metadata")),
+        execute=_empty_execute(),
     )
     store = SimpleNamespace(
         get=AsyncMock(side_effect=AssertionError("must not read deleted gateway key"))
@@ -1834,3 +1871,148 @@ def test_the_api_scrubber_masks_a_shapeless_token_printed_bare_from_a_sign_in_fi
 
     assert run(f"printed: {token}") == "printed: [redacted:credential]"
     assert run(f"printed: {blob}") == "printed: [redacted:credential]"
+
+
+@pytest.mark.anyio
+async def test_gateway_secret_registry_covers_both_route_tables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every gateway secret-ref column registered in `_SECRET_REFERENCE_COLUMNS` on both
+    route tables is resolved without hardcoding role names."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
+    from ge_api.services import credentials, job_logs
+
+    expected_job_cols = tuple(
+        col.key
+        for col in credentials._SECRET_REFERENCE_COLUMNS
+        if col.class_ is JobGatewayRoute
+    )
+    expected_plugin_cols = tuple(
+        col.key
+        for col in credentials._SECRET_REFERENCE_COLUMNS
+        if col.class_ is PluginRunGatewayRoute
+    )
+    assert credentials.secret_reference_attributes(JobGatewayRoute) == expected_job_cols
+    assert (
+        credentials.secret_reference_attributes(PluginRunGatewayRoute)
+        == expected_plugin_cols
+    )
+    assert set(expected_job_cols) >= {"secret_ref", "judge_secret_ref"}
+    assert "secret_ref" in expected_plugin_cols
+
+    # Simulate a third role column added to the registry without editing job_logs.
+    extra_col = SimpleNamespace(class_=JobGatewayRoute, key="critic_secret_ref")
+    monkeypatch.setattr(
+        credentials,
+        "_SECRET_REFERENCE_COLUMNS",
+        (*credentials._SECRET_REFERENCE_COLUMNS, extra_col),
+    )
+    job_id = uuid4()
+    values = {
+        "agent-ref": "OpaqueAgentRole7xZ9N2pQ6rT4uV8w",
+        "judge-ref": "OpaqueJudgeRole7xZ9N2pQ6rT4uV8w",
+        "critic-ref": "OpaqueCriticRole7xZ9N2pQ6rT4uV8w",
+        "plugin-ref": "OpaquePluginRole7xZ9N2pQ6rT4uV8w",
+    }
+    job = SimpleNamespace(
+        job_id=job_id,
+        gateway_route=SimpleNamespace(
+            job_id=job_id,
+            secret_ref="agent-ref",
+            judge_secret_ref="judge-ref",
+            critic_secret_ref="critic-ref",
+        ),
+    )
+    result = SimpleNamespace(all=lambda: [("plugin-ref",)])
+    session = SimpleNamespace(execute=AsyncMock(return_value=result))
+    store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: values[ref]))
+
+    materials = await job_logs.gateway_redaction_materials(session, store, job)
+
+    assert set(materials) == set(values.values())
+    assert session.execute.await_count == 1
+    _assert_plugin_route_query(session.execute.await_args.args[0], job_id)
+
+
+@pytest.mark.anyio
+async def test_credential_scrubber_masks_judge_gateway_and_plugin_route_roles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`credential_scrubber` and `run_scrubber` mask `judge_secret_ref`, all
+    `PluginRunGatewayRoute` roles in one query, and skip deleted vault secrets."""
+    from ge_api.db.tables import JobSubmission
+    from ge_api.services import job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id = uuid4()
+    agent_gw = "OpaqueAgentGateway7xZ9N2pQ6rT4uV8wA1bC5d"
+    judge_gw = "OpaqueJudgeGateway7xZ9N2pQ6rT4uV8wA1bC5d"
+    plugin_judge = "OpaquePluginJudge9mLx2Qv7Wz4Tn8pR1sK3y"
+    plugin_extra = "OpaquePluginExtra5vH8jM2nB6cF4gD9qW1z"
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        source_agent_job_id=None,
+        log_redaction_by_pattern=False,
+        credential_for=lambda _role: None,
+        gateway_route=SimpleNamespace(
+            job_id=job_id,
+            secret_ref="vault:agent-gw",
+            judge_secret_ref="vault:judge-gw",
+        ),
+    )
+    plugin_rows = SimpleNamespace(
+        all=lambda: [("vault:plugin-judge",), ("vault:plugin-extra",)]
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(
+            side_effect=lambda model, key, **_opts: (
+                job if model is JobSubmission and key == job_id else None
+            )
+        ),
+        execute=AsyncMock(return_value=plugin_rows),
+    )
+    secrets_map = {
+        "vault:agent-gw": agent_gw,
+        "vault:judge-gw": judge_gw,
+        "vault:plugin-judge": plugin_judge,
+        "vault:plugin-extra": plugin_extra,
+    }
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(job_logs, "live_secrets", AsyncMock(return_value=[]))
+
+    store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets_map[ref]))
+    scrubber, _ = await job_logs.credential_scrubber(session, store, job)
+    text = f"{agent_gw} | {judge_gw} | {plugin_judge} | {plugin_extra}"
+    masked = scrubber(text)
+    assert agent_gw not in masked
+    assert judge_gw not in masked
+    assert plugin_judge not in masked
+    assert plugin_extra not in masked
+    assert session.execute.await_count == 1
+    _assert_plugin_route_query(session.execute.await_args.args[0], job_id)
+
+    session.execute.reset_mock()
+    run_mask = await job_logs.run_scrubber(session, store, job_id)
+    assert run_mask is not None
+    assert judge_gw not in run_mask(judge_gw)
+    assert plugin_judge not in run_mask(plugin_judge)
+    assert session.execute.await_count == 1
+    _assert_plugin_route_query(session.execute.await_args.args[0], job_id)
+
+    # Deleted judge vault secrets skip quietly (STA-115).
+    async def missing_judge(ref: str) -> str:
+        """Raise SecretNotFound for judge refs while keeping agent ref readable."""
+        if ref != "vault:agent-gw":
+            raise SecretNotFound(ref)
+        return agent_gw
+
+    deleted_store = SimpleNamespace(get=AsyncMock(side_effect=missing_judge))
+    degraded = await job_logs.run_scrubber(session, deleted_store, job_id)
+    assert degraded is not None
+    assert agent_gw not in degraded(f"{agent_gw} {judge_gw}")

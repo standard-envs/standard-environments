@@ -451,8 +451,11 @@ for that gateway and registration. An ask can clean other eligible work during t
 model writes the entry with the new
 key and price, and any of its runs still in flight then finish on them: the entry is one
 per login and model, not per run. The sweep covers the current gateway only; before a
-gateway is retired, its `ge-own-*` entries are deleted by hand. Terminal ingest exact-scrubs both
-provider and virtual keys before retaining evidence.
+gateway is retired, its `ge-own-*` entries are deleted by hand. Terminal ingest and worker previews exact-scrub both
+provider and all role virtual keys (`JobGatewayRoute` columns in `_SECRET_REFERENCE_COLUMNS` and all
+`PluginRunGatewayRoute` rows for `job_id` via `gateway_redaction_materials`) before releasing routes
+and deleting those vault secrets; post-release reads no longer find the deleted secret blob (the virtual
+token itself is already revoked on LiteLLM, and token shapes still match).
 
 A route admitted before 2026-10-05 names `ge-ci-<job id>` as both its model and its entry.
 Such routes are not carried over: `GatewayRouteRequest` refuses an entry named like its

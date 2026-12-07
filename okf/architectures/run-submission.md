@@ -3612,8 +3612,14 @@ judge, task-secret or gateway credential marks the job without taking the regist
 For a credentialed capture the worker still holds that lock while refusing revoked
 credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
 `184c1d2e3f40`), committed before runner submission. A reader of such a run scrubs with the vault's current
-material, the submitter's live secrets and token patterns: a released gateway key
-or a missing blob is skipped rather than refused, and an OAuth run is not withheld.
+material, the submitter's live secrets and token patterns: `gateway_redaction_materials` (`job_logs.py`)
+collects every `JobGatewayRoute` secret-ref column listed in `_SECRET_REFERENCE_COLUMNS` (`secret_ref`,
+`judge_secret_ref`) and every `PluginRunGatewayRoute` row for `job_id` (one query per scrubber built,
+covering judge-only plugin routes even without a bound credential or `JobGatewayRoute`). Final ingest
+and terminal previews build this scrubber before `_ack_terminal` and `finish` release and delete the
+gateway keys; a later read or `save_trial_records` pass skips a missing vault blob rather than refusing
+(at which point the virtual token is already revoked on LiteLLM and `SHAPES` still matches token shapes),
+and an OAuth run is not withheld.
 Since 2026-12-01 (STA-115), revoking, expiring, or deleting a bound credential or
 launch capture never withholds a finished run's logs, transcripts, grading details,
 files, live previews, or trial records: `credential_scrubber`, `build_run_scrubber`,

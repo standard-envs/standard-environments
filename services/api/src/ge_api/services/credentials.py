@@ -364,6 +364,13 @@ _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 _SETTINGS_SECRET_REFS: tuple[Callable[[Settings], str | None], ...] = ()
 
 
+def secret_reference_attributes(table: type[Any]) -> tuple[str, ...]:
+    """Return attribute names in `_SECRET_REFERENCE_COLUMNS` owned by *table*."""
+    return tuple(
+        column.key for column in _SECRET_REFERENCE_COLUMNS if column.class_ is table
+    )
+
+
 def settings_secret_refs(settings: Settings) -> frozenset[str]:
     """Every vault ref a setting names, for the sweep's `keep`."""
     return frozenset(ref for read in _SETTINGS_SECRET_REFS if (ref := read(settings)))

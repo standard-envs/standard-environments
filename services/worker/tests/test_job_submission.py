@@ -796,7 +796,10 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
             credential_id if role is CredentialRole.AGENT else None
         ),
     )
-    session = SimpleNamespace(get=AsyncMock(return_value=credential))
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=credential),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+    )
     secrets = SimpleNamespace(get=AsyncMock(return_value=opaque))
     svc = object.__new__(JobService)
     svc._services = SimpleNamespace(secrets=secrets)
@@ -813,3 +816,112 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
     _, terminal_scrub, provenance_id = await svc._credential_provenance(session, job)
     assert provenance_id is None
     assert opaque not in terminal_scrub(f"agent printed {opaque}")
+
+
+@pytest.mark.anyio
+async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Worker provenance and live preview scrub `judge_secret_ref` and
+    `PluginRunGatewayRoute` roles without changing billing provenance."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_core.models.credential import CredentialSource
+    from ge_core.ports.secrets import SecretNotFound
+    from ge_worker import service as worker_service
+
+    agent_gw = "WorkerAgentGw7xZ9N2pQ6rT4uV8wA1bC5d"
+    judge_gw = "WorkerJudgeGw7xZ9N2pQ6rT4uV8wA1bC5d"
+    plugin_judge = "WorkerPluginJudge9mLx2Qv7Wz4Tn8pR1s"
+    secrets_map = {
+        "vault:agent-gw": agent_gw,
+        "vault:judge-gw": judge_gw,
+        "vault:plugin-judge": plugin_judge,
+    }
+    store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets_map[ref]))
+    svc = object.__new__(JobService)
+    svc._services = SimpleNamespace(secrets=store)
+    monkeypatch.setattr(
+        worker_service, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(worker_service, "live_secrets", AsyncMock(return_value=[]))
+
+    def assert_plugin_query(stmt, job_id) -> None:
+        """Verify the plugin-route query filters by *job_id* without a role filter."""
+        compiled = stmt.compile()
+        sql = str(compiled)
+        assert "WHERE " in sql, sql
+        where_clause = sql.split("WHERE ", 1)[1].split(" ORDER BY ", 1)[0]
+        assert "plugin_run_gateway_routes.run_id =" in where_clause, where_clause
+        assert job_id in compiled.params.values()
+        assert "role" not in where_clause.lower(), where_clause
+
+    # Case 1: JobGatewayRoute with both secret_ref and judge_secret_ref.
+    cred_id = uuid4()
+    job_both = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="owner",
+        gateway_route=SimpleNamespace(
+            job_id=None,
+            credential_id=cred_id,
+            secret_ref="vault:agent-gw",
+            judge_secret_ref="vault:judge-gw",
+        ),
+        credential_source=CredentialSource.BYO_API_KEY,
+        credential_for=lambda _role: None,
+    )
+    job_both.gateway_route.job_id = job_both.job_id
+    session_both = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+    )
+    raw_secrets = await svc._run_redaction_secrets(session_both, job_both)
+    assert agent_gw in raw_secrets
+    assert judge_gw in raw_secrets
+    assert session_both.execute.await_count == 1
+    assert_plugin_query(session_both.execute.await_args.args[0], job_both.job_id)
+
+    # Case 2: Judge-only PluginRunGatewayRoute without JobCredential or JobGatewayRoute.
+    job_plugin = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="owner",
+        gateway_route=None,
+        credential_source=CredentialSource.BYO_API_KEY,
+        credential_for=lambda _role: None,
+    )
+    session_plugin = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        execute=AsyncMock(
+            return_value=SimpleNamespace(all=lambda: [("vault:plugin-judge",)])
+        ),
+    )
+    preview_scrub = await svc._live_preview_scrubber(session_plugin, job_plugin)
+    assert preview_scrub is not None
+    assert plugin_judge not in preview_scrub(f"verifier printed {plugin_judge}")
+    assert session_plugin.execute.await_count == 1
+    assert_plugin_query(session_plugin.execute.await_args.args[0], job_plugin.job_id)
+
+    session_plugin.execute.reset_mock()
+    source, terminal_scrub, provenance_id = await svc._credential_provenance(
+        session_plugin, job_plugin
+    )
+    assert source is CredentialSource.BYO_API_KEY
+    assert provenance_id is None
+    assert plugin_judge not in terminal_scrub(f"verifier printed {plugin_judge}")
+    assert session_plugin.execute.await_count == 1
+    assert_plugin_query(session_plugin.execute.await_args.args[0], job_plugin.job_id)
+
+    # Case 3: Deleted judge vault secret skips without withholding (STA-115).
+    deleted_store = SimpleNamespace(
+        get=AsyncMock(
+            side_effect=lambda ref: (_ for _ in ()).throw(SecretNotFound(ref))
+        )
+    )
+    svc._services = SimpleNamespace(secrets=deleted_store)
+    session_plugin.execute.reset_mock()
+    degraded = await svc._live_preview_scrubber(session_plugin, job_plugin)
+    assert degraded is not None
+    assert "sk-ant-api03-" not in degraded(
+        "sk-ant-api03-1234567890abcdef1234567890abcdef"
+    )
