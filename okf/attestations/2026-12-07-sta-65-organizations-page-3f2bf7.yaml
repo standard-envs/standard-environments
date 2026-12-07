@@ -75,3 +75,10 @@
   status: pass
   method: "Reread the sentences added after the first stamp (dev-header list reads REST, usable and received open only with an email, a removal counts as shown only when a replica row lacks the item, names wrap) against organizations-hooks.ts, organizations.tsx and organizations.test.tsx. The rest of the note was not read again."
   details: "STA-65-F: adds the email-gated usable read and the removal rule to the Settings Organizations section."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:35:20.462749Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-65, STA-473 and STA-280 paragraphs (lines 49-57) and the classification rules at line 32, then checked the added sentence against the regenerated web/rest-inventory.json (the eight /organizations rows now list src/data/organizations-client.ts, the two GETs are page-read) and against the REST-enabled condition in organizations-hooks.ts. The rest of the note was not read."
+  details: "STA-65-F: the eight organizations operations are now called by organizations-client.ts; the two reads are page-read."
