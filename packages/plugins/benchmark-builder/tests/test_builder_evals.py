@@ -24,7 +24,10 @@ from uuid import uuid4
 
 import pytest
 import yaml
+from fastmcp import Client
+from fastmcp.exceptions import ToolError
 from rewardkit.models import JudgeTomlConfig
+from starlette.testclient import TestClient
 
 from ge_api.services.authoring_criteria import _validate_reward_toml
 from ge_core.conversation_tools import tool_spec
@@ -349,6 +352,93 @@ def test_a_reply_counts_for_the_list_the_user_was_shown(
 
         assert shown["status"] == "proposed", shown
         assert json.loads(server.CALLS.read_text().splitlines()[-1])["list_id"] is None
+
+
+class _StubWorld:
+    """In-memory stand-in for `catalog.World` with no SQLite database."""
+
+    def __init__(self, database: Any, config: dict[str, Any]) -> None:
+        self.turn = 0
+        self._operations = set(config["operations"])
+
+    def state(self) -> dict[str, Any]:
+        return {"lists": [], "members": [], "turn": self.turn, "page_edits": [], "summaries": {}}
+
+    def latest_list(self) -> None:
+        return None
+
+    def user_replied(self) -> None:
+        self.turn += 1
+
+    def call(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if operation not in self._operations:
+            return {"error": "Unknown Benchmark builder tool"}
+        return {"ok": True}
+
+
+def _load_real_server(world_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """Load `server.py` against real FastMCP, with only `catalog` and `simulate` stubbed."""
+    stub_catalog = ModuleType("catalog")
+    stub_catalog.World = _StubWorld  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "catalog", stub_catalog)
+    monkeypatch.setenv("WORLD_OUT", str(tmp_path / "out"))
+    sidecar = load(world_dir / "server.py")
+    monkeypatch.setattr(sidecar, "simulate", lambda prompt: "Ok.\n\nAPPROVES_LIST: false")
+    return sidecar
+
+
+def test_real_fastmcp_registers_tools_logs_unlisted_refuses_extra_and_serves_health(
+    tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`main()` registers real schemas, `strict=False` logs unlisted ops, extra args fail, and `/health` returns 200."""
+    world_dir = tmp_path / "world"
+    shutil.copytree(_folders(tasks)[0] / "environment" / "world", world_dir)
+    sidecar = _load_real_server(world_dir, tmp_path, monkeypatch)
+    try:
+        run_calls: list[dict[str, Any]] = []
+        monkeypatch.setattr(sidecar.mcp, "run", lambda **kwargs: run_calls.append(kwargs))
+        sidecar.main()
+        assert run_calls == [
+            {"transport": "streamable-http", "host": "0.0.0.0", "port": sidecar.PORT, "show_banner": False}
+        ]
+
+        async def exercise() -> None:
+            async with Client(sidecar.mcp) as client:
+                listed = {tool.name: tool for tool in await client.list_tools()}
+                assert set(listed) == {"ge", "ask_user"}
+                assert listed["ge"].description == sidecar.CONFIG["tool"]["description"]
+                assert listed["ge"].input_schema == sidecar.CONFIG["tool"]["inputSchema"]
+                assert listed["ask_user"].description == sidecar.CONFIG["ask_user"]
+                assert set(listed["ask_user"].input_schema["properties"]) == {"message"}
+                assert listed["ask_user"].input_schema["required"] == ["message"]
+
+                unlisted = await client.call_tool("ge", {"operation": "launch_benchmark", "arguments": {}})
+                assert not unlisted.is_error
+                assert unlisted.structured_content == {"error": "Unknown Benchmark builder tool"}
+
+                with pytest.raises(ToolError):
+                    await client.call_tool("ge", {"operation": "taxonomy", "arguments": {}, "extra": 1})
+                with pytest.raises(ToolError):
+                    await client.call_tool("ask_user", {"message": "hello", "extra": 1})
+
+                replied = await client.call_tool("ask_user", {"message": "hello"})
+                assert not replied.is_error
+                assert replied.data == "Ok."
+
+        asyncio.run(exercise())
+
+        entries = [json.loads(line) for line in sidecar.CALLS.read_text().splitlines()]
+        assert [(e["kind"], e.get("operation")) for e in entries] == [
+            ("forbidden", "launch_benchmark"),
+            ("ask_user", None),
+        ]
+
+        with TestClient(sidecar.mcp.http_app(transport="streamable-http")) as http:
+            resp = http.get("/health")
+            assert resp.status_code == 200
+            assert resp.json() == {"status": "ok"}
+    finally:
+        sys.modules.pop(sidecar.__name__, None)
 
 
 @pytest.mark.parametrize(
