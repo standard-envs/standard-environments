@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
   details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-07T18:24:15.481272Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md in full and the new mcp-catalog push/pull section against services/api/src/ge_api/docs_seed/mcp-catalog.json and cli/src/ge_cli/_mcp.py; updated the starter-guide paragraph for the new CLI section. Editor, draft, publication and revision behaviour were not changed and not re-verified."
+  details: "The mcp-catalog starter guide now also covers the admin se mcp push/pull commands."
