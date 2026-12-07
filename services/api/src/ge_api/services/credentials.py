@@ -1113,6 +1113,9 @@ async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) 
                 _credential_analysis_cancellation(credential_id, moment).where(match)
             )
     except Exception as exc:  # noqa: BLE001 -- the revocation is committed: never raise
+        # Review finding shown invalid: a wake here finds no work. A pass takes
+        # unstarted runs, whose insert woke it, and rows with a `look_at`, which this
+        # rolled back; the reconcile's `mark_revoked_runs` stops the rest.
         logger.warning(
             "runs on revoked credential %s not cancelled: %s",
             credential_id,
