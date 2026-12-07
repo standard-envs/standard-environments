@@ -2045,8 +2045,8 @@ def test_mise_forwards_a_stop_signal_to_the_task(
 
 
 def test_a_ctrl_c_reaches_the_task_from_the_terminal(tmp_path, monkeypatch) -> None:
-    """SIGINT sent to mise's whole process group, as a terminal sends Ctrl-C, arrives at
-    the command the task runs without mise passing it on."""
+    """SIGINT to mise's whole process group reaches the task and prints SIGINT. The task
+    exits 7; mise exits 130 from its handler, or 7 from the task's code, by platform."""
     process = _signalled_task(tmp_path, monkeypatch, own_group=True)
     try:
         os.killpg(process.pid, signal.SIGINT)
@@ -2055,7 +2055,7 @@ def test_a_ctrl_c_reaches_the_task_from_the_terminal(tmp_path, monkeypatch) -> N
         process.kill()
 
     assert output == "SIGINT\n"
-    assert process.returncode == 7
+    assert process.returncode in (7, 130)
 
 
 def test_the_task_takes_its_interpreter_from_uv_not_the_shell_python(

@@ -24,6 +24,7 @@ def _load():
         spec = importlib.util.spec_from_file_location(
             "prune_hosted_images", SCRIPTS / "prune_hosted_images.py"
         )
+        assert spec is not None
         module = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
         spec.loader.exec_module(module)
@@ -166,7 +167,13 @@ def test_every_hosted_image_row_is_pruned_by_default() -> None:
     """Parity: a new row in `IMAGES` is pruned with no edit here."""
     module = _load()
     seen: list[str] = []
-    module.list_versions = lambda package: seen.append(package) or []
+
+    def record(package: str) -> list[str]:
+        """Record the package and report no versions."""
+        seen.append(package)
+        return []
+
+    module.list_versions = record
     assert module.main([]) == 0
     assert sorted(p.rsplit("/", 1)[1] for p in seen) == sorted(
         image.repository for image in module.IMAGES.values()
@@ -204,7 +211,13 @@ def test_an_image_whose_handoff_is_unconfirmed_is_left_alone() -> None:
 
     module = _load()
     seen: list[str] = []
-    module.list_versions = lambda package: seen.append(package) or []
+
+    def record(package: str) -> list[str]:
+        """Record the package and report no versions."""
+        seen.append(package)
+        return []
+
+    module.list_versions = record
     assert module.main(["--skip", "zero"]) == 0
     assert sorted(p.rsplit("/", 1)[1] for p in seen) == sorted(
         image.repository for name, image in module.IMAGES.items() if name != "zero"
@@ -283,6 +296,38 @@ def test_previous_release_payload_holds_a_reused_digest_and_its_children(
         (repo, "sha256:x-index"),
         (repo, "sha256:x-image"),
         (repo, "sha256:x-attestation"),
+    }
+
+
+def test_current_and_previous_release_payloads_hold_plugin_run(
+    tmp_path: Path,
+) -> None:
+    """Deploy's current and previous payloads each hold plugin-run."""
+    module = _load()
+
+    def payload(name: str, digest: str) -> Path:
+        """One release payload with the fields deploy.yml always writes."""
+        path = tmp_path / name
+        path.write_text(
+            json.dumps(
+                {
+                    "control_plane": "r/ge/control-plane@sha256:" + "1" * 64,
+                    "web": "r/ge/web@sha256:" + "2" * 64,
+                    "plugin_run": f"r/ge/plugin-run@sha256:{digest}",
+                    "zero": "r/ge/zero@sha256:" + "4" * 64,
+                }
+            )
+        )
+        return path
+
+    current = payload("current.json", "a" * 64)
+    previous = payload("previous.json", "b" * 64)
+
+    holds = module.payload_holds([current, previous], "r/ge")
+
+    assert holds["plugin-run"] == {
+        "sha256:" + "a" * 64,
+        "sha256:" + "b" * 64,
     }
 
 
@@ -555,9 +600,13 @@ def test_a_dry_pass_that_cannot_place_the_release_reports_and_goes_on(
     guard, so an unplaceable release ended the run in a traceback at the first image."""
     module = _load()
     listed: list[str] = []
-    monkeypatch.setattr(
-        module, "list_versions", lambda package: listed.append(package) or []
-    )
+
+    def record(package: str) -> list[str]:
+        """Record the package and report no versions."""
+        listed.append(package)
+        return []
+
+    monkeypatch.setattr(module, "list_versions", record)
 
     assert module.main(["--release", "sha-" + "deadbeef" * 5]) == 1
     assert len(listed) == len(module.IMAGES)
@@ -990,7 +1039,9 @@ def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() ->
 
     holds = module.bundle_holds(bundles, module.DEFAULT_REGISTRY)
 
-    assert {"plugin-run", "judge-bridge"} <= set(holds)
+    # plugin-run is not in a committed eval bundle since the alert-triage eval was
+    # deleted; deploy holds it from the current and previous release payloads (below).
+    assert {"judge-bridge"} <= set(holds)
 
 
 @pytest.mark.parametrize(

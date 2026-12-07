@@ -692,7 +692,7 @@ def test_source_build_grading_retry_distinguishes_setup_from_recipe(
         ("AddTestsDirError", True),
         ("DownloadVerifierDirError", True),
         ("RewardFileNotFoundError", False),
-        ("JudgeCliStaleError", True),
+        ("JudgeCliStaleError", False),
         (None, False),
     ],
 )
