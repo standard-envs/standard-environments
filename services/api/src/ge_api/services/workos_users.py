@@ -22,6 +22,18 @@ class WorkOSUser(BaseModel):
     email: str = Field(min_length=1, max_length=320)
     first_name: str | None = None
     last_name: str | None = None
+    email_verified: bool = False
+
+    @field_validator("email_verified", mode="before")
+    @classmethod
+    def only_true(cls, value: object) -> bool:
+        """Only a literal true is verified; any other value still keeps the profile."""
+        return value is True
+
+    @property
+    def verified_email(self) -> str | None:
+        """The email as invitations store it, or None unless WorkOS verified it."""
+        return self.email.strip().lower() if self.email_verified else None
 
     @field_validator("first_name", "last_name")
     @classmethod

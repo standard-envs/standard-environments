@@ -1,0 +1,147 @@
+- note: "okf/architectures/organizations.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:04.445118Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against routers/organizations.py, services/organizations.py, services/identity.py, services/workos_users.py, db/tables/identity.py and migration 20261207_organization_invitations.py. The migration and the row lock have run on no database."
+  details: "STA-65: the /organizations routes, pending invitations, the last-owner rule and joining by a verified email."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:06.929497Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on first login, invitations, the WorkOS profile lookup, WORKOS_API_KEY readers, ADR decision 1 and 2 and the invite-only surfaces against services/identity.py, services/workos_users.py, routers/organizations.py and routers/people.py. The rest of each note was not re-read."
+  details: "STA-65: organization invitations, who may send one to an email with no account, and the verified-email rule."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:06.929497Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on first login, invitations, the WorkOS profile lookup, WORKOS_API_KEY readers, ADR decision 1 and 2 and the invite-only surfaces against services/identity.py, services/workos_users.py, routers/organizations.py and routers/people.py. The rest of each note was not re-read."
+  details: "STA-65: organization invitations, who may send one to an email with no account, and the verified-email rule."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:06.929497Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on first login, invitations, the WorkOS profile lookup, WORKOS_API_KEY readers, ADR decision 1 and 2 and the invite-only surfaces against services/identity.py, services/workos_users.py, routers/organizations.py and routers/people.py. The rest of each note was not re-read."
+  details: "STA-65: organization invitations, who may send one to an email with no account, and the verified-email rule."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:06.929497Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on first login, invitations, the WorkOS profile lookup, WORKOS_API_KEY readers, ADR decision 1 and 2 and the invite-only surfaces against services/identity.py, services/workos_users.py, routers/organizations.py and routers/people.py. The rest of each note was not re-read."
+  details: "STA-65: organization invitations, who may send one to an email with no account, and the verified-email rule."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:09.626826Z"
+  kind: reread
+  status: pass
+  method: "Read the note's body against web/rest-inventory.json after regenerating it; rest-inventory:check passed."
+  details: "STA-65 adds eight operations tagged organizations."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T17:39:12.635085Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
+  details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T19:10:13.696267Z"
+  kind: reread
+  status: pass
+  method: "Read the organization invitations bullet against join_invited_organizations in services/identity.py, services/organizations.py, routers/organizations.py and ADR-0010 decisions 1 and 2. The rest of the note was not re-read."
+  details: "STA-65: an invitation belongs to its email and does not expire, what limits that today, and what open sign-up (STA-64) has to decide."

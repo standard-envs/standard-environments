@@ -104,7 +104,7 @@ profiles. It reads `WORKOS_API_KEY`, the existing GE API database settings, and
 `GE_IDENTITY__OIDC_ISSUER` / `GE_IDENTITY__WORKOS_CLIENT_ID`. Supply these through the
 operator's managed environment. It never accepts an event payload from the caller.
 Use a separate reconciliation workload identity. The key stays server-side: the
-reconcile workload, the webhook catch-up and the API's People invitations read
+reconcile workload, the webhook catch-up and the API's People and organization invitations read
 `WORKOS_API_KEY` (`ApiSettings.workos_api_key`), and no browser request carries it. The
 main worker runs one full sync at startup and folds WorkOS deletion and revocation catch-up
 into `remote-lane-reconcile` (below); People marks deletion sync stale after three missed

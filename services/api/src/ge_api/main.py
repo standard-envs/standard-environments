@@ -71,6 +71,7 @@ from ge_api.routers import (
     live,
     mcp_catalog,
     observability,
+    organizations,
     orgs,
     owned_run_deletion,
     people,
@@ -296,6 +297,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
             api_settings.workos_api_key.get_secret_value(),
             workos_provider(core_settings.identity),
         )
+    app.state.workos_users = workos_users
     principal_repository = DatabasePrincipalRepository(
         app.state.sessionmaker, workos_users=workos_users
     )
@@ -645,6 +647,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Each caller's orgs, and their own email among the members.
         or path == "/orgs"
         or path.startswith("/orgs/")
+        # Members' names and invited people's emails.
+        or path == "/organizations"
+        or path.startswith("/organizations/")
         or path == "/docs"
         or path.startswith("/docs/")
     ):
@@ -802,6 +807,9 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(run_group_reruns.router)
     app.include_router(skill_overlays.router)
     app.include_router(orgs.router)
+    # Review finding (no in-app guide) does not hold: no page calls these session-only
+    # routes yet, so nobody can use them, and the guide ships with the page.
+    app.include_router(organizations.router)
     app.include_router(repo_sources.router)
     app.include_router(github_repo_webhook.router)
     app.include_router(prompt_workspaces.router)

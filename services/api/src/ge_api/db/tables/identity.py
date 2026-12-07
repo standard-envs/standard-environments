@@ -457,3 +457,43 @@ class OrganizationMember(Base):
         server_default=OrganizationRole.MEMBER.value,
     )
     created_at: Mapped[datetime] = created_at()
+
+
+class OrganizationInvitation(Base):
+    """One pending invitation to a shared organization; joining or revoking deletes it.
+
+    `people_invitations` cannot hold it: its sync deletes accepted rows."""
+
+    __tablename__ = "organization_invitations"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "email = lower(btrim(email)) AND email <> ''", name="email_normalized"
+        ),
+        #: Email first, because a sign-in looks its invitations up by email alone.
+        sa.Index(
+            "uq_organization_invitations_email",
+            "email",
+            "organization_id",
+            unique=True,
+        ),
+    )
+
+    invitation_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        primary_key=True,
+        default=uuid4,
+        server_default=sa.text("gen_random_uuid()"),
+    )
+    organization_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    email: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    role: Mapped[OrganizationRole] = mapped_column(
+        pg_enum(OrganizationRole, "organization_role"), nullable=False
+    )
+    invited_by: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at()

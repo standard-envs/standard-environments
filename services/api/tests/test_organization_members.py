@@ -1,0 +1,490 @@
+"""Billing organization membership: an owner always remains, and who may change it."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, call, patch
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+
+from ge_api.db.tables import OrganizationInvitation, User
+from ge_api.deps import require_session
+from ge_api.routers import organizations as routes
+from ge_api.schemas import OrganizationInvitationCreate
+from ge_api.services import organizations
+from ge_api.services.identity import (
+    DatabasePrincipalRepository,
+    join_invited_organizations,
+)
+from ge_api.services.workos_users import WorkOSUser
+from ge_core.ports.identity import OrganizationKind, OrganizationRole, Principal, Role
+
+ORGANIZATION = UUID(int=1)
+INVITATION = UUID(int=2)
+OWNER, MEMBER = OrganizationRole.OWNER, OrganizationRole.MEMBER
+
+type Change = Callable[[Any], Awaitable[object]]
+
+
+class _Books:
+    """One organization's committed members, and the lock on its row."""
+
+    def __init__(
+        self, kind: OrganizationKind = OrganizationKind.SHARED, **members: Any
+    ) -> None:
+        """Start from *members*, each a user id and role."""
+        self.kind = kind
+        self.members: dict[str, OrganizationRole] = members
+        self.row = asyncio.Lock()
+
+
+# Review finding (these pass with the lock or `can_sign_in` gone) does not hold: without
+# the lock the two-at-once test fails, and another test reads the owner check's SQL.
+class _Transaction:
+    """A READ COMMITTED session: reads see commits, its own writes land at commit."""
+
+    def __init__(self, books: _Books) -> None:
+        """Open on *books* holding no lock."""
+        self.books = books
+        self.writes: list[tuple[str, OrganizationRole | None]] = []
+        self.holds_row = False
+
+    async def scalar(self, statement: Any) -> Any:
+        """Answer one read, waiting for the row lock when the read asks for it."""
+        await asyncio.sleep(0)
+        if statement._for_update_arg is not None and not self.holds_row:
+            await self.books.row.acquire()
+            self.holds_row = True
+        params = statement.compile(dialect=postgresql.dialect()).params
+        match statement.column_descriptions[0]["name"]:
+            case "kind":
+                return self.books.kind
+            case "role":
+                return self.books.members.get(params["user_id_1"])
+        return any(
+            role is OWNER and user != params["user_id_1"]
+            for user, role in self.books.members.items()
+        )
+
+    async def execute(self, statement: Any) -> None:
+        """Hold one member's new role, or their removal, until commit."""
+        await asyncio.sleep(0)
+        params = statement.compile(dialect=postgresql.dialect()).params
+        self.writes.append((params["user_id_1"], params.get("role")))
+
+    def close(self, *, commit: bool) -> None:
+        """Apply the writes on commit, then let the next transaction have the row."""
+        for user, role in self.writes if commit else ():
+            if role is None:
+                self.books.members.pop(user, None)
+            else:
+                self.books.members[user] = role
+        if self.holds_row:
+            self.books.row.release()
+
+
+async def _request(books: _Books, change: Change) -> None:
+    """Run one change in its own transaction, as a request does."""
+    transaction = _Transaction(books)
+    done = False
+    try:
+        await change(transaction)
+        done = True
+    finally:
+        transaction.close(commit=done)
+
+
+def _remove(caller: str, member: str) -> Change:
+    """*caller* removes *member*, or leaves when they are the same."""
+    return lambda session: organizations.remove_member(
+        session, caller, ORGANIZATION, member
+    )
+
+
+def _set_role(caller: str, member: str, role: OrganizationRole) -> Change:
+    """*caller* gives *member* that role."""
+    return lambda session: organizations.set_member_role(
+        session, caller, ORGANIZATION, member, role
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "refusal"),
+    [
+        pytest.param(
+            _remove("ann", "ann"),
+            _remove("bob", "bob"),
+            "OrganizationRefused",
+            id="both leave",
+        ),
+        pytest.param(
+            _remove("ann", "bob"),
+            _remove("bob", "ann"),
+            "OrganizationNotFound",
+            id="each removes the other",
+        ),
+        pytest.param(
+            _set_role("ann", "ann", MEMBER),
+            _set_role("bob", "bob", MEMBER),
+            "OrganizationRefused",
+            id="both step down",
+        ),
+    ],
+)
+async def test_two_owners_acting_at_once_leave_one_owner(
+    first: Change, second: Change, refusal: str
+) -> None:
+    """The second change waits for the first, then is judged on what it left."""
+    books = _Books(ann=OWNER, bob=OWNER)
+
+    done, refused = await asyncio.gather(
+        _request(books, first), _request(books, second), return_exceptions=True
+    )
+
+    assert done is None
+    assert type(refused).__name__ == refusal
+    assert list(books.members.values()).count(OWNER) == 1
+
+
+_CHANGES = {
+    "remove": _remove("ann", "bob"),
+    "role": _set_role("ann", "bob", OWNER),
+    "invite": lambda session: organizations.invite(
+        session, "ann", ORGANIZATION, "eve@example.com", MEMBER
+    ),
+    "revoke": lambda session: organizations.revoke_invitation(
+        session, "ann", ORGANIZATION, INVITATION
+    ),
+}
+
+
+@pytest.mark.parametrize("change", _CHANGES.values(), ids=_CHANGES)
+@pytest.mark.parametrize(
+    ("kind", "caller", "refusal"),
+    [
+        (OrganizationKind.PERSONAL, OWNER, organizations.OrganizationRefused),
+        (OrganizationKind.INTERNAL, OWNER, organizations.OrganizationRefused),
+        (OrganizationKind.SHARED, MEMBER, organizations.OrganizationRefused),
+        (OrganizationKind.SHARED, None, organizations.OrganizationNotFound),
+    ],
+)
+async def test_only_an_owner_changes_a_shared_organization(
+    kind: OrganizationKind,
+    caller: OrganizationRole | None,
+    refusal: type[Exception],
+    change: Change,
+) -> None:
+    """Other kinds and plain members are refused, and an outsider finds nothing."""
+    members = {"bob": MEMBER, "cat": OWNER} | ({"ann": caller} if caller else {})
+    books = _Books(kind, **members)
+
+    with pytest.raises(refusal):
+        await _request(books, change)
+
+    assert books.members == members
+
+
+async def test_a_member_may_leave_and_an_outsider_reads_nothing() -> None:
+    """Leaving needs no owner; the member list needs membership."""
+    books = _Books(ann=OWNER, bob=MEMBER)
+
+    await _request(books, _remove("bob", "bob"))
+
+    assert books.members == {"ann": OWNER}
+    with pytest.raises(organizations.OrganizationNotFound):
+        await _request(
+            books, lambda s: organizations.list_members(s, "bob", ORGANIZATION)
+        )
+
+
+def _sql(statement: Any) -> str:
+    """A statement as PostgreSQL text with its values inlined, on one line."""
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    return " ".join(str(compiled).split())
+
+
+async def test_an_owner_who_cannot_sign_in_does_not_count() -> None:
+    """The remaining owner must be active and not deleted at the provider."""
+    session = AsyncMock()
+    session.scalar.side_effect = [OrganizationKind.SHARED, OWNER, OWNER, False]
+
+    with pytest.raises(organizations.OrganizationRefused, match="at least one owner"):
+        await organizations.remove_member(session, "ann", ORGANIZATION, "ann")
+
+    sql = _sql(session.scalar.await_args.args[0])
+    assert "organization_members.user_id != 'ann'" in sql
+    assert "organization_members.role = 'owner'" in sql
+    assert "users.is_active IS true" in sql
+    assert "NOT (EXISTS (SELECT * FROM identities, identity_deletions" in sql
+
+
+@pytest.mark.parametrize("invitation_id", [None, INVITATION])
+async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> None:
+    """A join deletes the invitations it uses and keeps a role already held."""
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    session.execute.return_value.all.return_value = [(ORGANIZATION, OWNER)]
+
+    joined = await join_invited_organizations(
+        session, "ann", "ann@example.com", invitation_id=invitation_id
+    )
+
+    claim, insert = (call.args[0] for call in session.execute.await_args_list)
+    assert joined == [ORGANIZATION]
+    assert _sql(claim).startswith(
+        "DELETE FROM organization_invitations"
+        " WHERE organization_invitations.email = 'ann@example.com'"
+    )
+    assert ("invitation_id = " in _sql(claim)) is (invitation_id is not None)
+    assert f"VALUES ('{ORGANIZATION}', 'ann', 'owner')" in _sql(insert)
+    assert _sql(insert).endswith("ON CONFLICT (organization_id, user_id) DO NOTHING")
+
+
+@pytest.mark.parametrize(
+    ("states", "email_verified", "joins"),
+    [
+        pytest.param([None, None, "ann"], True, True, id="new and verified"),
+        pytest.param([None, None, "ann"], False, False, id="new, unverified"),
+        pytest.param([None, "ann", "ann"], True, False, id="made by another request"),
+        pytest.param(["ann", "ann"], True, False, id="existing account"),
+    ],
+)
+async def test_only_a_verified_first_sign_in_joins(
+    states: list[str | None], email_verified: bool, joins: bool
+) -> None:
+    """Sign-in joins by the email WorkOS verified, whatever email the token holds."""
+    token_email = "token@example.com"
+    account = User(
+        user_id="ann", role=Role.CONTRIBUTOR, is_active=True, email=token_email
+    )
+    profile = WorkOSUser(
+        id="user_ann", email="Ann@Example.com", email_verified=email_verified
+    )
+    session, sessions, join = MagicMock(), MagicMock(), AsyncMock()
+    session.get = AsyncMock(return_value=account)
+    sessions.return_value.__aenter__.return_value = session
+    sessions.return_value.__aexit__.return_value = False
+    session.begin.return_value.__aexit__.return_value = False
+    repository = DatabasePrincipalRepository(
+        sessions, workos_users=MagicMock(get=AsyncMock(return_value=profile))
+    )
+
+    with (
+        patch.multiple(
+            "ge_api.services.identity",
+            identity_lock=AsyncMock(),
+            lock_user_identities=AsyncMock(),
+            claim_profile_lookup=AsyncMock(return_value=True),
+            apply_workos_profile=AsyncMock(),
+            join_invited_organizations=join,
+            _identity_state=AsyncMock(side_effect=[(each, False) for each in states]),
+            _create_identity=AsyncMock(return_value=account),
+            _account_with_principal=AsyncMock(return_value=(account, MagicMock())),
+        ),
+        patch.object(repository, "locked_principal", AsyncMock()),
+    ):
+        await repository.resolve("oidc:workos", "user_ann", email=token_email)
+
+    assert [call.args for call in join.await_args_list] == (
+        [(session, "ann", "ann@example.com")] if joins else []
+    )
+
+
+def _workos_answer(session: AsyncMock, answer: object) -> AsyncMock:
+    """A WorkOS call that fails unless *session* had just released its connection."""
+
+    async def reply(*_: object) -> object:
+        """Answer, once the database connection is back in the pool."""
+        assert session.mock_calls[-1:] == [call.commit()]
+        return answer
+
+    return AsyncMock(side_effect=reply)
+
+
+def _person(role: Role = Role.CONTRIBUTOR) -> Principal:
+    """The signed-in caller, ann."""
+    return Principal(user_id="ann", role=role)
+
+
+@pytest.mark.parametrize(
+    ("role", "account", "pending", "code", "sent"),
+    [
+        pytest.param(Role.CONTRIBUTOR, True, False, None, 0, id="has an account"),
+        pytest.param(Role.DEV, False, False, 409, 0, id="no account"),
+        pytest.param(Role.ADMIN, False, False, None, 1, id="platform owner"),
+        pytest.param(Role.ADMIN, False, True, None, 0, id="already sent"),
+    ],
+)
+async def test_only_the_platform_owner_invites_an_email_with_no_account(
+    role: Role, account: bool, pending: bool, code: int | None, sent: int
+) -> None:
+    """WorkOS emails only for the platform owner, and once; others get a 409."""
+    session, invited = AsyncMock(), AsyncMock()
+    client = MagicMock(send=_workos_answer(session, MagicMock()))
+    state = SimpleNamespace(workos_invitations=client)
+    body = OrganizationInvitationCreate(email=" Eve@Example.com ", role=MEMBER)
+
+    with (
+        patch.object(
+            organizations, "check_invite", AsyncMock(return_value=account)
+        ) as check,
+        patch.object(organizations, "invite", invited),
+        patch.object(routes, "invitation_pending", AsyncMock(return_value=pending)),
+        patch.object(routes, "store_invitation", AsyncMock()) as stored,
+        pytest.raises(HTTPException) if code else nullcontext() as refusal,
+    ):
+        await routes.invite_to_organization(
+            ORGANIZATION,
+            body,
+            SimpleNamespace(app=SimpleNamespace(state=state)),  # type: ignore[arg-type]
+            session,
+            _person(role),
+            MagicMock(),
+            MagicMock(),
+        )
+
+    assert check.await_args.args[-1] == "eve@example.com"
+    assert (refusal.value.status_code if refusal else None) == code
+    assert client.send.await_count == stored.await_count == sent
+    assert invited.await_count == (0 if code else 1)
+
+
+@pytest.mark.parametrize(
+    ("profile", "joined", "code"),
+    [
+        pytest.param(None, [], 503, id="WorkOS down"),
+        pytest.param({"email_verified": False}, [ORGANIZATION], 403, id="unverified"),
+        pytest.param({"email_verified": True}, [], 404, id="not theirs"),
+    ],
+)
+async def test_accepting_needs_an_email_workos_verifies_now(
+    profile: dict[str, bool] | None, joined: list[UUID], code: int
+) -> None:
+    """Nothing is joined unless WorkOS answers that the invited email is verified."""
+    user = (
+        WorkOSUser(id="user_ann", email="Ann@Example.com", **profile)
+        if profile
+        else None
+    )
+    session = AsyncMock()
+    session.scalar.return_value = "user_ann"
+    workos = MagicMock(provider="oidc:workos", get=_workos_answer(session, user))
+    join = AsyncMock(return_value=joined)
+
+    with (
+        patch.object(organizations, "join_invited_organizations", join),
+        pytest.raises(HTTPException) as refusal,
+    ):
+        await routes.accept_organization_invitation(
+            INVITATION, session, _person(), workos
+        )
+
+    assert refusal.value.status_code == code
+    workos.get.assert_awaited_once_with("oidc:workos", "user_ann")
+    assert [call.args[1:] for call in join.await_args_list] == (
+        [("ann", "ann@example.com")] if code == 404 else []
+    )
+
+
+async def test_an_invitation_that_does_not_exist_never_reaches_workos() -> None:
+    """A made-up invitation id is a 404 that costs no WorkOS request."""
+    session = AsyncMock()
+    session.scalar.side_effect = lambda statement: (
+        None if "organization_invitations" in str(statement) else "user_ann"
+    )
+    workos = MagicMock(provider="oidc:workos", get=AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as refusal:
+        await routes.accept_organization_invitation(
+            INVITATION, session, _person(), workos
+        )
+
+    assert refusal.value.status_code == 404
+    workos.get.assert_not_awaited()
+
+
+async def test_an_invitation_to_someone_else_never_reaches_workos() -> None:
+    """A real invitation to another email is a 404 that costs no WorkOS request."""
+
+    def stored(statement: Any) -> Any:
+        """The invitation is pending, and its email is not the caller's."""
+        query = statement.compile()
+        if "organization_invitations" not in str(query):
+            return "user_ann"
+        mine = "lower(users.email)" in str(query) and "ann" in query.params.values()
+        return not mine
+
+    session = AsyncMock()
+    session.scalar.side_effect = stored
+    workos = MagicMock(provider="oidc:workos", get=AsyncMock(return_value=None))
+
+    with pytest.raises(HTTPException) as refusal:
+        await routes.accept_organization_invitation(
+            INVITATION, session, _person(), workos
+        )
+
+    assert refusal.value.status_code == 404
+    workos.get.assert_not_awaited()
+
+
+async def test_the_list_and_accept_pick_the_same_invitations() -> None:
+    """In both, an invitation is the caller's when it is to their stored email."""
+    session = AsyncMock()
+
+    await organizations.list_organizations(session, "ann")
+    await organizations.check_invitation(session, "ann", INVITATION)
+
+    to_ann = "invitations.email = lower(users.email) AND users.user_id = 'ann'"
+    for read in (session.execute.await_args, session.scalar.await_args):
+        assert to_ann in _sql(read.args[0])
+
+
+@pytest.mark.parametrize("route", routes.router.routes, ids=lambda each: each.name)
+def test_every_route_takes_a_browser_session(route: Any) -> None:
+    """An API key cannot read or change who is in an organization."""
+    assert require_session in {each.call for each in route.dependant.dependencies}
+
+
+def test_the_migration_creates_the_mapped_table() -> None:
+    """The migration's columns, check and unique index are the model's."""
+    path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations/versions/20261207_organization_invitations.py"
+    )
+    spec = spec_from_file_location("organization_invitations", path)
+    assert spec is not None and spec.loader is not None
+    migration = module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    table: Any = OrganizationInvitation.__table__
+    with patch.object(migration, "op", MagicMock(f=lambda name: name)) as op:
+        migration.upgrade()
+
+    created = op.create_table.call_args.args[1:]
+    columns = [each for each in created if isinstance(each, sa.Column)]
+    (check,) = (each for each in created if isinstance(each, sa.CheckConstraint))
+    (model_check,) = (
+        each for each in table.constraints if isinstance(each, sa.CheckConstraint)
+    )
+    (index,) = table.indexes
+    assert [(c.name, c.nullable, c.primary_key) for c in columns] == [
+        (c.name, c.nullable, c.primary_key) for c in table.columns
+    ]
+    assert (check.name, str(check.sqltext)) == (
+        model_check.name,
+        str(model_check.sqltext),
+    )
+    op.create_index.assert_called_once_with(
+        index.name, table.name, [each.name for each in index.columns], unique=True
+    )
