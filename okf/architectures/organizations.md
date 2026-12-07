@@ -12,6 +12,10 @@ depends_on: []
 covers:
   - "services/api/migrations/versions/20261203_organizations.py"
   - "services/api/migrations/versions/20261203_organizations_launch_cols.py"
+  - "services/api/migrations/versions/20261207_organization_invitations.py"
+  - "services/api/src/ge_api/routers/organizations.py"
+  - "services/api/src/ge_api/services/organizations.py"
+  - "services/api/tests/test_organization_members.py"
   - "services/api/tests/test_organizations_identity.py"
   - "services/api/tests/test_organizations_launch_cols.py"
   - "packages/ge-core/tests/test_organizations_metering_label.py"
@@ -24,6 +28,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/analyses.py"
   - resource: "services/api/src/ge_api/db/tables/compute_usage.py"
   - resource: "services/api/src/ge_api/services/identity.py"
+  - resource: "services/api/src/ge_api/services/workos_users.py"
 ---
 
 # Billing organizations
@@ -36,8 +41,8 @@ share a table, enum, Batch label, ledger prefix, or URL segment.
 
 | Surface | Billing organization | Task org (`task-orgs.md`) |
 | --- | --- | --- |
-| Tables | `organizations`, `organization_members` | `orgs`, `org_members` |
-| Models | `Organization`, `OrganizationMember` | `Org`, `OrgMember` |
+| Tables | `organizations`, `organization_members`, `organization_invitations` | `orgs`, `org_members` |
+| Models | `Organization`, `OrganizationMember`, `OrganizationInvitation` | `Org`, `OrgMember` |
 | Postgres enums | `organization_kind`, `organization_role` | none (`TEXT` check) |
 | Key / FK column | `organization_id` (UUID) | `org` (slug) |
 | GCP Batch label | `ge-organization` (step 2) | none |
@@ -52,8 +57,8 @@ share a table, enum, Batch label, ledger prefix, or URL segment.
   A partial unique index (`uq_organizations_personal_owner`) guarantees at most
   one `personal` organization per `created_by` user, and a check constraint
   (`ck_organizations_personal_has_creator`) forbids a `NULL` `created_by`.
-- `shared`: multi-user customer organization (management UI/routes arrive in
-  step 3).
+- `shared`: multi-user customer organization, made and managed through the
+  `/organizations` routes (step 3, below).
 - `internal`: singleton platform organization (`Standard Environments`),
   enforced by `uq_organizations_internal_singleton`. `created_by` is nullable
   so the migration seeds it cleanly even on an empty `users` table.
@@ -83,8 +88,9 @@ There is no separate `billing` role (principal decision, 2026-12-03).
   for every `admin` (`owner`) and `dev` (`member`) as of migration time. Later
   role changes do not sync `organization_members` in PR A; step 2's
   `launch_organization(user_id)` routes `admin`/`dev` launches directly by
-  current `users.role`, and step 3 adds membership management. All four backfill
-  statements are idempotent (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
+  current `users.role`, and step 3's membership routes refuse to change the
+  `internal` organization. All four backfill statements are idempotent
+  (`WHERE NOT EXISTS` / `ON CONFLICT DO NOTHING`).
 
 ## Launch attribution and backfill (step 2, PR B)
 
@@ -153,11 +159,63 @@ can itemize by user name.
   pre-PR-C rows retain `user:<id>` while post-deploy `billed`/`allocated` rows
   for the same attempt post to `organization:<id>`.
 
-## Rollout boundary (step 3)
+## Members and invitations (step 3, STA-65)
 
-No request body accepts `organization_id` yet (ID-01 holds). Step 3 adds
-`/organizations` management routes, the launch chooser, organization-visible
-runs in v1, Settings → Compute usage grouping by organization, per-user invoice
-line items, and a billing Settings tab at `settings?section=organizations`. That
+`services/api/src/ge_api/routers/organizations.py` answers a browser session only;
+an API key gets 403 (`deps.require_session`).
+
+| Route | Who may call it | What it does |
+| --- | --- | --- |
+| `GET /organizations` | any account | Lists the caller's organizations, and the invitations sent to their stored email |
+| `POST /organizations` | any account | Creates a `shared` organization the caller owns |
+| `GET /organizations/{id}/members` | any member | Lists members by name, never email, and pending invitations with their email |
+| `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
+| `DELETE /organizations/{id}/invitations/{invitation_id}` | an owner | Withdraws an invitation |
+| `POST /organizations/invitations/{invitation_id}/accept` | the invited account | Joins |
+| `PUT /organizations/{id}/members/{user_id}` | an owner | Changes a role |
+| `DELETE /organizations/{id}/members/{user_id}` | an owner, or that member | Removes a member, or leaves |
+
+Someone outside the organization gets 404, the same as for one that does not exist.
+A 409 with the reason refuses:
+
+- every membership change to a `personal` or `internal` organization;
+- an owner's change made by a plain member;
+- an email that is already invited or already a member;
+- an email with no account, unless the platform owner invites it (below);
+- a removal, a departure or a role change that would leave no owner who can sign in
+  (`can_sign_in()`).
+
+**The last owner.** Each change to an organization first locks its `organizations`
+row (`FOR NO KEY UPDATE`), then reads the caller's role and the owners. When two
+owners remove each other at once, the second waits for the first to commit and is
+judged on what is left. That lock does not block the foreign key check a launch makes.
+
+**Pending invitations** are rows of `organization_invitations`, one per organization
+and lowercased email, and do not expire. `people_invitations` cannot hold them,
+because its sync deletes accepted rows. Joining and withdrawing both delete the row,
+so only one of them can take it.
+
+**Joining needs an email WorkOS has verified.** `email_verified` comes from WorkOS's
+user record, and anything but a literal `true` counts as unverified. The invitation is
+matched to the email in that same record.
+
+- A brand-new account joins during its first sign-in, which already makes that lookup.
+  If the lookup fails, sign-in still works and the invitation stays pending.
+- An existing account accepts the invitation, and the lookup runs then. Accepting
+  answers 403 when the email is unverified, 404 when the invitation is for another
+  email, and 503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`).
+  It never changes a role the account already has.
+
+**Accounts stay invite-only** ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
+When the platform owner invites an email with no account, to an organization they own,
+the route also sends the WorkOS invitation People sends, unless one is still open.
+Withdrawing the organization's invitation does not revoke that one; People does.
+
+## Rollout boundary
+
+No request body accepts `organization_id` yet (ID-01 holds), and Zero does not publish
+the organization tables. Still to come: the Zero publication, the launch chooser,
+organization-visible runs, Settings → Compute usage grouping by organization, per-user
+invoice line items, and a billing Settings tab at `settings?section=organizations`. That
 URL still opens the task-org tab, now named Settings → Task orgs (section id
 `task-orgs`, `okf/architectures/task-orgs.md`), until the billing tab ships.

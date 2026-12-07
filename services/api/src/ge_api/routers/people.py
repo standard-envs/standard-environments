@@ -85,7 +85,8 @@ _INVITATION_ERRORS: dict[int | str, dict[str, Any]] = {
 }
 
 
-async def _workos[T](call: Awaitable[T]) -> T:
+async def workos_call[T](call: Awaitable[T]) -> T:
+    """WorkOS's answer, or its refusal as a 400 and its outage as a 503."""
     try:
         return await call
     except InvitationRefused as exc:
@@ -107,7 +108,7 @@ async def read_invitations(
     """List WorkOS's pending invitations and store that list for the replica."""
     del principal
     captured = await invitation_epoch(session)
-    pending = await _workos(invitations.pending())
+    pending = await workos_call(invitations.pending())
     await store_pending_list(
         session,
         services.settings.identity,
@@ -135,7 +136,7 @@ async def send_invitation(
 ) -> InvitationRead:
     """Send one invitation and store it so the owner's replica shows it."""
     del principal
-    sent = await _workos(invitations.send(body.email.strip()))
+    sent = await workos_call(invitations.send(body.email.strip()))
     await store_invitation(
         session,
         sent,
@@ -161,7 +162,7 @@ async def resend_invitation(
 ) -> InvitationRead:
     """Resend one invitation and store the row WorkOS returned."""
     del principal
-    sent = await _workos(invitations.resend(invitation_id))
+    sent = await workos_call(invitations.resend(invitation_id))
     await store_invitation(
         session,
         sent,
@@ -187,7 +188,7 @@ async def revoke_invitation(
 ) -> InvitationRead:
     """Revoke one invitation and drop it from the stored pending list."""
     del principal
-    sent = await _workos(invitations.revoke(invitation_id))
+    sent = await workos_call(invitations.revoke(invitation_id))
     await store_invitation(
         session,
         sent,

@@ -52,6 +52,8 @@ STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src
 
 STA-473 (2026-12-05) adds seven operations tagged `mcp-catalog`; since STA-475 (2026-12-07) `web/src/data/mcp-catalog-client.ts` calls the six read routes, so the list, detail and tree reads are `page-read`, the file and archive reads stay `file-or-stream` with `files` listed, and the admin push `POST /mcp-catalog/servers` stays `write` with empty `files`. [MCP server catalogue](mcp-catalog.md)
 
+STA-65 (2026-12-07) adds eight operations tagged `organizations`: two `api-read` and six `write`. No `web/src/data` file calls them until the organizations page exists. [Billing organizations](organizations.md)
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

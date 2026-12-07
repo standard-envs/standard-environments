@@ -19,6 +19,8 @@ from ge_api.main import _apply_private_cache_boundary
         "/settings/profile",
         "/identity",
         "/identity/me",
+        "/organizations",
+        "/organizations/1/members",
         "/health/whoami",
     ],
 )
@@ -44,7 +46,13 @@ def test_principal_edge_paths_are_private(method: str, path: str) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/administrator", "/settings-extra", "/identity-other", "/health/whoami-extra"],
+    [
+        "/administrator",
+        "/settings-extra",
+        "/identity-other",
+        "/organizations-x",
+        "/health/whoami-extra",
+    ],
 )
 def test_nearby_public_paths_are_unchanged(path: str) -> None:
     """Do not apply private cache headers to unrelated prefixes."""

@@ -131,7 +131,12 @@ from ge_core.models.trial import (
     RewardStatus,
     validate_reward_outcome,
 )
-from ge_core.ports.identity import Capability, Role
+from ge_core.ports.identity import (
+    Capability,
+    OrganizationKind,
+    OrganizationRole,
+    Role,
+)
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -1113,6 +1118,91 @@ class OrgGithubLink(BaseModel):
     """Link the org to one of the owner's GitHub Organizations, or null to unlink."""
 
     github_login: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class OrganizationRead(BaseModel):
+    """A billing organization the caller belongs to, and their role in it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    organization_id: UUID
+    name: str
+    kind: OrganizationKind
+    role: OrganizationRole
+
+
+class ReceivedInvitationRead(BaseModel):
+    """An invitation the caller can accept."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    invitation_id: UUID
+    organization_id: UUID
+    organization_name: str
+    role: OrganizationRole
+    created_at: datetime
+
+
+class OrganizationsRead(BaseModel):
+    """The caller's organizations, and the invitations sent to their email."""
+
+    organizations: list[OrganizationRead]
+    invitations: list[ReceivedInvitationRead]
+
+
+class OrganizationCreate(BaseModel):
+    """Name a new shared organization."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class OrganizationMemberRead(BaseModel):
+    """One member, by name and never by email."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: str
+    display_name: str | None
+    role: OrganizationRole
+
+
+class OrganizationInvitationRead(BaseModel):
+    """One pending invitation, as the organization's members see it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    invitation_id: UUID
+    email: str
+    role: OrganizationRole
+    created_at: datetime
+
+
+class OrganizationMembersRead(BaseModel):
+    """Who is in an organization, and who is invited to it."""
+
+    members: list[OrganizationMemberRead]
+    invitations: list[OrganizationInvitationRead]
+
+
+class OrganizationInvitationCreate(BaseModel):
+    """Invite one email to a shared organization, in a role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Annotated[
+        str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=3)
+    ]
+    role: OrganizationRole
+
+
+class OrganizationMemberUpdate(BaseModel):
+    """A member's new role."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: OrganizationRole
 
 
 class RepoSetBenchmarkRead(BaseModel):

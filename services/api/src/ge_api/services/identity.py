@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,6 +18,7 @@ from ge_api.db.tables.identity import (
     Identity,
     IdentityDeletion,
     Organization,
+    OrganizationInvitation,
     OrganizationMember,
     SessionRevocation,
     User,
@@ -131,6 +132,51 @@ async def ensure_personal_organization(session: AsyncSession, user_id: str) -> N
             ]
         )
     )
+
+
+async def join_invited_organizations(
+    session: AsyncSession,
+    user_id: str,
+    verified_email: str,
+    *,
+    invitation_id: UUID | None = None,
+) -> list[UUID]:
+    """Turn the email's invitations, or just *invitation_id*, into memberships.
+
+    Deleting the row claims it, so a revoke or a second accept finds nothing."""
+    taken = sa.delete(OrganizationInvitation).where(
+        OrganizationInvitation.email == verified_email
+    )
+    if invitation_id is not None:
+        taken = taken.where(OrganizationInvitation.invitation_id == invitation_id)
+    invitations = (
+        await session.execute(
+            taken.returning(
+                OrganizationInvitation.organization_id, OrganizationInvitation.role
+            )
+        )
+    ).all()
+    if invitations:
+        await session.execute(
+            pg_insert(OrganizationMember)
+            .values(
+                [
+                    {
+                        "organization_id": organization_id,
+                        "user_id": user_id,
+                        "role": role,
+                    }
+                    for organization_id, role in invitations
+                ]
+            )
+            .on_conflict_do_nothing(
+                index_elements=[
+                    OrganizationMember.organization_id,
+                    OrganizationMember.user_id,
+                ]
+            )
+        )
+    return [organization_id for organization_id, _ in invitations]
 
 
 async def _create_identity(
@@ -386,6 +432,7 @@ class DatabasePrincipalRepository:
     ) -> Principal | None:
         """Map the identity to its account, creating one on first sign-in."""
         principal = None
+        created = False
         revoked = (
             _session_revoked(provider, session_id) if session_id is not None else None
         )
@@ -403,11 +450,12 @@ class DatabasePrincipalRepository:
                 )
                 if blocked:
                     return None
+                created = user_id is None
                 user = (
                     await _create_identity(
                         session, provider, subject, email, session_revoked=revoked
                     )
-                    if user_id is None
+                    if created
                     else await session.get(User, user_id)
                 )
                 if user is None:
@@ -465,6 +513,10 @@ class DatabasePrincipalRepository:
                     lookup_email=lookup_email,
                     session_revoked=revoked,
                 )
+                if created and profile.verified_email is not None:
+                    await join_invited_organizations(
+                        session, user_id, profile.verified_email
+                    )
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(
                 session, user_id, session_revoked=revoked

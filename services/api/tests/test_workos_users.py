@@ -134,3 +134,28 @@ async def test_timeout_returns_without_identity_data(monkeypatch):
 
     # Reserve three seconds for database and HTTP overhead inside the web's 10s abort.
     assert sum(requested_deadlines) + _JWKS_DEADLINE_SECONDS <= 7
+
+
+@pytest.mark.parametrize(
+    ("answer", "verified"),
+    [
+        ({"email_verified": True}, "alice@example.com"),
+        ({"email_verified": False}, None),
+        ({"email_verified": None}, None),
+        ({"email_verified": "true"}, None),
+        ({"email_verified": 1}, None),
+        ({}, None),
+    ],
+)
+async def test_only_a_literal_true_verifies_the_email(answer, verified):
+    """Any other answer leaves the email unverified and still keeps the profile."""
+
+    def reply(request):
+        """Return the profile with the selected verification answer."""
+        user = {"id": "user_alice", "email": "Alice@Example.com", "first_name": "Al"}
+        return httpx.Response(200, json=user | answer)
+
+    client = WorkOSUsers("secret", "provider", transport=httpx.MockTransport(reply))
+    profile = await client.get("provider", "user_alice")
+    assert profile.verified_email == verified
+    assert (profile.email, profile.first_name) == ("Alice@Example.com", "Al")

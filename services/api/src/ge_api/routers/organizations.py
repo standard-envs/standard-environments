@@ -1,0 +1,224 @@
+"""Billing organizations: create a shared one, invite people to it and set their roles.
+Every route takes a browser session, since membership outlives an API key (TM-01)."""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Request, status
+
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    DbSession,
+    SessionUser,
+    WorkOSProfiles,
+    get_workos_invitations,
+)
+from ge_api.routers.people import workos_call
+from ge_api.schemas import (
+    OrganizationCreate,
+    OrganizationInvitationCreate,
+    OrganizationInvitationRead,
+    OrganizationMembersRead,
+    OrganizationMemberUpdate,
+    OrganizationRead,
+    OrganizationsRead,
+)
+from ge_api.services import organizations
+from ge_api.services.organizations import OrganizationNotFound, OrganizationRefused
+from ge_api.services.people import invitation_pending, store_invitation
+
+router = APIRouter(prefix="/organizations", tags=["organizations"])
+
+_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"description": "The caller is not in that organization, or it does not exist"}
+}
+_REFUSALS: dict[int | str, dict[str, Any]] = {
+    **_NOT_FOUND,
+    409: {"description": "The caller may not make that change; the detail says why"},
+}
+
+
+def _refused(exc: OrganizationNotFound | OrganizationRefused) -> HTTPException:
+    """404 for what the caller may not see, 409 for a change they may not make."""
+    code = (
+        status.HTTP_404_NOT_FOUND
+        if isinstance(exc, OrganizationNotFound)
+        else status.HTTP_409_CONFLICT
+    )
+    return HTTPException(status_code=code, detail=str(exc))
+
+
+@router.get("")
+async def read_organizations(
+    session: DbSession, principal: SessionUser
+) -> OrganizationsRead:
+    """The caller's organizations, and the invitations they can accept."""
+    return await organizations.list_organizations(session, principal.user_id)
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_organization(
+    body: OrganizationCreate, session: DbSession, principal: SessionUser
+) -> OrganizationRead:
+    """Create a shared organization, which the caller owns."""
+    return await organizations.create_organization(
+        session, principal.user_id, body.name
+    )
+
+
+@router.get("/{organization_id}/members", responses=_NOT_FOUND)
+async def read_organization_members(
+    organization_id: UUID, session: DbSession, principal: SessionUser
+) -> OrganizationMembersRead:
+    """The organization's members and pending invitations; any member's read."""
+    try:
+        return await organizations.list_members(
+            session, principal.user_id, organization_id
+        )
+    except OrganizationNotFound as exc:
+        raise _refused(exc) from exc
+
+
+@router.post(
+    "/{organization_id}/invitations",
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        **_REFUSALS,
+        400: {"description": "WorkOS refused to invite that email"},
+        503: {
+            "description": "WorkOS is unreachable, unconfigured or rejected GE's key"
+        },
+    },
+)
+async def invite_to_organization(
+    organization_id: UUID,
+    body: OrganizationInvitationCreate,
+    request: Request,
+    session: DbSession,
+    principal: SessionUser,
+    services: CoreServices,
+    api: ApiConfig,
+) -> OrganizationInvitationRead:
+    """Invite an email. Accounts are invite-only (ADR-0010), so only the platform owner
+    may invite one with no account, and WorkOS then emails it an invitation."""
+    caller = principal.user_id
+    try:
+        if not await organizations.check_invite(
+            session, caller, organization_id, body.email
+        ):
+            if not principal.is_owner:
+                raise OrganizationRefused("no account uses that email yet")
+            if not await invitation_pending(session, body.email):
+                client = get_workos_invitations(request)
+                await store_invitation(
+                    session,
+                    await workos_call(client.send(body.email)),
+                    identity=services.settings.identity,
+                    interval_seconds=api.identity_sync_interval_seconds,
+                )
+                # The email has gone out, so a refusal below must not undo its record.
+                await session.commit()
+        return await organizations.invite(
+            session, caller, organization_id, body.email, body.role
+        )
+    except (OrganizationNotFound, OrganizationRefused) as exc:
+        raise _refused(exc) from exc
+
+
+@router.delete(
+    "/{organization_id}/invitations/{invitation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_REFUSALS,
+)
+async def revoke_organization_invitation(
+    organization_id: UUID,
+    invitation_id: UUID,
+    session: DbSession,
+    principal: SessionUser,
+) -> None:
+    """Withdraw an invitation; its WorkOS invitation, if any, stays with People."""
+    try:
+        await organizations.revoke_invitation(
+            session, principal.user_id, organization_id, invitation_id
+        )
+    except (OrganizationNotFound, OrganizationRefused) as exc:
+        raise _refused(exc) from exc
+
+
+@router.post(
+    "/invitations/{invitation_id}/accept",
+    responses={
+        403: {"description": "WorkOS has not verified the caller's email"},
+        404: {"description": "No such invitation to the caller's verified email"},
+        503: {"description": "WorkOS is unreachable or unconfigured"},
+    },
+)
+async def accept_organization_invitation(
+    invitation_id: UUID,
+    session: DbSession,
+    principal: SessionUser,
+    workos: WorkOSProfiles,
+) -> OrganizationRead:
+    """Join with the email WorkOS says is verified now, not one stored or in a token."""
+    subject = await organizations.identity_subject(
+        session, principal.user_id, workos.provider
+    )
+    profile = await workos.get(workos.provider, subject) if subject else None
+    if profile is None:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "WorkOS could not confirm your email"
+        )
+    if profile.verified_email is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "verify your email before joining"
+        )
+    try:
+        return await organizations.accept_invitation(
+            session, principal.user_id, invitation_id, profile.verified_email
+        )
+    except OrganizationNotFound as exc:
+        raise _refused(exc) from exc
+
+
+@router.put(
+    "/{organization_id}/members/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_REFUSALS,
+)
+async def set_organization_member_role(
+    organization_id: UUID,
+    user_id: str,
+    body: OrganizationMemberUpdate,
+    session: DbSession,
+    principal: SessionUser,
+) -> None:
+    """Make a member an owner or a plain member; an owner's act."""
+    try:
+        await organizations.set_member_role(
+            session, principal.user_id, organization_id, user_id, body.role
+        )
+    except (OrganizationNotFound, OrganizationRefused) as exc:
+        raise _refused(exc) from exc
+
+
+@router.delete(
+    "/{organization_id}/members/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses=_REFUSALS,
+)
+async def remove_organization_member(
+    organization_id: UUID,
+    user_id: str,
+    session: DbSession,
+    principal: SessionUser,
+) -> None:
+    """Remove a member, an owner's act, or leave by naming yourself."""
+    try:
+        await organizations.remove_member(
+            session, principal.user_id, organization_id, user_id
+        )
+    except (OrganizationNotFound, OrganizationRefused) as exc:
+        raise _refused(exc) from exc
