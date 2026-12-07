@@ -124,14 +124,14 @@ Rules to remember:
 flowchart TD
   gate["pre-push gate: bounded_suite.py lane n<br/>(holds slot n of ten)"] -->|"exports PYTEST_XDIST_WORKER=gwN"| rootc
   rootc["root conftest.py pytest_configure<br/>accepts only gw plus digits, sets GE_TEST_WORKER_SUFFIX=_gwN"] --> test
-  test["each test mocks the session<br/>no database: STA-107 removed the database fixtures"] --> fx["shared fixtures from ge_api.testing:<br/>as_user headers, bundle_storage in tmp_path"]
+  test["each test mocks the session<br/>no database: STA-107 removed the database fixtures"] --> fx["from ge_api.testing:<br/>bundle_storage fixture in tmp_path, as_user() helper for headers"]
   env["GE_API_TEST_DATABASE_URL<br/>left exactly as the caller set it"] -.-> test
 ```
 
 - Tests use no database: STA-107 removed the `database_url`, `migrated_database` and `session` fixtures, so a test mocks the session (CLAUDE.md Tests rules 5 and 9).
 - The gate gives each lane the worker id `gw<n>` of the slot it holds. The root `conftest.py` `pytest_configure` refuses any other form and puts `_gw<n>` in `GE_TEST_WORKER_SUFFIX`.
 - A lane leaves `GE_API_TEST_DATABASE_URL` as you set it and exports no database name of its own.
-- `services/api/tests/conftest.py` imports its fixtures by name from `ge_api.testing`, such as `as_user` (headers that authenticate as a dev user) and `bundle_storage` (a `LocalFileStorage` in `tmp_path`).
+- `services/api/tests/conftest.py` imports its fixtures by name from `ge_api.testing`, such as `bundle_storage` (a `LocalFileStorage` in `tmp_path`) and `bundle_dir`. A test takes a fixture as an argument, and pytest injects it. `as_user` is not a fixture: it is a plain helper function, so a test imports it and calls `as_user("<user id>")` to get the headers that authenticate as a dev user.
 - The shared Cloud SQL named in `.env` is never touched by tests (Database rules 1 and 2).
 
 ## What cannot run on Windows (measured)
@@ -162,7 +162,7 @@ flowchart TD
 5. `okf/coverage-policy.json` and the frontmatter of `okf/architectures/run-submission.md`.
 6. `packages/ge-okf/src/ge_okf/impact.py:414 check_impact` and `attestations.py`.
 7. One recent file in `okf/attestations/`, e.g. `2026-10-16-task-qa-review-coverage-700236.yaml`.
-8. `services/api/tests/conftest.py`, then the fixtures it imports from `services/api/src/ge_api/testing.py` (`as_user`, `bundle_storage`).
+8. `services/api/tests/conftest.py`, then the fixtures it imports from `services/api/src/ge_api/testing.py` (`bundle_storage`, `bundle_dir`) and the `as_user` helper that tests import from that file.
 9. `scripts/review_receipt.py:27-70, :338`.
 
 ## Try it
