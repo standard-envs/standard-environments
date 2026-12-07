@@ -358,19 +358,24 @@ class _StubWorld:
     """In-memory stand-in for `catalog.World` with no SQLite database."""
 
     def __init__(self, database: Any, config: dict[str, Any]) -> None:
+        """Record allowed operation names with no backing SQLite database."""
         self.turn = 0
         self._operations = set(config["operations"])
 
     def state(self) -> dict[str, Any]:
+        """Return an empty world state snapshot for the current turn."""
         return {"lists": [], "members": [], "turn": self.turn, "page_edits": [], "summaries": {}}
 
     def latest_list(self) -> None:
+        """Return no active proposed list."""
         return None
 
     def user_replied(self) -> None:
+        """Advance the simulated turn counter."""
         self.turn += 1
 
     def call(self, operation: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """Accept allowed operations and mirror the catalog's unknown-tool error otherwise."""
         if operation not in self._operations:
             return {"error": "Unknown Benchmark builder tool"}
         return {"ok": True}
@@ -390,7 +395,7 @@ def _load_real_server(world_dir: Path, tmp_path: Path, monkeypatch: pytest.Monke
 def test_real_fastmcp_registers_tools_logs_unlisted_refuses_extra_and_serves_health(
     tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`main()` registers real schemas, `strict=False` logs unlisted ops, extra args fail, and `/health` returns 200."""
+    """`main()` registers real schemas, unlisted ops reach `ge` and log, extra args fail, and `/health` returns 200."""
     world_dir = tmp_path / "world"
     shutil.copytree(_folders(tasks)[0] / "environment" / "world", world_dir)
     sidecar = _load_real_server(world_dir, tmp_path, monkeypatch)
@@ -403,6 +408,7 @@ def test_real_fastmcp_registers_tools_logs_unlisted_refuses_extra_and_serves_hea
         ]
 
         async def exercise() -> None:
+            """Verify tool listing, unlisted-op logging, extra-arg rejection, and ask_user over FastMCP."""
             async with Client(sidecar.mcp) as client:
                 listed = {tool.name: tool for tool in await client.list_tools()}
                 assert set(listed) == {"ge", "ask_user"}
