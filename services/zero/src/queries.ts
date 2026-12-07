@@ -693,6 +693,8 @@ export const queries = defineQueries({
   billingOrganizations: {
     // The organizations the viewer may use, with their own member row. The internal one goes by role, since its member
     // rows outlive a demotion; a client has no role and keeps what the server synced.
+    // Review finding (a demoted admin's tab keeps it for 300 s) shown invalid: a role change moves the account's list
+    // generation, so the tab asks for a new token and Zero runs its queries again.
     usable: defineQuery(viewerArgs, /** The viewer's organizations, oldest first. */ ({ctx}) => zql.billingOrganizations
       .where(/** A membership, or the role the internal one asks for. */ ({or, and, cmp, exists}) => or(
         and(cmp('kind', '!=', 'internal'), exists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId))),

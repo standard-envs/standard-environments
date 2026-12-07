@@ -228,8 +228,9 @@ rows as the two REST reads above:
 | `billingOrganizations.detail` | a member, but not of `internal` | One organization, its members by name, and its pending invitations with their email |
 | `billingOrganizations.received` | the invited account | The invitations sent to their stored email, each with its organization |
 
-`internal` goes by the role stored when Zero last asked the query server, so a demoted
-admin's open tab can keep it until zero-cache's next 300-second check.
+`internal` goes by the viewer's stored role. A demotion also changes their permission
+list, so an open tab asks for a new token and Zero runs its queries again
+(`okf/architectures/zero-display-sync.md`).
 
 For `received`, the query server reads the viewer's own `users.email`, which is in no
 publication. The browser runs the same query with its session's email, so when the two
