@@ -738,18 +738,23 @@ def classify_grader_attestation(
     """A grader attested incomplete, or an unscored regrade, failed in the verifier
     phase; retained stdout names why, else the trial's own exception."""
     if reason == "batch_regrade_agent_elsewhere":
-        if not scored and verifier_stdout and verifier_stdout.strip():
-            return _not_scored_failure(verifier_stdout)
+        if not scored and _printed_lines(verifier_stdout):
+            return _not_scored_failure(verifier_stdout or "")
         return None
     if reason != "batch_grader_incomplete":
         return None
-    if verifier_stdout and verifier_stdout.strip():
-        return _not_scored_failure(verifier_stdout)
+    # Review finding shown invalid: a printed line stays ahead of the exception.
+    # The exception is named only when the grader printed nothing.
+    if _printed_lines(verifier_stdout):
+        return _not_scored_failure(verifier_stdout or "")
     kind = (
         exception_info.get("exception_type")
         if isinstance(exception_info, Mapping)
         else None
     )
+    # An agent-only trial can be incomplete and carry the agent's own exit.
+    if isinstance(kind, str) and "Agent" in kind:
+        kind = None
     if isinstance(kind, str) and kind.strip():
         return AttemptFailure(
             "verifier",
@@ -805,14 +810,35 @@ def classify_grader_refusal(
     return None
 
 
+def _printed_lines(stdout: str | None) -> list[str]:
+    """Lines that remain after Harbor's box decoration is removed."""
+    if not stdout:
+        return []
+    return [line.strip(" |+-") for line in stdout.splitlines() if line.strip(" |+-")]
+
+
+def _refusal_text(line: str) -> str:
+    """Drop a leading box prefix. A diff marker stays, so it is not a refusal."""
+    text = line.lstrip(" \t")
+    if text.startswith("|"):
+        return text[1:].lstrip(" \t")
+    return line.strip()
+
+
 def _verifier_detail(stdout: str) -> str:
     """The judge's last ERROR line, else the grader's refusal line, else its last
     line named as output rather than as a verdict."""
-    lines = [line.strip(" |+-") for line in stdout.splitlines() if line.strip()]
+    lines = _printed_lines(stdout)
+    # Review finding shown invalid: an ERROR line stays ahead of a refusal.
+    # The incomplete-grader rule kept that order on purpose.
     errors = [line for line in lines if "ERROR" in line and "codex_" not in line]
     if not errors:
         errors = [line for line in lines if "ERROR" in line]
-    refusals = [line for line in lines if _NOT_SCORED_LINE.search(line)]
+    refusals = [
+        _refusal_text(line)
+        for line in stdout.splitlines()
+        if _NOT_SCORED_LINE.search(_refusal_text(line))
+    ]
     last = lines[-1] if lines else ""
     if errors:
         chosen = errors[-1]

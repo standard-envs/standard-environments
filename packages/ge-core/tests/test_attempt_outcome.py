@@ -2465,3 +2465,69 @@ def test_a_batch_grader_names_a_judge_credential_without_a_refusal_line() -> Non
     assert failure is not None
     assert failure.code == JUDGE_CREDENTIAL_UNUSABLE
     assert failure.retryable is False
+
+
+def test_a_table_border_is_not_stored_as_a_verifier_refusal() -> None:
+    """A border that strips to nothing is not `[verifier] NOT SCORED`."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    borders = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="+------+------+\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "timed out after 600 seconds",
+        },
+    )
+    assert borders is not None
+    assert borders.message == (
+        "batch grader did not score: VerifierTimeoutError: timed out after 600 seconds"
+    )
+    table = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=(
+            "running checks\n+-------+------+\n| a | 1 |\n+-------+------+\n"
+        ),
+    )
+    assert table is not None
+    assert table.message == "grader did not score; its last output: a | 1"
+    assert (
+        classify_grader_attestation(
+            "batch_regrade_agent_elsewhere", verifier_stdout="+------+\n"
+        )
+        is None
+    )
+
+
+def test_a_diff_line_is_not_the_graders_refusal() -> None:
+    """A quoted `- NOT SCORED` line is not the grader's own refusal."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="- NOT SCORED: no answer\ncrash\n",
+    )
+    assert failure is not None
+    assert failure.message == "grader did not score; its last output: crash"
+    piped = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="  | NOT SCORED: rewardkit exited 1\n",
+    )
+    assert piped is not None
+    assert piped.message == "NOT SCORED: rewardkit exited 1"
+
+
+def test_an_agent_exit_is_not_named_as_the_graders_exception() -> None:
+    """An agent-only incomplete trial can carry the agent's own exception."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=None,
+        exception_info={
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "exit 1",
+        },
+    )
+    assert failure is not None
+    assert failure.message == "batch grader did not score"

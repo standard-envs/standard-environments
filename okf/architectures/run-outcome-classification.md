@@ -716,11 +716,13 @@ Rules that keep it honest:
   ingested under the older stamp. Any non-empty stdout is named. The detail
   prefers an ERROR line, then a `[<grader>] NOT SCORED`, line-start `NOT SCORED`,
   or `HARD FAIL` line (plus the exception that ends a traceback). When none of
-  those is present the message is `grader did not score; its last output:`
-  plus that line, including a regrade and a verifier outside Batch. The generic
-  `batch grader did not score` stays only when there is no stdout and the loaded
-  trial has no exception type. When stdout is absent the message is
-  `batch grader did not score:` plus that type and its recorded message.
+  those is present, an incomplete Batch grader or an unscored regrade says
+  `grader did not score; its last output:` plus that line. A verifier outside
+  Batch still needs a refusal line. A regrade that printed nothing is not given
+  either message. The generic `batch grader did not score` stays when an
+  incomplete grader printed nothing and the trial has no exception type, or the
+  type is the agent's own exit. Otherwise that message is
+  `batch grader did not score:` plus the type and its recorded message.
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.
