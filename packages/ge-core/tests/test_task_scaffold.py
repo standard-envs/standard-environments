@@ -6,6 +6,7 @@ import importlib
 import importlib.util
 import re
 import tomllib
+from pathlib import Path
 
 import pytest
 
@@ -74,7 +75,7 @@ def test_scaffold_is_deterministic_and_pinned_to_the_harbor_contract() -> None:
     assert b"harbor-canary GUID" in files["instruction.md"].data
     assert b"echo done > /app/output.txt" in files["solution/solve.sh"].data
     assert files["tests/test.sh"].data.endswith(b"exec ge-rewardkit /tests\n")
-    assert b"\nFROM ge-verifier:0.4.6\n" in files["tests/Dockerfile"].data
+    assert b"\nFROM ge-verifier:0.4.7\n" in files["tests/Dockerfile"].data
     assert not [
         path for path in files if path.startswith("tests/") and path.endswith(".toml")
     ]
@@ -305,3 +306,12 @@ def test_a_canary_line_cut_by_the_read_cap_is_not_matched(tmp_path) -> None:
     (tmp_path / "instruction.md").write_bytes(filler + line.encode() + b" bogus\n")
 
     assert not module.instruction_has_canary(tmp_path)
+
+
+def test_default_verifier_image_is_the_flagless_build_tag() -> None:
+    """A build with no `--image-version` stamps the tag the scaffold writes."""
+    dockerfile = Path(__file__).resolve().parents[3] / "images/verifier/Dockerfile"
+    stamped = re.search(r"^ARG IMAGE_VERSION=(\S+)$", dockerfile.read_text(), re.M)
+    assert stamped
+    default = _scaffold_module().DEFAULT_VERIFIER_IMAGE
+    assert default == f"ge-verifier:{stamped.group(1)}"
