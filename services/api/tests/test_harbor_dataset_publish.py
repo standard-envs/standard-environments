@@ -726,3 +726,153 @@ def test_taxonomy_evidence_expectation_is_the_same_for_every_dataset_version(
     assert taxonomy_evidence_expectation(
         task, tmp_path, republished
     ) == taxonomy_evidence_expectation(task, tmp_path, first)
+
+
+async def test_publish_locked_inherits_earliest_sibling_source_published_at(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dateless new version inherits the earliest non-null sibling source date."""
+    validated = _validated_import(with_task=False)
+    assert validated.manifest.provenance.source_published_at is None
+    sibling_date = datetime(2025, 4, 22, 1, 10, 50, tzinfo=UTC)
+    added: list[object] = []
+
+    session = AsyncMock(spec=AsyncSession)
+    session.add = Mock(side_effect=added.append)
+    session.scalar = AsyncMock(return_value=sibling_date)
+
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.publication_families_for_name",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.returned_fork_families",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.lock_canonical_members",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
+        AsyncMock(),
+    )
+    monkeypatch.setattr("ge_api.services.lock_order.lock_families", AsyncMock())
+    monkeypatch.setattr(
+        publish_service, "index_prepared_bundles", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(publish_service, "mark_dataset_round_registry", Mock())
+    monkeypatch.setattr(publish_service, "project_then_mark", AsyncMock())
+    monkeypatch.setattr(publish_service, "refresh_listings", AsyncMock())
+    monkeypatch.setattr(publish_service, "_mark_publication_current", AsyncMock())
+
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+    uploaded = publish_service.UploadedDataset(components=(), tasks=(), objects=())
+
+    await publisher._publish_locked(
+        session,
+        validated,
+        uploaded,
+        PublicationPrecheck(duplicate=False, components=()),
+    )
+
+    publications = [
+        row for row in added if isinstance(row, CanonicalDatasetPublication)
+    ]
+    assert len(publications) == 1
+    assert publications[0].source_published_at == sibling_date
+    session.scalar.assert_awaited_once()
+    compiled = session.scalar.await_args.args[0].compile()
+    query_sql = str(compiled)
+    assert "min(" in query_sql.lower()
+    assert "canonical_dataset_publications.source_published_at IS NOT NULL" in query_sql
+    assert "canonical_dataset_publications.name =" in query_sql
+    assert list(compiled.params.values()) == [validated.manifest.dataset.name]
+
+
+async def test_publish_locked_keeps_manifest_source_published_at_without_sibling_lookup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An explicit manifest source date is written without querying siblings."""
+    base = _validated_import(with_task=False)
+    manifest_date = datetime(2026, 6, 5, tzinfo=UTC)
+    manifest = base.manifest.model_copy(
+        update={
+            "provenance": base.manifest.provenance.model_copy(
+                update={"source_published_at": manifest_date}
+            )
+        }
+    )
+    validated = ValidatedDatasetImport(
+        manifest=manifest,
+        manifest_bytes=manifest.model_dump_json().encode(),
+        manifest_digest=base.manifest_digest,
+        components=base.components,
+        tasks=base.tasks,
+        objects=base.objects,
+    )
+    added: list[object] = []
+
+    session = AsyncMock(spec=AsyncSession)
+    session.add = Mock(side_effect=added.append)
+    session.scalar = AsyncMock(return_value=FINISHED_AT)
+
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.publication_families_for_name",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.returned_fork_families",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.refresh_publication_run_counts",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.lock_canonical_members",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.refresh_canonical_task_counts",
+        AsyncMock(),
+    )
+    monkeypatch.setattr("ge_api.services.lock_order.lock_families", AsyncMock())
+    monkeypatch.setattr(
+        publish_service, "index_prepared_bundles", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(publish_service, "mark_dataset_round_registry", Mock())
+    monkeypatch.setattr(publish_service, "project_then_mark", AsyncMock())
+    monkeypatch.setattr(publish_service, "refresh_listings", AsyncMock())
+    monkeypatch.setattr(publish_service, "_mark_publication_current", AsyncMock())
+
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+    uploaded = publish_service.UploadedDataset(components=(), tasks=(), objects=())
+
+    await publisher._publish_locked(
+        session,
+        validated,
+        uploaded,
+        PublicationPrecheck(duplicate=False, components=()),
+    )
+
+    publications = [
+        row for row in added if isinstance(row, CanonicalDatasetPublication)
+    ]
+    assert len(publications) == 1
+    assert publications[0].source_published_at == manifest_date
+    session.scalar.assert_not_awaited()

@@ -52,7 +52,7 @@ A registered import can reuse a pinned predecessor when both verified inventorie
 | `dataset` | `name`, `version`, `title`, `description`, `domain`, `category`, and `source_revision` (`kind` is `git_commit`, `release`, `sha256` or `opaque`, plus `value`). |
 | `converter` | `name`, `version`, `source_commit` (40-hex or null) and `mapping_digest`. |
 | `harbor` | `version` and `source_commit`. |
-| `provenance` | `upstream` (https or urn), `license_expression`, `license_source`, `source_digest`, `source_published_at`, `notices`. |
+| `provenance` | `upstream` (https or urn), `license_expression`, `license_source`, `source_digest`, `source_published_at`, `notices`. When a republished manifest omits `source_published_at`, `PostgresDatasetPublisher._publish_locked` inherits the earliest non-null `source_published_at` from sibling publications of the same dataset name (`_resolve_source_published_at`). |
 | `tasks` | A list of task records. |
 | `apps` | A list of app records. |
 | `objects` | A list of stored objects: `digest`, `size_bytes`, `content_type`, and `kind` (`blob`, `layered_manifest`, `archive`, `evidence` or `diagnostic`). |
