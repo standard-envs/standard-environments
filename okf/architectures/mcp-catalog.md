@@ -34,4 +34,18 @@ Every route needs a signed-in caller (`CurrentUser`) and answers `Cache-Control:
 
 `POST /mcp-catalog/servers` is admin only (`Admin`). It takes a gzip tar body and the index columns as query parameters: `name`, `group`, `language` and `transport` are required, and `upstream`, `version_or_pin`, `tool_count` and `needs_credentials` are optional. It receives the body through `uploaded_archive`, the harness upload's own admission (two uploads per process, one per principal, 32 MiB, a 60-second body deadline), unpacks it and calls `ingest_server`. Every `ingest_server` refusal (a credential finding, an unsafe or empty archive, a slug another server holds, an empty slug, an out-of-range `tool_count`) answers 422 with the reason, and an oversized body answers 413 `Source archive exceeds 32 MiB`. The web bridge streams it as an upload route (`UPLOAD_ROUTES` and `uploadBodyLimit` in `web/src/lib/api-transport.ts`, and the `web/src/proxy.ts` matcher), so an API key can push up to 32 MiB through the site.
 
-The MCP catalogue pages (`/mcp` and `/mcp/[slug]`, added in STA-475) show the server list, source browser, file/archive downloads and `[[environment.mcp_servers]]` TOML template through `web/src/data/mcp-catalog-client.ts`; an automatic sync workflow and `se mcp push` (STA-474) build on `POST /mcp-catalog/servers`.
+The MCP catalogue pages (`/mcp` and `/mcp/[slug]`, added in STA-475) show the server list, source browser, file/archive downloads and `[[environment.mcp_servers]]` TOML template through `web/src/data/mcp-catalog-client.ts`. The automatic sync workflow and `se mcp push`/`pull` (M2, below) use these read routes and `POST /mcp-catalog/servers`.
+
+## M2: automatic sync and CLI
+
+`McpCatalogSyncWorkflow` runs one `mcp_catalog_sync` activity on `ge-dataset-publish`; the activity reads `GE_API_MCP_CATALOG_INDEX_ROOT` and calls the same `sync_catalog` loop as `ge-ingest mcp-catalog-sync`. `TemporalDatasetWorkflowClient.start_mcp_catalog_sync` starts it with the stable id `mcp-catalog-sync`, `USE_EXISTING` and `start_signal="ask"`, so a trigger during a run runs one more pass; `ge-ingest mcp-catalog-start` starts that workflow by hand. The activity returns the stored/unchanged/refused/failed tally and fails the workflow, naming the servers, when any failed. On 2026-12-06 one full
+local sync of the 93-row extract stored 89 servers, refused 4 credential-bearing ones and
+took 7.6 s cold (7.2 s unchanged); the same 16,270,799 archive bytes uploaded from beast
+to the CAS bucket in 1.8 s (9.2 MB/s), making 9.4 s end to end. The 2-minute activity
+timeout leaves about 12.7x.
+
+`se mcp push <dir>` scans the folder with the harness credential scan, packs it, and sends the gzip body to the admin `POST /mcp-catalog/servers` with the index fields as query parameters; `se mcp pull <slug> <dir>` downloads `/mcp-catalog/{slug}/archive` and restores it through the harness archive validator. The web bridge already streams `mcp-catalog/servers` as an upload route.
+
+Go-live steps for Dave: set `GE_API_MCP_CATALOG_INDEX_ROOT` in beast's
+`~/.config/ge/orchestrator.env` (the example is `infra/beast/env.example`), add the extract's one-line
+`ge-ingest mcp-catalog-start` trigger, and run the first sync. No prod sync, trigger or setting is added by this PR.

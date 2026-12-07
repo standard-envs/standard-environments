@@ -165,6 +165,40 @@ class CatalogSyncWorkflow:
 
 
 @workflow.defn
+class McpCatalogSyncWorkflow:
+    """Runs the MCP catalogue ingest on the dataset worker; one attempt per pass."""
+
+    def __init__(self) -> None:
+        """No event has asked for another pass yet."""
+        self.asked = False
+
+    @workflow.signal
+    def ask(self) -> None:
+        """Run the ingest again after this pass: the extract changed during it."""
+        self.asked = True
+
+    @workflow.run
+    async def run(self) -> dict:
+        """Run the ingest until no event asked for another pass; a failed pass still
+        runs the pass an event asked for, and fails only if that pass fails too."""
+        while True:
+            self.asked = False
+            try:
+                tally = await workflow.execute_activity(
+                    "mcp_catalog_sync",
+                    start_to_close_timeout=dataset_queue.MCP_CATALOG_SYNC_ACTIVITY_TIMEOUT,
+                    retry_policy=RetryPolicy(maximum_attempts=1),
+                    result_type=dict,
+                )
+            except ActivityError:
+                if not self.asked:
+                    raise
+                continue
+            if not self.asked:
+                return tally
+
+
+@workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
     async def run(self, request: DatasetWorkflowInput) -> DatasetWorkflowResult:
@@ -269,6 +303,7 @@ class DatasetPublishWorkflow:
 __all__ = [
     "CatalogSyncResult",
     "CatalogSyncWorkflow",
+    "McpCatalogSyncWorkflow",
     "ClassificationResult",
     "CurationResult",
     "DatasetCancellationInput",

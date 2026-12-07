@@ -68,6 +68,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.mcp_catalog import sync_catalog
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
     may_spend_owner_keys,
@@ -1385,9 +1386,39 @@ class DatasetActivities:
             report = await replace_catalog_snapshot(session, snapshot)
         return CatalogSyncResult(report.active, report.blocked, snapshot.catalog_digest)
 
+    @activity.defn(name="mcp_catalog_sync")
+    async def mcp_catalog_sync(self) -> dict:
+        """Run M1's one catalogue sync loop on this worker's configured root."""
+        root = get_api_settings().mcp_catalog_index_root
+        if root is None:
+            raise ApplicationError(
+                "GE_API_MCP_CATALOG_INDEX_ROOT is unset",
+                non_retryable=True,
+            )
+        core = get_settings()
+        tally = await sync_catalog(
+            root,
+            storage=build_object_storage(core),
+            platform_key_prefix=core.identity.api_key_prefix,
+        )
+        if tally.failed:
+            failed = "; ".join(f"{slug}: {reason}" for slug, reason in tally.failed)
+            count = len(tally.failed)
+            raise ApplicationError(
+                f"MCP catalogue sync failed for {count} server(s): {failed}",
+                non_retryable=True,
+            )
+        return {
+            "stored": tally.stored,
+            "unchanged": tally.unchanged,
+            "refused": [list(item) for item in tally.refused],
+            "failed": [list(item) for item in tally.failed],
+        }
+
     def all(self) -> list[Callable[..., object]]:
         return [
             self.catalog_sync,
+            self.mcp_catalog_sync,
             self.stop_before_prepare,
             self.prepare,
             self.convert,

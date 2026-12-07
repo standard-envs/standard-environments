@@ -250,7 +250,7 @@ from ge_api.services.jobs import (
     require_stored_archive,
     submit_task_job,
 )
-from ge_api.services.mcp_catalog import catalog_rows, ingest_server
+from ge_api.services.mcp_catalog import sync_catalog
 from ge_api.services.pass_timing import timed_pass
 from ge_api.services.reasoning_effort_backfill import (
     READ_CONCURRENCY,
@@ -317,7 +317,6 @@ from ge_core.adapters.openrouter_taxonomy import (
 )
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
 from ge_core.harbor.launch_options import EFFORT_OPTION
-from ge_core.harness_package import CredentialsFound, local_files
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
@@ -1107,6 +1106,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Folder holding index.tsv; defaults to GE_API_MCP_CATALOG_INDEX_ROOT.",
+    )
+
+    sub.add_parser(
+        "mcp-catalog-start",
+        help="Start the MCP catalogue sync workflow on the dataset worker.",
     )
 
     images = sub.add_parser(
@@ -2213,46 +2217,39 @@ async def _run_dataset_license_refresh(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_mcp_catalog_start() -> int:
+    """Start the workflow; the worker walks the index and stores the change."""
+    workflow = TemporalDatasetWorkflowClient(get_settings().temporal)
+    try:
+        handle = await workflow.start_mcp_catalog_sync()
+    except Exception as exc:  # noqa: BLE001 -- report, not a traceback
+        print(f"mcp-catalog-start: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 1
+    print(handle.id)
+    return 0
+
+
 async def _run_mcp_catalog_sync(args: argparse.Namespace) -> int:
-    """One transaction per server; exit 1 when a server failed other than by holding
-    credentials, which the scan refuses by rule and this prints by name."""
+    """Run the catalogue sync through the service loop the workflow also uses."""
     root = args.root or get_api_settings().mcp_catalog_index_root
     if root is None:
         print("pass --root or set GE_API_MCP_CATALOG_INDEX_ROOT", file=sys.stderr)
         return 2
     core = get_settings()
-    storage = build_object_storage(core)
-    tally: Counter[str] = Counter()
-    for entry, path in catalog_rows(root):
-        try:
-            # Review asked to charge .gitignore files to the source cap before parsing
-            # them; Code rule 12 allows no new cap without an incident, the extract's
-            # largest is 2.2 KB (2026-12-05), and all 93 servers collect in 0.8-3.2 s.
-            files = local_files(path)
-            async with session_scope() as session:
-                changed = await ingest_server(
-                    session,
-                    storage,
-                    entry,
-                    files,
-                    platform_key_prefix=core.identity.api_key_prefix,
-                )
-        except CredentialsFound as exc:
-            tally["refused"] += 1
-            print(f"refused {entry.slug}: {exc}")
-            continue
-        except Exception as exc:
-            tally["failed"] += 1
-            print(f"failed {entry.slug}: {exc}", file=sys.stderr)
-            continue
-        tally["stored" if changed else "unchanged"] += 1
-    print(
-        " ".join(
-            f"{kind}={tally[kind]}"
-            for kind in ("stored", "unchanged", "refused", "failed")
-        )
+    tally = await sync_catalog(
+        root,
+        storage=build_object_storage(core),
+        platform_key_prefix=core.identity.api_key_prefix,
     )
-    return 1 if tally["failed"] else 0
+    for slug, reason in tally.refused:
+        print(f"refused {slug}: {reason}")
+    for slug, reason in tally.failed:
+        print(f"failed {slug}: {reason}", file=sys.stderr)
+    print(
+        f"stored={tally.stored} unchanged={tally.unchanged} "
+        f"refused={len(tally.refused)} failed={len(tally.failed)}"
+    )
+    return 1 if tally.failed else 0
 
 
 async def _dataset_orgs(session: AsyncSession) -> list[str]:
@@ -5838,6 +5835,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_license_refresh(args)
         if args.command == "mcp-catalog-sync":
             return await _run_mcp_catalog_sync(args)
+        if args.command == "mcp-catalog-start":
+            return await _run_mcp_catalog_start()
         if args.command == "dataset-images":
             return await _run_dataset_images(args)
         if args.command == "dataset-taxonomy-backfill":

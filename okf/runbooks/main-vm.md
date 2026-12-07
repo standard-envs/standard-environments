@@ -1025,6 +1025,10 @@ are dropped. See [Skill2Env](../architectures/skill2env-authoring.md#removal-202
 
 ## Beast's dataset worker
 
+**MCP catalogue sync.** `infra/beast/env.example` sets
+`GE_API_MCP_CATALOG_INDEX_ROOT=/mnt/HDD14TB/datasets/mcp-extract` for the dataset worker;
+the MCP catalogue workflow reads `index.tsv` there and its `/mnt/ge-xfs/scratch` rows.
+
 **Predecessor reuse (#2910).** `infra/beast/env.example`, the template for beast's
 `~/.config/ge/orchestrator.env`, sets `GE_API_DATASET_REUSE_PREDECESSOR=true` (switch intent
 `dataset-worker`). With that line, beast's dataset worker publishes a new dataset version

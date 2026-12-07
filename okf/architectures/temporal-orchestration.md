@@ -269,8 +269,9 @@ timer for at most 24 hours; expiry fails with an instruction to retry once the
 source finishes. A failed or cancelled source fails the comparison with a retry explanation.
 Cancelling the comparison leaves its source analyses running. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
-`CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
-on the dataset task queue, shared by every deployment on the namespace. Like the
+`CatalogSyncWorkflow`, `McpCatalogSyncWorkflow`, `ImageLivenessWorkflow` and
+`RunnerPublicationWorkflow` on the dataset task queue, shared by every deployment on the
+namespace. Like the
 API and the job worker, it names the Analyze rebuild, follow and score drain starters on
 its deployment's queues, so a publish's commit asks for those workflows instead of
 running their work inside it. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
@@ -280,8 +281,9 @@ from the VM's metadata identity. Macs serve local development only; production
 services, credentials and release automation must work with every Mac offline.
 Dataset publish and replay use the predecessor decision stored on the run row. The `GE_API_DATASET_REUSE_PREDECESSOR` setting (default off; beast's worker env template sets it on) lets the worker skip local reads and snapshots for carried objects. The publisher checks the complete CAS inventory and verifies carried SHA-256 before committing, issuing a replay receipt or updating only license fields. Cold GCS generations and local objects are streamed outside publication locks. A live GCS generation with a verified proof needs only metadata at this gate.
 The catalog worker refuses private signing configuration.
-`CatalogSyncWorkflow` and `ImageLivenessWorkflow` answer calls the API waits on
-(catalog sync, the submit-time registry probe), so the API never reads beast's disk. The earlier `RunWorkflow` stub is deleted.
+`CatalogSyncWorkflow`, `McpCatalogSyncWorkflow` and `ImageLivenessWorkflow` run
+the catalogue and submit-time registry work where beast's disk is mounted, so the API never
+reads it. The earlier `RunWorkflow` stub is deleted.
 
 `RunnerImageWorkflow` deduplicates demand-driven preparation by provider,
 repository and toolchain contract. It reuses a verified publication or builds
@@ -445,7 +447,7 @@ producer and connection lifecycle are described in [Live events](live-events.md)
 | `ge-runs-control.<deployment>` | that deployment's dispatcher, housekeeping workflows, gateway cleanup workflow, round registry workflow and their activities | one process per deployment (control lease) |
 | `ge-scores.<deployment>` | the score drain workflow and its pass | the `score-worker` container on the main VM, or any process serving `scores` |
 | `ge-finish.<deployment>` | `job_terminalize` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
-| `ge-dataset-publish` | dataset workflows, image publication and retained signed receipt storage | catalog worker, without a private signing key |
+| `ge-dataset-publish` | dataset workflows, image publication, MCP catalogue sync and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
 
 A shared lane's `job_terminalize` walks every entry of the run's tree on Python threads, so

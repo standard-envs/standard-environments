@@ -23,7 +23,11 @@ from ge_core.config import get_settings
 from ge_core.process_logging import configure_process_logging
 
 from .dataset_activities import DatasetActivities
-from .dataset_workflow import CatalogSyncWorkflow, DatasetPublishWorkflow
+from .dataset_workflow import (
+    CatalogSyncWorkflow,
+    DatasetPublishWorkflow,
+    McpCatalogSyncWorkflow,
+)
 from .image_activities import ImageActivities
 from .image_workflow import DatasetImagesWorkflow, ImageLivenessWorkflow
 from .runner_image_workflow import RunnerPublicationWorkflow
@@ -59,6 +63,7 @@ async def run() -> None:
             DatasetPublishWorkflow,
             DatasetImagesWorkflow,
             CatalogSyncWorkflow,
+            McpCatalogSyncWorkflow,
             ImageLivenessWorkflow,
             RunnerPublicationWorkflow,
         ],

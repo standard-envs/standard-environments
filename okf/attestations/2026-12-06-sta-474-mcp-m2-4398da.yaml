@@ -1,0 +1,98 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/live-events.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/run-submission.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/runbooks/incident-response.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-06T08:09:15.134559Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the CLI/temporal-orchestration change. Searched each note for MCP, mcp_catalog, mcp-catalog-start and catalog sync; none describes the new M2 workflow/CLI. The remaining content was not reread."
+  details: "M2 adds the MCP catalogue workflow and se mcp CLI; no existing workflow or policy is changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/sta-474-mcp-m2"
+  at: "2026-12-07T18:24:15.481272Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md in full and the new mcp-catalog push/pull section against services/api/src/ge_api/docs_seed/mcp-catalog.json and cli/src/ge_cli/_mcp.py; updated the starter-guide paragraph for the new CLI section. Editor, draft, publication and revision behaviour were not changed and not re-verified."
+  details: "The mcp-catalog starter guide now also covers the admin se mcp push/pull commands."

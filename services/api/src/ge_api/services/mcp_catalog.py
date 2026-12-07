@@ -16,9 +16,10 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.session import session_scope
 from ge_api.db.tables import McpCatalogServer, McpCatalogVersion
 from ge_api.services.harness_workers import source_operation, source_thread
-from ge_core.harness_package import pack, scan_source
+from ge_core.harness_package import CredentialsFound, local_files, pack, scan_source
 from ge_core.ports.storage import ObjectStorage
 
 #: Index rows that are not catalogue servers: a row is skipped when any pattern finds
@@ -303,3 +304,54 @@ async def ingest_server(
     )
     await session.commit()
     return True
+
+
+@dataclass(frozen=True)
+class SyncTally:
+    """What one catalogue sync stored, skipped or failed."""
+
+    stored: int = 0
+    unchanged: int = 0
+    refused: tuple[tuple[str, str], ...] = ()
+    failed: tuple[tuple[str, str], ...] = ()
+
+
+async def sync_catalog(
+    root: Path,
+    *,
+    storage: ObjectStorage,
+    platform_key_prefix: str | None = None,
+) -> SyncTally:
+    """Store each server whose source or metadata changed; the CLI and the
+    workflow call this one loop."""
+    tally = {"stored": 0, "unchanged": 0}
+    refused: list[tuple[str, str]] = []
+    failed: list[tuple[str, str]] = []
+    rows = await source_thread(catalog_rows, root)
+    for entry, path in rows:
+        try:
+            # Review asked to charge .gitignore files to the source cap before parsing
+            # them; Code rule 12 allows no new cap without an incident, the extract's
+            # largest is 2.2 KB (2026-12-05), and all 93 servers collect in 0.8-3.2 s.
+            files = await source_thread(local_files, path)
+            async with session_scope() as session:
+                changed = await ingest_server(
+                    session,
+                    storage,
+                    entry,
+                    files,
+                    platform_key_prefix=platform_key_prefix,
+                )
+        except CredentialsFound as exc:
+            refused.append((entry.slug, str(exc)))
+            continue
+        except Exception as exc:  # noqa: BLE001 -- one bad server does not stop the sync
+            failed.append((entry.slug, str(exc)))
+            continue
+        tally["stored" if changed else "unchanged"] += 1
+    return SyncTally(
+        stored=tally["stored"],
+        unchanged=tally["unchanged"],
+        refused=tuple(refused),
+        failed=tuple(failed),
+    )
