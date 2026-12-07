@@ -7,13 +7,10 @@ export type TaskFacetGroup = {
   readonly category?: string | null;
 };
 
-/** Higher count first, then the value by code point, as `GET /tasks/facets` orders its rows. */
-function compareFacetCounts(left: { value: string; taskCount: number }, right: { value: string; taskCount: number }): number {
+/** Higher count first, then the value by code point, for Zero groups and the REST items the page reads. */
+export function compareFacetCounts(left: { value: string; taskCount: number }, right: { value: string; taskCount: number }): number {
   const byCount = right.taskCount - left.taskCount;
   if (byCount !== 0) return byCount;
-  // Review finding (ties should follow Postgres collation) stands invalid: a JS locale is
-  // not the database collation. Count order matches GET /tasks/facets; equal counts use
-  // this code-point tie-break, and the live check compared values and counts.
   if (left.value < right.value) return -1;
   if (left.value > right.value) return 1;
   return 0;

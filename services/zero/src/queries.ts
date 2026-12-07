@@ -173,7 +173,7 @@ const canonicalTaskArgs = z.object({
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
-/** Domain or category, the two columns `GET /tasks/facets` tallies. */
+/** Domain or category, the two fields used by benchmark task facets. */
 const taskFacetArgs = z.object({
   datasetId: lowerUuid,
   field: z.enum(['domain', 'category']),
