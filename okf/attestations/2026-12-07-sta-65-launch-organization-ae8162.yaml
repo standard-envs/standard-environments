@@ -131,3 +131,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for settings-api-keys, organization and API key; no hit describes the sentence this PR adds to that guide. The note was not read."
   details: "The API keys guide gained one paragraph; no target or seeding rule changed."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T21:18:25.179617Z"
+  kind: reread
+  status: pass
+  method: "Reread the bullet 'A launch can name its organization' against _incompatible_active_fields and submit_task_job in services/jobs.py, create_job in routers/jobs.py and remember_organization. The rest of the note was not reread."
+  details: "A repeated single job that names a different organization is refused while it is pending or running."

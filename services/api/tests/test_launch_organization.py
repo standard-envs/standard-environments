@@ -23,7 +23,7 @@ from ge_api.schemas import (
     RunGroupComparisonSubmitRequest,
     RunGroupSubmitRequest,
 )
-from ge_api.services import skill_refinement
+from ge_api.services import jobs, skill_refinement
 from ge_api.services.launch_organization import chosen_organization, retry_organization
 from ge_api.services.run_groups import (
     RunGroupRefused,
@@ -405,3 +405,71 @@ def test_every_compared_version_carries_the_organization() -> None:
         request.model_validate({**body, "organization_id": str(ORGANIZATION)})
     )
     assert [sibling.organization_id for sibling in siblings] == [ORGANIZATION] * 2
+
+
+@pytest.fixture
+def active_job(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """Alice's live job for a task, which the launch in `_repeat_job` matches."""
+    job = SimpleNamespace(
+        job_id=UUID(int=7),
+        organization_id=ORGANIZATION,
+        gateway_route=None,
+        harbor_job_config={},
+        environment="docker",
+        environment_kwargs=None,
+        wait_reason=None,
+        estimated_usd=0,
+        model_route=None,
+        max_attempts=3,
+        litellm_key=None,
+        credentials=[],
+        env=[],
+    )
+    for name, replacement in {
+        "require_stored_archive": lambda *_: None,
+        "_declared_run_seconds": lambda *_: 1,
+        "_launch_estimate_usd": lambda *_args, **_kwargs: (0, 0, 0),
+        "_refuse_a_tiered_model_without_effort": lambda *_: None,
+        "task_job_config": lambda *_args, **_kwargs: {},
+        "plan_continuation": lambda *_: None,
+        "_lock_submission_scope": AsyncMock(),
+        "_active_subject_job": AsyncMock(return_value=job),
+        "_save_legacy_replay_price": AsyncMock(),
+    }.items():
+        monkeypatch.setattr(jobs, name, replacement)
+    return job
+
+
+async def _repeat_job(organization_id: UUID | None) -> Any:
+    """Launch the live job's task again, naming *organization_id*."""
+    admission = AsyncMock(can_be_held=False)
+    admission.select.return_value = {}
+    admission.digests.return_value = {}
+    task: Any = SimpleNamespace(task_id=UUID(int=8), draft_revision_id=None)
+    return await jobs.submit_task_job(
+        MagicMock(),
+        task,
+        meter=MagicMock(),
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="alice",
+        organization_id=organization_id,
+        may_spend_owner_keys=False,
+        model_admission=admission,
+    )
+
+
+async def test_a_repeated_job_under_another_organization_is_refused(
+    active_job: SimpleNamespace,
+) -> None:
+    """The live job has a payer already, so it cannot answer for a second one."""
+    with pytest.raises(jobs.JobSubmissionRefused, match="intent: organization$"):
+        await _repeat_job(UUID(int=3))
+
+
+@pytest.mark.parametrize("named", [ORGANIZATION, None])
+async def test_a_repeated_job_that_agrees_on_the_payer_is_the_live_one(
+    named: UUID | None, active_job: SimpleNamespace
+) -> None:
+    """Naming its organization, or none, answers with the job already running."""
+    assert await _repeat_job(named) is active_job

@@ -142,11 +142,13 @@ can itemize by user name.
   - A comparison runs every version under the one organization. A campaign pledge
     keeps the organization it named while it waits for the campaign to fill.
   - Repeating a group's or comparison's idempotency key with a different
-    organization is refused, as any other changed request is. A repeated campaign
-    start or join returns the group it already launched, whichever it names.
+    organization is refused, as any other changed request is, and so is naming a
+    different one for a single job that is still pending or running. A repeated
+    campaign start or join returns the group it already launched, whichever it names.
   - A new launch that names one saves it as
-    `account_profile_rows.last_launch_organization_id`. Repeats, retries and reruns
-    leave it alone, and deleting the organization clears it. Nothing reads it yet.
+    `account_profile_rows.last_launch_organization_id`. A repeat of a single job
+    saves the one it named too; other repeats, retries and reruns leave it alone.
+    Deleting the organization clears it. Nothing reads it yet.
 - **Historical backfill:** updates all four tables in the same migration
   transaction, disabling and re-enabling `trg_compute_usage_attempts_append_only`
   inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).
