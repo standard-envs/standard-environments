@@ -704,7 +704,7 @@ export function AgentSelector({
   ) => Promise<AgentRosterEntry>;
 }) {
   const live = useLiveEvents();
-  const { identity } = useIdentity();
+  const { identity, capabilities } = useIdentity();
   const viewerId = devUserId ?? identity.userId;
   const studioModels = useStudioModelBindings(endpoints, targets.map((target) => target.providerModelId), viewerId);
   // Route and model controls rebuild targets; each card keeps its version pick.
@@ -1599,9 +1599,12 @@ export function AgentSelector({
                 {target.harness}
               </span>
               {pickHarnessVersions && agent.harnessVersions ? (
-                <fieldset className="contents" disabled={targetLocked}>
+                <fieldset className="contents">
                   <HarnessVersionPicker
                     harness={target.harness}
+                    admin={capabilities.isAdmin}
+                    devUserId={viewerId}
+                    disabled={targetLocked}
                     versions={agent.harnessVersions}
                     value={target.harnessVersion}
                     pinRequiredFor={pinRequiredFor}

@@ -632,10 +632,7 @@ wakes rows whose Batch job changed with no event received, logging `batch event 
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription. The remaining periodic rows are the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs
-`collect_orphaned_secrets` at most 500 deletes a pass, the harness release sync
-(`harness-release-sync`, every `harness_release_sync_interval_seconds`, an hour by
-default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
-harness-version freeze pins the newest npm release, the trigger renewal
+`collect_orphaned_secrets` at most 500 deletes a pass, the trigger renewal
 (`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
 7 days). Note that `workos-identity` is retired (STA-577) into control-worker startup
@@ -644,7 +641,7 @@ harness-version freeze pins the newest npm release, the trigger renewal
 their stored `expires_at` and webhooks refreshing profiles and invitations on change),
 `campaign-reconcile` is retired into startup plus `remote-lane-reconcile`'s `campaigns`
 step (deadlines live in `campaign_expiries` and follow/publish asks in `campaign_follows`),
-and `orphan-reconcile`, `usage-close`, and `review-runner-relaunch` are folded into
+and `harness-release-sync` is replaced by a control-worker startup pass and on-demand refreshes; its activity remains for open histories. `orphan-reconcile`, `usage-close`, and `review-runner-relaunch` are folded into
 `remote-lane-reconcile` (`okf/architectures/review-runners.md`). The round registry has no row
 since 2026-11-27: a commit that marks a dataset asks `RoundRegistryWorkflow` for a pass (see
 Round registry). The compute usage, display preparation and CLI listing

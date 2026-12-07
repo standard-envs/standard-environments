@@ -288,7 +288,8 @@ It reads the roster twice, both through `GET /agents` and one assembly
   `harness` names another agent). An unknown name is a 404. With `version=`, a
   stored CLI list reads at the picked release instead of the newest. A `version`
   without `agent` is a 422. With version picking enabled, a pickable harness
-  refuses an uncataloged release before reading any model list, including when it
+  refreshes the harness once for an admitted but uncataloged release, then refuses
+  it if it is still missing before reading any model list, including when it
   shares one list across releases. With version picking off, and for harnesses
   without a release row, the request follows the ordinary model-list rules.
   A version-specific user-listed catalog still checks the supplied version when
@@ -786,7 +787,7 @@ A picker with no live suggestions still accepts an exact cataloged version, incl
 
 After the roster accepts a recorded release, the launcher can add a comparison card for another recorded release even when the live list is empty. Each card needs a valid pin before launch.
 
-The per-agent endpoint validates every exact release against the same catalog rule as launch before reading models. This also applies to harnesses that share one model list across releases. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.
+The per-agent endpoint refreshes once for an admitted missing release, then validates every exact release against the same catalog rule as launch before reading models, including for harnesses that share one model list across releases. An admin can refresh a card; a changed live list notifies open cards and the requesting card rereads even if unchanged. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.
 
 ## Platform routes are the owner's (2026-09-25)
 

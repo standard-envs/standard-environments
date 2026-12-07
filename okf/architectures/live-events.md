@@ -560,7 +560,7 @@ writes send neither subject.
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished; the Community list uses this for search or REST fallback, while Zero keeps the unfiltered list current |
-| `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), heard by `useAgentRoster`, `useJudgeCatalog` and the vault's roster read |
+| `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), also sent in a harness release sync transaction when its live version list changes; picked cards hear it through `usePickerRoster`, including with Zero, while `useAgentRoster` handles the REST fallback; also heard by `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, a dataset's rounds header was built or deleted, or a held score mark was written on that header (a public job scored in a run still going); `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
@@ -1348,7 +1348,7 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has one unconditional row and three settings-gated rows.
+  awaiting them. The registry has one unconditional row and two settings-gated rows.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `workos_deletions` via
   `reconcile_workos_deletions`, `workos_revocations` via `reconcile_workos_revocations`
@@ -1366,11 +1366,10 @@ authorization and durable evidence rules.
   local recovery or review storage I/O cannot delay revocation wakes; at
   `reconcile_interval_seconds=0` it still runs those local recovery and
   repair steps every 300 s while skipping remote provider scans. Control workers also run one
-  full `reconcile_campaigns` pass and one full `sync_workos_identities` pass asynchronously at
-  startup (both with failure-only backoff), and supervise `invitation_expiries` to delete expired
+  full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
+  at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired
   `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
-  Secret GC and harness release sync are enabled by default, while plugin-trigger renewal needs its
-  setting. The 10 s
+  Secret GC is enabled by default, while plugin-trigger renewal needs its setting. The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this
   change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
   when it marked a live Task QA chat. It marks local launched plugin runs before cancelling

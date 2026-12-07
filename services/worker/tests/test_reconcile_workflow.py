@@ -211,7 +211,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert "relaunch_review_runners" not in ticks
     assert "close_usage_attempts" not in ticks
     assert "refresh_credentials" not in ticks
-    assert ticks["sync_harness_releases"] == 120
+    assert "sync_harness_releases" not in ticks
     assert ticks["collect_orphaned_secrets"] == 20160
     assert "sync_workos_identities" not in ticks
 

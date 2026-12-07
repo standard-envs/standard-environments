@@ -41,6 +41,7 @@ from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
 )
+from ge_api.services.harness_releases import HarnessCatalogUnavailable
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
@@ -274,6 +275,32 @@ async def _sync_platform_catalogs_at_start(
             attempt += 1
             continue
         logger.info("synced platform catalogs at start changed=%d", changed)
+        return
+
+
+async def _sync_harness_releases_at_start(
+    service: JobService,
+    sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
+) -> None:
+    """Refresh every harness once; retry only failed feeds after backoff."""
+    attempt = 0
+    pending: tuple[str, ...] | None = None
+    while True:
+        try:
+            changed = await service.sync_harness_releases(pending)
+        except Exception as exc:  # noqa: BLE001 -- retried only on failure
+            if isinstance(exc, HarnessCatalogUnavailable) and exc.failed:
+                pending = exc.failed
+            delay = _backoff_delay(attempt)
+            logger.warning(
+                "harness release sync failed type=%s; retrying in %ss",
+                type(exc).__name__,
+                delay,
+            )
+            await sleep(delay)
+            attempt += 1
+            continue
+        logger.info("synced harness releases at start count=%d", changed)
         return
 
 
@@ -911,6 +938,11 @@ async def serve(settings: WorkerSettings) -> None:
                 if "control" in queues
                 else None
             )
+            harness_sync = (
+                asyncio.create_task(_sync_harness_releases_at_start(service))
+                if "control" in queues
+                else None
+            )
             # One pass per start: a deploy that adds a listing part or field asks each
             # listing's pass here, where the release has already stopped the old runner.
             listing_asks = (
@@ -998,6 +1030,7 @@ async def serve(settings: WorkerSettings) -> None:
                     *refreshes,
                     ("runner image preparation", runner_images),
                     ("platform catalog sync", catalog_sync),
+                    ("harness release sync", harness_sync),
                     ("unsourced listing asks", listing_asks),
                     ("recent trial re-key", rekey),
                     ("provider events", provider_events),

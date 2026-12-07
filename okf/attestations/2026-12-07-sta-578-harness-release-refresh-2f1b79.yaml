@@ -1,0 +1,98 @@
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.453765Z"
+  kind: reread
+  status: pass
+  method: "Searched for harness release refresh, refreshHarnessReleases and the added route; existing refresh hits cover endpoint or conversation behavior, not this release catalog. Other sections were not reread."
+  details: "client.ts adds only the harness release refresh request and error label."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.453765Z"
+  kind: reread
+  status: pass
+  method: "Searched for harness release refresh, refreshHarnessReleases and the added route; existing refresh hits cover endpoint or conversation behavior, not this release catalog. Other sections were not reread."
+  details: "client.ts adds only the harness release refresh request and error label."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.457342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness-release-sync, harness release and platform_models after live-events and temporal notes changed; no changed claim in these notes. Other sections were not reread."
+  details: "Only dependent event and schedule notes changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.457342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness-release-sync, harness release and platform_models after live-events and temporal notes changed; no changed claim in these notes. Other sections were not reread."
+  details: "Only dependent event and schedule notes changed."

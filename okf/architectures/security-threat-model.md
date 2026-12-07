@@ -777,7 +777,7 @@ Each review must answer:
 
 ## Harness version strings (2026-09-23)
 
-A picked harness CLI release reaches Harbor installers that splice it into shell commands unquoted (13 of the 15 installers that honor a version). The API admits only releases present in the synced catalog, and the runner re-checks each against its release row's anchored shape and the character set `[A-Za-z0-9._+-]` before Harbor sees it; a row whose shape matches a shell probe is refused at construction. See [Harness release catalog](harness-release-catalog.md).
+A picked harness CLI release reaches Harbor installers that splice it into shell commands unquoted (13 of the 15 installers that honor a version). For an unknown pick the API fetches only after the harness row admits its shape, and an explicit catalog refresh is admin-only. The API admits only releases present in the synced catalog, and the runner re-checks each against its release row's anchored shape and the character set `[A-Za-z0-9._+-]` before Harbor sees it; a row whose shape matches a shell probe is refused at construction. See [Harness release catalog](harness-release-catalog.md).
 
 ## Invite-only hosting surfaces (2026-09-25)
 

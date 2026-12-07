@@ -52,6 +52,7 @@ from ge_api.services.campaigns import (
     read_campaign,
     start_campaign,
 )
+from ge_api.services.harness_releases import refresh_missing_picks
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.round_completion import (
     ROUNDS_CHANGED,
@@ -139,6 +140,11 @@ async def start_campaign_route(
 ) -> CampaignJoinRead:
     """A duplicate answers with the campaign to land on and how its setup differs; a
     round to convert is read first, and a round no longer offered answers 409."""
+    await refresh_missing_picks(
+        session,
+        [body.run.harness_versions],
+        enabled=services.settings.harness_versions_enabled,
+    )
     admission = ModelAdmission()
 
     async def read_conversion() -> RoundGap | None:
@@ -285,6 +291,11 @@ async def join_campaign_route(
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
+    await refresh_missing_picks(
+        session,
+        [body.run.harness_versions],
+        enabled=services.settings.harness_versions_enabled,
+    )
     admission = ModelAdmission()
 
     async def prime(

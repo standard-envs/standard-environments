@@ -64,7 +64,10 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_api.services.harness_releases import freeze_launch_versions
+from ge_api.services.harness_releases import (
+    freeze_launch_versions,
+    refresh_missing_picks,
+)
 from ge_api.services.job_logs import (
     LOG_READS,
     JobLogRead,
@@ -316,6 +319,11 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    await refresh_missing_picks(
+        session,
+        [body.harness_versions],
+        enabled=services.settings.harness_versions_enabled,
+    )
 
     async def authorize_price() -> bool:
         """Check the subject before looking up a credential-scoped price."""

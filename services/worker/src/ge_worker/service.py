@@ -138,7 +138,10 @@ from ge_api.services.gateway_login_models import (
     sweep_stale_login_models,
 )
 from ge_api.services.harbor_checks import record_harbor_checks
-from ge_api.services.harness_releases import sync_harness_releases
+from ge_api.services.harness_releases import (
+    HarnessCatalogUnavailable,
+    sync_harness_releases,
+)
 from ge_api.services.identity_sync import (
     reconcile_deletions,
     reconcile_revocations,
@@ -8700,14 +8703,17 @@ class JobService:
             logger.info("secret gc deleted %d unreferenced vault objects", len(swept))
         return len(swept)
 
-    async def sync_harness_releases(self) -> int:
+    async def sync_harness_releases(
+        self, harnesses: Collection[str] | None = None
+    ) -> int:
         """Refresh the release catalog a launch pins its harness CLI from; a failed
         harness keeps its rows and fails the pass once the others have committed."""
         async with httpx.AsyncClient(timeout=15.0) as http:
-            report = await sync_harness_releases(self._sessionmaker, http=http)
-        errors = [f"{o.harness}: {o.error}" for o in report.outcomes if o.error]
-        if errors:
-            raise RuntimeError("harness release sync failed -- " + "; ".join(errors))
+            report = await sync_harness_releases(
+                self._sessionmaker, http=http, harnesses=harnesses
+            )
+        if report.failed:
+            raise HarnessCatalogUnavailable(report)
         return sum(outcome.synced or 0 for outcome in report.outcomes)
 
     async def sync_platform_catalogs(

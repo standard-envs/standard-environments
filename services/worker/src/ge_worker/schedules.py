@@ -109,19 +109,6 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
                 "A crash leaves unreferenced vault objects and sends no message.",
             )
         )
-    if settings.harness_release_sync_interval_seconds > 0:
-        sync_every = timedelta(
-            seconds=max(settings.harness_release_sync_interval_seconds, 60)
-        )
-        rows.append(
-            Sweep(
-                "harness-release-sync",
-                sync_every,
-                "sync_harness_releases",
-                Kind.OUTSIDE_SYSTEM,
-                "The outside registries announce no new release.",
-            )
-        )
     return tuple(rows)
 
 

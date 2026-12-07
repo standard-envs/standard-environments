@@ -611,15 +611,18 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ) in note
 
 
-def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
-    """Nothing ran `sync_harness_releases`, so launches ran unpinned on an image's
-    stale baked CLI (codex 0.153.4 refused gpt-6.1-sol); one hourly row keeps it."""
+def test_harness_release_catalog_has_no_hourly_row() -> None:
+    """Start and explicit refresh replace the hourly release sync."""
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+    assert "harness-release-sync" not in rows
 
-    assert rows["harness-release-sync"].every == timedelta(hours=1)
-    assert rows["harness-release-sync"].method == "sync_harness_releases"
-    disabled = housekeeping(WorkerSettings(harness_release_sync_interval_seconds=0))
-    assert "harness-release-sync" not in {row.schedule_id for row in disabled}
+
+def test_removed_release_interval_environment_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An old deployment value cannot stop a worker after removing the setting."""
+    monkeypatch.setenv("GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS", "old")
+    assert isinstance(WorkerSettings(), WorkerSettings)
 
 
 def test_no_row_polls_a_public_provider_list() -> None:

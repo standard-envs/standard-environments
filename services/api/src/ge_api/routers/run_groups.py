@@ -68,6 +68,7 @@ from ge_api.services.credentials import (
 from ge_api.services.harness_releases import (
     UncatalogedHarnessVersion,
     freeze_launch_versions,
+    refresh_missing_picks,
 )
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -559,6 +560,11 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    await refresh_missing_picks(
+        session,
+        [body.run.harness_versions],
+        enabled=services.settings.harness_versions_enabled,
+    )
     with http_refusals():
         admission = await ModelAdmission().prime(
             session,
@@ -727,6 +733,11 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
+    await refresh_missing_picks(
+        session,
+        [run.harness_versions for run in body.runs],
+        enabled=services.settings.harness_versions_enabled,
+    )
 
     async def authorize_prices() -> bool:
         """Preview the comparison's shared source and its owned launch keys."""
