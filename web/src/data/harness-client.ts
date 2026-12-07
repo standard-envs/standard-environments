@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { API_BASE_URL } from "@/lib/api-base";
 
-import { ApiRequestError } from "./client";
+import { fetchCheckedText, fetchSchemaJson } from "./schema-request";
 
 export const HARNESS_VIEWS = ["original", "adapter"] as const;
 export type HarnessView = (typeof HARNESS_VIEWS)[number];
@@ -36,22 +36,12 @@ export async function harnessRequest<T>(
   schema: z.ZodType<T>,
   init?: RequestInit,
 ): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}/harnesses${path}`, init);
-  if (!response.ok) {
-    const body = await response.json().catch(/** Treat an unreadable error body as missing error details. */ () => null);
-    throw new ApiRequestError(
-      typeof body?.detail === "string"
-        ? body.detail
-        : `Request failed (${response.status})`,
-      response.status,
-    );
-  }
-  const payload: unknown = await response.json().catch(/** Let schema validation report malformed success JSON. */ () => null);
-  const parsed = schema.safeParse(payload);
-  if (!parsed.success) {
-    throw new Error("Harness response was invalid. Reload and try again.");
-  }
-  return parsed.data;
+  return fetchSchemaJson(
+    `${API_BASE_URL}/harnesses${path}`,
+    schema,
+    "Harness response was invalid. Reload and try again.",
+    init,
+  );
 }
 
 /** One encoded file URL is shared by preview and raw downloads. */
@@ -84,12 +74,7 @@ export function harnessArchiveUrl(
 
 /** Read source text with the same error handling for public and private files. */
 export async function harnessText(url: string, signal?: AbortSignal): Promise<string> {
-  const response = await fetch(url, { signal });
-  if (!response.ok) {
-    const body = await response.json().catch(/** Treat an unreadable file error body as missing error details. */ () => null);
-    throw new ApiRequestError(typeof body?.detail === "string" ? body.detail : `Request failed (${response.status})`, response.status);
-  }
-  return response.text();
+  return fetchCheckedText(url, signal);
 }
 
 /** Build owner-scoped version routes in one place. */

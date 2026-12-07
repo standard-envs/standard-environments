@@ -57,8 +57,8 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
           className="w-full rounded border border-border bg-bg px-2 py-1" />
         <p>{matches.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, matches.length)} of {matches.length}{query ? ` matches · ${tree.paths.length} files total` : " files"}</p>
         <div className="flex justify-between gap-3">
-          <button disabled={currentPage === 0} onClick={/** Show the previous page of matching paths. */ () => setPage(currentPage - 1)}>Previous files</button>
-          <button disabled={currentPage + 1 >= pageCount} onClick={/** Show the next page of matching paths. */ () => setPage(currentPage + 1)}>Next files</button>
+          <button type="button" disabled={currentPage === 0} onClick={/** Show the previous page of matching paths. */ () => setPage(currentPage - 1)} className={actionButtonClass}>Previous files</button>
+          <button type="button" disabled={currentPage + 1 >= pageCount} onClick={/** Show the next page of matching paths. */ () => setPage(currentPage + 1)} className={actionButtonClass}>Next files</button>
         </div>
       </div>
       {entries ? <FileTree key={`${query}-${currentPage}`} compact revealSelected
@@ -74,6 +74,42 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
     </aside>
   );
 });
+
+const actionButtonClass =
+  "inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60 disabled:opacity-50";
+
+/** Allow only public HTTPS URLs without embedded credentials. */
+export function safeHttpsUrl(
+  url: string | null | undefined,
+  excludedHosts: readonly string[] = [],
+): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" &&
+      !excludedHosts.includes(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Choose the explicit path when available, otherwise entrypoint, README, or first path. */
+export function selectSourcePath(
+  tree: { paths: readonly string[]; entrypoints?: readonly string[] } | undefined,
+  selected: string | null,
+): string | undefined {
+  if (!tree) return undefined;
+  if (selected && tree.paths.includes(selected)) return selected;
+  return (
+    tree.entrypoints?.[0] ??
+    tree.paths.find(/** Match README as default preview file. */ (entry) => /(^|\/)README\.md$/i.test(entry)) ??
+    tree.paths[0]
+  );
+}
 
 /** Keep source selection, preview and raw download together without expanding the full repository. */
 export function SourceBrowser({ tree, path, details, onSelect, content, loading, error, rawUrl, onDownload, copied, onCopy }: {
@@ -98,8 +134,8 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-3 text-xs">
           <span className="mr-auto break-all font-mono">{path}</span>
           {details}
-          {content !== undefined && <button onClick={/** Copy the full source text. */ () => void onCopy(content)}>{copied ? "Copied" : "Copy"}</button>}
-          {rawUrl ? <a href={rawUrl}>Raw / download</a> : onDownload ? <button type="button" onClick={onDownload}>Raw / download</button> : null}
+          {content !== undefined && <button type="button" onClick={/** Copy the full source text. */ () => void onCopy(content)} className={actionButtonClass}>{copied ? "Copied" : "Copy"}</button>}
+          {rawUrl ? <a href={rawUrl} className={actionButtonClass}>Raw / download</a> : onDownload ? <button type="button" onClick={onDownload} className={actionButtonClass}>Raw / download</button> : null}
         </div>
         {loading ? <p className="p-5 text-muted">Loading file…</p>
           : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>

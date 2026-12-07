@@ -16,7 +16,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
-import { SourceBrowser } from "@/components/source-browser";
+import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
 
 /** Describe each source view without implying that an adapter is the original. */
@@ -25,18 +25,6 @@ function sourceDescription(privateVersion: boolean, view: HarnessView, installed
   if (view !== "original") return "Harbor integration source.";
   if (installedSource) return "Installed Harbor implementation.";
   return "Original implementation from upstream.";
-}
-
-/** Keep external provider links limited to public HTTPS URLs. */
-function externalSource(url: string | null | undefined) {
-  if (!url) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" && parsed.hostname !== "github.com" &&
-      !parsed.username && !parsed.password ? parsed.href : null;
-  } catch {
-    return null;
-  }
 }
 
 /** Repository-style tree and file browser; integration details remain secondary. */
@@ -71,7 +59,7 @@ export function HarnessSource({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const external = !privateVersion && view === "original"
-    ? externalSource(harness?.upstreamUrl) : null;
+    ? safeHttpsUrl(harness?.upstreamUrl, ["github.com"]) : null;
   const tree = useQuery({
     queryKey: [
       "harness-source",
@@ -92,11 +80,7 @@ export function HarnessSource({
     refetchOnWindowFocus: false,
   });
   const path = useMemo(/** Prefer the selected file, then an entrypoint, README, or first path. */ () =>
-    selected && tree.data?.paths.includes(selected)
-      ? selected
-      : (tree.data?.entrypoints[0] ??
-        tree.data?.paths.find(/** Find a README as the default source preview. */ (path) => /(^|\/)README\.md$/i.test(path)) ??
-        tree.data?.paths[0]), [selected, tree.data]);
+    selectSourcePath(tree.data, selected), [selected, tree.data]);
   const file = useQuery({
     queryKey: [
       "harness-file",

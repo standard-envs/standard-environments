@@ -189,6 +189,7 @@ opens `/tasks` with a notice. A catalog benchmark's strip carries `benchmark-tab
 `/benchmarks`, the `/benchmarks/custom` routes or an analysis report, where a reveal opens `/benchmarks` with a notice. `docs-context.test.tsx` checks that every row is bound in the guide its `slug`
 names, as well as the hosts of the new rows (issue #1658, first slice). It and the check that every
 binding a guide holds names a registered key read the checked-in guides through one `seededGuides` helper.
+`mcp`, `mcp-library` (exact host `/mcp` only), and `mcp-source` (hosts under `/mcp`) map to `mcp-catalog` for the MCP server catalogue list and detail routes (STA-475).
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition, the target's
 fallback page (`/runs` for the trial rows, `/tasks` for the custom benchmark tabs and `/benchmarks` for the catalog benchmark tabs, none in its host family)
