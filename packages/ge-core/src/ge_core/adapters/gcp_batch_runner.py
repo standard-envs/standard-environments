@@ -3343,7 +3343,7 @@ class GcpBatchRunner:
         compose = (declared.compose_cpus, declared.compose_memory_mib)
         if team_job:
             n_agents, hub_cpus, hub_memory_mb = team_sizing_inputs(
-                spec.harbor_job_config, spec.environment_kwargs
+                spec.harbor_job_config
             )
             team_cpus, team_mem = team_vm_resources(
                 declared,
@@ -3420,7 +3420,11 @@ class GcpBatchRunner:
         short = provisioning_model == "FLEX_START" or (
             machine or s.machine_type
         ).startswith("a3")
-        waves = trial_waves(spec.harbor_job_config, self._n_concurrent_trials)
+        waves = (
+            trials
+            if team_job
+            else trial_waves(spec.harbor_job_config, self._n_concurrent_trials)
+        )
         try:
             run = {
                 phase.value: run_seconds(

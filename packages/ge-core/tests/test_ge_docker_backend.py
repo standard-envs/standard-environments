@@ -182,6 +182,8 @@ class _FakeNetwork:
         return
 
     def connect(self, container: _FakeContainer) -> None:
+        if "none" in container._networks and self.name != "none":
+            raise RuntimeError("cannot connect network while attached to none")
         ip = f"10.200.{self._subnet_idx}.{self._next_host}"
         self._next_host += 1
         container._networks[self.name] = {"IPAddress": ip}
@@ -202,7 +204,9 @@ class _FakeDockerClient:
         self.fail_box_create = fail_box_create
         self._net_seq = 10
         self._ctr_seq = 0
-        self.created_networks: dict[str, _FakeNetwork] = {}
+        self.created_networks: dict[str, _FakeNetwork] = {
+            "none": _FakeNetwork("none", internal=True, subnet_idx=0)
+        }
         self.created_containers: dict[str, _FakeContainer] = {}
         self.images = self._Images()
         self.networks = self._Networks(self)
@@ -309,6 +313,9 @@ def test_hub_and_restricted_agent_topology_and_teardown(
                 "privileged": True,
                 "cap_add": ["SYS_ADMIN"],
                 "network_mode": "host",
+                "volumes": ["/var/run/docker.sock:/var/run/docker.sock"],
+                "devices": ["/dev/fuse:/dev/fuse"],
+                "security_opt": ["seccomp=unconfined"],
                 "labels": {"role": "agent"},
             },
         )
@@ -321,6 +328,9 @@ def test_hub_and_restricted_agent_topology_and_teardown(
     )
     assert "privileged" not in agent._container.kwargs
     assert "cap_add" not in agent._container.kwargs
+    assert "volumes" not in agent._container.kwargs
+    assert "devices" not in agent._container.kwargs
+    assert "security_opt" not in agent._container.kwargs
     assert agent._container.kwargs["network_mode"] == f"container:{agent._owner.id}"
     assert agent._container.kwargs["labels"] == {"role": "agent"}
 
@@ -357,7 +367,9 @@ def test_hub_and_restricted_agent_topology_and_teardown(
     agent.destroy()
     hub.destroy()
     assert all(c.removed for c in fake_docker.created_containers.values())
-    assert all(n.removed for n in fake_docker.created_networks.values())
+    assert all(
+        n.removed for name, n in fake_docker.created_networks.items() if name != "none"
+    )
 
 
 def test_agent_with_external_allowlist_creates_egress_and_filters_hub_host(
@@ -397,7 +409,9 @@ def test_partial_create_failure_cleans_up_owner_and_networks(
         client.create(SandboxConfig())
 
     assert all(c.removed for c in fake_docker.created_containers.values())
-    assert all(n.removed for n in fake_docker.created_networks.values())
+    assert all(
+        n.removed for name, n in fake_docker.created_networks.items() if name != "none"
+    )
 
 
 def test_resume_missing_container_raises_not_found(
@@ -408,6 +422,45 @@ def test_resume_missing_container_raises_not_found(
 
     with pytest.raises(SandboxNotFoundError):
         client.resume({"container_id": "missing-id"})
+
+
+def test_offline_sandbox_on_none_disconnects_before_connecting_egress(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, _fake_docker, types_mod = _make_client(monkeypatch)
+    NetworkPolicy = types_mod.NetworkPolicy
+    SandboxConfig = types_mod.SandboxConfig
+
+    # Created offline with no live hub -> starts on Docker's exclusive `none` network.
+    sb = client.create(SandboxConfig(network=NetworkPolicy("none")))
+    assert "none" in sb._owner._networks
+    sb.set_network(NetworkPolicy("public"))
+    assert "none" not in sb._owner._networks
+    assert sb._egress_network.name in sb._owner._networks
+    sb.destroy()
+
+
+def test_build_uses_buildkit_iidfile_and_caches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    client, _fake_docker, _types_mod = _make_client(monkeypatch)
+    dockerfile = tmp_path / "Dockerfile"
+    dockerfile.write_text("FROM scratch\n")
+    calls: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **_kw: Any) -> Any:
+        calls.append(list(cmd))
+        iid_path = Path(cmd[cmd.index("--iidfile") + 1])
+        iid_path.write_text("sha256:" + "a" * 64 + "\n")
+        return types.SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(mod.subprocess, "run", _fake_run)
+    first = client._build(str(dockerfile), str(tmp_path))
+    second = client._build(str(dockerfile), str(tmp_path))
+    assert first == "sha256:" + "a" * 64
+    assert second == first
+    assert len(calls) == 1
+    assert calls[0][:3] == ["docker", "buildx", "build"]
 
 
 def test_expose_port_seeds_prebaked_hub_runtime_archive(
@@ -470,10 +523,20 @@ def test_team_environment_helpers_and_delegation(
     assert BACKENDS["ge-docker"] is mod.GeDockerClient
     assert is_team_job_config({"agents": [{"name": "team-agent"}]}) is True
     assert is_team_job_config({"agents": [{"name": "codex"}]}) is False
+    assert (
+        is_team_job_config({"agents": [{"name": "team-agent"}, {"name": "codex"}]})
+        is False
+    )
     assert team_sizing_inputs(
         {"environment": {"kwargs": {"n_agents": "4", "hub_cpus": 2}}}
     ) == (4, 2, None)
-    assert team_environment_kwargs({"enable_ssh": False, "n_agents": 3}) == {
+    assert team_environment_kwargs(
+        {
+            "enable_ssh": False,
+            "backend_options": {"volumes": ["/:/host"]},
+            "n_agents": 3,
+        }
+    ) == {
         "n_agents": 3,
         "backend": "ge-docker",
         "hub_size_at": "start",
@@ -484,5 +547,6 @@ def test_team_environment_helpers_and_delegation(
     }
     with pytest.raises(ValueError, match="not admitted"):
         admit_team_agent_kwargs({"unknown_flag": "x"})
-    with pytest.raises(ValueError, match="bundled strategy"):
-        admit_team_agent_kwargs({"orchestration": "../evil.py"})
+    for bad_orch in ("../evil.py", "local.py", "/abs/path.py"):
+        with pytest.raises(ValueError, match="bundled strategy"):
+            admit_team_agent_kwargs({"orchestration": bad_orch})

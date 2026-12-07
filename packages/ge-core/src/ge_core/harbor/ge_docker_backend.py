@@ -17,7 +17,9 @@ import io
 import ipaddress
 import os
 import pathlib
+import subprocess
 import tarfile
+import tempfile
 import threading
 import uuid
 from dataclasses import dataclass
@@ -47,20 +49,8 @@ _PRIVATE_DENY_CIDRS: tuple[str, ...] = (
     "203.0.113.0/24",
     "224.0.0.0/3",
 )
-_BLOCKED_BACKEND_OPTIONS = frozenset(
-    {
-        "network",
-        "network_mode",
-        "network_disabled",
-        "networking_config",
-        "privileged",
-        "cap_add",
-        "cap_drop",
-        "pid_mode",
-        "ipc_mode",
-        "uts_mode",
-        "extra_hosts",
-    }
+_ALLOWED_BACKEND_OPTIONS = frozenset(
+    {"labels", "working_dir", "user", "stop_signal", "shm_size"}
 )
 
 
@@ -419,6 +409,7 @@ class GeDockerClient:
                 cap_add=["NET_ADMIN", "NET_RAW"],
                 extra_hosts=extra_hosts,
                 environment={"EGRESS_CONTROL_INITIAL_NETWORK_MODE": "no-network"},
+                # Same netns-sidecar bounds as source_network.BuildNetwork._container.
                 mem_limit="256m",
                 pids_limit=64,
             )
@@ -460,7 +451,7 @@ class GeDockerClient:
                 create_kwargs["environment"] = dict(config.env_vars)
             if config.backend_options:
                 for key, value in config.backend_options.items():
-                    if key not in _BLOCKED_BACKEND_OPTIONS:
+                    if key in _ALLOWED_BACKEND_OPTIONS:
                         create_kwargs[key] = value
 
             container = docker_client.containers.run(**create_kwargs)
@@ -497,6 +488,7 @@ class GeDockerClient:
                 ) from exc
 
     def _build(self, dockerfile: str, context_dir: str | None) -> str:
+        """Build *dockerfile* with BuildKit (`docker buildx build`) and cache its ID."""
         _, _, SandboxCreationError, _, _ = _sdk_exceptions()
         context = context_dir or os.path.dirname(dockerfile)
         key = (os.path.abspath(dockerfile), os.path.abspath(context))
@@ -505,17 +497,39 @@ class GeDockerClient:
             if cached:
                 return cached
             try:
-                image, _ = self._client.images.build(
-                    path=context, dockerfile=dockerfile, rm=True, forcerm=True
-                )
+                with tempfile.TemporaryDirectory(prefix="ge-docker-build-") as td:
+                    iid_file = pathlib.Path(td) / "image.iid"
+                    subprocess.run(
+                        [
+                            "docker",
+                            "buildx",
+                            "build",
+                            "--load",
+                            "--iidfile",
+                            str(iid_file),
+                            "-f",
+                            dockerfile,
+                            context,
+                        ],
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                    image_id = iid_file.read_text(encoding="utf-8").strip()
             except Exception as exc:
                 raise SandboxCreationError(
                     f"Failed to build Docker image from '{dockerfile}': {exc}",
                     backend=BACKEND_NAME,
                     op="build",
                 ) from exc
-            self._built_images[key] = image.id
-            return str(image.id)
+            if not image_id:
+                raise SandboxCreationError(
+                    f"BuildKit returned empty image ID for '{dockerfile}'",
+                    backend=BACKEND_NAME,
+                    op="build",
+                )
+            self._built_images[key] = image_id
+            return image_id
 
 
 def _split_external_targets(
@@ -630,10 +644,24 @@ class GeDockerSession:
         with tar_path.open("rb") as archive:
             self._container.put_archive("/", archive)
 
+    def _disconnect_none_unlocked(self) -> None:
+        """Detach Docker's exclusive `none` network before connecting any bridge."""
+        if self._owner is None:
+            return
+        self._owner.reload()
+        attached = set(
+            (
+                (self._owner.attrs.get("NetworkSettings") or {}).get("Networks") or {}
+            ).keys()
+        )
+        if "none" in attached:
+            self._docker_client.networks.get("none").disconnect(self._owner)
+
     def _attach_link_network(self, link_net: Any) -> tuple[str, str | None]:
         with self._policy_lock:
             if not self._alive or self._owner is None:
                 raise RuntimeError("cannot attach agent link to destroyed hub")
+            self._disconnect_none_unlocked()
             link_net.connect(self._owner)
             hub_ip = _container_ip_on_network(self._owner, link_net.name)
             link_gw = _network_gateway(link_net)
@@ -679,10 +707,9 @@ class GeDockerSession:
                 )
                 self._egress_gateway = _network_gateway(self._egress_network)
             if self._egress_network.name not in attached:
-                self._egress_network.connect(self._owner)
                 if "none" in attached:
-                    with contextlib.suppress(Exception):
-                        self._docker_client.networks.get("none").disconnect(self._owner)
+                    self._docker_client.networks.get("none").disconnect(self._owner)
+                self._egress_network.connect(self._owner)
         else:
             if (
                 self._egress_network is not None

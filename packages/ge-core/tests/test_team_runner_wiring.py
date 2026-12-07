@@ -76,20 +76,38 @@ def test_local_runner_renders_team_job_with_ge_docker_and_single_concurrency(
 
 def test_local_runner_rejects_unadmitted_team_agent_kwargs(tmp_path: Path) -> None:
     runner = LocalHarborRunner(work_dir=tmp_path)
+    for bad in ("/tmp/custom.py", "local_script.py"):
+        spec = JobSpec(
+            job_id=uuid4(),
+            harbor_job_config={
+                "agents": [
+                    {
+                        "name": TEAM_AGENT_NAME,
+                        "kwargs": {"orchestration": bad},
+                    }
+                ],
+                "tasks": [{"path": str(tmp_path / "hello-team")}],
+            },
+            environment="docker",
+        )
+        with pytest.raises(UnsafeModelRoute, match="bundled strategy"):
+            runner._render_config(spec)
+
+
+def test_local_runner_rejects_mixed_team_and_single_agents(tmp_path: Path) -> None:
+    runner = LocalHarborRunner(work_dir=tmp_path)
     spec = JobSpec(
         job_id=uuid4(),
         harbor_job_config={
             "agents": [
-                {
-                    "name": TEAM_AGENT_NAME,
-                    "kwargs": {"orchestration": "/tmp/custom.py"},
-                }
+                {"name": TEAM_AGENT_NAME},
+                {"name": "codex"},
             ],
             "tasks": [{"path": str(tmp_path / "hello-team")}],
         },
         environment="docker",
     )
-    with pytest.raises(UnsafeModelRoute, match="bundled strategy"):
+    with pytest.raises(UnsafeModelRoute, match="Cannot mix team-agent"):
         runner._render_config(spec)
 
 
@@ -166,3 +184,41 @@ def test_build_batch_runner_image_pins_team_toolchain() -> None:
     assert "ge-multi-agent-harness.pth" in dockerfile
     assert "/opt/ge/hub-runtime.tar" in dockerfile
     assert "HUB_UV_SHA256" in dockerfile
+
+
+def test_ge_team_environment_preflight_surfaces_missing_packages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_core.harbor.team_environment import GeTeamEnvironment
+
+    monkeypatch.setitem(sys.modules, "multi_agent_harness", None)
+    monkeypatch.setitem(sys.modules, "multi_agent_harness.harbor", None)
+    monkeypatch.setitem(sys.modules, "multi_agent_harness.harbor.environment", None)
+    with pytest.raises(RuntimeError, match="multi-agent-harness"):
+        GeTeamEnvironment.preflight()
+
+
+def test_team_job_run_seconds_scales_by_all_serial_trials() -> None:
+    """Multi-attempt team jobs run serially (at_once=1), so waves == trials."""
+    from ge_core.gcp_batch.shape import phase_seconds, run_seconds, trial_count
+
+    task = DeclaredTask(
+        cpus=2,
+        memory_mib=4096,
+        task_cpus=2,
+        task_memory_mib=4096,
+        agent_sec=7200.0,
+        verifier_sec=600.0,
+    )
+    job_config = {
+        "agents": [{"name": TEAM_AGENT_NAME}],
+        "tasks": [{"path": "bundle://a"}],
+        "n_attempts": 4,
+    }
+    trials = trial_count(job_config)
+    assert trials == 4
+    expected = run_seconds(
+        "agent", task, floor=14400, graded_in_place=True, waves=trials
+    )
+    single_wave = phase_seconds("agent", task, graded_in_place=True)
+    assert expected == 4 * single_wave

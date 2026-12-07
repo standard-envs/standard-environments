@@ -101,6 +101,7 @@ from ge_core.harbor.team_environment import (
     TEAM_AGENT_NAME,
     TEAM_ENVIRONMENT_IMPORT_PATH,
     admit_team_agent_kwargs,
+    is_mixed_team_job_config,
     is_team_job_config,
     team_environment_kwargs,
 )
@@ -658,6 +659,10 @@ class LocalHarborRunner:
         agents = config.get("agents", [])
         if not isinstance(agents, list):
             raise UnsafeModelRoute("Harbor agents must be a list")
+        if is_mixed_team_job_config(config):
+            raise UnsafeModelRoute(
+                "Cannot mix team-agent with non-team agents in one job"
+            )
         for agent in agents:
             if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
                 raise UnsafeModelRoute("Harbor agent entry must name a harness")
@@ -716,6 +721,9 @@ class LocalHarborRunner:
         )
         team_job = is_team_job_config(config)
         if team_job:
+            # Team jobs use GeTeamEnvironment on gcpbatch (where runner.py stages
+            # frozen images locally before Harbor runs); on-demand source builds
+            # stay on SourceDockerEnvironment until team source-build support lands.
             environment["import_path"] = TEAM_ENVIRONMENT_IMPORT_PATH
             environment["kwargs"] = team_environment_kwargs(
                 environment.get("kwargs") or {}

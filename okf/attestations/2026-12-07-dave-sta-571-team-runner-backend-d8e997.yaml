@@ -19,3 +19,17 @@
   status: pass
   method: "Re-read updated Multi-Sandbox Team Runner section covering pre-baked /opt/ge/hub-runtime.tar seeding in Dockerfile and ge_docker_backend._seed_hub_runtime; verified tests and uv offline check."
   details: "Added pre-baked hub runtime archive details to avoid runtime astral.sh/PyPI downloads."
+- note: "okf/architectures/lane-contract.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T16:30:09.862108Z"
+  kind: reread
+  status: pass
+  method: "Updated both notes after headless Claude pre-push review: clarified gcpbatch vs local dev lane package availability and upstream in-VM timer ruling (2026-12-07)."
+  details: "Post-review OKF updates for STA-571 PR 1."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T16:30:09.862108Z"
+  kind: reread
+  status: pass
+  method: "Updated both notes after headless Claude pre-push review: clarified gcpbatch vs local dev lane package availability and upstream in-VM timer ruling (2026-12-07)."
+  details: "Post-review OKF updates for STA-571 PR 1."
