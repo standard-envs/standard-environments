@@ -190,6 +190,43 @@ async def test_renew_step_stores_state_on_failure_and_keeps_renew_triggers_faili
     assert stored == {"renew-slack-alerted-at": now.isoformat()}
 
 
+async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A past or missing `renew-at` is never stored (no self-notify) and fails pass."""
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    stored: dict[str, str] = {}
+
+    def stale_renew(_context) -> RenewResult:  # noqa: ANN001
+        return RenewResult(
+            state={
+                RENEW_AT_KEY: (now - timedelta(seconds=1)).isoformat(),
+                "renew-slack-alerted-at": now.isoformat(),
+            }
+        )
+
+    async def fake_store(_session, _name: str, values: dict[str, str]) -> None:
+        stored.update(values)
+
+    monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: stale_renew)
+    monkeypatch.setattr(
+        plugin_triggers, "load_trigger_state", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(plugin_triggers, "store_trigger_state", fake_store)
+    monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
+
+    factory, session = _session_factory()
+    item = _renewable_plugin(tmp_path)
+
+    delay, failed = await _renew_step(
+        factory, project="p", token=lambda: "t", plugins=[item]
+    )
+    assert (delay, failed) == (None, True)
+    assert stored == {"renew-slack-alerted-at": now.isoformat()}
+    assert RENEW_AT_KEY not in stored
+    session.commit.assert_awaited_once()
+
+
 async def test_trigger_renewals_backoff_doubles_to_one_hour_and_wakes_on_notify(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

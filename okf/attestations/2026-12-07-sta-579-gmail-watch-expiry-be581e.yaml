@@ -1,0 +1,7 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:26:06.957616Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin trigger subscriptions passage (line 357) against renewal.py and plugin_triggers.py; the rest of the note was not re-read."
+  details: "STA-579: updated alert-triage-slack-bot-token note from daily renewal to renewal before expiry posting failures at most once a day."

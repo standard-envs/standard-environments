@@ -889,12 +889,7 @@ async def serve(settings: WorkerSettings) -> None:
                         stop,
                         project=settings.plugin_trigger_project,
                         token=lazy_worker_token(
-                            getattr(
-                                getattr(services.settings, "gcpbatch", None),
-                                "worker_service_account",
-                                None,
-                            )
-                            or ""
+                            services.settings.gcpbatch.worker_service_account or ""
                         ),
                     )
                 )

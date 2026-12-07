@@ -207,16 +207,28 @@ async def _run_plugin_renew(
     project: str,
     token: Callable[[], str],
     state: Mapping[str, StateEntry],
-) -> RenewResult:
-    """Invoke *renew* in a thread and store any returned state regardless of failure."""
+) -> tuple[RenewResult, datetime | None]:
+    """Invoke *renew*, keep non-stale state, and return `(result, future_renew_at)`."""
     result = await asyncio.to_thread(
         renew, TriggerContext(item.name, project, state, token)
     )
-    if result.state:
+    to_store = dict(result.state)
+    next_due: datetime | None = None
+    if to_store:
         async with sessionmaker() as session:
-            await store_trigger_state(session, item.name, result.state)
-            await session.commit()
-    return result
+            if RENEW_AT_KEY in to_store:
+                now = await database_now(session)
+                parsed = _parse_renew_at(
+                    {RENEW_AT_KEY: StateEntry(to_store[RENEW_AT_KEY], now)}
+                )
+                if parsed is None or parsed <= now:
+                    del to_store[RENEW_AT_KEY]
+                else:
+                    next_due = parsed
+            if to_store:
+                await store_trigger_state(session, item.name, to_store)
+                await session.commit()
+    return result, next_due
 
 
 def _parse_renew_at(state: Mapping[str, StateEntry]) -> datetime | None:
@@ -253,15 +265,12 @@ async def _renew_step(
             if due_at is not None and due_at > now:
                 earliest = due_at if earliest is None else min(earliest, due_at)
                 continue
-            result = await _run_plugin_renew(
+            result, next_due = await _run_plugin_renew(
                 sessionmaker, item, renew, project, token, state
             )
             if result.error is not None:
                 raise result.error
-            next_due = _parse_renew_at(
-                {key: StateEntry(val, now) for key, val in result.state.items()}
-            )
-            if next_due is None or next_due <= now:
+            if next_due is None:
                 raise ValueError(f"{item.name} renew returned no future {RENEW_AT_KEY}")
             earliest = next_due if earliest is None else min(earliest, next_due)
         except Exception as exc:  # noqa: BLE001 -- the other plugins still renew
@@ -321,7 +330,7 @@ async def renew_triggers(
                 continue
             async with sessionmaker() as session:
                 state = await load_trigger_state(session, item.name)
-            result = await _run_plugin_renew(
+            result, _ = await _run_plugin_renew(
                 sessionmaker, item, renew, project, token, state
             )
             if result.error is not None:

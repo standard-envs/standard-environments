@@ -58,6 +58,7 @@ async def lifecycle(monkeypatch, tmp_path):
             cli_model_listing_enabled=False,
             cheaperinference_byok_enabled=True,
             data_dir=tmp_path,
+            gcpbatch=GcpBatchSettings(),
             registry=SimpleNamespace(smoke_proof_seed=None),
         ),
         gateway_route_lifecycle=None,

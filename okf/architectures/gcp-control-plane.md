@@ -354,7 +354,7 @@ read it. `var.plugin_triggers` maps a manifest's subscription name to its topic 
 secrets its intake reads; alert triage's row names Gmail's watch topic `alert-triage-gmail`
 and the secrets `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token`,
 `alert-triage-github-app` (the App key the intake mints a read token from to see a recorded pull
-request's state), `alert-triage-slack-bot-token` (the daily renewal posts its failures) and
+request's state), `alert-triage-slack-bot-token` (renewal before expiry posts failures at most once a day) and
 `alert-triage-gmail-web-client` (the Sign in again link), all owned by deep-alert-triage's Terraform.
 A row's `writes` lists the secrets a sign-in replaces; the worker account gets
 `roles/secretmanager.secretVersionAdder` on those (alert triage: the Gmail client and refresh
