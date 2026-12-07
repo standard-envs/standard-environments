@@ -93,7 +93,7 @@ from ge_api.services.jobs import (
     replacement_images,
     retry_grading_job,
 )
-from ge_api.services.launch_organization import retry_organization
+from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
     group_spends_owner_keys,
@@ -2597,6 +2597,7 @@ def _build_frozen_replacement(
     credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
     publish_hold: Mapping[str, Any] | None = None,
     sandbox_images: Sequence[JobSandboxImage] | None = None,
+    organization_id: UUID | None = None,
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
@@ -2627,7 +2628,7 @@ def _build_frozen_replacement(
         job_id=replacement_job_id,
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
-        organization_id=retry_organization(source, source.submitted_by),
+        organization_id=organization_id,
         task_id=slot.task_id,
         deployment=source.deployment,
         status=RunStatus.PENDING,
@@ -2676,6 +2677,7 @@ def _build_frozen_grading_replacement(
     sandbox_images: Sequence[JobSandboxImage] | None = None,
     publish_hold: Mapping[str, Any] | None = None,
     provenance: dict[str, Any] | None = None,
+    organization_id: UUID | None = None,
 ) -> JobSubmission:
     """Regrade the source's retained agent output; the agent never runs.
     Only correct for a single-slot source -- `_is_grader_regrade` enforces
@@ -2701,7 +2703,7 @@ def _build_frozen_grading_replacement(
         job_id=uuid4(),
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
-        organization_id=retry_organization(source, source.submitted_by),
+        organization_id=organization_id,
         task_id=slot.task_id,
         deployment=source.deployment,
         status=RunStatus.PENDING,
@@ -2744,6 +2746,7 @@ def _build_version_regrade_retry(
     sandbox_images: Sequence[JobSandboxImage] | None = None,
     publish_hold: Mapping[str, Any] | None = None,
     provenance: dict[str, Any] | None = None,
+    organization_id: UUID | None = None,
 ) -> JobSubmission:
     """*source*, a regrade of another version than its slot's, again: the same version,
     trial, evidence and admitted machine, on any lane; the agent never runs."""
@@ -2755,7 +2758,7 @@ def _build_version_regrade_retry(
         job_id=uuid4(),
         kind=source.kind,
         submitted_by=source.submitted_by,
-        organization_id=retry_organization(source, source.submitted_by),
+        organization_id=organization_id,
         task_id=source.task_id,
         deployment=source.deployment,
         status=RunStatus.PENDING,
@@ -2962,6 +2965,7 @@ async def _trial_regrade_job(
     group: RunGroup,
     *,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
+    organization_cache: OrganizationCache | None = None,
 ) -> JobSubmission:
     """Queue the task page's regrade of one trial of *group* for the run's *owner*,
     under every refusal it applies, and word a refusal as a run-group one."""
@@ -3030,6 +3034,7 @@ async def _trial_regrade_job(
             # `retry_grading_job` uses this root instead of walking again before its
             # locks, and still runs the source check under them.
             walked_root=root,
+            organization_cache=organization_cache,
         )
     except (
         JobSubmissionRefused,
@@ -3069,6 +3074,7 @@ async def create_run_group_attempt_replacement(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     storage: ObjectStorage | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
+    organization_cache: OrganizationCache | None = None,
 ) -> AttemptReplacementResult:
     """Create a retry, using storage to verify a retained Batch source when needed."""
     if source_snapshots is None:
@@ -3107,6 +3113,7 @@ async def create_run_group_attempt_replacement(
         storage=storage,
         source_snapshots=source_snapshots,
         operator_request_id=None,
+        organization_cache=organization_cache,
     )
 
 
@@ -3127,6 +3134,7 @@ async def _create_run_group_attempt_replacement(
     replaces_trial_id: UUID | None = None,
     storage: ObjectStorage | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
+    organization_cache: OrganizationCache | None = None,
 ) -> AttemptReplacementResult:
     """Create the replacement job for a failed attempt slot under the retry policy, or
     for *replaces_trial_id*, a void or failed trial of a succeeded job."""
@@ -3344,6 +3352,7 @@ async def _create_run_group_attempt_replacement(
             regrade,
             group,
             gateway_route_lifecycle=gateway_route_lifecycle,
+            organization_cache=organization_cache,
         )
     else:
         if source.gateway_route is not None:
@@ -3411,9 +3420,17 @@ async def _create_run_group_attempt_replacement(
             refusal = source_agent_failure_refusal(provenance_failure(provenance))
             assert refusal is not None
             raise RunGroupRefused(refusal)
+        organization_id = await retry_organization(
+            session, source, source.submitted_by, cache=organization_cache
+        )
         replacement = (
             _build_version_regrade_retry(
-                source, credentials, images, publish_hold=hold, provenance=provenance
+                source,
+                credentials,
+                images,
+                publish_hold=hold,
+                provenance=provenance,
+                organization_id=organization_id,
             )
             if version_regrade
             else _build_frozen_grading_replacement(
@@ -3423,6 +3440,7 @@ async def _create_run_group_attempt_replacement(
                 images,
                 publish_hold=hold,
                 provenance=provenance,
+                organization_id=organization_id,
             )
             if grader_regrade
             else _build_frozen_replacement(
@@ -3433,6 +3451,7 @@ async def _create_run_group_attempt_replacement(
                 credentials,
                 publish_hold=hold,
                 sandbox_images=images,
+                organization_id=organization_id,
             )
         )
     attempt_number = current.attempt_number + 1
@@ -3887,6 +3906,7 @@ async def _retry_run_group_failures(
         else set()
     )
     batch_trials: set[UUID] | None = None
+    organization_cache: OrganizationCache = {}
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
             skipped_reasons["replacement_limit"] += len(source_rows)
@@ -3932,6 +3952,7 @@ async def _retry_run_group_failures(
                         regrade=regrade,
                         replaces_trial_id=void_pairs.get(candidate.slot.slot_id),
                         source_snapshots=source_snapshots,
+                        organization_cache=organization_cache,
                     )
                     source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
@@ -4439,6 +4460,7 @@ async def schedule_automatic_run_group_retries(
     if previous_lock_timeout is not None:
         # Only the three waits above are bounded; the writes below wait as before.
         await _set_lock_timeout(session, previous_lock_timeout)
+    organization_cache: OrganizationCache = {}
     for source_job_id in source_job_ids:
         source_rows = rows_by_source.get(source_job_id, [])
         if source_job_id not in locked_source_ids:
@@ -4493,6 +4515,7 @@ async def schedule_automatic_run_group_retries(
                         gateway_route_lifecycle=gateway_route_lifecycle,
                         storage=storage,
                         source_snapshots=source_snapshots,
+                        organization_cache=organization_cache,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

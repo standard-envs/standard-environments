@@ -468,8 +468,9 @@ to `organizations.organization_id`, indexed; see `okf/architectures/organization
 their personal organization), while preserving explicit `organization_id` values once step 3's
 chooser supplies them; no request body accepts `organization_id` yet (ID-01).
 Retries and reruns copy a source launch's organization only when the replacement has
-the same submitter. A different submitter falls back to their own trigger-selected
-default; a rerun passes the chosen organization to both its group and every child job.
+the same submitter and that person can still launch under it. Otherwise the insert
+trigger selects their default. A rerun passes the organization to its group and every
+child job; [billing organizations](organizations.md) states the entitlement rule.
 
 ## Inline launch presentation
 

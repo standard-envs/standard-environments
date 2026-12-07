@@ -18,18 +18,76 @@ from ge_core.ports.runner import RunStatus
 
 
 @pytest.mark.parametrize(
-    ("submitter", "expected"),
-    [("alice", UUID(int=1)), ("bob", None)],
+    "submitter, organization", [("bob", UUID(int=1)), ("alice", None)]
 )
-def test_retry_organization_requires_the_source_submitter(submitter, expected):
-    """Only the source submitter may reuse its billing organization."""
+async def test_retry_organization_skips_queries_for_other_users_and_empty_org(
+    submitter, organization
+):
+    """Different submitters and missing organizations cannot copy a payer."""
+    source = SimpleNamespace(submitted_by="alice", organization_id=organization)
+    session = SimpleNamespace(scalar=AsyncMock())
+    assert await retry_organization(session, source, submitter) is None
+    session.scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_retry_organization_uses_the_current_entitlement(allowed):
+    """The database decides whether the source organization is still available."""
     source = SimpleNamespace(submitted_by="alice", organization_id=UUID(int=1))
-    assert retry_organization(source, submitter) == expected
+    session = SimpleNamespace(scalar=AsyncMock(return_value=allowed))
+    assert await retry_organization(session, source, "alice") == allowed
+    session.scalar.assert_awaited_once()
+
+
+async def test_entitlement_query_excludes_internal_membership_without_role():
+    """Default grants any organization; membership grants non-internal ones."""
+    from sqlalchemy.dialects import postgresql
+
+    source = SimpleNamespace(submitted_by="alice", organization_id=UUID(int=1))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=None))
+    await retry_organization(session, source, "alice")
+    query = session.scalar.await_args.args[0]
+    sql = str(
+        query.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert (
+        "organizations.organization_id = launch_organization('alice') OR "
+        "organizations.kind != 'internal' AND (EXISTS"
+    ) in sql
+    assert "organization_members.user_id = 'alice'" in sql
+    assert "organization_members.organization_id = organizations.organization_id" in sql
+
+
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_packed_source_checks_organization_once(allowed):
+    """A multi-slot operation reuses even a denied entitlement for the same payer."""
+    source = SimpleNamespace(submitted_by="alice", organization_id=UUID(int=1))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=allowed))
+    cache = {}
+    assert await retry_organization(session, source, "alice", cache=cache) == allowed
+    assert await retry_organization(session, source, "alice", cache=cache) == allowed
+    session.scalar.assert_awaited_once()
+
+
+async def test_packed_source_cache_distinguishes_payers():
+    """A different organization requires its own entitlement query."""
+    session = SimpleNamespace(scalar=AsyncMock(side_effect=[UUID(int=1), None]))
+    cache = {}
+    source = SimpleNamespace(submitted_by="alice", organization_id=UUID(int=1))
+    assert await retry_organization(session, source, "alice", cache=cache) == UUID(
+        int=1
+    )
+    source.organization_id = UUID(int=2)
+    assert await retry_organization(session, source, "alice", cache=cache) is None
+    assert session.scalar.await_count == 2
 
 
 @pytest.mark.parametrize("builder", ["agent", "grading", "version"])
-def test_group_retry_builders_copy_source_organization(monkeypatch, builder):
-    """Automatic and manual replacements write their source billing organization."""
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+def test_group_retry_builders_copy_source_organization(monkeypatch, builder, allowed):
+    """Every replacement writes the authorized organization or the default marker."""
     source = MagicMock()
     source.kind = retries.HARBOR_RUN_KIND
     source.submitted_by = "alice"
@@ -49,17 +107,98 @@ def test_group_retry_builders_copy_source_organization(monkeypatch, builder):
     monkeypatch.setattr(retries, "JobSubmission", constructor)
 
     if builder == "agent":
-        retries._build_frozen_replacement(source, slot, 0, None)
+        retries._build_frozen_replacement(
+            source, slot, 0, None, organization_id=allowed
+        )
     elif builder == "grading":
-        retries._build_frozen_grading_replacement(source, slot, ())
+        retries._build_frozen_grading_replacement(
+            source, slot, (), organization_id=allowed
+        )
     else:
-        retries._build_version_regrade_retry(source, ())
+        retries._build_version_regrade_retry(source, (), organization_id=allowed)
 
-    assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
+    assert constructor.call_args.kwargs["organization_id"] == allowed
+
+
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_group_retry_passes_entitlement_to_replacement(monkeypatch, allowed):
+    """The coordinator passes the live authorization result into the job builder."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    now = datetime.now(UTC)
+    slot = SimpleNamespace(
+        slot_id=UUID(int=2), group_id=UUID(int=3), task_id=UUID(int=4)
+    )
+    group = SimpleNamespace(
+        retry_max_retries=1,
+        retry_spend_ceiling_usd=Decimal("1"),
+        cancel_requested_at=None,
+        campaign_id=None,
+    )
+    source = SimpleNamespace(
+        job_id=UUID(int=5),
+        submitted_by="alice",
+        purged_at=None,
+        status=RunStatus.FAILED,
+        terminal_status=None,
+        environment="docker",
+        harbor_job_config={},
+        retry_of_trial_id=None,
+        source_agent_job_id=None,
+        gateway_route=None,
+        credentials=[],
+    )
+    current = SimpleNamespace(job_id=source.job_id, attempt_number=0)
+    session = MagicMock()
+    session.get = AsyncMock(return_value=slot)
+    session.scalar = AsyncMock(side_effect=[current, None, source, None, True])
+    policy = retries.AttemptRetryPolicy(max_retries=1, spend_ceiling_usd=Decimal("1"))
+    decision = SimpleNamespace(
+        reason=retries.RetryScheduleReason.SCHEDULED, next_attempt_at=now
+    )
+    builder = MagicMock(side_effect=RuntimeError("captured"))
+    entitlement = AsyncMock(return_value=allowed)
+    monkeypatch.setattr(retries, "_locked_run_group", AsyncMock(return_value=group))
+    monkeypatch.setattr(retries, "can_read_run_group", lambda *_: True)
+    monkeypatch.setattr(retries, "_replaceable_execution", lambda *args, **kwargs: True)
+    monkeypatch.setattr(retries, "retired_lane_refusal", lambda *_: None)
+    monkeypatch.setattr(retries, "_retained_retry_classification", lambda *_: object())
+    monkeypatch.setattr(retries, "_is_grading_replacement", lambda *_: False)
+    monkeypatch.setattr(retries, "_is_grader_regrade", lambda *_: False)
+    monkeypatch.setattr(
+        retries, "_retained_group_spend", AsyncMock(return_value=Decimal("0"))
+    )
+    monkeypatch.setattr(retries, "_estimated_slot_spend", lambda *_: Decimal("0"))
+    monkeypatch.setattr(
+        retries, "decide_retry_schedule", lambda *args, **kwargs: decision
+    )
+    monkeypatch.setattr(retries, "_retry_request_digest", lambda **kwargs: "digest")
+    monkeypatch.setattr(retries, "_runnable_retry_task", lambda *_: True)
+    monkeypatch.setattr(retries, "reresolve_for_retry", AsyncMock(return_value=[]))
+    monkeypatch.setattr(retries, "replacement_images", AsyncMock(return_value=([], {})))
+    monkeypatch.setattr(retries, "retry_organization", entitlement)
+    monkeypatch.setattr(retries, "_build_frozen_replacement", builder)
+
+    with pytest.raises(RuntimeError, match="captured"):
+        await retries._create_run_group_attempt_replacement(
+            session,
+            slot.slot_id,
+            SimpleNamespace(user_id="alice"),
+            idempotency_key="key",
+            policy=policy,
+            now=now,
+            operator_request_id=None,
+            acquire_idempotency_lock=False,
+        )
+    assert builder.call_args.kwargs["organization_id"] == allowed
+    entitlement.assert_awaited_once()
 
 
 @pytest.mark.parametrize("kind", ["group", "comparison", "campaign"])
-@pytest.mark.parametrize("submitter, expected", [("alice", UUID(int=1)), ("bob", None)])
+@pytest.mark.parametrize(
+    "submitter, expected", [("alice", UUID(int=1)), ("alice", None), ("bob", None)]
+)
 async def test_rerun_passes_only_owners_organization(
     monkeypatch, kind, submitter, expected
 ):
@@ -68,6 +207,7 @@ async def test_rerun_passes_only_owners_organization(
     source = SimpleNamespace(submitted_by="alice", organization_id=UUID(int=1))
     session = MagicMock()
     session.get = AsyncMock(return_value=source)
+    session.scalar = AsyncMock(return_value=expected)
     principal = SimpleNamespace(user_id=submitter)
     group_id = UUID(int=3)
     body = SimpleNamespace(idempotency_key="key", scope="all", newer_task_id=None)
@@ -105,6 +245,41 @@ async def test_rerun_passes_only_owners_organization(
 
     called = {"group": submit, "comparison": compare, "campaign": launcher}[kind]
     assert called.call_args.kwargs["organization_id"] == expected
+
+
+@pytest.mark.parametrize("replayed", [True, False])
+async def test_rerun_replay_or_refusal_skips_entitlement_query(monkeypatch, replayed):
+    """Only an authorized, new rerun needs a billing entitlement lookup."""
+    session = MagicMock()
+    session.get = AsyncMock(
+        return_value=SimpleNamespace(submitted_by="alice", organization_id=UUID(int=1))
+    )
+    session.scalar = AsyncMock()
+    group = SimpleNamespace(group_id=UUID(int=2))
+    request = AsyncMock(return_value=rerun_router.RerunReplay(group.group_id))
+    if not replayed:
+        request.side_effect = ValueError("refused")
+    monkeypatch.setattr(rerun_router, "rerun_request", request)
+    monkeypatch.setattr(rerun_router, "read_run_group", AsyncMock(return_value=group))
+    body = SimpleNamespace(idempotency_key="key", scope="all", newer_task_id=None)
+    args = (
+        UUID(int=3),
+        SimpleNamespace(user_id="alice"),
+        session,
+        object(),
+        object(),
+        object(),
+        object(),
+        body,
+        object(),
+        object(),
+    )
+    if replayed:
+        assert await rerun_router.rerun_run_group(*args) is group
+    else:
+        with pytest.raises(ValueError, match="refused"):
+            await rerun_router.rerun_run_group(*args)
+    session.scalar.assert_not_awaited()
 
 
 async def test_group_fanout_passes_organization_to_group_and_child(monkeypatch):
@@ -246,10 +421,11 @@ async def test_submitted_child_job_writes_organization(monkeypatch):
     assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
 
 
-async def test_quality_check_copies_oracle_organization(monkeypatch):
-    """A quality check is billed to the same organization as its oracle."""
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_quality_check_copies_oracle_organization(monkeypatch, allowed):
+    """The oracle's organization is used only while its owner may use it."""
     session = MagicMock()
-    session.scalar = AsyncMock(return_value=None)
+    session.scalar = AsyncMock(side_effect=[None, allowed])
     session.flush = AsyncMock()
     oracle_run = SimpleNamespace(
         rung=GateRung.ORACLE,
@@ -283,11 +459,12 @@ async def test_quality_check_copies_oracle_organization(monkeypatch):
         session, oracle_run, oracle_job, meter=MagicMock()
     )
 
-    assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
+    assert constructor.call_args.kwargs["organization_id"] == allowed
 
 
-async def test_individual_agent_retry_writes_source_organization(monkeypatch):
-    """A retry of a failed standalone agent keeps the source's organization."""
+@pytest.mark.parametrize("allowed", [UUID(int=1), None])
+async def test_individual_agent_retry_writes_source_organization(monkeypatch, allowed):
+    """A standalone retry uses the source payer only while it is authorized."""
     source = MagicMock()
     source.job_id = UUID(int=2)
     source.kind = jobs.HARBOR_RUN_KIND
@@ -307,7 +484,7 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch):
     source.harbor_job_config = {"agents": [{"name": "nop"}]}
     session = MagicMock()
     session.get = AsyncMock(return_value=None)
-    session.scalar = AsyncMock(side_effect=[False, source, None, object()])
+    session.scalar = AsyncMock(side_effect=[False, source, None, object(), allowed])
     session.flush = AsyncMock()
     constructor = MagicMock(return_value=SimpleNamespace(job_id=UUID(int=4)))
 
@@ -332,10 +509,12 @@ async def test_individual_agent_retry_writes_source_organization(monkeypatch):
         may_spend_owner_keys=False,
     )
 
-    assert constructor.call_args.kwargs["organization_id"] == UUID(int=1)
+    assert constructor.call_args.kwargs["organization_id"] == allowed
 
 
-@pytest.mark.parametrize("submitter, expected", [("alice", UUID(int=1)), ("bob", None)])
+@pytest.mark.parametrize(
+    "submitter, expected", [("alice", UUID(int=1)), ("alice", None), ("bob", None)]
+)
 async def test_individual_regrade_uses_its_submitters_organization(
     monkeypatch, submitter, expected
 ):
@@ -364,7 +543,7 @@ async def test_individual_regrade_uses_its_submitters_organization(
     session = MagicMock()
     session.get = AsyncMock(side_effect=[trial, source, source])
     session.scalars = AsyncMock(return_value=[source])
-    session.scalar = AsyncMock(return_value=trial)
+    session.scalar = AsyncMock(side_effect=[trial, expected])
     session.flush = AsyncMock()
     constructor = MagicMock(return_value=object())
 

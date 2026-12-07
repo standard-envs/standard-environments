@@ -116,10 +116,13 @@ can itemize by user name.
   passed by step 3's launch chooser or PR C.
 - **Retries and reruns:** Agent retries, regrades, run-group retries and the
   oracle's quality check copy their source job's organization when the new
-  job has the same submitter. Run-group reruns, comparison reruns and campaign
-  rejoins apply the same rule to the source group and pass the organization
-  to both the new group and its child jobs. A different submitter leaves it
-  unset, so the insert trigger selects that submitter's default organization.
+  job has the same submitter and that person may still launch under it. The
+  source organization qualifies if it is the submitter's current default, or
+  if it is not internal and the submitter is a member. Internal membership
+  alone is insufficient: the current role must make it the default. Run-group
+  reruns, comparison reruns and campaign rejoins apply the same rule to the
+  source group and pass it to both the new group and its child jobs. Otherwise
+  the insert trigger selects the new submitter's default organization.
 - **Historical backfill:** updates all four tables in the same migration
   transaction, disabling and re-enabling `trg_compute_usage_attempts_append_only`
   inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).

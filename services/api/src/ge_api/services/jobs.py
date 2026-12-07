@@ -108,7 +108,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_api.services.launch_organization import retry_organization
+from ge_api.services.launch_organization import OrganizationCache, retry_organization
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     borrowed_catalog,
@@ -2285,7 +2285,7 @@ async def retry_agent_job(
         gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=source.submitted_by,
-        organization_id=retry_organization(source, source.submitted_by),
+        organization_id=await retry_organization(session, source, source.submitted_by),
         task_id=source.task_id,
         deployment=source.deployment,
         retry_of_job_id=source.job_id,
@@ -2406,6 +2406,7 @@ async def retry_grading_job(
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     purpose: str = REPLACE_GRADING,
     walked_root: Trial | None = None,
+    organization_cache: OrganizationCache | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
@@ -2771,7 +2772,9 @@ async def retry_grading_job(
         gateway_route=gateway_route,
         kind=grading.kind,
         submitted_by=submitted_by,
-        organization_id=retry_organization(grading, submitted_by),
+        organization_id=await retry_organization(
+            session, grading, submitted_by, cache=organization_cache
+        ),
         task_id=task.task_id,
         deployment=grading.deployment,
         retry_of_trial_id=trial.trial_id,

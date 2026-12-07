@@ -175,7 +175,9 @@ async def enqueue_draft_quality_check(
         ],
         kind=GATE_KIND,
         submitted_by=oracle_job.submitted_by,
-        organization_id=retry_organization(oracle_job, oracle_job.submitted_by),
+        organization_id=await retry_organization(
+            session, oracle_job, oracle_job.submitted_by
+        ),
         status=RunStatus.PENDING,
         environment=oracle_job.environment,
         harbor_job_config=_quality_job_config(

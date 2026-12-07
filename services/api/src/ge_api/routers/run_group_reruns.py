@@ -91,7 +91,7 @@ async def rerun_run_group(
         if isinstance(submit, RerunReplay):
             return await read_run_group(session, submit.group_id, principal)
         organization_id = (
-            retry_organization(source, principal.user_id)
+            await retry_organization(session, source, principal.user_id)
             if source is not None
             else None
         )
