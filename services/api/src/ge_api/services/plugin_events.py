@@ -155,11 +155,51 @@ async def store_trigger_state(
         )
 
 
+def renew_at_value(state: Mapping[str, StateEntry]) -> str | None:
+    """The `renew-at` string read at the start of a pass, or None when absent."""
+    entry = state.get(RENEW_AT_KEY)
+    return entry.value if entry is not None else None
+
+
+async def store_renewal_state(
+    session: AsyncSession,
+    name: str,
+    values: Mapping[str, str],
+    seen_renew_at: str | None,
+) -> bool:
+    """Write *values*, saving `renew-at` only if stored equals *seen_renew_at*."""
+    others = {key: value for key, value in values.items() if key != RENEW_AT_KEY}
+    if others:
+        await store_trigger_state(session, name, others)
+    if RENEW_AT_KEY not in values:
+        return True
+    stmt = insert(PluginTriggerState).values(
+        plugin=name, key=RENEW_AT_KEY, value=values[RENEW_AT_KEY]
+    )
+    upsert = (
+        stmt.on_conflict_do_nothing(index_elements=["plugin", "key"])
+        if seen_renew_at is None
+        else stmt.on_conflict_do_update(
+            index_elements=["plugin", "key"],
+            set_={"value": values[RENEW_AT_KEY], "updated_at": sa.func.now()},
+            where=PluginTriggerState.value == seen_renew_at,
+        )
+    ).returning(PluginTriggerState.key)
+    stored = (await session.scalar(upsert)) is not None
+    if stored:
+        await session.execute(
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, TRIGGER_RENEW_SUBJECT))
+        )
+    return stored
+
+
 __all__ = [
     "TRIGGER_RENEW_SUBJECT",
     "event_launcher",
     "launch_event",
     "load_issue_records",
     "load_trigger_state",
+    "renew_at_value",
+    "store_renewal_state",
     "store_trigger_state",
 ]

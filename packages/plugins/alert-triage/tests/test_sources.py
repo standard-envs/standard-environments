@@ -210,7 +210,9 @@ def test_saving_a_new_source_makes_its_label_filter_and_watch(intake: Any, monke
     mailbox = FakeMailbox(intake)
     sources = _wired(intake, monkeypatch, mailbox, set())
     seed = sources.stored_rows({})
+    before = datetime.now(UTC)
     saved = sources.save_sources(_context(), [*seed, SEARCH_CONSOLE])
+    after = datetime.now(UTC)
     assert "Search Console" in mailbox.labels_by_name
     assert any(f.sender == "sc-noreply@google.com" for f in mailbox.sender_filters)
     assert sorted(mailbox.watched[-1]) == sorted([GCP_LABEL, "Label_aikido", mailbox.labels_by_name["Search Console"]])
@@ -220,7 +222,7 @@ def test_saving_a_new_source_makes_its_label_filter_and_watch(intake: Any, monke
         "alerting-noreply@google.com",
         "sc-noreply@google.com",
     ]
-    assert saved.state[RENEW_AT_KEY] == datetime(2026, 11, 14, tzinfo=UTC).isoformat()
+    assert before <= datetime.fromisoformat(saved.state[RENEW_AT_KEY]) <= after
     assert mailbox.deleted == []
 
 
@@ -477,3 +479,22 @@ def test_a_site_that_is_not_a_host_is_refused(intake: Any, monkeypatch: pytest.M
         with pytest.raises(SourceError) as raised:
             sources.save_sources(_context(), [{**SEARCH_CONSOLE, "sites": [site]}])
         assert raised.value.field == "sites"
+
+
+def test_saving_sources_leaves_plugin_due_now_and_clears_slack_alert(
+    intake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving stores `renew-at` as now (not the 4-day watch lead) and clears Slack notice state."""
+    sources = _wired(intake, monkeypatch, FakeMailbox(intake), set())
+    context = TriggerContext(
+        "alert-triage",
+        "p",
+        {sources.SLACK_ALERTED_AT_KEY: StateEntry("2026-12-06T00:00:00+00:00", datetime(2026, 12, 6, tzinfo=UTC))},
+        lambda: "t",
+    )
+    before = datetime.now(UTC)
+    saved = sources.save_sources(context, [*sources.stored_rows({}), SEARCH_CONSOLE])
+    after = datetime.now(UTC)
+    due = datetime.fromisoformat(saved.state[RENEW_AT_KEY])
+    assert before <= due <= after
+    assert saved.state[sources.SLACK_ALERTED_AT_KEY] == ""

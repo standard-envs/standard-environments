@@ -15,7 +15,7 @@ from .gmail.mailbox import gmail_client
 from .secret_store import SLACK_TOKEN_SECRET, SecretStore
 from .settings import load_settings
 from .slack import Slack, escape
-from .sources import SLACK_ALERTED_AT_KEY, WATCH_TOPIC, stored_senders, watch_senders, watch_state
+from .sources import RENEW_LEAD, SLACK_ALERTED_AT_KEY, WATCH_TOPIC, stored_senders, watch_senders, watch_state
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +67,7 @@ def renew(context: TriggerContext) -> RenewResult:
             ):
                 state[SLACK_ALERTED_AT_KEY] = now.isoformat()
             return RenewResult(state=state, error=error)
-    return RenewResult(state=watch_state(context.state, expires_at))
+    return RenewResult(state=watch_state(context.state, expires_at - RENEW_LEAD))
 
 
 def _tell_slack(secrets: SecretStore, channel: str, text: str) -> bool:

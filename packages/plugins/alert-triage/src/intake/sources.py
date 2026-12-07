@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from email.utils import parseaddr
 from typing import Any
 
@@ -152,9 +152,9 @@ def watch_senders(gmail: GmailClient, project: str, senders: Mapping[str, Sender
     return gmail.watch(f"projects/{project}/topics/{WATCH_TOPIC}", label_ids(gmail, senders))
 
 
-def watch_state(state: Mapping[str, StateEntry], expires_at: datetime) -> dict[str, str]:
-    """The trigger state after a watch succeeds: next renewal time, clearing any alert."""
-    entries = {RENEW_AT_KEY: (expires_at - RENEW_LEAD).isoformat()}
+def watch_state(state: Mapping[str, StateEntry], due_at: datetime) -> dict[str, str]:
+    """The trigger state after a watch: next renewal time, clearing any alert."""
+    entries = {RENEW_AT_KEY: due_at.isoformat()}
     alerted = state.get(SLACK_ALERTED_AT_KEY)
     if alerted is not None and alerted.value:
         entries[SLACK_ALERTED_AT_KEY] = ""
@@ -214,8 +214,8 @@ def save_sources(context: TriggerContext, rows: Sequence[Mapping[str, Any]]) -> 
                 if error.status == 403:
                     raise SourceError("", "Gmail refused to change filters: sign in again to grant it") from error
                 raise
-            _, expires_at = watch_senders(gmail, context.project, senders_from_rows(after))
-            saved_state = {STATE_KEY: json.dumps(after), **watch_state(context.state, expires_at)}
+            watch_senders(gmail, context.project, senders_from_rows(after))
+            saved_state = {STATE_KEY: json.dumps(after), **watch_state(context.state, datetime.now(UTC))}
             return SourcesSaved(saved_state, _view(gmail, after, needs_sign_in=False))
     except ConsentError as error:
         raise SourceError("", f"Google refused the stored sign-in ({error}): sign in again") from error

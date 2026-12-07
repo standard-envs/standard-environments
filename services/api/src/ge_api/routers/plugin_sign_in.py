@@ -17,9 +17,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ge_api.db.tables import PluginTriggerState
 from ge_api.deps import Admin, CoreServices, DbSession
-from ge_api.services.plugin_events import plugin_context, store_trigger_state
+from ge_api.services.plugin_events import (
+    plugin_context,
+    renew_at_value,
+    store_renewal_state,
+    store_trigger_state,
+)
 from ge_api.services.plugin_sources import observe_sources
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
     load_renew,
     load_sign_in,
     load_sources,
@@ -154,9 +160,14 @@ async def _finish(
         await asyncio.to_thread(sign[1], context, code)
         renew = load_renew(found) if spec.renews else None
         if renew is not None:
+            seen = renew_at_value(context.state)
             result = await asyncio.to_thread(renew, context)
             if result.state:
-                await store_trigger_state(session, name, result.state)
+                stored = await store_renewal_state(session, name, result.state, seen)
+                if not stored:
+                    await store_trigger_state(
+                        session, name, {RENEW_AT_KEY: datetime.now(UTC).isoformat()}
+                    )
                 await session.commit()
             if result.error is not None:
                 raise result.error

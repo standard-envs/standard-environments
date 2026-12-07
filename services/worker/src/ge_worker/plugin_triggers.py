@@ -23,6 +23,8 @@ from ge_api.services.plugin_events import (
     event_launcher,
     load_issue_records,
     load_trigger_state,
+    renew_at_value,
+    store_renewal_state,
     store_trigger_state,
 )
 from ge_api.services.plugin_runs import PluginRunRefused
@@ -218,6 +220,7 @@ async def _run_plugin_renew(
     next_due: datetime | None = None
     if to_store:
         async with sessionmaker() as session:
+            now: datetime | None = None
             if RENEW_AT_KEY in to_store:
                 now = await database_now(session)
                 parsed = _parse_renew_at(
@@ -228,8 +231,13 @@ async def _run_plugin_renew(
                 else:
                     next_due = parsed
             if to_store:
-                await store_trigger_state(session, item.name, to_store)
+                stored = await store_renewal_state(
+                    session, item.name, to_store, renew_at_value(state)
+                )
                 await session.commit()
+                if not stored:
+                    assert now is not None
+                    next_due = now
     return result, next_due
 
 
@@ -256,10 +264,10 @@ async def _renew_step(
     earliest: datetime | None = None
     failed = False
     for item in triggered_plugins() if plugins is None else plugins:
-        renew = load_renew(item)
-        if renew is None:
-            continue
         try:
+            renew = load_renew(item)
+            if renew is None:
+                continue
             async with sessionmaker() as session:
                 state = await load_trigger_state(session, item.name)
                 now = await database_now(session)

@@ -117,13 +117,16 @@ async def test_renew_step_renews_when_missing_or_past_and_waits_when_future(
     async def fake_load(_session, _name: str) -> dict[str, StateEntry]:
         return dict(stored)
 
-    async def fake_store(_session, _name: str, values: dict[str, str]) -> None:
+    async def fake_store(
+        _session, _name: str, values: dict[str, str], _seen: str | None = None
+    ) -> bool:
         for k, v in values.items():
             stored[k] = StateEntry(v, now)
+        return True
 
     monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: fake_renew)
     monkeypatch.setattr(plugin_triggers, "load_trigger_state", fake_load)
-    monkeypatch.setattr(plugin_triggers, "store_trigger_state", fake_store)
+    monkeypatch.setattr(plugin_triggers, "store_renewal_state", fake_store)
     monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
 
     factory, session = _session_factory()
@@ -164,14 +167,17 @@ async def test_renew_step_stores_state_on_failure_and_keeps_renew_triggers_faili
             error=RuntimeError("invalid_grant"),
         )
 
-    async def fake_store(_session, _name: str, values: dict[str, str]) -> None:
+    async def fake_store(
+        _session, _name: str, values: dict[str, str], _seen: str | None = None
+    ) -> bool:
         stored.update(values)
+        return True
 
     monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: failing_renew)
     monkeypatch.setattr(
         plugin_triggers, "load_trigger_state", AsyncMock(return_value={})
     )
-    monkeypatch.setattr(plugin_triggers, "store_trigger_state", fake_store)
+    monkeypatch.setattr(plugin_triggers, "store_renewal_state", fake_store)
     monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
 
     factory, session = _session_factory()
@@ -205,14 +211,17 @@ async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
             }
         )
 
-    async def fake_store(_session, _name: str, values: dict[str, str]) -> None:
+    async def fake_store(
+        _session, _name: str, values: dict[str, str], _seen: str | None = None
+    ) -> bool:
         stored.update(values)
+        return True
 
     monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: stale_renew)
     monkeypatch.setattr(
         plugin_triggers, "load_trigger_state", AsyncMock(return_value={})
     )
-    monkeypatch.setattr(plugin_triggers, "store_trigger_state", fake_store)
+    monkeypatch.setattr(plugin_triggers, "store_renewal_state", fake_store)
     monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
 
     factory, session = _session_factory()
@@ -224,6 +233,84 @@ async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
     assert (delay, failed) == (None, True)
     assert stored == {"renew-slack-alerted-at": now.isoformat()}
     assert RENEW_AT_KEY not in stored
+    session.commit.assert_awaited_once()
+
+
+async def test_renew_step_isolates_load_renew_failure_across_plugins(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One plugin failing to load its renew callable still lets later plugins renew."""
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    future = now + timedelta(days=4)
+    stored: dict[str, dict[str, str]] = {}
+
+    def good_renew(_context) -> RenewResult:  # noqa: ANN001
+        return RenewResult(state={RENEW_AT_KEY: future.isoformat()})
+
+    def fake_load_renew(item):  # noqa: ANN001, ANN202
+        if item.name == "bad-demo":
+            raise RuntimeError("boom")
+        return good_renew
+
+    async def fake_store(
+        _session, name: str, values: dict[str, str], _seen: str | None = None
+    ) -> bool:
+        stored[name] = values
+        return True
+
+    monkeypatch.setattr(plugin_triggers, "load_renew", fake_load_renew)
+    monkeypatch.setattr(
+        plugin_triggers, "load_trigger_state", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(plugin_triggers, "store_renewal_state", fake_store)
+    monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
+
+    factory, _session = _session_factory()
+    bad = _renewable_plugin(tmp_path, name="bad-demo")
+    good = _renewable_plugin(tmp_path, name="good-demo")
+
+    delay, failed = await _renew_step(
+        factory, project="p", token=lambda: "t", plugins=[bad, good]
+    )
+    assert (delay, failed) == (None, True)
+    assert stored == {"good-demo": {RENEW_AT_KEY: future.isoformat()}}
+
+
+async def test_renew_step_keeps_moved_renew_at_and_is_due_again(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When `renew-at` moved before commit, renewal keeps it and is immediately due."""
+    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+    old = (now - timedelta(days=1)).isoformat()
+    future = now + timedelta(days=4)
+    seen_values: list[str | None] = []
+
+    def fake_renew(_context) -> RenewResult:  # noqa: ANN001
+        return RenewResult(state={RENEW_AT_KEY: future.isoformat()})
+
+    async def moved_store(
+        _session, _name: str, _values: dict[str, str], seen_renew_at: str | None
+    ) -> bool:
+        seen_values.append(seen_renew_at)
+        return False
+
+    monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: fake_renew)
+    monkeypatch.setattr(
+        plugin_triggers,
+        "load_trigger_state",
+        AsyncMock(return_value={RENEW_AT_KEY: StateEntry(old, now)}),
+    )
+    monkeypatch.setattr(plugin_triggers, "store_renewal_state", moved_store)
+    monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
+
+    factory, session = _session_factory()
+    item = _renewable_plugin(tmp_path)
+
+    delay, failed = await _renew_step(
+        factory, project="p", token=lambda: "t", plugins=[item]
+    )
+    assert (delay, failed) == (0.0, False)
+    assert seen_values == [old]
     session.commit.assert_awaited_once()
 
 
