@@ -307,6 +307,56 @@ def test_the_swap_checks_fastapis_own_requirements_against_the_base(
     assert (not found) if problem is None else any(problem in line for line in found)
 
 
+def test_check_after_verifies_requires_dist_for_every_overlaid_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_check_after` checks retained base deps across all five overlay packages."""
+    want = overlay.parse_requirements(build.overlay_requirements(_lock()))
+    requires_map = {
+        "fastapi": ["starlette>=0.46.0", "anyio>=4.1.0"],
+        "pydantic": [
+            "annotated-types>=0.6.0",
+            "pydantic-core==2.50.5",
+            "typing-extensions>=4.14.1",
+            "typing-inspection>=0.4.2",
+        ],
+        "pydantic-core": ["typing-extensions>=4.14.1"],
+        "typing-inspection": ["typing-extensions>=4.12.0"],
+        "typing-extensions": [],
+    }
+    checked: list[str] = []
+
+    class _Dist:
+        """Minimal distribution stub for `importlib.metadata.distributions`."""
+
+        def __init__(self, name: str, version: str) -> None:
+            """Store distribution name and installed version."""
+            self.metadata = {"Name": name}
+            self.version = version
+
+    def fake_requires(name: str) -> list[str]:
+        """Record which overlaid package was checked and return its requirements."""
+        checked.append(name)
+        return requires_map[name]
+
+    base = {
+        **want,
+        "starlette": "1.3.1",
+        "anyio": "4.9.0",
+        "annotated-types": "0.5.0",
+    }
+    monkeypatch.setattr(
+        overlay.metadata,
+        "distributions",
+        lambda: [_Dist(name, ver) for name, ver in base.items()],
+    )
+    monkeypatch.setattr(overlay.metadata, "requires", fake_requires)
+
+    problem = overlay._check_after(want)
+    assert problem is not None and "annotated-types 0.5.0" in problem
+    assert checked == list(want)
+
+
 def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
     """A pre-release version is a normal comparison, not a traceback in the build."""
     installed = {
