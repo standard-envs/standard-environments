@@ -633,6 +633,34 @@ async def test_version_locks_take_member_rows_after_the_task_and_group_rows(
 
 
 @pytest.mark.asyncio
+async def test_overlapping_row_modes_take_strongest_in_global_order() -> None:
+    """Every overlapping id is locked once, in its strongest requested mode."""
+    seen: list[str] = []
+    ids = {n: UUID(int=n) for n in range(1, 8)}
+    await canonical_task_counts.lock_task_rows(
+        _session(seen),
+        referenced=[ids[n] for n in (7, 5, 3, 2, 1, 2)],
+        tasks=[ids[n] for n in (6, 5, 4, 2)],
+        deleted=[ids[n] for n in (6, 5, 3)],
+    )
+    assert all("ORDER BY tasks.task_id" in sql for sql in seen)
+    groups = [
+        [(UUID(raw), _mode(sql)) for raw in re.findall(r"'([0-9a-f-]{36})'", sql)]
+        for sql in seen
+    ]
+    assert [row for group in groups for row in group] == [
+        (ids[1], "KEY SHARE"),
+        (ids[2], "NO KEY UPDATE"),
+        (ids[3], "UPDATE"),
+        (ids[4], "NO KEY UPDATE"),
+        (ids[5], "UPDATE"),
+        (ids[6], "UPDATE"),
+        (ids[7], "KEY SHARE"),
+    ]
+    assert groups[4] == [(ids[5], "UPDATE"), (ids[6], "UPDATE")]
+
+
+@pytest.mark.asyncio
 async def test_a_row_held_for_removal_is_not_locked_again() -> None:
     """A row held `FOR UPDATE` covers a later write or reference of it; a row held as
     written is locked again `FOR UPDATE` when a removal asks for it."""

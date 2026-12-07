@@ -1,0 +1,14 @@
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-514-member-locks"
+  at: "2026-12-07T22:46:29.318186Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset-taxonomy-backfill section against task_taxonomy_backfill.py, the existing lock-writer contract in analyze-board.md, and the four isolated fixture reports; the rest of this note was not re-read."
+  details: "STA-514 stages local evidence before the task-writer lock and reloads exact memberships and task labels before persisting; preview retains rollback and late memberships remain skipped."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-514-member-locks"
+  at: "2026-12-07T22:50:28.594619Z"
+  kind: reread
+  status: pass
+  method: "Read dataset-taxonomy-backfill section against narrowed _catalog_rows filter, count handling, focused tests, and repeated isolated fixture reports; the rest of the note was not re-read."
+  details: "STA-514 stages local evidence before the writer lock, refreshes blank/locked members only, keeps initial audit and complete-member counts, and defers new pending memberships."

@@ -1022,12 +1022,17 @@ pushed over them (`okf/runbooks/controlled-taxonomy-rollout.md`).
 
 `ge-ingest dataset-taxonomy-backfill --report-json PATH [--apply]` fills a blank
 `domain` or `category` on a canonical member of a catalog dataset from the local
-catalog's evidence. With `--apply` it first locks every such task with
-`lock_task_writes`. Since 2026-12-06 (STA-485) a task that a membership committed after
-that lock adds to the per-dataset read is left for the next run, and each such
-membership is counted in `skipped` (the report JSON's `skipped` and the printed
-`skipped=`), not in `errors`. `skipped` counts memberships, while `changed` and
-`unchanged` count label values (a domain or a category).
+catalog's evidence. With `--apply` (STA-514), it reads the local evidence for both
+labels before taking `lock_task_writes` once for all pending tasks, then reloads blank
+members and members of locked tasks in the same transaction before resolving or writing
+labels. The dataset audit and count of already labelled members come from the first read;
+a late member that is fully labelled is not counted. It keeps existing labels, including
+ones another writer filled during the evidence read. A pending membership whose exact publication, source and task version were not
+in the evidence-read set is left for the next run. The report counts those memberships
+in `skipped` (also printed as `skipped=`), not in `errors`; unreadable evidence still
+uses the existing error codes. `changed` and `unchanged`
+count label values (a domain or a category). Preview takes no writer locks and rolls
+back its term resolution.
 
 The Benchmarks index lists only the published catalog and does not fetch
 `GET /custom-benchmarks`. Private collections remain under My tasks and are
