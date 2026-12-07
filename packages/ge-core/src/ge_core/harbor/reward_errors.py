@@ -111,8 +111,9 @@ def read_reward_errors(
     path: TaskPath, *, root: TaskPath | None = None
 ) -> dict[str, dict[str, Any]]:
     """Read one sidecar, distinguishing absence from malformed evidence."""
+    read_root = root if root is not None else path.parent
     try:
-        text = read_confined_text(path, root=root, encoding="utf-8")
+        text = read_confined_text(path, root=read_root, encoding="utf-8")
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeError) as exc:

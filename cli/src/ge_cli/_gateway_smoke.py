@@ -136,6 +136,13 @@ _CHANNEL_NAMES = ("secrets", "agent-channel.json", "verifier-channel.json")
 _REDACTED = "[redacted-gateway-key]"
 
 
+def _redact_secrets(text: str, secrets: Sequence[str]) -> str:
+    """Replace every non-empty secret in *text*, longest match first."""
+    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
+        text = text.replace(secret, _REDACTED)
+    return text
+
+
 def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
     """Redact each secret in text files; drop a binary file that holds one."""
     needles = [secret.encode("utf-8") for secret in secrets if secret]
@@ -152,9 +159,7 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
             path.unlink()
             dropped.append(str(path.relative_to(root)))
             continue
-        for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-            text = text.replace(secret, _REDACTED)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(_redact_secrets(text, secrets), encoding="utf-8")
     for path in root.rglob("*"):
         if path.is_file() and any(n in path.read_bytes() for n in needles):
             shutil.rmtree(root)
@@ -211,9 +216,7 @@ def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
 
 def _format_provenance_code_span(name: str, secrets: Sequence[str]) -> str:
     """Redact secrets, escape control chars, and wrap in a CommonMark code span."""
-    redacted = name
-    for secret in sorted((s for s in secrets if s), key=len, reverse=True):
-        redacted = redacted.replace(secret, _REDACTED)
+    redacted = _redact_secrets(name, secrets)
     escaped = redacted.encode("unicode_escape").decode("ascii")
     fence = "`" * (
         max((len(m.group(0)) for m in re.finditer(r"`+", escaped)), default=0) + 1

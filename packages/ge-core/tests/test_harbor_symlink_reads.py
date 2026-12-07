@@ -381,10 +381,12 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
         mac_patch.setattr(safe_read.os, "open", _eopnotsupp_on_leaf)
         with pytest.raises(ConfinedReadRefusedError):
             read_confined_text(good, root=root)
-        with pytest.raises(ConfinedReadRefusedError):
-            read_confined_text(good)
         mac_patch.setattr(batch_evidence, "read_confined_text", read_confined_text)
         assert batch_evidence._read_present_json(good, root=root) is None
+
+    # Local Path reads require a Path root (ValueError, not a silent refusal).
+    with pytest.raises(ValueError, match="Path root"):
+        read_confined_text(good)
 
     # batch_evidence._trial_dirs refuses symlinked trial dirs and result.json,
     # and read_batch_handle returns None on a symlink loop without crashing.
@@ -584,3 +586,23 @@ def test_traversable_taskpath_and_inspect_batch_runs_refuse_linked_trial(
     )[grader_tid]
     assert verdict_after_job.authority == "invalid"
     assert verdict_after_job.reason == "batch_source_trial_mismatch"
+
+    # A valid grader trial must not be hidden as trial_cancelled by a linked
+    # cancellation receipt pointing at an outside cancellation payload.
+    trial_link = grader_out / f"trial-{grader_tid.hex[:8]}"
+    trial_link.unlink()
+    outside_grader.rename(trial_link)
+    cancel_secret = tmp_path / "outside-cancel.json"
+    cancel_secret.write_bytes(batch_evidence._CANCELLATION_PAYLOAD)
+    grader_state = job_dir / "grader" / "evidence" / (".harbor-state-" + "a" * 32)
+    cancel_link = (
+        grader_state / f"{batch_evidence._CANCELLATION_PREFIX}{grader_tid}.json"
+    )
+    cancel_link.symlink_to(cancel_secret)
+    verdict_cancel = batch_evidence.inspect_batch_runs(
+        grader_out,
+        expected_platform_job_id=job_id,
+        trial_ids=[grader_tid],
+    )[grader_tid]
+    assert verdict_cancel.authority == "batch_attested"
+    assert verdict_cancel.reason is None

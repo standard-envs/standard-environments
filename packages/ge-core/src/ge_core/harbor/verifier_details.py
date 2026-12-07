@@ -451,7 +451,9 @@ def collect_verifier_details(
     if document is None:
         raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
     companion = (
-        _read_object(_inside(task_dir, row.companion), MAX_COMPANION_BYTES)
+        _read_object(
+            _inside(task_dir, row.companion), MAX_COMPANION_BYTES, root=task_dir
+        )
         if task_dir is not None and row.companion is not None
         else None
     )

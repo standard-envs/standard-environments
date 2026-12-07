@@ -1,0 +1,28 @@
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "agent9/fix-harbor-symlink-reads-tidy"
+  at: "2026-12-07T11:17:59.935110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 4 notes with rg for _scrub_secrets, _format_provenance, _read_lock_digest, _collect_reward_details, agent_lock_digest, record_job, and smoke-gateway (0 matches); the rest of each note was not re-read."
+  details: "Follow-up tidy only: extracted _redact_secrets in _gateway_smoke.py with identical redaction behavior, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; no documented behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/fix-harbor-symlink-reads-tidy"
+  at: "2026-12-07T11:17:59.935110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 4 notes with rg for _scrub_secrets, _format_provenance, _read_lock_digest, _collect_reward_details, agent_lock_digest, record_job, and smoke-gateway (0 matches); the rest of each note was not re-read."
+  details: "Follow-up tidy only: extracted _redact_secrets in _gateway_smoke.py with identical redaction behavior, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; no documented behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9/fix-harbor-symlink-reads-tidy"
+  at: "2026-12-07T11:17:59.935110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 4 notes with rg for _scrub_secrets, _format_provenance, _read_lock_digest, _collect_reward_details, agent_lock_digest, record_job, and smoke-gateway (0 matches); the rest of each note was not re-read."
+  details: "Follow-up tidy only: extracted _redact_secrets in _gateway_smoke.py with identical redaction behavior, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; no documented behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/fix-harbor-symlink-reads-tidy"
+  at: "2026-12-07T11:17:59.935110Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 4 notes with rg for _scrub_secrets, _format_provenance, _read_lock_digest, _collect_reward_details, agent_lock_digest, record_job, and smoke-gateway (0 matches); the rest of each note was not re-read."
+  details: "Follow-up tidy only: extracted _redact_secrets in _gateway_smoke.py with identical redaction behavior, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; no documented behavior changed."

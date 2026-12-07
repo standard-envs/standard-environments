@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from ge_api.services import retained_agent_metadata as retained_readers
 from ge_api.services.results import (
     _collect_reward_details,
     _read_lock_digest,
@@ -18,6 +19,7 @@ from ge_api.services.retained_agent_metadata import (
     _atif_document,
     _atif_documents,
     _steps_without_agent,
+    collect_retained_agent_metadata,
     collect_retained_agent_metrics,
 )
 from ge_core.harbor.safe_read import open_confined_text
@@ -94,7 +96,7 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
 
     sess_link = agent1 / "s.jsonl"
     sess_link.symlink_to(secret_session)
-    with pytest.raises(OSError), open_confined_text(sess_link):
+    with pytest.raises(OSError), open_confined_text(sess_link, root=agent1):
         pass
 
     sess_fifo = agent1 / "pipe.jsonl"
@@ -102,10 +104,54 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
 
     def _open_fifo() -> None:
         """Assert opening a FIFO retained session raises OSError."""
-        with pytest.raises(OSError), open_confined_text(sess_fifo):
+        with pytest.raises(OSError), open_confined_text(sess_fifo, root=agent1):
             pass
 
     _with_alarm(2, "open_confined_text hung on FIFO", _open_fifo)
+
+
+def test_collect_retained_agent_metadata_ignores_linked_session_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlinked Codex session file adds no effort or token metrics."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret_session = outside / "leaked.jsonl"
+    usage = {"input_tokens": 120, "cached_input_tokens": 0, "output_tokens": 30}
+    lines = [
+        {"type": "session_meta", "payload": {"id": "s-leak"}},
+        {"type": "turn_context", "payload": {"effort": "high"}},
+        {
+            "type": "event_msg",
+            "payload": {"type": "token_count", "info": {"total_token_usage": usage}},
+        },
+    ]
+    secret_session.write_text(
+        "\n".join(json.dumps(row) for row in lines) + "\n", encoding="utf-8"
+    )
+
+    trial = tmp_path / "trial_sess"
+    sessions = trial / "agent" / "sessions"
+    sessions.mkdir(parents=True)
+    (trial / "agent" / "trajectory.json").write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": "m"}, "steps": []}),
+        encoding="utf-8",
+    )
+    sess_link = sessions / "leaked.jsonl"
+    sess_link.symlink_to(secret_session)
+
+    # Normal discovery skips the linked session file; even if a link reaches
+    # _session_metrics, open_confined_text refuses it so nothing leaks.
+    assert collect_retained_agent_metadata(trial) == (None, ())
+    monkeypatch.setattr(
+        retained_readers,
+        "_retained_session_paths",
+        lambda _agent_dir, _budget: iter([sess_link]),
+    )
+    assert collect_retained_agent_metadata(trial) == (None, ())
 
 
 def test_symlinked_step_keeps_coverage_incomplete_and_does_not_fallback(
