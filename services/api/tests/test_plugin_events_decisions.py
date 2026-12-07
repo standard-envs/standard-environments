@@ -106,9 +106,29 @@ async def test_stored_state_is_one_write_per_value() -> None:
         for call in session.execute.await_args_list
     ]
     assert [(item["plugin"], item["key"], item["value"]) for item in params] == [
-        ("review", "last_seen", "1"),
         ("review", "cursor", "2"),
+        ("review", "last_seen", "1"),
     ]
+
+
+async def test_stored_state_is_written_in_one_order_with_renew_at_last() -> None:
+    """A save and a renewal that overlap lock their shared rows in the same order,
+    however their mappings were built."""
+    orders = []
+    for keys in (
+        (RENEW_AT_KEY, "renew-slack-alerted-at", "cursor"),
+        ("cursor", "renew-slack-alerted-at", RENEW_AT_KEY),
+    ):
+        session = AsyncMock()
+        await store_trigger_state(session, "alerts", dict.fromkeys(keys, "1"))
+        orders.append(
+            [
+                call.args[0].compile(dialect=postgresql.dialect()).params["key"]
+                for call in session.execute.await_args_list[:3]
+            ]
+        )
+
+    assert orders == [["cursor", "renew-slack-alerted-at", RENEW_AT_KEY]] * 2
 
 
 async def test_storing_renew_at_wakes_that_plugins_renewal() -> None:

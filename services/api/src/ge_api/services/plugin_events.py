@@ -145,7 +145,9 @@ async def store_trigger_state(
     session: AsyncSession, name: str, values: Mapping[str, str]
 ) -> None:
     """Write *values* as *name*'s state, waking its renewal when `renew-at` changes."""
-    for key, value in values.items():
+    # Every writer locks its rows in this order, `renew-at` last, so none deadlock.
+    for key in sorted(values, key=lambda key: (key == RENEW_AT_KEY, key)):
+        value = values[key]
         stmt = insert(PluginTriggerState).values(plugin=name, key=key, value=value)
         await session.execute(
             stmt.on_conflict_do_update(
