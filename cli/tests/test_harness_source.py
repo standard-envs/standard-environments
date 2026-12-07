@@ -489,9 +489,8 @@ def test_local_files_refuses_a_folder_swapped_before_the_walk_lists_it(
 def test_local_files_refuses_a_parent_swapped_before_a_file_is_checked(
     tmp_path, monkeypatch
 ):
-    """Walking by path, a folder swapped for a link after its descent check but before
-    its file is checked is caught by the post-read folder check: the read may open the
-    swapped path, but the collection is refused and nothing is returned."""
+    """By path, a folder swapped for a link before its file's check is refused after
+    the read: the read may open the swapped path, but nothing is returned."""
     import os
 
     source = tmp_path / "source"
