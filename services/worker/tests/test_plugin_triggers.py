@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+from collections import Counter
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -14,13 +17,13 @@ import sqlalchemy as sa
 
 from ge_api.db.tables import Analysis
 from ge_api.services import plugin_runs
-from ge_api.services.plugin_events import TRIGGER_RENEW_SUBJECT
+from ge_api.services.plugin_events import trigger_renew_subject
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_api.testing import (
     write_triggered_plugin,
 )
 from ge_core.plugin_trigger import RENEW_AT_KEY, RenewResult, StateEntry
-from ge_core.run_plugins import plugin
+from ge_core.run_plugins import Plugin, plugin
 from ge_worker import plugin_triggers
 from ge_worker.batch_events import Received
 from ge_worker.plugin_triggers import (
@@ -124,7 +127,6 @@ async def test_renew_step_renews_when_missing_or_past_and_waits_when_future(
             stored[k] = StateEntry(v, now)
         return True
 
-    monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: fake_renew)
     monkeypatch.setattr(plugin_triggers, "load_trigger_state", fake_load)
     monkeypatch.setattr(plugin_triggers, "store_renewal_state", fake_store)
     monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
@@ -133,25 +135,23 @@ async def test_renew_step_renews_when_missing_or_past_and_waits_when_future(
     item = _renewable_plugin(tmp_path)
 
     # Missing renew-at: renews at once.
-    delay, failed = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[item]
-    )
-    assert (failed, delay, len(calls)) == (False, pytest.approx(4 * 86400), 1)
+    delay = await _renew_step(factory, item, fake_renew, project="p", token=lambda: "t")
+    assert (delay, len(calls)) == (pytest.approx(4 * 86400), 1)
     assert stored[RENEW_AT_KEY].value == future.isoformat()
     session.commit.assert_awaited_once()
 
     # Future renew-at: does not call renew, returns delay to deadline.
-    delay2, failed2 = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[item]
+    delay2 = await _renew_step(
+        factory, item, fake_renew, project="p", token=lambda: "t"
     )
-    assert (failed2, delay2, len(calls)) == (False, pytest.approx(4 * 86400), 1)
+    assert (delay2, len(calls)) == (pytest.approx(4 * 86400), 1)
 
     # Past renew-at: renews again.
     stored[RENEW_AT_KEY] = StateEntry((now - timedelta(seconds=1)).isoformat(), now)
-    delay3, failed3 = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[item]
+    delay3 = await _renew_step(
+        factory, item, fake_renew, project="p", token=lambda: "t"
     )
-    assert (failed3, delay3, len(calls)) == (False, pytest.approx(4 * 86400), 2)
+    assert (delay3, len(calls)) == (pytest.approx(4 * 86400), 2)
 
 
 async def test_renew_step_stores_state_on_failure_and_keeps_renew_triggers_failing(
@@ -183,10 +183,8 @@ async def test_renew_step_stores_state_on_failure_and_keeps_renew_triggers_faili
     factory, session = _session_factory()
     item = _renewable_plugin(tmp_path)
 
-    delay, failed = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[item]
-    )
-    assert (delay, failed) == (None, True)
+    with pytest.raises(RuntimeError, match="invalid_grant"):
+        await _renew_step(factory, item, failing_renew, project="p", token=lambda: "t")
     assert stored == {"renew-slack-alerted-at": now.isoformat()}
     session.commit.assert_awaited_once()
 
@@ -217,7 +215,6 @@ async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
         stored.update(values)
         return True
 
-    monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: stale_renew)
     monkeypatch.setattr(
         plugin_triggers, "load_trigger_state", AsyncMock(return_value={})
     )
@@ -227,53 +224,11 @@ async def test_renew_step_drops_non_future_renew_at_while_storing_rest(
     factory, session = _session_factory()
     item = _renewable_plugin(tmp_path)
 
-    delay, failed = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[item]
-    )
-    assert (delay, failed) == (None, True)
+    with pytest.raises(ValueError, match="no future renew-at"):
+        await _renew_step(factory, item, stale_renew, project="p", token=lambda: "t")
     assert stored == {"renew-slack-alerted-at": now.isoformat()}
     assert RENEW_AT_KEY not in stored
     session.commit.assert_awaited_once()
-
-
-async def test_renew_step_isolates_load_renew_failure_across_plugins(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One plugin failing to load its renew callable still lets later plugins renew."""
-    now = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
-    future = now + timedelta(days=4)
-    stored: dict[str, dict[str, str]] = {}
-
-    def good_renew(_context) -> RenewResult:  # noqa: ANN001
-        return RenewResult(state={RENEW_AT_KEY: future.isoformat()})
-
-    def fake_load_renew(item):  # noqa: ANN001, ANN202
-        if item.name == "bad-demo":
-            raise RuntimeError("boom")
-        return good_renew
-
-    async def fake_store(
-        _session, name: str, values: dict[str, str], _seen: str | None = None
-    ) -> bool:
-        stored[name] = values
-        return True
-
-    monkeypatch.setattr(plugin_triggers, "load_renew", fake_load_renew)
-    monkeypatch.setattr(
-        plugin_triggers, "load_trigger_state", AsyncMock(return_value={})
-    )
-    monkeypatch.setattr(plugin_triggers, "store_renewal_state", fake_store)
-    monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=now))
-
-    factory, _session = _session_factory()
-    bad = _renewable_plugin(tmp_path, name="bad-demo")
-    good = _renewable_plugin(tmp_path, name="good-demo")
-
-    delay, failed = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[bad, good]
-    )
-    assert (delay, failed) == (None, True)
-    assert stored == {"good-demo": {RENEW_AT_KEY: future.isoformat()}}
 
 
 async def test_renew_step_keeps_moved_renew_at_and_is_due_again(
@@ -294,7 +249,6 @@ async def test_renew_step_keeps_moved_renew_at_and_is_due_again(
         seen_values.append(seen_renew_at)
         return False
 
-    monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: fake_renew)
     monkeypatch.setattr(
         plugin_triggers,
         "load_trigger_state",
@@ -306,10 +260,8 @@ async def test_renew_step_keeps_moved_renew_at_and_is_due_again(
     factory, session = _session_factory()
     item = _renewable_plugin(tmp_path)
 
-    delay, failed = await _renew_step(
-        factory, project="p", token=lambda: "t", plugins=[item]
-    )
-    assert (delay, failed) == (0.0, False)
+    delay = await _renew_step(factory, item, fake_renew, project="p", token=lambda: "t")
+    assert delay == 0.0
     assert seen_values == [old]
     session.commit.assert_awaited_once()
 
@@ -322,12 +274,13 @@ async def test_trigger_renewals_backoff_doubles_to_one_hour_and_wakes_on_notify(
     wakes.resync()
     stop = asyncio.Event()
     waits: list[float | None] = []
-    outcomes = iter(
-        [(None, True)] * 13 + [(345600.0, False)]
-    )  # 1, 2, 4, ..., 2048, 3600, 3600 -> wake -> 4d
+    # None fails: 1, 2, 4, ..., 2048, 3600 -> wake -> 4d -> 1.
+    outcomes = iter([None] * 13 + [345600.0, None])
 
-    async def fake_step(*_args, **_kwargs) -> tuple[float | None, bool]:
-        return next(outcomes)
+    async def fake_step(*_args, **_kwargs) -> float:
+        if (delay := next(outcomes)) is None:
+            raise RuntimeError("invalid_grant")
+        return delay
 
     real_wait = plugin_triggers.wait_for_change
 
@@ -335,14 +288,12 @@ async def test_trigger_renewals_backoff_doubles_to_one_hour_and_wakes_on_notify(
         changed: asyncio.Event, stop_ev: asyncio.Event, delay: float | None
     ) -> None:
         waits.append(delay)
-        if len(waits) < 13:
-            return
         if len(waits) == 13:
             # Simulate sign-in notify interrupting the 1-hour wait.
-            wakes.receive(None, 0, QUEUE_CHANNEL, TRIGGER_RENEW_SUBJECT)
+            wakes.receive(None, 0, QUEUE_CHANNEL, trigger_renew_subject("mail-demo"))
             await real_wait(changed, stop_ev, delay)
-            return
-        stop_ev.set()
+        if len(waits) == 15:
+            stop_ev.set()
 
     monkeypatch.setattr(plugin_triggers, "worker_wakes", wakes)
     monkeypatch.setattr(plugin_triggers, "_renew_step", fake_step)
@@ -370,4 +321,147 @@ async def test_trigger_renewals_backoff_doubles_to_one_hour_and_wakes_on_notify(
         2048.0,
         LAST_RENEW_BACKOFF_SECONDS,
     ]
-    assert waits[13] == 345600.0
+    assert waits[13:] == [345600.0, 1.0]
+
+
+NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
+FOUR_DAYS = 345600.0
+
+
+def _renewed(_context) -> RenewResult:  # noqa: ANN001
+    """A renewal that holds for four days."""
+    return RenewResult(state={RENEW_AT_KEY: (NOW + timedelta(days=4)).isoformat()})
+
+
+def _stub_renewals(
+    monkeypatch: pytest.MonkeyPatch,
+    renews: dict[str, Callable[..., RenewResult] | Exception],
+) -> tuple[WorkerWakes, Counter[str], list[float | None]]:
+    """Stub each plugin's renew (an exception fails it) over mocked stored state; return
+    the wakes, each plugin's tries and the timeout of every wait."""
+    wakes, tries, waits = WorkerWakes(), Counter[str](), []
+    wakes.resync()
+    stored: dict[str, dict[str, StateEntry]] = {}
+    real_wait = plugin_triggers.wait_for_change
+
+    def load_renew(item: Plugin) -> Callable[..., RenewResult] | None:
+        """The plugin's stubbed renew, counted as one try."""
+        tries[item.name] += 1
+        renew = renews.get(item.name)
+        if isinstance(renew, Exception):
+            raise renew
+        return renew
+
+    async def load_state(_session, name: str) -> dict[str, StateEntry]:  # noqa: ANN001
+        """What an earlier renewal stored."""
+        return stored.get(name, {})
+
+    async def store(_session, name: str, values, _seen) -> bool:  # noqa: ANN001
+        """Keep the renewal's state."""
+        stored[name] = {key: StateEntry(value, NOW) for key, value in values.items()}
+        return True
+
+    async def wait(changed, stop, delay) -> None:  # noqa: ANN001
+        """Record the timeout, then wait for real."""
+        waits.append(delay)
+        await real_wait(changed, stop, delay)
+
+    monkeypatch.setattr(plugin_triggers, "worker_wakes", wakes)
+    monkeypatch.setattr(plugin_triggers, "load_renew", load_renew)
+    monkeypatch.setattr(plugin_triggers, "load_trigger_state", load_state)
+    monkeypatch.setattr(plugin_triggers, "store_renewal_state", store)
+    monkeypatch.setattr(plugin_triggers, "database_now", AsyncMock(return_value=NOW))
+    monkeypatch.setattr(plugin_triggers, "wait_for_change", wait)
+    return wakes, tries, waits
+
+
+async def _until(check: Callable[[], bool]) -> None:
+    """Let the loops run until *check* holds, then long enough for one more step."""
+    async with asyncio.timeout(0.5):
+        while not check():
+            await asyncio.sleep(0.001)
+    await asyncio.sleep(0.02)
+
+
+@asynccontextmanager
+async def _renewing(*plugins: Plugin):  # noqa: ANN202
+    """Run the renewals of *plugins*, and stop them all at the end."""
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        trigger_renewals(
+            _session_factory()[0], stop, project="p", token=lambda: "t", plugins=plugins
+        )
+    )
+    try:
+        yield task
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 0.5)
+
+
+async def test_a_failing_plugin_backs_off_alone(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """A plugin that fails waits its backoff; one that renewed waits its deadline."""
+    bad, good = (_renewable_plugin(tmp_path, name) for name in ("bad", "good"))
+    _wakes, _tries, waits = _stub_renewals(
+        monkeypatch, {"bad": RuntimeError("boom"), "good": _renewed}
+    )
+
+    async with _renewing(bad, good):
+        await _until(lambda: len(waits) == 2)
+
+    assert sorted(waits) == [1.0, FOUR_DAYS]
+
+
+async def test_a_hung_renewal_holds_up_no_other_plugin(tmp_path, monkeypatch) -> None:  # noqa: ANN001
+    """A renew call that never answers leaves the next plugin renewing."""
+    hung, good = (_renewable_plugin(tmp_path, name) for name in ("hung", "good"))
+    release = threading.Event()
+
+    def hang(context) -> RenewResult:  # noqa: ANN001
+        """Answer only once the test lets go."""
+        release.wait()
+        return _renewed(context)
+
+    _wakes, _tries, waits = _stub_renewals(
+        monkeypatch, {"hung": hang, "good": _renewed}
+    )
+
+    async with _renewing(hung, good):
+        try:
+            await _until(lambda: FOUR_DAYS in waits)
+        finally:
+            release.set()
+
+
+async def test_a_notice_for_one_plugin_leaves_anothers_backoff(
+    tmp_path, monkeypatch
+) -> None:  # noqa: ANN001
+    """A save or sign-in of one plugin retries that plugin and no other."""
+    saved, failing = (
+        _renewable_plugin(tmp_path, name) for name in ("saved", "failing")
+    )
+    boom = RuntimeError("boom")
+    wakes, tries, _waits = _stub_renewals(monkeypatch, {"saved": boom, "failing": boom})
+
+    async with _renewing(saved, failing):
+        await _until(lambda: tries.total() == 2)
+        wakes.receive(None, 0, QUEUE_CHANNEL, trigger_renew_subject("saved"))
+        await _until(lambda: tries["saved"] == 2)
+
+    assert tries == {"saved": 2, "failing": 1}
+
+
+@pytest.mark.parametrize("names", [[], ["plain"], ["plain", "good"]])
+async def test_a_plugin_that_names_no_renew_ends_only_its_own_loop(
+    tmp_path, monkeypatch, names: list[str]
+) -> None:  # noqa: ANN001
+    """Renewals run until stopped, even with none to make, or the worker would stop."""
+    plugins = [_renewable_plugin(tmp_path, name) for name in names]
+    _wakes, tries, waits = _stub_renewals(monkeypatch, {"good": _renewed})
+
+    async with _renewing(*plugins) as task:
+        await _until(lambda: tries.total() == len(names))
+        assert not task.done()
+
+    assert waits == [FOUR_DAYS] * names.count("good")
+    assert tries == Counter(names)

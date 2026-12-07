@@ -1370,8 +1370,9 @@ authorization and durable evidence rules.
   at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired
   `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
   Secret GC is enabled by default;
-  `plugin-trigger-renew` moved to `ge_worker.plugin_triggers.trigger_renewals` on `QUEUE_CHANNEL`
-  at each plugin's stored `renew-at` deadline (`RENEW_AT_KEY`). The 10 s
+  `plugin-trigger-renew` moved to `ge_worker.plugin_triggers.trigger_renewals`, which runs one loop
+  per plugin: it wakes at that plugin's stored `renew-at` deadline (`RENEW_AT_KEY`) or on its own
+  `QUEUE_CHANNEL` subject (`trigger_renew_subject`). The 10 s
   `batch-status-sweep` row was removed on 2026-11-27. Before this
   change, a settings revoke canceled queued plugin rows but asked for a dispatcher pass only
   when it marked a live Task QA chat. It marks local launched plugin runs before cancelling

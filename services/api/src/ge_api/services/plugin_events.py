@@ -38,7 +38,10 @@ from ge_core.plugin_trigger import (
 )
 from ge_core.ports.identity import Principal
 
-TRIGGER_RENEW_SUBJECT = "queue:plugin-trigger-renew"
+
+def trigger_renew_subject(name: str) -> str:
+    """The subject that wakes plugin *name*'s renewal loop, and no other plugin's."""
+    return f"queue:plugin-trigger-renew:{name}"
 
 
 async def event_launcher(
@@ -140,7 +143,7 @@ async def load_issue_records(
 async def store_trigger_state(
     session: AsyncSession, name: str, values: Mapping[str, str]
 ) -> None:
-    """Write *values* as *name*'s state, notifying renewals when `renew-at` changes."""
+    """Write *values* as *name*'s state, waking its renewal when `renew-at` changes."""
     for key, value in values.items():
         stmt = insert(PluginTriggerState).values(plugin=name, key=key, value=value)
         await session.execute(
@@ -151,7 +154,7 @@ async def store_trigger_state(
         )
     if RENEW_AT_KEY in values:
         await session.execute(
-            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, TRIGGER_RENEW_SUBJECT))
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, trigger_renew_subject(name)))
         )
 
 
@@ -188,13 +191,12 @@ async def store_renewal_state(
     stored = (await session.scalar(upsert)) is not None
     if stored:
         await session.execute(
-            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, TRIGGER_RENEW_SUBJECT))
+            sa.select(sa.func.pg_notify(QUEUE_CHANNEL, trigger_renew_subject(name)))
         )
     return stored
 
 
 __all__ = [
-    "TRIGGER_RENEW_SUBJECT",
     "event_launcher",
     "launch_event",
     "load_issue_records",

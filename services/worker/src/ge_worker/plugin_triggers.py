@@ -19,13 +19,13 @@ from ge_api.db.clock import database_now
 from ge_api.db.tables import Analysis
 from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS
 from ge_api.services.plugin_events import (
-    TRIGGER_RENEW_SUBJECT,
     event_launcher,
     load_issue_records,
     load_trigger_state,
     renew_at_value,
     store_renewal_state,
     store_trigger_state,
+    trigger_renew_subject,
 )
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
@@ -255,42 +255,63 @@ def _parse_renew_at(state: Mapping[str, StateEntry]) -> datetime | None:
 
 async def _renew_step(
     sessionmaker: async_sessionmaker[AsyncSession],
+    item: Plugin,
+    renew: Renew,
     *,
     project: str,
     token: Callable[[], str],
-    plugins: Sequence[Plugin] | None = None,
-) -> tuple[float | None, bool]:
-    """Renew every due plugin once and return `(delay_seconds, any_failed)`."""
-    earliest: datetime | None = None
-    failed = False
-    for item in triggered_plugins() if plugins is None else plugins:
-        try:
-            renew = load_renew(item)
-            if renew is None:
-                continue
-            async with sessionmaker() as session:
-                state = await load_trigger_state(session, item.name)
-                now = await database_now(session)
-            due_at = _parse_renew_at(state)
-            if due_at is not None and due_at > now:
-                earliest = due_at if earliest is None else min(earliest, due_at)
-                continue
-            result, next_due = await _run_plugin_renew(
-                sessionmaker, item, renew, project, token, state
-            )
-            if result.error is not None:
-                raise result.error
-            if next_due is None:
-                raise ValueError(f"{item.name} renew returned no future {RENEW_AT_KEY}")
-            earliest = next_due if earliest is None else min(earliest, next_due)
-        except Exception as exc:  # noqa: BLE001 -- the other plugins still renew
-            logger.warning("%s trigger renew failed: %s", item.name, scrub(str(exc)))
-            failed = True
-    if failed or earliest is None:
-        return None, failed
+) -> float:
+    """Renew *item* if it is due, and return the seconds until it is next due."""
     async with sessionmaker() as session:
+        state = await load_trigger_state(session, item.name)
         now = await database_now(session)
-    return max(0.0, (earliest - now).total_seconds()), False
+    due_at = _parse_renew_at(state)
+    if due_at is None or due_at <= now:
+        result, due_at = await _run_plugin_renew(
+            sessionmaker, item, renew, project, token, state
+        )
+        if result.error is not None:
+            raise result.error
+        if due_at is None:
+            raise ValueError(f"{item.name} renew returned no future {RENEW_AT_KEY}")
+        async with sessionmaker() as session:
+            now = await database_now(session)
+    return max(0.0, (due_at - now).total_seconds())
+
+
+async def _renew_loop(
+    factory: async_sessionmaker[AsyncSession],
+    stop: asyncio.Event,
+    item: Plugin,
+    *,
+    project: str,
+    token: Callable[[], str],
+) -> None:
+    """Renew *item* at its own deadline and back off alone when that fails; the loop of
+    a plugin that names no renew ends."""
+    # Review (local): `main.py` holds `acquire_control_lease`, so one control worker
+    # runs per deployment; a sign-in or save of *item* ends its failure backoff.
+    backoff = FIRST_BACKOFF_SECONDS
+    with worker_wakes.subscription([trigger_renew_subject(item.name)]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            delay: float | None = None
+            if worker_wakes.available:
+                try:
+                    renew = load_renew(item)
+                    if renew is None:
+                        return
+                    delay = await _renew_step(
+                        factory, item, renew, project=project, token=token
+                    )
+                    backoff = FIRST_BACKOFF_SECONDS
+                except Exception as exc:  # noqa: BLE001 -- retried after the backoff
+                    logger.warning(
+                        "%s trigger renew failed: %s", item.name, scrub(str(exc))
+                    )
+                    delay = backoff
+                    backoff = min(LAST_RENEW_BACKOFF_SECONDS, backoff * 2)
+            await wait_for_change(changed, stop, delay)
 
 
 async def trigger_renewals(
@@ -301,29 +322,14 @@ async def trigger_renewals(
     token: Callable[[], str],
     plugins: Sequence[Plugin] | None = None,
 ) -> None:
-    """Renew each triggered plugin at its stored `renew-at`, or at start if missing."""
-    # Review (local): `main.py` holds `acquire_control_lease`, so one control worker
-    # runs per deployment; failure backoff ends when sign-in or save moves `renew-at`.
-    backoff = FIRST_BACKOFF_SECONDS
-    with worker_wakes.subscription([TRIGGER_RENEW_SUBJECT]) as changed:
-        while not stop.is_set():
-            changed.clear()
-            delay: float | None = None
-            failed = False
-            if worker_wakes.available:
-                try:
-                    delay, failed = await _renew_step(
-                        factory, project=project, token=token, plugins=plugins
-                    )
-                except Exception:  # noqa: BLE001 -- retry on unexpected fault
-                    logger.exception("plugin trigger renewal pass failed")
-                    failed = True
-            if failed:
-                await wait_for_change(changed, stop, backoff)
-                backoff = min(LAST_RENEW_BACKOFF_SECONDS, backoff * 2)
-                continue
-            backoff = FIRST_BACKOFF_SECONDS
-            await wait_for_change(changed, stop, delay)
+    """Renew each triggered plugin in its own loop until *stop*, so one plugin's failure
+    or slow call never delays another's deadline."""
+    found = triggered_plugins() if plugins is None else plugins
+    await asyncio.gather(
+        # The worker fails when a consumer returns, so this waits even with no loop.
+        stop.wait(),
+        *(_renew_loop(factory, stop, p, project=project, token=token) for p in found),
+    )
 
 
 async def renew_triggers(

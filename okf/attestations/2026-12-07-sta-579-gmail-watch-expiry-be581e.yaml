@@ -5,3 +5,31 @@
   status: pass
   method: "Read the Plugin trigger subscriptions passage (line 357) against renewal.py and plugin_triggers.py; the rest of the note was not re-read."
   details: "STA-579: updated alert-triage-slack-bot-token note from daily renewal to renewal before expiry posting failures at most once a day."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."

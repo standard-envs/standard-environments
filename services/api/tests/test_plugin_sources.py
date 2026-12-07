@@ -673,7 +673,10 @@ async def test_store_renewal_state_guards_renew_at_without_reading() -> None:
     )
     assert "ON CONFLICT (plugin, key) DO NOTHING" in insert_sql
     assert "RETURNING plugin_trigger_state.key" in insert_sql
-    assert "pg_notify" in str(session.execute.await_args.args[0])
+    notify = session.execute.await_args.args[0].compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    assert f"'queue:plugin-trigger-renew:{_FOUND.name}'" in str(notify)
 
 
 @pytest.mark.anyio
