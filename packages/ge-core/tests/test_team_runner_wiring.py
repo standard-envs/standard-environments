@@ -374,3 +374,131 @@ def test_ge_team_environment_preflight_surfaces_missing_packages(
     monkeypatch.setitem(sys.modules, "multi_agent_harness.harbor.environment", None)
     with pytest.raises(RuntimeError, match="multi-agent-harness"):
         GeTeamEnvironment.preflight()
+
+
+def test_local_runner_forwards_source_build_kwargs_to_ge_team_environment(
+    tmp_path: Path,
+) -> None:
+    """`LocalHarborRunner` forwards source-build settings to `GeTeamEnvironment`."""
+    runner = LocalHarborRunner(
+        work_dir=tmp_path,
+        source_image_builds=True,
+        source_build_images={"python:3.12": "us-east1-docker.pkg.dev/p/ge/py@sha256:1"},
+        source_build_registry_hosts=("us-east1-docker.pkg.dev",),
+        source_build_gcp_registry_host="us-east1-docker.pkg.dev",
+    )
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={
+            "agents": [{"name": TEAM_AGENT_NAME}],
+            "tasks": [{"path": str(tmp_path / "team-src")}],
+            "environment": {"kwargs": {"n_agents": 2}},
+        },
+        environment="docker",
+    )
+    rendered = runner._render_config(spec)
+    env_kwargs = rendered["environment"]["kwargs"]
+    assert rendered["environment"]["import_path"] == TEAM_ENVIRONMENT_IMPORT_PATH
+    assert env_kwargs["backend"] == "ge-docker"
+    assert env_kwargs["source_build_images"] == {
+        "python:3.12": "us-east1-docker.pkg.dev/p/ge/py@sha256:1"
+    }
+    assert env_kwargs["source_build_gcp_registry_host"] == "us-east1-docker.pkg.dev"
+    assert "source_build_state" in env_kwargs
+
+
+async def test_ge_team_environment_runs_task_image_builder_before_start(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`GeTeamEnvironment.start()` builds `on_demand` images via `TaskImageBuilder`."""
+    import types as pytypes
+
+    from harbor.models.task.config import EnvironmentConfig
+    from test_ge_docker_backend import _install_fake_bespokelabs
+
+    from ge_core.harbor.team_environment import GeTeamEnvironment
+
+    _install_fake_bespokelabs(monkeypatch)
+
+    task_dir = tmp_path / "team-task"
+    env_dir = task_dir / "environment"
+    env_dir.mkdir(parents=True)
+    (task_dir / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n'
+        '[metadata.ge.build_network]\nmode = "none"\n'
+    )
+    (env_dir / "Dockerfile").write_text("FROM scratch\n")
+
+    events: list[tuple[str, Any]] = []
+
+    class _FakeTeamEnv:
+        """Fake upstream TeamEnvironment tracking start/stop."""
+
+        def __init__(
+            self,
+            *,
+            environment_dir: Path,
+            task_env_config: EnvironmentConfig,
+            trial_paths: Any,
+            **kwargs: Any,
+        ) -> None:
+            """Store init kwargs."""
+            self.environment_dir = environment_dir
+            self.task_env_config = task_env_config
+            self.trial_paths = trial_paths
+            self.init_kwargs = kwargs
+
+        async def start(self, force_build: bool) -> None:
+            """Record start call and effective docker_image."""
+            events.append(("start", force_build, self.task_env_config.docker_image))
+
+        async def stop(self, delete: bool) -> None:
+            """Record stop call."""
+            events.append(("stop", delete))
+
+    fake_mah = pytypes.ModuleType("multi_agent_harness")
+    fake_harbor = pytypes.ModuleType("multi_agent_harness.harbor")
+    fake_env = pytypes.ModuleType("multi_agent_harness.harbor.environment")
+    fake_env.TeamEnvironment = _FakeTeamEnv  # type: ignore[attr-defined]
+    for name, module in (
+        ("multi_agent_harness", fake_mah),
+        ("multi_agent_harness.harbor", fake_harbor),
+        ("multi_agent_harness.harbor.environment", fake_env),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    class _FakeBuilder:
+        """Fake TaskImageBuilder recording build and close."""
+
+        async def build(self, clock: float) -> dict[str, str]:
+            """Return a built main image reference."""
+            events.append(("build", clock))
+            return {"main": "sha256:built-isolated-main"}
+
+        async def close(self) -> None:
+            """Record builder close."""
+            events.append(("close", True))
+
+    async def _fake_make_builder(*_args: Any, **_kwargs: Any) -> _FakeBuilder:
+        """Return `_FakeBuilder`."""
+        return _FakeBuilder()
+
+    monkeypatch.setattr(
+        "ge_core.harbor.image_build.make_task_image_builder", _fake_make_builder
+    )
+    trial_dir = tmp_path / "trial"
+    trial_dir.mkdir()
+    env = GeTeamEnvironment(
+        environment_dir=env_dir,
+        task_env_config=EnvironmentConfig(),
+        trial_paths=pytypes.SimpleNamespace(trial_dir=trial_dir),
+        n_agents=2,
+        source_build_state=str(tmp_path / "state"),
+        source_build_images={"scratch": "scratch"},
+    )
+    await env.start(force_build=True)
+    await env.stop(delete=True)
+    assert events[0][0] == "build"
+    assert events[1] == ("start", False, "sha256:built-isolated-main")
+    assert ("stop", True) in events
+    assert ("close", True) in events

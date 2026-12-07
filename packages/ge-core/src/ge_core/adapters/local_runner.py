@@ -748,12 +748,19 @@ class LocalHarborRunner:
         for agent in agents:
             if agent["name"] in {"oracle", "nop"}:
                 continue
-            hosts = run_hosts(agent["name"], agent.get("model_name"), endpoints)
+            host_agent = (
+                (agent.get("kwargs") or {}).get("harness")
+                if agent["name"] == TEAM_AGENT_NAME
+                else agent["name"]
+            )
+            if not host_agent or host_agent in {"oracle", "nop"}:
+                continue
+            hosts = run_hosts(host_agent, agent.get("model_name"), endpoints)
             if hosts is None:
                 if not source_image_builds:
                     continue  # a prebuilt task runs it as before, with nothing added
                 raise UnsafeModelRoute(
-                    f"Source builds have no host coverage for {agent['name']}"
+                    f"Source builds have no host coverage for {host_agent}"
                 )
             setup_hosts.extend(hosts.setup)
             model_hosts.update(hosts.inference)
@@ -774,7 +781,7 @@ class LocalHarborRunner:
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],
             }
-        if not team_job and source_image_builds:
+        if source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
             environment["kwargs"] = {

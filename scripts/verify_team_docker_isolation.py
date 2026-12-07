@@ -90,6 +90,21 @@ def _docker_net_ids() -> set[str]:
     return set(out.splitlines()) if out else set()
 
 
+def _prime_docker_nft_tables() -> None:
+    """Create and remove one internal bridge so Docker finishes one-time nft init."""
+    name = "ge-team-nft-prime"
+    subprocess.run(
+        ["docker", "network", "create", "--internal", name],
+        capture_output=True,
+        check=False,
+    )
+    subprocess.run(
+        ["docker", "network", "rm", name],
+        capture_output=True,
+        check=False,
+    )
+
+
 def _host_network_fingerprint() -> dict[str, dict[str, Any]]:
     """Capture host-visible routing and (when permitted) nftables state."""
     info: dict[str, dict[str, Any]] = {}
@@ -99,12 +114,15 @@ def _host_network_fingerprint() -> dict[str, dict[str, Any]]:
     ):
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         lines = [line for line in proc.stdout.splitlines() if line.strip()]
-        info[key] = {
+        entry: dict[str, Any] = {
             "rc": proc.returncode,
             "lines": len(lines),
             "sha256": hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest()[:16],
             "stderr": proc.stderr.strip()[:120],
         }
+        if key == "nft_tables" and proc.returncode == 0:
+            entry["tables"] = sorted(lines)
+        info[key] = entry
     return info
 
 
@@ -249,6 +267,7 @@ def main() -> int:
     from bespokelabs.sandbox import NetworkPolicy, SandboxClient
 
     checks: list[CheckResult] = []
+    _prime_docker_nft_tables()
     bridge_gw = _docker_bridge_gateway()
     host_server, host_port = _start_host_listener("HOST_PROBE_OK")
     before_containers = _docker_ps_ids()

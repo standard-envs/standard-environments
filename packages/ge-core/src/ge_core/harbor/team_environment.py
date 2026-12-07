@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+import tomllib
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from harbor.environments.base import BaseEnvironment
 from harbor.environments.capabilities import EnvironmentResourceCapabilities
+
+#: Source-build kwargs forwarded by `LocalHarborRunner` before `TeamEnvironment`.
+_SOURCE_BUILD_KWARGS = frozenset(
+    {
+        "source_build_state",
+        "source_build_images",
+        "source_build_registry_hosts",
+        "source_build_gcp_registry_host",
+        "source_build_registry_token_path",
+    }
+)
 
 #: Registered `bespokelabs-sandbox` backend name for GE's isolated Docker runner.
 GE_DOCKER_BACKEND_NAME = "ge-docker"
@@ -109,14 +124,142 @@ def _upstream_team_environment_class() -> type[BaseEnvironment]:
     return TeamEnvironment
 
 
+_SUBCLASS_CACHE: dict[type[Any], type[Any]] = {}
+
+
+def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
+    """Return a *team_cls* subclass running `TaskImageBuilder` on `on_demand` tasks."""
+    cached = _SUBCLASS_CACHE.get(team_cls)
+    if cached is not None:
+        return cached
+
+    class _GeSourceAwareTeamEnvironment(team_cls):
+        """`TeamEnvironment` subclass running `TaskImageBuilder` on source tasks."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            """Extract GE source-build kwargs before delegating to `TeamEnvironment`."""
+            raw_state = kwargs.pop("source_build_state", None)
+            self._ge_source_state = Path(raw_state) if raw_state else None
+            self._ge_source_images = kwargs.pop("source_build_images", None)
+            self._ge_source_registry_hosts = tuple(
+                kwargs.pop("source_build_registry_hosts", None) or ()
+            )
+            self._ge_source_gcp_registry_host = kwargs.pop(
+                "source_build_gcp_registry_host", None
+            )
+            self._ge_source_registry_token_path = kwargs.pop(
+                "source_build_registry_token_path", None
+            )
+            self._ge_source_builder: Any = None
+            super().__init__(*args, **kwargs)
+
+        async def start(self, force_build: bool) -> None:
+            """Build `on_demand` recipes via `TaskImageBuilder` before start."""
+            env_dir = getattr(self, "environment_dir", None)
+            needs_source_check = (
+                self._ge_source_state is not None or self._ge_source_images is not None
+            )
+            if isinstance(env_dir, Path) and not needs_source_check:
+                candidate = env_dir.parent / "task.toml"
+                if candidate.is_file():
+                    try:
+                        raw = tomllib.loads(candidate.read_text(encoding="utf-8"))
+                        needs_source_check = (
+                            raw.get("metadata", {}).get("ge", {}).get("image_policy")
+                            == "on_demand"
+                        )
+                    except (OSError, ValueError, AttributeError):
+                        needs_source_check = False
+            if isinstance(env_dir, Path) and needs_source_check:
+                from ge_core.harbor.image_build import (
+                    TaskImageBuilder,
+                    make_task_image_builder,
+                )
+                from ge_core.harbor.image_sources import inspect_image_sources
+                from ge_core.harbor.source_environment import (
+                    source_build_clock,
+                    task_build_role,
+                )
+
+                root, role = task_build_role(env_dir)
+                if (root / "task.toml").is_file():
+                    sources = await asyncio.to_thread(inspect_image_sources, root)
+                    if sources is not None and (
+                        sources.ordered(role)
+                        or any(
+                            key.startswith(role + "/") for key in sources.image_services
+                        )
+                    ):
+                        trial_paths = getattr(self, "trial_paths", None)
+                        log_dir = (
+                            trial_paths.trial_dir
+                            if trial_paths is not None
+                            and getattr(trial_paths, "trial_dir", None) is not None
+                            else root
+                        )
+                        self_any: Any = self
+                        task_cfg = self_any.task_env_config
+                        builder = await make_task_image_builder(
+                            TaskImageBuilder,
+                            sources,
+                            role,
+                            log_dir / f"image-build-{role.replace('/', '-')}.jsonl",
+                            state=self._ge_source_state,
+                            registry_images=self._ge_source_images,
+                            cpus=task_cfg.cpus,
+                            memory_mb=task_cfg.memory_mb,
+                            registry_hosts=self._ge_source_registry_hosts,
+                            gcp_registry_host=self._ge_source_gcp_registry_host,
+                            registry_token_path=self._ge_source_registry_token_path,
+                        )
+                        self._ge_source_builder = builder
+                        try:
+                            clock = await asyncio.to_thread(
+                                source_build_clock,
+                                root,
+                                role,
+                                sources,
+                                task_cfg.build_timeout_sec,
+                            )
+                            images = await builder.build(clock)
+                            if "main" in images:
+                                self.task_env_config = task_cfg.model_copy(
+                                    update={"docker_image": images["main"]}
+                                )
+                            await super().start(force_build=False)
+                            return
+                        except BaseException:
+                            try:
+                                await asyncio.shield(self.stop(delete=True))
+                            except Exception:  # noqa: BLE001
+                                logging.getLogger(__name__).exception(
+                                    "team source image cleanup failed"
+                                )
+                            raise
+            await super().start(force_build=force_build)
+
+        async def stop(self, delete: bool) -> None:
+            """Stop `TeamEnvironment` and close any active `TaskImageBuilder`."""
+            try:
+                await super().stop(delete=True if self._ge_source_builder else delete)
+            finally:
+                if self._ge_source_builder is not None:
+                    await asyncio.shield(self._ge_source_builder.close())
+                    self._ge_source_builder = None
+
+    _SUBCLASS_CACHE[team_cls] = _GeSourceAwareTeamEnvironment
+    return _GeSourceAwareTeamEnvironment
+
+
 class GeTeamEnvironment(BaseEnvironment):
-    """Harbor environment entry point delegating unmodified to `TeamEnvironment`."""
+    """Harbor environment entry point delegating to `TeamEnvironment` safely."""
 
     def __new__(cls, *args: Any, **kwargs: Any) -> BaseEnvironment:
-        """Instantiate upstream `TeamEnvironment` with `ge-docker` registered."""
+        """Instantiate source-build-aware `TeamEnvironment` with `ge-docker`."""
         team_cls = _upstream_team_environment_class()
+        wrapped_cls = _source_aware_team_class(team_cls)
         cleaned = team_environment_kwargs(kwargs)
-        return team_cls(*args, **cleaned)
+        return wrapped_cls(*args, **cleaned)
 
     @classmethod
     def preflight(cls, kwargs: dict[str, Any] | None = None) -> None:
@@ -128,7 +271,12 @@ class GeTeamEnvironment(BaseEnvironment):
                 "team-agent requires multi-agent-harness and bespokelabs-sandbox "
                 "(pre-installed in the gcpbatch runner image)"
             ) from exc
-        team_cls.preflight(kwargs=team_environment_kwargs(kwargs))
+        cleaned = {
+            k: v
+            for k, v in team_environment_kwargs(kwargs).items()
+            if k not in _SOURCE_BUILD_KWARGS
+        }
+        team_cls.preflight(kwargs=cleaned)
 
     @classmethod
     def resource_capabilities(cls) -> EnvironmentResourceCapabilities:

@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import tempfile
 import threading
+import tomllib
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -193,8 +194,9 @@ def _cleanup_partial(
         with contextlib.suppress(Exception):
             owner.remove(force=True)
     if hub_link is not None:
-        with contextlib.suppress(Exception):
-            hub_link.hub._detach_link_network(hub_link.network)
+        if hub_link.hub is not None:
+            with contextlib.suppress(Exception):
+                hub_link.hub._detach_link_network(hub_link.network)
         with contextlib.suppress(Exception):
             hub_link.network.remove()
     if egress_net is not None:
@@ -206,7 +208,7 @@ def _cleanup_partial(
 class _HubLink:
     """Per-agent `--internal` bridge connecting one agent netns to the hub netns."""
 
-    hub: GeDockerSession
+    hub: GeDockerSession | None
     hub_hostname: str
     hub_port: int
     network: Any
@@ -315,18 +317,43 @@ class GeDockerClient(DockerClient):
         if owner_id:
             with contextlib.suppress(Exception):
                 owner = client.containers.get(owner_id)
-        return GeDockerSession(
+        egress_network = None
+        egress_net_name = data.get("egress_network_name")
+        if egress_net_name:
+            with contextlib.suppress(Exception):
+                egress_network = client.networks.get(egress_net_name)
+        hub_link: _HubLink | None = None
+        raw_link = data.get("hub_link")
+        if isinstance(raw_link, dict) and raw_link.get("network_name"):
+            link_net = None
+            with contextlib.suppress(Exception):
+                link_net = client.networks.get(raw_link["network_name"])
+            if link_net is not None:
+                hub_link = _HubLink(
+                    hub=None,
+                    hub_hostname=str(raw_link.get("hub_hostname") or ""),
+                    hub_port=int(raw_link.get("hub_port") or 0),
+                    network=link_net,
+                    hub_ip=str(raw_link.get("hub_ip") or ""),
+                    gateway_ip=raw_link.get("gateway_ip"),
+                )
+        session = GeDockerSession(
             client=self,
             docker_client=client,
             container=container,
             owner=owner,
             short_id=str(data.get("short_id") or container.id[:12]),
             hub_hostname=str(data.get("hub_hostname") or ""),
-            egress_network=None,
-            egress_gateway=None,
-            hub_link=None,
+            egress_network=egress_network,
+            egress_gateway=data.get("egress_gateway"),
+            hub_link=hub_link,
             timeout=int(data.get("timeout", 600)),
         )
+        for link_name, link_gw in (data.get("attached_links") or {}).items():
+            with contextlib.suppress(Exception):
+                net = client.networks.get(link_name)
+                session._attached_links[link_name] = (net, link_gw)
+        return session
 
     def create(self, config: SandboxConfig) -> GeDockerSession:
         """Create an isolated netns-owner sidecar and workload container."""
@@ -474,9 +501,43 @@ class GeDockerClient(DockerClient):
             ) from exc
 
     def _build(self, dockerfile: str, context_dir: str | None) -> str:
-        """Build *dockerfile* with BuildKit (`docker buildx build`) and cache its ID."""
+        """Build *dockerfile* with BuildKit while enforcing `build_network` policy."""
         context = context_dir or os.path.dirname(dockerfile)
         key = (os.path.abspath(dockerfile), os.path.abspath(context))
+        build_network_flags: list[str] = []
+        task_toml = pathlib.Path(context).resolve().parent / "task.toml"
+        if task_toml.is_file():
+            try:
+                raw_cfg = tomllib.loads(task_toml.read_text(encoding="utf-8"))
+                raw_policy = (
+                    raw_cfg.get("metadata", {}).get("ge", {}).get("build_network")
+                )
+            except (OSError, ValueError, AttributeError) as exc:
+                raise SandboxCreationError(
+                    f"Cannot read build_network policy in '{task_toml}': {exc}",
+                    backend=BACKEND_NAME,
+                    op="build",
+                ) from exc
+            if raw_policy is not None:
+                from ge_core.harbor.source_network import build_network_policy
+
+                try:
+                    policy = build_network_policy(raw_policy)
+                except Exception as exc:
+                    raise SandboxCreationError(
+                        f"Invalid build_network policy in '{task_toml}': {exc}",
+                        backend=BACKEND_NAME,
+                        op="build",
+                    ) from exc
+                if policy.mode == "none":
+                    build_network_flags = ["--network=none"]
+                else:
+                    raise SandboxCreationError(
+                        "Dockerfile build with allowlist build_network must run "
+                        "through the isolated source builder",
+                        backend=BACKEND_NAME,
+                        op="build",
+                    )
         with self._build_lock:
             cached = self._built_images.get(key)
             if cached:
@@ -490,6 +551,7 @@ class GeDockerClient(DockerClient):
                             "buildx",
                             "build",
                             "--load",
+                            *build_network_flags,
                             "--iidfile",
                             str(iid_file),
                             "-f",
@@ -708,12 +770,29 @@ class GeDockerSession(DockerSession):
             raise SandboxExecutionError(f"ge-docker snapshot failed: {exc}") from exc
 
     def session_state(self) -> dict[str, Any]:
-        """Serialize reattachable identifiers for this running `ge-docker` session."""
+        """Serialize reattachable identifiers and network ownership for this session."""
+        hub_link_state: dict[str, Any] | None = None
+        if self._hub_link is not None:
+            hub_link_state = {
+                "network_name": self._hub_link.network.name,
+                "hub_hostname": self._hub_link.hub_hostname,
+                "hub_port": self._hub_link.hub_port,
+                "hub_ip": self._hub_link.hub_ip,
+                "gateway_ip": self._hub_link.gateway_ip,
+            }
         return {
             "container_id": self._container.id if self._container else None,
             "owner_id": self._owner.id if self._owner else None,
             "short_id": self._short_id,
             "hub_hostname": self._hub_hostname,
+            "egress_network_name": (
+                self._egress_network.name if self._egress_network is not None else None
+            ),
+            "egress_gateway": self._egress_gateway,
+            "hub_link": hub_link_state,
+            "attached_links": {
+                name: gw for name, (_net, gw) in self._attached_links.items()
+            },
             "timeout": self._timeout,
         }
 
@@ -728,8 +807,9 @@ class GeDockerSession(DockerSession):
                 self._owner.remove(force=True)
             self._owner = None
         if self._hub_link is not None:
-            with contextlib.suppress(Exception):
-                self._hub_link.hub._detach_link_network(self._hub_link.network)
+            if self._hub_link.hub is not None:
+                with contextlib.suppress(Exception):
+                    self._hub_link.hub._detach_link_network(self._hub_link.network)
             with contextlib.suppress(Exception):
                 self._hub_link.network.remove()
             self._hub_link = None
