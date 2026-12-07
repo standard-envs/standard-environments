@@ -24,6 +24,7 @@ from ge_api.services.plugin_runs import PluginRunRefused
 from ge_api.services.worker_wakes import QUEUE_CHANNEL
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
+    RENEW_NOW,
     IssueRecord,
     RenewResult,
     StateEntry,
@@ -180,6 +181,25 @@ async def test_storing_renew_at_wakes_that_plugins_renewal() -> None:
     assert f"pg_notify('{QUEUE_CHANNEL}', 'queue:plugin-trigger-renew:alerts')" in str(
         notify
     )
+
+
+async def test_a_plugin_due_now_is_stored_on_the_databases_clock(monkeypatch) -> None:
+    """The worker compares `renew-at` with that clock; another key's value stays."""
+    monkeypatch.setattr(plugin_events, "database_now", AsyncMock(return_value=SAVED_AT))
+    session = AsyncMock()
+
+    await store_trigger_state(
+        session, "alerts", {RENEW_AT_KEY: RENEW_NOW, "cursor": RENEW_NOW}
+    )
+
+    written = [
+        made.args[0].compile(dialect=postgresql.dialect()).params
+        for made in session.execute.await_args_list[:2]
+    ]
+    assert [(row["key"], row["value"], row["param_1"]) for row in written] == [
+        ("cursor", RENEW_NOW, RENEW_NOW),
+        (RENEW_AT_KEY, SAVED_AT.isoformat(), SAVED_AT.isoformat()),
+    ]
 
 
 async def test_loaded_state_is_each_value_with_when_it_was_written() -> None:

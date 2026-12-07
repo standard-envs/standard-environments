@@ -6,12 +6,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from email.utils import parseaddr
 from typing import Any
 
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
+    RENEW_NOW,
     SourceCheck,
     SourceError,
     SourceRow,
@@ -152,9 +153,9 @@ def watch_senders(gmail: GmailClient, project: str, senders: Mapping[str, Sender
     return gmail.watch(f"projects/{project}/topics/{WATCH_TOPIC}", label_ids(gmail, senders))
 
 
-def watch_state(state: Mapping[str, StateEntry], due_at: datetime) -> dict[str, str]:
+def watch_state(state: Mapping[str, StateEntry], renew_at: str) -> dict[str, str]:
     """The trigger state after a watch: next renewal time, clearing any alert."""
-    entries = {RENEW_AT_KEY: due_at.isoformat()}
+    entries = {RENEW_AT_KEY: renew_at}
     alerted = state.get(SLACK_ALERTED_AT_KEY)
     if alerted is not None and alerted.value:
         entries[SLACK_ALERTED_AT_KEY] = ""
@@ -217,7 +218,7 @@ def save_sources(context: TriggerContext, rows: Sequence[Mapping[str, Any]]) -> 
             watch_senders(gmail, context.project, senders_from_rows(after))
             # Review: "this save renews twice" was shown invalid: a renewal already running can put the old
             # labels back after this watch, so the worker's renewal from the saved list must come last.
-            saved_state = {STATE_KEY: json.dumps(after), **watch_state(context.state, datetime.now(UTC))}
+            saved_state = {STATE_KEY: json.dumps(after), **watch_state(context.state, RENEW_NOW)}
             return SourcesSaved(saved_state, _view(gmail, after, needs_sign_in=False))
     except ConsentError as error:
         raise SourceError("", f"Google refused the stored sign-in ({error}): sign in again") from error

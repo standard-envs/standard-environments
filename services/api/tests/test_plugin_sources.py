@@ -26,6 +26,7 @@ from ge_api.routers import plugin_sources as router
 from ge_api.services import plugin_events, plugin_sources
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
+    RENEW_NOW,
     RenewResult,
     SourceCheck,
     SourceRow,
@@ -578,7 +579,7 @@ async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
         "state",
     )
 
-    stored = {**renew_state, RENEW_AT_KEY: clock.isoformat()} if why else renew_state
+    stored = {**renew_state, RENEW_AT_KEY: RENEW_NOW} if why else renew_state
     assert steps.mock_calls[-2:] == [
         call.store(session, _FOUND.name, stored, seen),
         call.commit(),
@@ -670,6 +671,7 @@ _DUE = "2026-12-11T12:00:00+00:00"
         ({RENEW_AT_KEY: _DUE}, None, [True], ["keep"]),
         ({RENEW_AT_KEY: _DUE}, _SEEN, [False, True], ["keep", "due"]),
         ({RENEW_AT_KEY: _DUE}, None, [False, True], ["keep", "due"]),
+        ({RENEW_AT_KEY: RENEW_NOW}, _SEEN, [True], ["keep"]),
         ({}, _SEEN, [True], ["due"]),
         ({}, None, [True], ["due"]),
         ({}, _SEEN, [False], ["due"]),
@@ -679,25 +681,31 @@ _DUE = "2026-12-11T12:00:00+00:00"
         "unmoved-missing",
         "moved",
         "moved-from-missing",
+        "sign-in-failed",
         "failed-and-moved",
         "failed-and-moved-from-missing",
         "failed-and-unmoved",
     ],
 )
 async def test_store_renewal_state_makes_a_moved_renew_at_due_now(
-    values: dict[str, str], seen: str | None, matches: list[bool], kinds: list[str]
+    monkeypatch,
+    values: dict[str, str],
+    seen: str | None,
+    matches: list[bool],
+    kinds: list[str],
 ) -> None:
-    """`renew-at` is stored over the value seen; any other value becomes now. A write
-    wakes the plugin's loop, and a failure that finds it unmoved writes nothing."""
+    """`renew-at` is stored over the value seen; any other becomes the database's now.
+    A write wakes the loop, and a failure that finds it unmoved writes nothing."""
+    clock = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    monkeypatch.setattr(plugin_events, "database_now", AsyncMock(return_value=clock))
+    kept = _DUE if values.get(RENEW_AT_KEY) == _DUE else clock.isoformat()
     session = MagicMock()
     session.execute = AsyncMock()
     session.scalar = AsyncMock(
         side_effect=[RENEW_AT_KEY if match else None for match in matches]
     )
 
-    before = datetime.now(UTC)
     await plugin_events.store_renewal_state(session, _FOUND.name, values, seen)
-    after = datetime.now(UTC)
 
     statements = [made.args[0] for made in session.scalar.await_args_list]
     assert len(statements) == len(kinds)
@@ -705,7 +713,7 @@ async def test_store_renewal_state_makes_a_moved_renew_at_due_now(
         sql = _sql(statement)
         held = "NULL" if seen is None else f"'{seen}'"
         if kind == "keep":
-            assert f"'{_DUE}'" in sql
+            assert f"'{kept}'" in sql and f"'{RENEW_NOW}'" not in sql
             assert (
                 "ON CONFLICT (plugin, key) DO NOTHING"
                 if seen is None
@@ -717,7 +725,7 @@ async def test_store_renewal_state_makes_a_moved_renew_at_due_now(
             assert f"plugin_trigger_state.key = '{RENEW_AT_KEY}'" in sql
             assert f"plugin_trigger_state.value IS DISTINCT FROM {held}" in sql
             written = statement.compile(dialect=postgresql.dialect()).params["value"]
-            assert before <= datetime.fromisoformat(written) <= after
+            assert written == clock.isoformat()
         assert "RETURNING plugin_trigger_state.key" in sql
     notices = [_sql(made.args[0]) for made in session.execute.await_args_list]
     assert len(notices) == int(matches[-1])
@@ -726,8 +734,11 @@ async def test_store_renewal_state_makes_a_moved_renew_at_due_now(
 
 
 @pytest.mark.anyio
-async def test_store_renewal_state_keeps_a_failures_other_keys() -> None:
+async def test_store_renewal_state_keeps_a_failures_other_keys(monkeypatch) -> None:
     """A failure's own keys are stored whether or not `renew-at` moved."""
+    monkeypatch.setattr(
+        plugin_events, "database_now", AsyncMock(return_value=datetime.now(UTC))
+    )
     session = MagicMock()
     session.execute = AsyncMock()
     session.scalar = AsyncMock(return_value=None)

@@ -69,7 +69,7 @@ def renew(context: TriggerContext) -> RenewResult:
                 # failure also makes the watch due now, and a success then clears it.
                 state[SLACK_ALERTED_AT_KEY] = now.isoformat()
             return RenewResult(state=state, error=error)
-    return RenewResult(state=watch_state(context.state, expires_at - RENEW_LEAD))
+    return RenewResult(state=watch_state(context.state, (expires_at - RENEW_LEAD).isoformat()))
 
 
 def _tell_slack(secrets: SecretStore, channel: str, text: str) -> bool:

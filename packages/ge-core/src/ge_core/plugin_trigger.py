@@ -180,6 +180,8 @@ SourcesSuggest = Callable[[TriggerContext], Sequence[SourceSuggestion]]
 
 #: State key a plugin writes to say when its trigger next needs renewing (UTC ISO).
 RENEW_AT_KEY = "renew-at"
+#: The `renew-at` of a plugin due now, stored as the database's time.
+RENEW_NOW = "now"
 
 
 @dataclass(frozen=True, slots=True)

@@ -61,3 +61,17 @@
   status: pass
   method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal and sign-in bullets against plugin_events.py (checked_renewal, store_renewal_state), plugin_sign_in.py (_finish), plugin_triggers.py (_run_plugin_renew, _renew_step, renew_triggers) and renewal.py (_tell_slack). The rest of each note was not read."
   details: "STA-579: a renewal with no deadline after the database's clock is a failure in every caller."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T21:38:55.856217Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal bullet against plugin_events.py (store_trigger_state, store_renewal_state), plugin_sign_in.py (_finish), sources.py (save_sources, watch_state) and plugin_triggers.py (_renew_step). The rest of each note was not read."
+  details: "STA-579: a renewal due now is stored as the database's time."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T21:38:55.856217Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal bullet against plugin_events.py (store_trigger_state, store_renewal_state), plugin_sign_in.py (_finish), sources.py (save_sources, watch_state) and plugin_triggers.py (_renew_step). The rest of each note was not read."
+  details: "STA-579: a renewal due now is stored as the database's time."

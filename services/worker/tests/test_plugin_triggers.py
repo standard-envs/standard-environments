@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import Analysis
-from ge_api.services import plugin_runs
+from ge_api.services import plugin_events, plugin_runs
 from ge_api.services.plugin_events import trigger_renew_subject
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_api.testing import (
@@ -495,6 +495,7 @@ def _stub_renew_at(
     monkeypatch.setattr(plugin_triggers, "load_renew", lambda _item: renew)
     monkeypatch.setattr(plugin_triggers, "load_trigger_state", load_state)
     monkeypatch.setattr(plugin_triggers, "database_now", now)
+    monkeypatch.setattr(plugin_events, "database_now", now)
     monkeypatch.setattr(plugin_triggers, "wait_for_change", wait)
     return row, waits, factory
 

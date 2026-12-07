@@ -14,7 +14,7 @@ import httpx
 import pytest
 from at_support import PLUGIN
 
-from ge_core.plugin_trigger import RENEW_AT_KEY, SourceError, StateEntry, TriggerContext
+from ge_core.plugin_trigger import RENEW_AT_KEY, RENEW_NOW, SourceError, StateEntry, TriggerContext
 
 DATA = Path(__file__).parent / "data" / "gmail"
 GCP_LABEL = "Label_4938176943291652122"
@@ -210,9 +210,7 @@ def test_saving_a_new_source_makes_its_label_filter_and_watch(intake: Any, monke
     mailbox = FakeMailbox(intake)
     sources = _wired(intake, monkeypatch, mailbox, set())
     seed = sources.stored_rows({})
-    before = datetime.now(UTC)
     saved = sources.save_sources(_context(), [*seed, SEARCH_CONSOLE])
-    after = datetime.now(UTC)
     assert "Search Console" in mailbox.labels_by_name
     assert any(f.sender == "sc-noreply@google.com" for f in mailbox.sender_filters)
     assert sorted(mailbox.watched[-1]) == sorted([GCP_LABEL, "Label_aikido", mailbox.labels_by_name["Search Console"]])
@@ -222,7 +220,7 @@ def test_saving_a_new_source_makes_its_label_filter_and_watch(intake: Any, monke
         "alerting-noreply@google.com",
         "sc-noreply@google.com",
     ]
-    assert before <= datetime.fromisoformat(saved.state[RENEW_AT_KEY]) <= after
+    assert saved.state[RENEW_AT_KEY] == RENEW_NOW
     assert mailbox.deleted == []
 
 
@@ -492,9 +490,6 @@ def test_saving_sources_leaves_plugin_due_now_and_clears_slack_alert(
         {sources.SLACK_ALERTED_AT_KEY: StateEntry("2026-12-06T00:00:00+00:00", datetime(2026, 12, 6, tzinfo=UTC))},
         lambda: "t",
     )
-    before = datetime.now(UTC)
     saved = sources.save_sources(context, [*sources.stored_rows({}), SEARCH_CONSOLE])
-    after = datetime.now(UTC)
-    due = datetime.fromisoformat(saved.state[RENEW_AT_KEY])
-    assert before <= due <= after
+    assert saved.state[RENEW_AT_KEY] == RENEW_NOW
     assert saved.state[sources.SLACK_ALERTED_AT_KEY] == ""

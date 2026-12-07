@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Analysis,
     AnalysisEvent,
@@ -31,6 +32,7 @@ from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
+    RENEW_NOW,
     IssueRecord,
     RenewResult,
     StateEntry,
@@ -142,6 +144,11 @@ async def load_issue_records(
     }
 
 
+async def _stored_renew_at(session: AsyncSession, value: str) -> str:
+    """*value*, with `RENEW_NOW` as a time on the clock the worker compares it with."""
+    return (await database_now(session)).isoformat() if value == RENEW_NOW else value
+
+
 async def store_trigger_state(
     session: AsyncSession, name: str, values: Mapping[str, str]
 ) -> None:
@@ -149,6 +156,8 @@ async def store_trigger_state(
     # Every writer locks its rows in this order, `renew-at` last, so none deadlock.
     for key in sorted(values, key=lambda key: (key == RENEW_AT_KEY, key)):
         value = values[key]
+        if key == RENEW_AT_KEY:
+            value = await _stored_renew_at(session, value)
         stmt = insert(PluginTriggerState).values(plugin=name, key=key, value=value)
         await session.execute(
             stmt.on_conflict_do_update(
@@ -205,8 +214,9 @@ async def store_renewal_state(
         await store_trigger_state(session, name, others)
     written = None
     if RENEW_AT_KEY in values:
+        due = await _stored_renew_at(session, values[RENEW_AT_KEY])
         stmt = insert(PluginTriggerState).values(
-            plugin=name, key=RENEW_AT_KEY, value=values[RENEW_AT_KEY]
+            plugin=name, key=RENEW_AT_KEY, value=due
         )
         written = await session.scalar(
             (
@@ -214,12 +224,13 @@ async def store_renewal_state(
                 if seen_renew_at is None
                 else stmt.on_conflict_do_update(
                     index_elements=["plugin", "key"],
-                    set_={"value": values[RENEW_AT_KEY], "updated_at": sa.func.now()},
+                    set_={"value": due, "updated_at": sa.func.now()},
                     where=PluginTriggerState.value == seen_renew_at,
                 )
             ).returning(PluginTriggerState.key)
         )
     if written is None:
+        due = await _stored_renew_at(session, RENEW_NOW)
         written = await session.scalar(
             sa.update(PluginTriggerState)
             .where(
@@ -227,7 +238,7 @@ async def store_renewal_state(
                 PluginTriggerState.key == RENEW_AT_KEY,
                 PluginTriggerState.value.is_distinct_from(seen_renew_at),
             )
-            .values(value=datetime.now(UTC).isoformat(), updated_at=sa.func.now())
+            .values(value=due, updated_at=sa.func.now())
             .returning(PluginTriggerState.key)
             .execution_options(synchronize_session=False)
         )
