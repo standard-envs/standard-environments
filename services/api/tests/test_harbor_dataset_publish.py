@@ -547,6 +547,28 @@ async def test_license_change_is_allowed_only_as_a_metadata_backfill(
     assert outcome == expected
 
 
+async def test_license_diff_refuses_different_incoming_source_published_at() -> None:
+    """A dateless manifest matches an incoming date only when it equals the row's."""
+    validated = _validated_import()
+    stored = validated.manifest
+    different_date = datetime(2026, 6, 5, tzinfo=UTC)
+    incoming = stored.model_copy(
+        update={
+            "provenance": stored.provenance.model_copy(
+                update={"source_published_at": different_date}
+            )
+        }
+    )
+    publication = _publication(validated)
+    publication.source_published_at = FINISHED_AT
+    storage = AsyncMock()
+    storage.get_prefix.return_value = stored.model_dump_json().encode()
+
+    outcome = await _classify_license_diff(storage, publication, incoming)
+
+    assert outcome == "conflict"
+
+
 @pytest.mark.parametrize(
     ("stored_bytes", "max_manifest_bytes"),
     [

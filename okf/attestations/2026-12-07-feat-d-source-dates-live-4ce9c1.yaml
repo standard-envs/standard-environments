@@ -12,3 +12,17 @@
   status: unknown
   method: "Dependency-only: named because harbor_dataset_publish.py changed. Searched security-threat-model.md for source_published, harbor_dataset_publish, and sibling; it cites harbor_dataset_publish.py only at implementation-dataset-publication / TM-28 and states no source-date inheritance claim. The note was not re-read."
   details: "harbor_dataset_publish._publish_locked inherits the earliest non-null sibling source_published_at when a republished manifest omits it."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9/feat-d-source-dates-live"
+  at: "2026-12-07T14:33:35.194711Z"
+  kind: reread
+  status: pass
+  method: "Read the _classify_license_diff parenthetical on line 273 against harbor_dataset_publish.py (_classify_license_diff, _resolve_source_published_at) and test_harbor_dataset_publish.py. The rest of the note was not re-read."
+  details: "Updated the dateless-manifest matching rule to reflect backfill migrations, publish-time sibling inheritance, and equality check against the row's date."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/feat-d-source-dates-live"
+  at: "2026-12-07T14:34:24.470334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because dataset-loading-pipeline.md changed. Searched temporal-orchestration.md for source_published, _classify_license_diff, and sibling; 0 hits. The note was not re-read."
+  details: "dataset-loading-pipeline.md updated its _classify_license_diff parenthetical for publish-time sibling source_published_at inheritance."

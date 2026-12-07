@@ -63,6 +63,7 @@ _CORRECTIONS = (
 
 def upgrade() -> None:
     """Propagate sibling dates, fill dateless upstreams, and apply 8 corrections."""
+    # bounded: updates NULL rows in canonical_dataset_publications (~500 rows)
     op.execute(
         "UPDATE canonical_dataset_publications AS p "
         "SET source_published_at = s.first_at "
@@ -74,6 +75,7 @@ def upgrade() -> None:
     first_values = ", ".join(
         f"('{name}', TIMESTAMPTZ '{day} 00:00:00+00')" for name, day in _FIRST_DATES
     )
+    # bounded: updates only NULL rows for the 34 named datasets in _FIRST_DATES
     op.execute(
         "UPDATE canonical_dataset_publications AS p "
         "SET source_published_at = v.first_at "
@@ -84,6 +86,7 @@ def upgrade() -> None:
         f"('{name}', DATE '{old_day}', TIMESTAMPTZ '{new_day} 00:00:00+00')"
         for name, old_day, new_day in _CORRECTIONS
     )
+    # bounded: updates the 8 named datasets in _CORRECTIONS matching old_day/NULL
     op.execute(
         "UPDATE canonical_dataset_publications AS p "
         "SET source_published_at = v.new_at "
