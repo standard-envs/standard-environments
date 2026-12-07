@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -124,20 +123,40 @@ def _upstream_team_environment_class() -> type[BaseEnvironment]:
     return TeamEnvironment
 
 
-_SUBCLASS_CACHE: dict[type[Any], type[Any]] = {}
+_SUBCLASS_CACHE: dict[tuple[type[Any], bool], type[Any]] = {}
 
 
-def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
-    """Return a *team_cls* subclass running `TaskImageBuilder` on `on_demand` tasks."""
-    cached = _SUBCLASS_CACHE.get(team_cls)
+def _propagate_built_image(env: Any, image: str) -> None:
+    """Propagate a built `main` image to *env*, its hub, and all agents."""
+    env.task_env_config = env.task_env_config.model_copy(update={"docker_image": image})
+    hub = getattr(env, "hub", None)
+    if hub is not None and getattr(hub, "task_env_config", None) is not None:
+        hub.task_env_config = hub.task_env_config.model_copy(
+            update={"docker_image": image}
+        )
+    agents = getattr(env, "agents", None)
+    if isinstance(agents, Mapping):
+        for member in agents.values():
+            if getattr(member, "task_env_config", None) is not None:
+                member.task_env_config = member.task_env_config.model_copy(
+                    update={"docker_image": image}
+                )
+
+
+def _source_aware_env_class(
+    base_cls: type[Any], *, unwrap_team_policies: bool
+) -> type[Any]:
+    """Return a *base_cls* subclass running `TaskImageBuilder` on `on_demand` tasks."""
+    cache_key = (base_cls, unwrap_team_policies)
+    cached = _SUBCLASS_CACHE.get(cache_key)
     if cached is not None:
         return cached
 
-    class _GeSourceAwareTeamEnvironment(team_cls):
-        """`TeamEnvironment` subclass running `TaskImageBuilder` on source tasks."""
+    class _GeSourceAwareEnvironment(base_cls):
+        """`TeamEnvironment`/`SandboxMember` subclass running isolated source builds."""
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            """Extract GE source-build kwargs before delegating to `TeamEnvironment`."""
+            """Extract GE source-build kwargs before delegating to *base_cls*."""
             raw_state = kwargs.pop("source_build_state", None)
             self._ge_source_state = Path(raw_state) if raw_state else None
             self._ge_source_images = kwargs.pop("source_build_images", None)
@@ -156,21 +175,7 @@ def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
         async def start(self, force_build: bool) -> None:
             """Build `on_demand` recipes via `TaskImageBuilder` before start."""
             env_dir = getattr(self, "environment_dir", None)
-            needs_source_check = (
-                self._ge_source_state is not None or self._ge_source_images is not None
-            )
-            if isinstance(env_dir, Path) and not needs_source_check:
-                candidate = env_dir.parent / "task.toml"
-                if candidate.is_file():
-                    try:
-                        raw = tomllib.loads(candidate.read_text(encoding="utf-8"))
-                        needs_source_check = (
-                            raw.get("metadata", {}).get("ge", {}).get("image_policy")
-                            == "on_demand"
-                        )
-                    except (OSError, ValueError, AttributeError):
-                        needs_source_check = False
-            if isinstance(env_dir, Path) and needs_source_check:
+            if isinstance(env_dir, Path):
                 from ge_core.harbor.image_build import (
                     TaskImageBuilder,
                     make_task_image_builder,
@@ -223,9 +228,7 @@ def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
                             )
                             images = await builder.build(clock)
                             if "main" in images:
-                                self.task_env_config = task_cfg.model_copy(
-                                    update={"docker_image": images["main"]}
-                                )
+                                _propagate_built_image(self, images["main"])
                             await super().start(force_build=False)
                             return
                         except BaseException:
@@ -239,7 +242,7 @@ def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
             await super().start(force_build=force_build)
 
         async def stop(self, delete: bool) -> None:
-            """Stop `TeamEnvironment` and close any active `TaskImageBuilder`."""
+            """Stop the environment and close any active `TaskImageBuilder`."""
             try:
                 await super().stop(delete=True if self._ge_source_builder else delete)
             finally:
@@ -247,28 +250,50 @@ def _source_aware_team_class(team_cls: type[Any]) -> type[Any]:
                     await asyncio.shield(self._ge_source_builder.close())
                     self._ge_source_builder = None
 
-        def agent_policy(self, policy: Any, name: str | None = None) -> Any:
+    if unwrap_team_policies:
+
+        def _agent_policy(self: Any, policy: Any, name: str | None = None) -> Any:
             """Unwrap Harbor 0.28 `PolicyResolution` from upstream `agent_policy`."""
-            res = super().agent_policy(policy, name)
+            res = super(_GeSourceAwareEnvironment, self).agent_policy(policy, name)
             return getattr(res, "policy", res)
 
-        def hub_policy(self, policy: Any) -> Any:
+        def _hub_policy(self: Any, policy: Any) -> Any:
             """Unwrap Harbor 0.28 `PolicyResolution` from upstream `hub_policy`."""
-            res = super().hub_policy(policy)
+            res = super(_GeSourceAwareEnvironment, self).hub_policy(policy)
             return getattr(res, "policy", res)
 
-    _SUBCLASS_CACHE[team_cls] = _GeSourceAwareTeamEnvironment
-    return _GeSourceAwareTeamEnvironment
+        _GeSourceAwareEnvironment.agent_policy = _agent_policy
+        _GeSourceAwareEnvironment.hub_policy = _hub_policy
+
+    _SUBCLASS_CACHE[cache_key] = _GeSourceAwareEnvironment
+    return _GeSourceAwareEnvironment
 
 
 class GeTeamEnvironment(BaseEnvironment):
     """Harbor environment entry point delegating to `TeamEnvironment` safely."""
 
     def __new__(cls, *args: Any, **kwargs: Any) -> BaseEnvironment:
-        """Instantiate source-build-aware `TeamEnvironment` with `ge-docker`."""
+        """Instantiate source-build-aware `TeamEnvironment` or verifier member."""
         team_cls = _upstream_team_environment_class()
-        wrapped_cls = _source_aware_team_class(team_cls)
         cleaned = team_environment_kwargs(kwargs)
+        import multi_agent_harness.harbor.environment as env_mod
+
+        is_verifier_fn = getattr(env_mod, "is_separate_verifier", None)
+        member_cls = getattr(env_mod, "SandboxMember", None)
+        if (
+            callable(is_verifier_fn)
+            and isinstance(member_cls, type)
+            and is_verifier_fn(
+                cleaned.get("environment_dir"), cleaned.get("session_id")
+            )
+        ):
+            team_only = set(getattr(env_mod, "TEAM_KWARGS", ()))
+            member_kwargs = {k: v for k, v in cleaned.items() if k not in team_only}
+            wrapped_member = _source_aware_env_class(
+                member_cls, unwrap_team_policies=False
+            )
+            return wrapped_member(*args, **member_kwargs)
+        wrapped_cls = _source_aware_env_class(team_cls, unwrap_team_policies=True)
         return wrapped_cls(*args, **cleaned)
 
     @classmethod

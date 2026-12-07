@@ -577,47 +577,6 @@ def test_build_uses_buildkit_iidfile_and_caches(
     assert calls[0][:3] == ["docker", "buildx", "build"]
 
 
-def test_build_enforces_task_build_network_none_and_refuses_unisolated_allowlist(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """`_build` sets `--network=none` on `none` and refuses host `allowlist`."""
-    client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
-    from bespokelabs.sandbox.exceptions import SandboxCreationError
-
-    calls: list[list[str]] = []
-
-    def _fake_run(cmd: list[str], **_kw: Any) -> Any:
-        """Record the buildx invocation and write a fake image ID file."""
-        calls.append(list(cmd))
-        iid_path = Path(cmd[cmd.index("--iidfile") + 1])
-        iid_path.write_text("sha256:" + "b" * 64 + "\n")
-        return types.SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(backend_mod.subprocess, "run", _fake_run)
-
-    # Task with build_network mode="none" -> --network=none passed to buildx
-    none_task = tmp_path / "none-task"
-    (none_task / "environment").mkdir(parents=True)
-    (none_task / "task.toml").write_text('[metadata.ge.build_network]\nmode = "none"\n')
-    none_df = none_task / "environment" / "Dockerfile"
-    none_df.write_text("FROM scratch\n")
-    image_id = client._build(str(none_df), str(none_df.parent))
-    assert image_id == "sha256:" + "b" * 64
-    assert "--network=none" in calls[0]
-
-    # Task with build_network mode="allowlist" -> refused on unisolated host builder
-    allow_task = tmp_path / "allow-task"
-    (allow_task / "environment").mkdir(parents=True)
-    (allow_task / "task.toml").write_text(
-        '[metadata.ge.build_network]\nmode = "allowlist"\n'
-        'allowed_hosts = ["pypi.org"]\n'
-    )
-    allow_df = allow_task / "environment" / "Dockerfile"
-    allow_df.write_text("FROM scratch\n")
-    with pytest.raises(SandboxCreationError, match="isolated source builder"):
-        client._build(str(allow_df), str(allow_df.parent))
-
-
 def test_resume_restores_network_ownership_for_teardown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

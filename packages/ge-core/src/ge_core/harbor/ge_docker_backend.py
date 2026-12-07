@@ -9,7 +9,6 @@ import pathlib
 import subprocess
 import tempfile
 import threading
-import tomllib
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -503,43 +502,18 @@ class GeDockerClient(DockerClient):
             ) from exc
 
     def _build(self, dockerfile: str, context_dir: str | None) -> str:
-        """Build *dockerfile* with BuildKit while enforcing `build_network` policy."""
+        """Build *dockerfile* with BuildKit and cache by resolved path.
+
+        Every `image_policy = "on_demand"` task (the only tasks that declare
+        `[metadata.ge.build_network]`) is built through `TaskImageBuilder` and
+        `BuildNetwork` inside `GeTeamEnvironment.start()` (for both
+        `TeamEnvironment` and separate-verifier `SandboxMember`) and propagated
+        onto `hub` and every agent before `super().start(force_build=False)`, so
+        `SandboxMember` uses the prebuilt image and never reaches `_build()`.
+        This fallback only runs for non-`on_demand` ad-hoc Dockerfile builds.
+        """
         context = context_dir or os.path.dirname(dockerfile)
         key = (os.path.abspath(dockerfile), os.path.abspath(context))
-        build_network_flags: list[str] = []
-        task_toml = pathlib.Path(context).resolve().parent / "task.toml"
-        if task_toml.is_file():
-            try:
-                raw_cfg = tomllib.loads(task_toml.read_text(encoding="utf-8"))
-                raw_policy = (
-                    raw_cfg.get("metadata", {}).get("ge", {}).get("build_network")
-                )
-            except (OSError, ValueError, AttributeError) as exc:
-                raise SandboxCreationError(
-                    f"Cannot read build_network policy in '{task_toml}': {exc}",
-                    backend=BACKEND_NAME,
-                    op="build",
-                ) from exc
-            if raw_policy is not None:
-                from ge_core.harbor.source_network import build_network_policy
-
-                try:
-                    policy = build_network_policy(raw_policy)
-                except Exception as exc:
-                    raise SandboxCreationError(
-                        f"Invalid build_network policy in '{task_toml}': {exc}",
-                        backend=BACKEND_NAME,
-                        op="build",
-                    ) from exc
-                if policy.mode == "none":
-                    build_network_flags = ["--network=none"]
-                else:
-                    raise SandboxCreationError(
-                        "Dockerfile build with allowlist build_network must run "
-                        "through the isolated source builder",
-                        backend=BACKEND_NAME,
-                        op="build",
-                    )
         with self._build_lock:
             cached = self._built_images.get(key)
             if cached:
@@ -553,7 +527,6 @@ class GeDockerClient(DockerClient):
                             "buildx",
                             "build",
                             "--load",
-                            *build_network_flags,
                             "--iidfile",
                             str(iid_file),
                             "-f",

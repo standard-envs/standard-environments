@@ -425,14 +425,15 @@ async def test_ge_team_environment_runs_task_image_builder_before_start(
     env_dir.mkdir(parents=True)
     (task_dir / "task.toml").write_text(
         '[metadata.ge]\nimage_policy = "on_demand"\n'
-        '[metadata.ge.build_network]\nmode = "none"\n'
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        'allowed_hosts = ["pypi.org"]\n'
     )
     (env_dir / "Dockerfile").write_text("FROM scratch\n")
 
     events: list[tuple[str, Any]] = []
 
     class _FakeTeamEnv:
-        """Fake upstream TeamEnvironment tracking start/stop."""
+        """Fake upstream TeamEnvironment tracking hub/agent configs and start/stop."""
 
         def __init__(
             self,
@@ -442,15 +443,35 @@ async def test_ge_team_environment_runs_task_image_builder_before_start(
             trial_paths: Any,
             **kwargs: Any,
         ) -> None:
-            """Store init kwargs."""
+            """Store init kwargs and deep-copied member configs like upstream."""
             self.environment_dir = environment_dir
             self.task_env_config = task_env_config
             self.trial_paths = trial_paths
             self.init_kwargs = kwargs
+            self.hub = pytypes.SimpleNamespace(
+                task_env_config=task_env_config.model_copy(deep=True)
+            )
+            self.agents = {
+                "agent-1": pytypes.SimpleNamespace(
+                    task_env_config=task_env_config.model_copy(deep=True)
+                ),
+                "agent-2": pytypes.SimpleNamespace(
+                    task_env_config=task_env_config.model_copy(deep=True)
+                ),
+            }
 
         async def start(self, force_build: bool) -> None:
-            """Record start call and effective docker_image."""
-            events.append(("start", force_build, self.task_env_config.docker_image))
+            """Record start call and effective hub/agent docker_image values."""
+            events.append(
+                (
+                    "start",
+                    force_build,
+                    self.task_env_config.docker_image,
+                    self.hub.task_env_config.docker_image,
+                    self.agents["agent-1"].task_env_config.docker_image,
+                    self.agents["agent-2"].task_env_config.docker_image,
+                )
+            )
 
         async def stop(self, delete: bool) -> None:
             """Record stop call."""
@@ -499,7 +520,145 @@ async def test_ge_team_environment_runs_task_image_builder_before_start(
     await env.start(force_build=True)
     await env.stop(delete=True)
     assert events[0][0] == "build"
-    assert events[1] == ("start", False, "sha256:built-isolated-main")
+    assert events[1] == (
+        "start",
+        False,
+        "sha256:built-isolated-main",
+        "sha256:built-isolated-main",
+        "sha256:built-isolated-main",
+        "sha256:built-isolated-main",
+    )
+    assert ("stop", True) in events
+    assert ("close", True) in events
+
+
+async def test_ge_team_environment_wraps_separate_verifier_for_on_demand_source_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Separate verifier mode wraps `SandboxMember` for isolated `on_demand` builds."""
+    import types as pytypes
+
+    from harbor.models.task.config import EnvironmentConfig
+    from test_ge_docker_backend import _install_fake_bespokelabs
+
+    from ge_core.harbor.team_environment import GeTeamEnvironment
+
+    _install_fake_bespokelabs(monkeypatch)
+
+    task_dir = tmp_path / "team-verifier-task"
+    (task_dir / "environment").mkdir(parents=True)
+    (task_dir / "environment" / "Dockerfile").write_text("FROM scratch\n")
+    tests_dir = task_dir / "tests"
+    tests_dir.mkdir(parents=True)
+    (tests_dir / "Dockerfile").write_text("FROM scratch\n")
+    (task_dir / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy = "on_demand"\n'
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        'allowed_hosts = ["pypi.org"]\n'
+    )
+
+    events: list[tuple[str, Any]] = []
+
+    class _FakeSandboxMember:
+        """Fake upstream SandboxMember rejecting unexpected team/source kwargs."""
+
+        def __init__(
+            self,
+            *,
+            environment_dir: Path,
+            task_env_config: EnvironmentConfig,
+            trial_paths: Any,
+            session_id: str,
+            backend: str,
+        ) -> None:
+            """Store member config."""
+            self.environment_dir = environment_dir
+            self.task_env_config = task_env_config
+            self.trial_paths = trial_paths
+            self.session_id = session_id
+            self.backend = backend
+
+        async def start(self, force_build: bool) -> None:
+            """Record start call and effective docker_image."""
+            events.append(("start", force_build, self.task_env_config.docker_image))
+
+        async def stop(self, delete: bool) -> None:
+            """Record stop call."""
+            events.append(("stop", delete))
+
+    class _FakeTeamEnv:
+        """Fake upstream TeamEnvironment returning SandboxMember for verifier mode."""
+
+        def __new__(cls, *args: Any, **kwargs: Any) -> Any:
+            """Mirror upstream separate-verifier dispatch."""
+            if kwargs.get("environment_dir") == tests_dir:
+                filtered = {
+                    k: v
+                    for k, v in kwargs.items()
+                    if k not in {"n_agents", "hub_size_at"}
+                }
+                return _FakeSandboxMember(*args, **filtered)
+            return super().__new__(cls)
+
+    fake_mah = pytypes.ModuleType("multi_agent_harness")
+    fake_harbor = pytypes.ModuleType("multi_agent_harness.harbor")
+    fake_env = pytypes.ModuleType("multi_agent_harness.harbor.environment")
+    fake_env.TeamEnvironment = _FakeTeamEnv  # type: ignore[attr-defined]
+    fake_env.SandboxMember = _FakeSandboxMember  # type: ignore[attr-defined]
+    fake_env.TEAM_KWARGS = {"n_agents", "hub_size_at"}  # type: ignore[attr-defined]
+    fake_env.is_separate_verifier = (  # type: ignore[attr-defined]
+        lambda env_dir, sid: (
+            "__verifier__" in str(sid or "") or Path(str(env_dir or "")).name == "tests"
+        )
+    )
+    for name, module in (
+        ("multi_agent_harness", fake_mah),
+        ("multi_agent_harness.harbor", fake_harbor),
+        ("multi_agent_harness.harbor.environment", fake_env),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    class _FakeBuilder:
+        """Fake TaskImageBuilder recording role and returning built verifier image."""
+
+        def __init__(self, role: str) -> None:
+            """Store role."""
+            self._role = role
+
+        async def build(self, clock: float) -> dict[str, str]:
+            """Return built verifier image."""
+            events.append(("build", self._role, clock))
+            return {"main": "sha256:built-isolated-tests"}
+
+        async def close(self) -> None:
+            """Record builder close."""
+            events.append(("close", True))
+
+    async def _fake_make_builder(
+        _cls: Any, _sources: Any, role: str, *_args: Any, **_kwargs: Any
+    ) -> _FakeBuilder:
+        """Return `_FakeBuilder` for *role*."""
+        return _FakeBuilder(role)
+
+    monkeypatch.setattr(
+        "ge_core.harbor.image_build.make_task_image_builder", _fake_make_builder
+    )
+    trial_dir = tmp_path / "trial"
+    trial_dir.mkdir()
+    env = GeTeamEnvironment(
+        environment_dir=tests_dir,
+        session_id="trial__verifier__tests",
+        task_env_config=EnvironmentConfig(),
+        trial_paths=pytypes.SimpleNamespace(trial_dir=trial_dir),
+        n_agents=2,
+        source_build_state=str(tmp_path / "state"),
+        source_build_images={"scratch": "scratch"},
+    )
+    assert isinstance(env, _FakeSandboxMember)
+    await env.start(force_build=True)
+    await env.stop(delete=True)
+    assert events[0][:2] == ("build", "tests")
+    assert events[1] == ("start", False, "sha256:built-isolated-tests")
     assert ("stop", True) in events
     assert ("close", True) in events
 
