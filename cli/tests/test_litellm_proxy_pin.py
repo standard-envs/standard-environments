@@ -2,8 +2,9 @@
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -29,7 +30,7 @@ overlay = _load("images/litellm-proxy/check_overlay.py")
 
 
 def test_the_pinned_proxy_image_matches_its_source() -> None:
-    """Fail when the proxy image's sources or locked FastAPI changed after its build."""
+    """Fail when the proxy image's sources or locked overlay packages changed."""
     # Review finding declined: no offline test can tie the recorded hash to the pushed
     # digest, as with the facade's pin (STA-376); the build prints both for a rebuild.
     recorded = RECORDED.findall(VARIABLES.read_text())
@@ -41,95 +42,262 @@ def test_the_pinned_proxy_image_matches_its_source() -> None:
 
 
 def test_the_gateway_runs_the_proxy_image_not_the_plain_mirror() -> None:
-    """`litellm_image` names our overlay, so a revert cannot bring back old FastAPI."""
+    """`litellm_image` names our overlay, so a revert cannot bring back old packages."""
     match = IMAGE.search(VARIABLES.read_text())
     assert match and "/litellm-proxy@sha256:" in match[1], match and match[1]
 
 
-def _lock(wheels: list[str]) -> dict[str, Any]:
-    """A lock holding FastAPI with the given wheel file names."""
+def _lock(
+    fastapi_wheels: list[str] | None = None,
+    pydantic_wheels: list[str] | None = None,
+    core_wheels: list[str] | None = None,
+    typing_inspection_wheels: list[str] | None = None,
+    typing_extensions_wheels: list[str] | None = None,
+) -> dict[str, Any]:
+    """A lock holding the overlay packages with the given wheel file names."""
+    if fastapi_wheels is None:
+        fastapi_wheels = ["fastapi-0.163.2-py3-none-any.whl"]
+    if pydantic_wheels is None:
+        pydantic_wheels = ["pydantic-2.14.4-py3-none-any.whl"]
+    if core_wheels is None:
+        core_wheels = [
+            "pydantic_core-2.50.5-cp312-cp312-manylinux_2_17_x86_64.whl",
+            "pydantic_core-2.50.5-cp313-cp313-manylinux_2_17_x86_64.whl",
+            "pydantic_core-2.50.5-cp313-cp313-macosx_11_0_arm64.whl",
+        ]
+    if typing_inspection_wheels is None:
+        typing_inspection_wheels = ["typing_inspection-0.4.4-py3-none-any.whl"]
+    if typing_extensions_wheels is None:
+        typing_extensions_wheels = ["typing_extensions-4.16.0-py3-none-any.whl"]
+
+    def _entry(name: str, version: str, wheels: list[str]) -> dict[str, Any]:
+        """One `[[package]]` entry with indexed fake hashes."""
+        return {
+            "name": name,
+            "version": version,
+            "wheels": [
+                {"url": f"https://files/{wheel}", "hash": f"sha256:{name}-{i}"}
+                for i, wheel in enumerate(wheels)
+            ],
+        }
+
     return {
         "package": [
             {"name": "other", "version": "1.0.0", "wheels": []},
-            {
-                "name": "fastapi",
-                "version": "0.163.2",
-                "wheels": [
-                    {"url": f"https://files/{name}", "hash": f"sha256:{i}"}
-                    for i, name in enumerate(wheels)
-                ],
-            },
+            _entry("fastapi", "0.163.2", fastapi_wheels),
+            _entry("pydantic", "2.14.4", pydantic_wheels),
+            _entry("pydantic-core", "2.50.5", core_wheels),
+            _entry("typing-inspection", "0.4.4", typing_inspection_wheels),
+            _entry("typing-extensions", "4.16.0", typing_extensions_wheels),
         ]
     }
 
 
-def test_the_requirement_carries_the_universal_wheels_hash() -> None:
-    """pip verifies the one wheel the lock hashes; an sdist hash would not match it."""
-    lock = _lock(["fastapi-0.163.2-py3-none-any.whl"])
-    assert build.fastapi_requirement(lock) == "fastapi==0.163.2 --hash=sha256:0\n"
+def test_the_overlay_requirements_carry_universal_and_linux_x86_64_wheel_hashes() -> (
+    None
+):
+    """Universal wheels get one hash; pydantic-core gets linux/x86_64 hashes."""
+    assert build.overlay_requirements(_lock()) == (
+        "fastapi==0.163.2 --hash=sha256:fastapi-0\n"
+        "pydantic==2.14.4 --hash=sha256:pydantic-0\n"
+        "pydantic-core==2.50.5 --hash=sha256:pydantic-core-0 "
+        "--hash=sha256:pydantic-core-1\n"
+        "typing-inspection==0.4.4 --hash=sha256:typing-inspection-0\n"
+        "typing-extensions==4.16.0 --hash=sha256:typing-extensions-0\n"
+    )
+
+
+def test_check_overlay_derives_targets_from_staged_requirements() -> None:
+    """Overlay targets come from staged requirements.txt alone, not duplicated lists."""
+    parsed = overlay.parse_requirements(build.overlay_requirements(_lock()))
+    assert parsed == {
+        "fastapi": "0.163.2",
+        "pydantic": "2.14.4",
+        "pydantic-core": "2.50.5",
+        "typing-inspection": "0.4.4",
+        "typing-extensions": "4.16.0",
+    }
+    assert not hasattr(overlay, "OVERLAY_ENV")
+    dockerfile = (ROOT / build.DOCKERFILE).read_text()
+    assert re.findall(r"^ARG\s+(\w+)", dockerfile, re.M) == [
+        "LITELLM_VERSION",
+        "GE_SOURCE_COMMIT",
+    ]
+
+
+@pytest.mark.parametrize("bad", ["", "\n", "fastapi>=0.163.2 --hash=sha256:0\n"])
+def test_parse_requirements_refuses_empty_or_unpinned_lines(bad: str) -> None:
+    """Malformed staged requirements fail the build instead of silently skipping."""
+    with pytest.raises(ValueError):
+        overlay.parse_requirements(bad)
 
 
 @pytest.mark.parametrize(
-    "wheels",
+    "kwargs",
     [
-        [],
-        ["fastapi-0.163.2-cp313-linux.whl"],
-        ["a-py3-none-any.whl", "b-py3-none-any.whl"],
+        {"fastapi_wheels": []},
+        {"fastapi_wheels": ["fastapi-0.163.2-cp313-linux.whl"]},
+        {"fastapi_wheels": ["a-py3-none-any.whl", "b-py3-none-any.whl"]},
+        {"pydantic_wheels": []},
+        {"core_wheels": []},
+        {"core_wheels": ["pydantic_core-2.50.5-cp313-cp313-macosx_11_0_arm64.whl"]},
     ],
 )
-def test_the_requirement_refuses_a_lock_without_exactly_one_universal_wheel(
-    wheels: list[str],
+def test_the_overlay_requirements_refuse_missing_or_ambiguous_wheels(
+    kwargs: dict[str, list[str]],
 ) -> None:
-    """No wheel, or two, leaves no single hash to hold the install to."""
-    # Review finding declined: the test above passes the same `_lock` through
-    # `locked_package`, so these locks reach the wheel rule.
+    """Missing target wheels or ambiguous universal wheels stop the build."""
     with pytest.raises(SystemExit) as refused:
-        build.fastapi_requirement(_lock(wheels))
+        build.overlay_requirements(_lock(**kwargs))
     assert refused.value.code not in (0, None)
 
 
+WANT_OVERLAY = {
+    "fastapi": "0.163.2",
+    "pydantic": "2.14.4",
+    "pydantic-core": "2.50.5",
+    "typing-inspection": "0.4.4",
+    "typing-extensions": "4.16.0",
+}
+OLDER_BASE = {
+    "fastapi": "0.136.3",
+    "pydantic": "2.13.4",
+    "pydantic-core": "2.46.4",
+    "typing-inspection": "0.4.2",
+    "typing-extensions": "4.15.0",
+}
+
+
 @pytest.mark.parametrize(
-    ("litellm", "fastapi", "problem"),
+    ("litellm", "installed", "problem"),
     [
-        ("1.109.0", "0.136.3", None),
-        ("1.110.0", "0.136.3", "litellm 1.110.0"),
-        ("1.109.0", "0.163.2", "plain mirror"),
-        ("1.109.0", "0.170.0", "plain mirror"),
+        ("1.109.0", OLDER_BASE, None),
+        ("1.109.0", {**OLDER_BASE, "fastapi": "0.163.2"}, None),
+        ("1.110.0", OLDER_BASE, "litellm 1.110.0"),
+        ("1.109.0", WANT_OVERLAY, "plain mirror"),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "fastapi": "0.170.0"},
+            "the base ships fastapi 0.170.0, "
+            "newer than lock 0.163.2: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "pydantic": "2.15.0"},
+            "the base ships pydantic 2.15.0, "
+            "newer than lock 2.14.4: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "pydantic-core": "2.51.0"},
+            "the base ships pydantic-core 2.51.0, "
+            "newer than lock 2.50.5: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "typing-inspection": "0.5.0"},
+            "the base ships typing-inspection 0.5.0, "
+            "newer than lock 0.4.4: refusing to downgrade",
+        ),
+        (
+            "1.109.0",
+            {**OLDER_BASE, "typing-extensions": "4.17.0"},
+            "the base ships typing-extensions 4.17.0, "
+            "newer than lock 4.16.0: refusing to downgrade",
+        ),
     ],
 )
-def test_the_base_must_be_the_pinned_litellm_with_an_older_fastapi(
-    litellm: str, fastapi: str, problem: str | None
+def test_the_base_must_be_the_pinned_litellm_and_need_non_downgrading_overlay(
+    litellm: str, installed: dict[str, str], problem: str | None
 ) -> None:
-    """A bump the base already covers, or a base off the pin, stops the build."""
-    found = overlay.base_problem(litellm, fastapi, "1.109.0", "0.163.2")
+    """A base off the pin, already current, or newer than the lock stops the build."""
+    found = overlay.base_problem(litellm, installed, "1.109.0", WANT_OVERLAY)
     assert (found is None) if problem is None else (problem in (found or ""))
 
 
 @pytest.mark.parametrize(
-    ("entries", "meta", "module", "problem"),
+    ("package", "entries", "meta", "module", "want", "problem"),
     [
         (
+            "fastapi",
             ["fastapi-0.163.2.dist-info", "fastapi_cli-0.1.dist-info"],
+            "0.163.2",
             "0.163.2",
             "0.163.2",
             None,
         ),
         (
-            ["fastapi-0.163.2.dist-info", "fastapi-0.136.3.dist-info"],
-            "0.163.2",
+            "pydantic",
+            [
+                "pydantic-2.14.4.dist-info",
+                "pydantic_core-2.50.5.dist-info",
+                "pydantic_settings-2.15.0.dist-info",
+            ],
+            "2.14.4",
+            "2.14.4",
+            "2.14.4",
+            None,
+        ),
+        (
+            "pydantic-core",
+            ["pydantic_core-2.50.5.dist-info", "pydantic-2.14.4.dist-info"],
+            "2.50.5",
+            "2.50.5",
+            "2.50.5",
+            None,
+        ),
+        (
+            "pydantic-core",
+            ["pydantic_core-2.50.5.dist-info", "pydantic_core-2.46.4.dist-info"],
+            "2.50.5",
+            "2.50.5",
+            "2.50.5",
+            "exactly",
+        ),
+        (
+            "fastapi",
+            ["fastapi-0.136.3.dist-info"],
+            "0.136.3",
+            "0.136.3",
             "0.163.2",
             "exactly",
         ),
-        (["fastapi-0.136.3.dist-info"], "0.136.3", "0.136.3", "exactly"),
-        (["fastapi-0.163.2.dist-info"], "0.136.3", "0.163.2", "importlib.metadata"),
-        (["fastapi-0.163.2.dist-info"], "0.163.2", "0.136.3", "module is"),
+        (
+            "pydantic",
+            ["pydantic-2.14.4.dist-info"],
+            "2.13.4",
+            "2.14.4",
+            "2.14.4",
+            "importlib.metadata",
+        ),
+        (
+            "typing-inspection",
+            ["typing_inspection-0.4.4.dist-info"],
+            "0.4.4",
+            None,
+            "0.4.4",
+            None,
+        ),
+        (
+            "pydantic-core",
+            ["pydantic_core-2.50.5.dist-info"],
+            "2.50.5",
+            "2.46.4",
+            "2.50.5",
+            "module is",
+        ),
     ],
 )
-def test_the_swap_leaves_one_fastapi_at_the_locked_version(
-    entries: list[str], meta: str, module: str, problem: str | None
+def test_the_swap_leaves_one_dist_info_at_the_locked_version(
+    package: str,
+    entries: list[str],
+    meta: str,
+    module: str | None,
+    want: str,
+    problem: str | None,
 ) -> None:
     """A leftover old dist-info or a half-replaced package fails the image build."""
-    found = overlay.swap_problem(entries, meta, module, "0.163.2")
+    found = overlay.swap_problem(package, entries, meta, module, want)
     assert (found is None) if problem is None else (problem in (found or ""))
 
 
@@ -162,9 +330,96 @@ def test_the_swap_checks_fastapis_own_requirements_against_the_base(
     assert (not found) if problem is None else any(problem in line for line in found)
 
 
+def test_check_after_verifies_requires_dist_for_every_overlaid_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_check_after` checks retained base deps across all five overlay packages."""
+    want = overlay.parse_requirements(build.overlay_requirements(_lock()))
+    requires_map = {
+        "fastapi": ["starlette>=0.46.0", "anyio>=4.1.0"],
+        "pydantic": [
+            "annotated-types>=0.6.0",
+            "pydantic-core==2.50.5",
+            "typing-extensions>=4.14.1",
+            "typing-inspection>=0.4.2",
+        ],
+        "pydantic-core": ["typing-extensions>=4.14.1"],
+        "typing-inspection": ["typing-extensions>=4.12.0"],
+        "typing-extensions": [],
+    }
+    checked: list[str] = []
+
+    class _Dist:
+        """Minimal distribution stub for `importlib.metadata.distributions`."""
+
+        def __init__(self, name: str, version: str) -> None:
+            """Store distribution name and installed version."""
+            self.metadata = {"Name": name}
+            self.version = version
+
+    def fake_requires(name: str) -> list[str]:
+        """Record which overlaid package was checked and return its requirements."""
+        checked.append(name)
+        return requires_map[name]
+
+    base = {
+        **want,
+        "starlette": "1.3.1",
+        "anyio": "4.9.0",
+        "annotated-types": "0.5.0",
+    }
+    monkeypatch.setattr(
+        overlay.metadata,
+        "distributions",
+        lambda: [_Dist(name, ver) for name, ver in base.items()],
+    )
+    monkeypatch.setattr(overlay.metadata, "requires", fake_requires)
+
+    problem = overlay._check_after(want)
+    assert problem is not None and "annotated-types 0.5.0" in problem
+    assert checked == list(want)
+
+    checked.clear()
+    base["annotated-types"] = "0.7.0"
+    site_entries = [
+        f"{name.replace('-', '_')}-{ver}.dist-info" for name, ver in want.items()
+    ]
+    monkeypatch.setattr(overlay, "_site_entries", lambda: site_entries)
+    monkeypatch.setattr(overlay.metadata, "version", lambda name: want[name])
+    monkeypatch.setattr(
+        overlay,
+        "_module_version",
+        lambda name: (
+            want[name] if name in ("fastapi", "pydantic", "pydantic-core") else None
+        ),
+    )
+    openapi_calls: list[bool] = []
+
+    def fake_openapi() -> dict[str, dict[str, object]]:
+        """Record the proxy OpenAPI check and return one synthetic path."""
+        openapi_calls.append(True)
+        return {"paths": {"/health": {}}}
+
+    fake_proxy = SimpleNamespace(app=SimpleNamespace(openapi=fake_openapi))
+    monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "litellm.proxy", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "litellm.proxy.proxy_server", fake_proxy)
+
+    assert overlay._check_after(want) is None
+    assert checked == list(want)
+    assert openapi_calls == [True]
+
+
 def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
     """A pre-release version is a normal comparison, not a traceback in the build."""
-    found = overlay.base_problem("1.109.0", "0.164.0rc1", "1.109.0", "0.163.2")
+    installed = {
+        "fastapi": "0.164.0rc1",
+        "pydantic": "2.15.0rc1",
+        "pydantic-core": "2.51.0rc1",
+        "typing-inspection": "0.4.5rc1",
+        "typing-extensions": "4.17.0rc1",
+    }
+    found = overlay.base_problem("1.109.0", installed, "1.109.0", WANT_OVERLAY)
     assert "plain mirror" in (found or "")
 
 
@@ -231,15 +486,24 @@ def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
     _checkout(monkeypatch, "")
     monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
     built: list[bytes] = []
+    staged_reqs: list[str] = []
 
     def call(command: list[str]) -> int:
         """Edit the live Dockerfile mid-build, then read what the build would read."""
         (image / "Dockerfile").write_bytes(b"FROM edited\n")
         built.append(Path(command[command.index("--file") + 1]).read_bytes())
+        staged_reqs.append(
+            (Path(command[-1]) / "stage" / "requirements.txt").read_text()
+        )
         return 0
 
     monkeypatch.setattr(build.subprocess, "call", call)
     monkeypatch.setattr(build, "_pushed_ref", lambda metadata, tag: tag)
     assert build.main([]) == 0
     assert built == [b"FROM scratch\n"]
+    expected_reqs, _ = build.build_inputs()
+    assert staged_reqs == [expected_reqs]
+    assert set(overlay.parse_requirements(staged_reqs[0])) == {
+        name for name, _ in build.OVERLAY_SPECS
+    }
     assert build.source_digest() not in capsys.readouterr().out

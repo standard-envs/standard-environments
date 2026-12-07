@@ -1,0 +1,35 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-06T11:16:14.978391Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/platform-gateway.md for litellm_image, litellm-proxy, 7975c4d3, pydantic, and fastapi; only 'litellm-proxy v1.109.0' (line 258) appears and stays unchanged. The rest of the note was not re-read."
+  details: "Updated litellm_image digest in infra/litellm/gcp/variables.tf to the rebuilt litellm-proxy image overlaying pydantic 2.14.4 and dependencies."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-06T11:16:16.247458Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/research/litellm-runtime-route-inventory.md for litellm_image, litellm-proxy, 7975c4d3, pydantic, and fastapi (0 matches); the runtime route inventory is unchanged. The body was not re-read."
+  details: "Updated litellm_image digest in infra/litellm/gcp/variables.tf for F-litellm-pydantic-cves."
+- note: "okf/architectures/network-topology.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-07T03:51:56.716996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/network-topology.md for litellm, fastapi, and pydantic; only the Cloud Run service names ge-litellm-poc and ge-litellm-poc-runtime appear (lines 67-68) with no image or overlay package details. The rest of the note was not re-read."
+  details: "Updated the litellm-proxy image row in infra/gcpbatch/README.md to name all five overlaid packages."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-07T03:51:57.957213Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/benchmark-onboarding.md for litellm, fastapi, and pydantic; zero matches in the body (only a historical verification note on line 20). The rest of the note was not re-read."
+  details: "Updated the litellm-proxy image row in infra/gcpbatch/README.md to name all five overlaid packages."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-07T03:56:03.419723Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/aikido-findings.md for litellm, pydantic, and test_aikido_dependency_floors; hits describe the general floor-row and uv lock procedure (lines 55, 73, 100, 110, 117), which did not change. The rest of the note was not re-read."
+  details: "Added ('infra/litellm/uv.lock', 'pydantic', '2.14.4') floor row and pinned pydantic==2.14.4 in infra/litellm/pyproject.toml (removing stale 2026-08-30 exclude-newer-package overrides)."

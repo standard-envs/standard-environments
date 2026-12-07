@@ -250,9 +250,10 @@ gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/lit
   --format="value(image_summary.digest)"                   # this digest goes in variables.tf
 ```
 
-`litellm_image` is not the mirror itself but `litellm-proxy`, the mirror with FastAPI
-replaced by `infra/litellm/uv.lock`'s (GHSA-f56c-v883-vx8r, STA-382: upstream's lock
-holds 0.136.3, the fix is 0.163.2). After mirroring, point `images/litellm-proxy/Dockerfile`'s
+`litellm_image` is not the mirror itself but `litellm-proxy`, the mirror with FastAPI,
+Pydantic, `pydantic-core`, `typing-inspection`, and `typing-extensions` replaced by
+`infra/litellm/uv.lock`'s versions (GHSA-f56c-v883-vx8r, STA-382; CVE-2026-133424 and
+CVE-2026-133429, `F-litellm-pydantic-cves`). After mirroring, point `images/litellm-proxy/Dockerfile`'s
 `FROM` at the mirrored digest, then build on beast from a clean checkout and record the
 printed digest and source sha256 in `variables.tf` (`cli/tests/test_litellm_proxy_pin.py`
 fails until you do):
@@ -262,14 +263,15 @@ uv run python scripts/build_litellm_proxy_image.py --registry us-east1-docker.pk
 ```
 
 The build refuses a base whose LiteLLM is not the pin (mirror the pinned tag and update
-the `FROM` digest; that does not retire the overlay), and a base whose FastAPI is already
-the lock's or newer. Only the second means upstream ships the fix: point `litellm_image`
+the `FROM` digest; that does not retire the overlay), a base newer than the lock on any
+overlaid package, or a base that already meets every overlaid package. Only the last
+means upstream ships every fix: point `litellm_image`
 at the mirror and retire the overlay together, deleting `images/litellm-proxy/`,
 `scripts/build_litellm_proxy_image.py`, `cli/tests/test_litellm_proxy_pin.py` with its
 entries in `scripts/run_touched_tests.py` and `cli/tests/test_prepush_scope.py`, its two
 rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from`
-comment in `variables.tf`. Read upstream's FastAPI at the new tag first:
-`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
+comment in `variables.tf`. Read upstream's overlay packages at the new tag first:
+`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "(fastapi|pydantic|pydantic-core|typing-inspection|typing-extensions)"$'`.
 
 The facade image (`runtime_proxy_image`) is built the same way with
 `scripts/build_gateway_runtime_image.py` and held by `cli/tests/test_gateway_runtime_pin.py`.

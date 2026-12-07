@@ -79,13 +79,13 @@ The scheduled sync is idempotent and retires only stale rows marked
 gcloud run jobs execute ge-litellm-<env>-catalog-sync --region <region> --wait
 ```
 
-`litellm_image` is our `litellm-proxy` image: the mirrored upstream image, with only
-FastAPI replaced by the version `../uv.lock` locks (GHSA-f56c-v883-vx8r; upstream's own
-lock holds 0.136.3). A change to `images/litellm-proxy/`, the locked FastAPI or the
-LiteLLM pin ships with a new image in the same PR, and
-`cli/tests/test_litellm_proxy_pin.py` fails until it does. On beast, from a clean
-checkout of the PR's commit, build and push it, then put the printed digest in that
-default and the printed source sha256 on the comment line above it:
+`litellm_image` is our `litellm-proxy` image: the mirrored upstream image, with FastAPI,
+Pydantic, `pydantic-core`, `typing-inspection`, and `typing-extensions` replaced by the
+versions `../uv.lock` locks (GHSA-f56c-v883-vx8r, CVE-2026-133424, CVE-2026-133429). A
+change to `images/litellm-proxy/`, any locked overlay package, or the LiteLLM pin ships
+with a new image in the same PR, and `cli/tests/test_litellm_proxy_pin.py` fails until it
+does. On beast, from a clean checkout of the PR's commit, build and push it, then put the
+printed digest in that default and the printed source sha256 on the comment line above it:
 
 ```bash
 uv run python scripts/build_litellm_proxy_image.py \
@@ -103,15 +103,15 @@ gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/lit
 ```
 
 The build refuses when the base's LiteLLM is not the pin (mirror the pinned tag and update
-the `FROM` digest; that does not retire the overlay), and when the base's FastAPI is
-already the lock's or newer. Only the second means upstream ships the fix: set
-`litellm_image` to the mirror and retire the overlay together, deleting
-`images/litellm-proxy/`, `scripts/build_litellm_proxy_image.py`,
-`cli/tests/test_litellm_proxy_pin.py` with its entries in `scripts/run_touched_tests.py`
-and `cli/tests/test_prepush_scope.py`, its two rows in
-`packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from` comment in
-`variables.tf`. Read upstream's FastAPI first:
-`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "fastapi"$'`.
+the `FROM` digest; that does not retire the overlay), when any overlaid package in the
+base is newer than the lock (refusing to downgrade), or when the base already meets every
+overlaid package. Only the last means upstream ships every fix: set `litellm_image` to the
+mirror and retire the overlay together, deleting `images/litellm-proxy/`,
+`scripts/build_litellm_proxy_image.py`, `cli/tests/test_litellm_proxy_pin.py` with its
+entries in `scripts/run_touched_tests.py` and `cli/tests/test_prepush_scope.py`, its two
+rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from` comment
+in `variables.tf`. Read upstream's overlay packages first:
+`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "(fastapi|pydantic|pydantic-core|typing-inspection|typing-extensions)"$'`.
 
 ## Point the platform at it
 
