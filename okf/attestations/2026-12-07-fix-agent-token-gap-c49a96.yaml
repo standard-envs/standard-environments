@@ -3,40 +3,47 @@
   at: "2026-12-07T03:57:12.269891Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (463b2365 -> 32b8818f), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the harbor and harbor-rewardkit git revision lines moved (463b2365 -> 41ce858c), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/research/aikido-2026-10-23.md"
   by: "agent7/fix-agent-token-gap"
   at: "2026-12-07T03:57:12.269891Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (463b2365 -> 32b8818f), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the harbor and harbor-rewardkit git revision lines moved (463b2365 -> 41ce858c), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/research/aikido-2026-10-25.md"
   by: "agent7/fix-agent-token-gap"
   at: "2026-12-07T03:57:12.269891Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (463b2365 -> 32b8818f), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the harbor and harbor-rewardkit git revision lines moved (463b2365 -> 41ce858c), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/research/pydantic-2142-cves-2026-12-06.md"
   by: "agent7/fix-agent-token-gap"
   at: "2026-12-07T03:57:12.269891Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (463b2365 -> 32b8818f), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the harbor and harbor-rewardkit git revision lines moved (463b2365 -> 41ce858c), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/runbooks/local-workos-setup.md"
   by: "agent7/fix-agent-token-gap"
   at: "2026-12-07T03:57:12.269891Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (463b2365 -> 32b8818f), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the harbor and harbor-rewardkit git revision lines moved (463b2365 -> 41ce858c), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
 - note: "okf/runbooks/pants-pilot.md"
   by: "agent7/fix-agent-token-gap"
   at: "2026-12-07T03:57:12.269891Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the 5 harbor and harbor-rewardkit git revision lines moved (463b2365 -> 32b8818f), with no transitive package or sha256 changes. Rest of notes not reread."
+  method: "Dependency-only: searched notes for harbor, 463b2365, and uv.lock and inspected full git diff origin/main.. -- uv.lock; only the harbor and harbor-rewardkit git revision lines moved (463b2365 -> 41ce858c), with no transitive package or sha256 changes. Rest of notes not reread."
   details: "uv.lock only updated harbor and harbor-rewardkit git revisions."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/fix-agent-token-gap"
+  at: "2026-12-07T16:26:27.868029Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/temporal-orchestration.md for EgressPolicy, reward_dimensions, _ingest_rewards, step_results, and VerifierOutputParseError (zero matches). Named only because okf/architectures/dataset-loading-pipeline.md is listed as a source; rest of note not reread."
+  details: "No temporal-orchestration text affected by EgressPolicyFatalError step-reward voiding in dataset-loading-pipeline.md."

@@ -2166,6 +2166,7 @@ def test_a_step_whose_regrade_harbor_refused_fails_on_its_evidence() -> None:
     [
         ("RegradeError", "source_evidence_invalid"),
         ("RewardFileNotFoundError", "verifier_not_scored"),
+        ("VerifierOutputParseError", "verifier_not_scored"),
         ("VerifierTimeoutError", "verifier_not_scored"),
         ("JudgeCliStaleError", "verifier_not_scored"),
         ("JudgeCliCheckFailedError", "verifier_not_scored"),

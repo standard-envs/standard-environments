@@ -7,6 +7,17 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
+from harbor.environments.base import EgressPolicyFatalError
+
+_FATAL_EGRESS_ERROR = EgressPolicyFatalError.__name__
+
+
+def _is_fatal_egress_error(record: Mapping[str, Any]) -> bool:
+    info = record.get("exception_info")
+    return (
+        isinstance(info, Mapping) and info.get("exception_type") == _FATAL_EGRESS_ERROR
+    )
+
 
 def collect_reward_dimensions(
     trial_result: Mapping[str, Any],
@@ -14,6 +25,14 @@ def collect_reward_dimensions(
     failed_attempt_rewrite: bool = False,
 ) -> tuple[dict[str, float], bool]:
     """Return finite reward dimensions and whether any explicit reward map exists."""
+    steps = trial_result.get("step_results") or []
+    if not isinstance(steps, list):
+        raise ValueError("step_results must be an array")
+    if _is_fatal_egress_error(trial_result) or any(
+        isinstance(step, Mapping) and _is_fatal_egress_error(step) for step in steps
+    ):
+        return {}, False
+
     dimensions: dict[str, float] = {}
     authoritative = False
 
@@ -51,9 +70,6 @@ def collect_reward_dimensions(
             dimensions[name] = number
 
     add_rewards(trial_result, None)
-    steps = trial_result.get("step_results") or []
-    if not isinstance(steps, list):
-        raise ValueError("step_results must be an array")
     step_names: list[str | None] = []
     for step in steps:
         if not isinstance(step, Mapping):

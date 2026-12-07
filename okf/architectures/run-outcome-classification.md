@@ -467,7 +467,7 @@ Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES`, which extends
 `GRADING_ONLY_TYPES` (`attempt_outcome.py`, imported by `regrade_policy.py`, holding
 `AddRewardkitDirError`, `AddTestsDirError`, `DownloadVerifierDirError`,
 `JudgeCliCheckFailedError`, `JudgeCliStaleError`, `RewardFileEmptyError`,
-`RewardFileNotFoundError`, `TaskImageBuildSetupError`, `VerifierOutputParseError`,
+`RewardFileNotFoundError`, `TaskImageBuildSetupError`, `VerifierOutputParseError` (including non-UTF-8 reward files since `harbor-patches#134`),
 `VerifierTimeoutError`, and `VerifierTransportError` — where `TaskImageBuildSetupError`
 classifies in phase `agent` on agent image builds and `verifier` on `tests:` builds,
 which is why source proof is required) makes single-step jobs failing through
@@ -535,7 +535,13 @@ verifier failed, or it never ran because the chain stopped on a fatal failure, a
 so a multi-step score with such a stop reads lower than before. Harbor's regrade uses the same
 function. GE reads Harbor's trial and step rewards as written (`reward_dimensions.py`) and
 computes no multi-step mean, so a trial stored under an earlier pin keeps the reward it was
-graded with until it is regraded ([harbor-fork-chain.md](harbor-fork-chain.md)).
+graded with until it is regraded ([harbor-fork-chain.md](harbor-fork-chain.md)). Since
+`harbor-patches#129` (Harbor pin `41ce858c`, 2026-12-07), `EgressPolicyFatalError` clears
+`verifier_result` and aborts remaining steps while leaving earlier `step_results` rewards intact;
+`reward_dimensions.py` (`collect_reward_dimensions`) and ingestion (`results._ingest_rewards`)
+treat `EgressPolicyFatalError` in the trial's `exception_info` or any `step_results` entry as
+voiding every reward dimension (`{}, False`, with `authoritative = True` so previously ingested
+step `TrialReward` rows are deleted).
 A finished budget-exhausted attempt whose verifier started and left no reward
 (`budget_zero_key`) scores 0. On Batch, the grader sidecars must have been checked
 under attestation, or in a readable grader-only regrade backed by its source checks.

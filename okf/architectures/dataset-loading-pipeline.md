@@ -441,7 +441,9 @@ exhausted budget such as `AgentTimeoutError`, or a refusal such as `AgentSafetyR
 since issue 1863 never `NonZeroAgentExitCodeError`, which import status marks `failed`)
 remains eligible when Harbor produced finite, successful grades, including aggregate errors superseded by the exact root or
 namespaced step score. Shared dimension collection preserves duplicate and unnamed
-step namespaces and refuses malformed, conflicting or nonfinite step rewards. This applies to real-agent and paired analyzer imports,
+step namespaces and refuses malformed, conflicting or nonfinite step rewards, and returns no
+dimensions (voiding any prior step rewards and clearing stored `TrialReward` rows on ingest) when
+`EgressPolicyFatalError` appears on the trial or any `step_results` entry. This applies to real-agent and paired analyzer imports,
 including protected evidence. The importer retains the earned score and raw Harbor
 record while clearing the effective error. A finished budget-exhausted attempt
 whose verifier started and left no reward or grading error reads as a graded 0 at

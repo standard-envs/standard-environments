@@ -3426,7 +3426,14 @@ async def _ingest_rewards(
 
     # A failed attempt is authoritative about its own failure, so it clears a
     # prior scored reward map even when it carries no new rewards (166).
-    if attempt_failure is not None:
+    # A fatal egress failure similarly voids the whole sandbox and clears prior rows.
+    info = trial_result.get("exception_info")
+    fatal_egress_void = (
+        isinstance(info, Mapping)
+        and info.get("exception_type") == "EgressPolicyFatalError"
+        and trial_result.get("verifier_result") is None
+    )
+    if attempt_failure is not None or fatal_egress_void:
         authoritative = True
     # Replace rather than merge only when a regrade produced an authoritative
     # scored/error map. Partial Harbor payloads are also re-ingested after

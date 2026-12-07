@@ -202,6 +202,42 @@ async def test_ingest_fails_a_split_runs_non_zero_agent_exit_for_every_agent(
     assert stored["harbor_payload"].get("_ge_attempt_outcome") == "failed"
 
 
+async def test_ingest_voids_step_rewards_on_fatal_egress_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EgressPolicyFatalError voids prior step rewards cleanly during ingest."""
+    finished = "2026-12-07T16:00:00Z"
+    payload = {
+        "id": str(uuid4()),
+        "finished_at": finished,
+        "agent_info": {"name": "claude-code", "version": "1.0.0", "model_info": None},
+        "exception_info": {
+            "exception_type": "EgressPolicyFatalError",
+            "exception_message": "egress policy failed",
+        },
+        "agent_execution": {"finished_at": finished},
+        "agent_result": {"n_input_tokens": 100, "n_output_tokens": 50},
+        "verifier_result": None,
+        "step_results": [
+            {
+                "step_name": "step1",
+                "agent_execution": {"finished_at": finished},
+                "agent_result": {"n_input_tokens": 100, "n_output_tokens": 50},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+                "exception_info": None,
+            }
+        ],
+        "reward_valid": False,
+    }
+
+    stored, rewards = await _capture_grade(
+        monkeypatch, payload, results._TrialEvidence()
+    )
+
+    assert stored["exception_type"] == "EgressPolicyFatalError"
+    assert rewards == []
+
+
 async def _capture_grade(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],
