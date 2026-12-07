@@ -285,16 +285,24 @@ async def get_optional_user(request: Request) -> Principal | None:
 CurrentUser = Annotated[Principal, Depends(get_current_user)]
 
 
-def require_session(request: Request, principal: CurrentUser) -> Principal:
-    """The caller, refused with 403 when it signed in with an API key (TM-01).
-
-    Key management takes a browser session only, so a leaked key cannot mint more."""
+def uses_api_key(request: Request) -> bool:
+    """Whether the caller signed in with an API key, not a browser session."""
     bearer = request.headers.get("authorization", "")
     token = (
         bearer[len("bearer ") :].strip() if bearer.lower().startswith("bearer ") else ""
     )
     prefix = get_services(request).settings.identity.api_key_prefix
-    if prefix and token.startswith(prefix):
+    return bool(prefix) and token.startswith(prefix)
+
+
+ByApiKey = Annotated[bool, Depends(uses_api_key)]
+
+
+def require_session(request: Request, principal: CurrentUser) -> Principal:
+    """The caller, refused with 403 when it signed in with an API key (TM-01).
+
+    Key management takes a browser session only, so a leaked key cannot mint more."""
+    if uses_api_key(request):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="this change takes a signed-in browser session, not an API key",
@@ -303,6 +311,18 @@ def require_session(request: Request, principal: CurrentUser) -> Principal:
 
 
 SessionUser = Annotated[Principal, Depends(require_session)]
+
+
+def refuse_key_organization(by_api_key: bool, organization_id: UUID | None) -> None:
+    """Refuse with 403 an API key's launch that names its organization."""
+    if by_api_key and organization_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="an API key launches under your default organization; leave "
+            "organization_id out",
+        )
+
+
 #: Only the benchmark reads a visitor may make take this; every other route is 401.
 OptionalUser = Annotated[Principal | None, Depends(get_optional_user)]
 DbSession = Annotated[AsyncSession, Depends(get_session, scope="function")]

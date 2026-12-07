@@ -90,6 +90,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 
 1. **Browser session only.** The Settings key routes refuse any request whose bearer carries
    the key prefix (403, `deps.require_session`), so a leaked key cannot make or revoke keys.
+   A launch sent with a key is refused the same way when it names an `organization_id`
+   ([Billing organizations](../architectures/organizations.md)).
 2. **Every key expires.** A Settings key lasts 90 days unless the user picks 1 to 365;
    "never", 0 and anything past a year are refused (422). The operator CLI keeps its own
    optional expiry, and keys already issued keep theirs.

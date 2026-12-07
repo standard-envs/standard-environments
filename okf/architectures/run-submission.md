@@ -465,8 +465,9 @@ Since 2026-12-03 (`20261203_organizations_launch_cols.py`, STA-65 PR B), `run_gr
 to `organizations.organization_id`, indexed; see `okf/architectures/organizations.md`). A
 `BEFORE INSERT` trigger on each table fills `NULL` `organization_id` via
 `launch_organization(NEW.submitted_by)` (`admin`/`dev` to `Standard Environments`, others to
-their personal organization), while preserving explicit `organization_id` values once step 3's
-chooser supplies them; no request body accepts `organization_id` yet (ID-01).
+their personal organization), and keeps an `organization_id` the launch already set. A job,
+run-group, comparison, campaign-start or campaign-join request may name one the caller is
+allowed to launch under; any other answers 404, and an API key that names one gets 403.
 Retries and reruns copy a source launch's organization only when the replacement has
 the same submitter and that person can still launch under it. Otherwise the insert
 trigger selects their default. A rerun passes the organization to its group and every

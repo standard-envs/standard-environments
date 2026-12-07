@@ -88,6 +88,9 @@ before the campaign reserves tiles. The child jobs share that request's
 When a run's owner rejoins through Use latest version, the new group and its child
 jobs keep the source group's billing organization if the owner may still use it;
 otherwise, or for another submitter, the insert trigger selects their default.
+A start or join may name the [billing organization](organizations.md) it runs under.
+Naming one the caller may not launch under answers 404: the claimed tasks are released,
+and a campaign that was starting is deleted.
 A duplicate start checks for the existing campaign before preparing prices. The
 unique index still decides between concurrent starts. When a provider lookup
 ends a conversion's read transaction, the start rereads the round before

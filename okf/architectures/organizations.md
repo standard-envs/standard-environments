@@ -12,9 +12,12 @@ depends_on: []
 covers:
   - "services/api/migrations/versions/20261203_organizations.py"
   - "services/api/migrations/versions/20261203_organizations_launch_cols.py"
+  - "services/api/migrations/versions/20261207_last_launch_organization.py"
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/src/ge_api/routers/organizations.py"
+  - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organizations.py"
+  - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_organization_members.py"
   - "services/api/tests/test_organizations_identity.py"
   - "services/api/tests/test_organizations_launch_cols.py"
@@ -130,6 +133,20 @@ can itemize by user name.
   reruns, comparison reruns and campaign rejoins apply the same rule to the
   source group and pass it to both the new group and its child jobs. Otherwise
   the insert trigger selects the new submitter's default organization.
+- **A launch can name its organization:** the request for a single job, run group,
+  version comparison, campaign start or campaign join may send `organization_id`.
+  The caller must be allowed to launch under it, by the rule retries use
+  (`launch_organization.py`). Any other id, including one that does not exist,
+  answers 404 "no such organization" and launches nothing. An API key that sends
+  one gets 403. Leaving it out, or sending null, keeps the default.
+  - A comparison runs every version under the one organization. A campaign pledge
+    keeps the organization it named while it waits for the campaign to fill.
+  - Repeating a group's or comparison's idempotency key with a different
+    organization is refused, as any other changed request is. A repeated campaign
+    start or join returns the group it already launched, whichever it names.
+  - A new launch that names one saves it as
+    `account_profile_rows.last_launch_organization_id`. Repeats, retries and reruns
+    leave it alone, and deleting the organization clears it. Nothing reads it yet.
 - **Historical backfill:** updates all four tables in the same migration
   transaction, disabling and re-enabling `trg_compute_usage_attempts_append_only`
   inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).
@@ -238,7 +255,7 @@ differ it shows no invitations.
 
 ## Rollout boundary
 
-No request body accepts `organization_id` yet (ID-01 holds), and no page reads the Zero
+A launch request accepts `organization_id`, but no page sends it or reads the Zero
 queries yet. Still to come: the launch chooser, organization-visible runs, Settings →
 Compute usage grouping by organization, per-user invoice line items, and a billing
 Settings tab at `settings?section=organizations`. That URL still opens the task-org tab,
