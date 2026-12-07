@@ -138,3 +138,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for the organization tables and routes, require_session, the private cache paths, email_verified, workos_users, routers/people and openapi.json; no passage rests on what changed. The notes were not re-read."
   details: "STA-65 touches shared files (deps, main, schemas, tables, openapi.json) these notes depend on."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-65-manage-organizations"
+  at: "2026-12-07T19:10:13.696267Z"
+  kind: reread
+  status: pass
+  method: "Read the organization invitations bullet against join_invited_organizations in services/identity.py, services/organizations.py, routers/organizations.py and ADR-0010 decisions 1 and 2. The rest of the note was not re-read."
+  details: "STA-65: an invitation belongs to its email and does not expire, what limits that today, and what open sign-up (STA-64) has to decide."

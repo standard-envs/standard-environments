@@ -144,6 +144,9 @@ async def join_invited_organizations(
     """Turn the email's invitations, or just *invitation_id*, into memberships.
 
     Deleting the row claims it, so a revoke or a second accept finds nothing."""
+    # Review finding (whoever holds the email later can take its invitation), left as
+    # is: only the platform owner can invite a new account (ADR-0010), every member
+    # sees pending invitations, and an owner can revoke them.
     taken = sa.delete(OrganizationInvitation).where(
         OrganizationInvitation.email == verified_email
     )
