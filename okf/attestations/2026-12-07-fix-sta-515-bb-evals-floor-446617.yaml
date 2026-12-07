@@ -1,0 +1,28 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent7/fix-sta-515-bb-evals-floor"
+  at: "2026-12-07T05:45:50.600747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-515: searched both bodies for pydantic, fastmcp, mcp, bundle, world, sidecar, 2.13, 2.14, 1.30, 4.1; every hit concerns the Harbor fork, agent install pins or egress/verifier/GPU sidecars, not benchmark-builder eval world pins in bundle.toml or packages/ge-core/pyproject.toml:92. Rest of bodies not re-read."
+  details: "STA-515 bumps benchmark-builder evals to version 0.5.0 with fastmcp 4.1.6, mcp 2.3.0, pydantic 2.14.4 and updates packages/ge-core/pyproject.toml:92 comment; attestation only, no text change."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "agent7/fix-sta-515-bb-evals-floor"
+  at: "2026-12-07T05:45:50.600747Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-515: searched both bodies for pydantic, fastmcp, mcp, bundle, world, sidecar, 2.13, 2.14, 1.30, 4.1; every hit concerns the Harbor fork, agent install pins or egress/verifier/GPU sidecars, not benchmark-builder eval world pins in bundle.toml or packages/ge-core/pyproject.toml:92. Rest of bodies not re-read."
+  details: "STA-515 bumps benchmark-builder evals to version 0.5.0 with fastmcp 4.1.6, mcp 2.3.0, pydantic 2.14.4 and updates packages/ge-core/pyproject.toml:92 comment; attestation only, no text change."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "agent7/fix-sta-515-bb-evals-floor"
+  at: "2026-12-07T05:45:52.558974Z"
+  kind: reread
+  status: pass
+  method: "Read all 89 lines and searched for version pins; the note documents world architecture, generate.py, snapshot.py and rubric/checks.py without naming old frozen versions, matching the updated bundle.toml (0.5.0) and regenerated worlds."
+  details: "STA-515: verified note remains accurate after bumping benchmark-builder eval worlds to version 0.5.0 (fastmcp 4.1.6, mcp 2.3.0, pydantic 2.14.4)."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent7/fix-sta-515-bb-evals-floor"
+  at: "2026-12-07T05:45:54.147124Z"
+  kind: reread
+  status: pass
+  method: "Read all 76 lines; verified only the edited benchmark-builder world sentence (line 65) against bundle.toml (0.5.0), the 11 regenerated world Dockerfiles/task.tomls, packages/ge-core/pyproject.toml:92 and cli/tests/test_mcp_image_pins.py. Other deployment boundary bullets, lock entries and upstream advisories were not re-verified."
+  details: "STA-515: updated line 65 from keeping pydantic 2.13.4 in benchmark-builder eval worlds to moving bundle.toml (0.5.0) and all 11 worlds onto pydantic 2.14.4 (fastmcp 4.1.6, mcp 2.3.0)."
