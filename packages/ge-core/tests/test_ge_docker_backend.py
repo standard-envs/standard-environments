@@ -878,6 +878,7 @@ def test_wait_sidecar_ready_times_out_closes_stream_and_cleans_up(
     with pytest.raises(SandboxCreationError, match="did not become ready"):
         client.create(SandboxConfig(network=NetworkPolicy("public")))
 
+    assert stream._unblock.wait(timeout=1.0) is True
     assert stream.closed is True
     sidecars = [
         c
@@ -941,3 +942,35 @@ def test_wait_sidecar_ready_bounds_stalled_logs_call(
     assert elapsed < 0.5
     release.set()
     assert late_closed.wait(timeout=1.0) is True
+
+
+def test_wait_sidecar_ready_bounds_stalled_reload_after_eof(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`owner.reload()` after log-stream EOF is bounded by the readiness deadline."""
+    import threading
+    import time
+
+    _client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
+    release_reload = threading.Event()
+
+    class _EofSlowReloadOwner:
+        """Container whose log stream hits EOF immediately and reload() hangs."""
+
+        status = "exited"
+
+        def logs(self, **_kw: Any) -> Any:
+            """Return an empty iterator (immediate EOF without ready marker)."""
+            return iter(())
+
+        def reload(self) -> None:
+            """Block past the readiness deadline."""
+            release_reload.wait(timeout=2.0)
+
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(RuntimeError, match="did not become ready"):
+            backend_mod._wait_sidecar_ready(_EofSlowReloadOwner(), timeout=0.05)
+        assert time.monotonic() - t0 < 0.5
+    finally:
+        release_reload.set()
