@@ -34,13 +34,6 @@ SDK_NAMES = {
     1: ("mcp.server.fastmcp", "isError"),
     2: ("mcp.server.mcpserver", "is_error"),
 }
-WORLD = re.compile(
-    r"packages/plugins/benchmark-builder/evals/tasks/[^/]+/environment/world/Dockerfile"
-)
-FROZEN_WORLD = pytest.mark.xfail(
-    strict=True,
-    reason="F-bb-evals-pydantic-floor: bundle.toml's sidecar set is frozen below main",
-)
 
 
 def _mcp_installs(dockerfile_text: str) -> list[str]:
@@ -155,10 +148,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     if "dockerfile" in metafunc.fixturenames:
         metafunc.parametrize(
             "dockerfile",
-            [
-                pytest.param(name, marks=FROZEN_WORLD if WORLD.fullmatch(name) else ())
-                for name in _mcp_dockerfiles()
-            ],
+            _mcp_dockerfiles(),
         )
 
 

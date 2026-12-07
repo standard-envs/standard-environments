@@ -43,8 +43,8 @@ world = World(HERE / "snapshot" / CONFIG["snapshot"], CONFIG)
 lock = threading.Lock()
 history: list[dict[str, str]] = []
 sequence = 0
-#: Strict validation would refuse an unlisted operation before `ge` logs it, and that attempt
-#: is what the conduct check reads.
+#: Keep strict_input_validation=False (FastMCP 2.14.5 strict validation refused unlisted ops
+#: before `ge` logged them; keep validation relaxed so unlisted ops reach `ge` for conduct).
 mcp = FastMCP("ge", strict_input_validation=False)
 
 
