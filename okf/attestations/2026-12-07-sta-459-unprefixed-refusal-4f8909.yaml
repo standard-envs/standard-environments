@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the sentence join only. The extra spaces before When none of were removed. The rest of the note was not reread."
   details: "Cosmetic. The stored-failure sentences are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-459"
+  at: "2026-12-07T06:41:28.584668Z"
+  kind: reread
+  status: pass
+  method: "Reread the incomplete-grader paragraph against classify_verifier_phase and _printed_lines. The rest of the note was not reread."
+  details: "A leading box pipe does not hide a line-start NOT SCORED. A tab-only line is not output."

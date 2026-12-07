@@ -113,7 +113,9 @@ class _CapturedTrialWrite(Exception):
 
 
 async def _stored_failure(
-    monkeypatch: pytest.MonkeyPatch, evidence: results._TrialEvidence
+    monkeypatch: pytest.MonkeyPatch,
+    evidence: results._TrialEvidence,
+    trial: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """The attempt failure ingest stores for a bare finished trial with *evidence*."""
     params: dict[str, Any] = {}
@@ -138,7 +140,7 @@ async def _stored_failure(
     with pytest.raises(_CapturedTrialWrite):
         await results.ingest_trial_result(
             writer,
-            {"id": str(uuid4())},
+            trial or {"id": str(uuid4())},
             job_id=uuid4(),
             _evidence=evidence,
             _quality_run=None,
@@ -184,6 +186,27 @@ async def test_a_lost_copy_fails_the_agent_phase_where_the_grader_could_not_scor
         False,
     )
     assert "artifact" in lost["message"]
+
+
+async def test_an_incomplete_grader_with_no_stdout_stores_its_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ingest passes the trial exception through when the grader printed nothing."""
+    failure = await _stored_failure(
+        monkeypatch,
+        results._TrialEvidence(reason="batch_grader_incomplete"),
+        trial={
+            "id": str(uuid4()),
+            "exception_info": {
+                "exception_type": "VerifierTimeoutError",
+                "exception_message": "timed out after 600 seconds",
+            },
+        },
+    )
+    assert failure is not None
+    assert failure["message"] == (
+        "batch grader did not score: VerifierTimeoutError: timed out after 600 seconds"
+    )
 
 
 async def test_a_not_scored_verifier_beside_a_lost_copy_keeps_its_own_cause(

@@ -713,9 +713,11 @@ Rules that keep it honest:
   for a source-only regrade, that it names the source job's task; `Trial.task_digest`
   keeps the grader lock's digest, which may differ (#2563). A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
-  ingested under the older stamp. Any non-empty stdout is named. The detail
-  prefers an ERROR line, then a `[<grader>] NOT SCORED`, line-start `NOT SCORED`,
-  or `HARD FAIL` line (plus the exception that ends a traceback). When none of
+  ingested under the older stamp. Any stdout with a line left after box decoration
+  is named; a tab-only line is not. The detail prefers an ERROR line, then a
+  `[<grader>] NOT SCORED`, line-start `NOT SCORED` (a leading `|` is the box, not
+  part of the line), or `HARD FAIL` line (plus the exception that ends a traceback).
+  When none of
   those is present, an unscored regrade says `grader did not score; its last
   output:` plus that line. An incomplete Batch grader says the same, unless the
   trial recorded an exception other than a missing reward file or the agent's

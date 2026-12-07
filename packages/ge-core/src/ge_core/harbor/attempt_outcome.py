@@ -699,7 +699,10 @@ def classify_verifier_phase(
             return AttemptFailure(
                 "verifier", image_build, bounded_message(message), retry_can_help(kind)
             )
-    if not verifier_stdout or not _NOT_SCORED_LINE.search(verifier_stdout):
+    if not verifier_stdout or not any(
+        _NOT_SCORED_LINE.search(_refusal_text(line))
+        for line in verifier_stdout.splitlines()
+    ):
         return None
     verifier = trial_result.get("verifier_result")
     if verifier is not None and (
@@ -778,8 +781,8 @@ def classify_grader_attestation(
         return None
     if reason != "batch_grader_incomplete":
         return None
-    # A last line with a grader exception other than a missing reward file names
-    # that exception, then the line. 2026-12-07: 10 of 129 were VerifierTimeoutError.
+    # A last line names a grader exception other than a missing reward
+    # file, then the line.
 
     # Review finding shown invalid: Codex asked to hide this line from public
     # last_error. run_read shows it to strangers by the public-run ruling, and
@@ -848,7 +851,9 @@ def _printed_lines(stdout: str | None) -> list[str]:
     """Lines that remain after Harbor's box decoration is removed."""
     if not stdout:
         return []
-    return [line.strip(" |+-") for line in stdout.splitlines() if line.strip(" |+-")]
+    return [
+        line.strip(" \t|+-") for line in stdout.splitlines() if line.strip(" \t|+-")
+    ]
 
 
 def _refusal_text(line: str) -> str:

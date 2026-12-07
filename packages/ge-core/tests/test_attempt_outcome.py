@@ -2316,6 +2316,74 @@ def test_unprefixed_grader_refusal_names_missing_judge() -> None:
     )
 
 
+def test_a_piped_refusal_is_a_verifier_failure() -> None:
+    """A box pipe before NOT SCORED is still the grader's refusal."""
+    from ge_core.harbor.attempt_outcome import classify_verifier_phase
+
+    failure = classify_verifier_phase(
+        {"verifier_result": None}, "  | NOT SCORED: rewardkit exited 1\n"
+    )
+    assert failure is not None
+    assert failure.message == "NOT SCORED: rewardkit exited 1"
+    assert (
+        classify_verifier_phase(
+            {"verifier_result": None}, "- NOT SCORED: no answer\ncrash\n"
+        )
+        is None
+    )
+    assert (
+        classify_verifier_phase({"verifier_result": None}, "+------+------+\n") is None
+    )
+
+
+def test_tab_only_stdout_is_not_grader_output() -> None:
+    """A tab is box decoration, so it is not a last line."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    assert (
+        classify_grader_attestation(
+            "batch_regrade_agent_elsewhere", verifier_stdout="\t\n"
+        )
+        is None
+    )
+    incomplete = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="\t\n",
+        exception_info={
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "timed out after 600 seconds",
+        },
+    )
+    assert incomplete is not None
+    assert incomplete.message == (
+        "batch grader did not score: VerifierTimeoutError: timed out after 600 seconds"
+    )
+
+
+def test_an_error_or_refusal_stays_when_an_exception_is_recorded() -> None:
+    """An ERROR or a refusal is the detail. The exception does not replace it."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    info = {
+        "exception_type": "VerifierTimeoutError",
+        "exception_message": "Verifier execution timed out after 3600.0 seconds",
+    }
+    error = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="ERROR: gpt-5.4-mini is not supported\n",
+        exception_info=info,
+    )
+    assert error is not None
+    assert error.message == "ERROR: gpt-5.4-mini is not supported"
+    refusal = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout="[verifier] NOT SCORED: rewardkit exited 1\n",
+        exception_info=info,
+    )
+    assert refusal is not None
+    assert refusal.message == "[verifier] NOT SCORED: rewardkit exited 1"
+
+
 def test_unprefixed_grader_refusal_does_not_match_a_prose_mention() -> None:
     """A sentence mentioning NOT SCORED is not itself a verifier refusal."""
     from ge_core.harbor.attempt_outcome import classify_verifier_phase
