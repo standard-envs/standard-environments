@@ -748,6 +748,18 @@ def _trial_exception_kind(exception_info: Mapping[str, Any] | None) -> str | Non
     return kind.strip()
 
 
+def _grader_retryable(kind: str | None) -> bool:
+    """Read Harbor's policy only for grader exceptions other than a missing reward
+    file; every other exception stays retryable as before."""
+    if (
+        kind is None
+        or kind == "RewardFileNotFoundError"
+        or kind not in GRADER_EXCEPTION_TYPES
+    ):
+        return True
+    return retry_can_help(kind)
+
+
 def _last_line_with_exception(
     failure: AttemptFailure, exception_info: Mapping[str, Any] | None
 ) -> AttemptFailure:
@@ -768,7 +780,7 @@ def _last_line_with_exception(
         message=bounded_message(
             f"batch grader did not score: {body}; its last output: {last}"
         ),
-        retryable=failure.retryable and retry_can_help(kind),
+        retryable=failure.retryable and _grader_retryable(kind),
     )
 
 
@@ -805,7 +817,7 @@ def classify_grader_attestation(
             exception_detail(
                 kind.strip(), exception_info, prefix="batch grader did not score: "
             ),
-            retry_can_help(kind),
+            _grader_retryable(kind),
         )
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True

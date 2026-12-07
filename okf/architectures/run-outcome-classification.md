@@ -747,9 +747,15 @@ Rules that keep it honest:
   grader printed nothing and the trial has no exception type, or the type is
   the agent's own exit. Otherwise that message is `batch grader did not score:`
   plus the type and its recorded message, and both that blank-stdout path and the
-  last-line-with-exception path take `retryable` from Harbor's `retry_can_help` table
-  (so `JudgeCliStaleError`, `JudgeCliCheckFailedError`, and `VerifierTimeoutError` stay
-  non-retryable).
+  last-line-with-exception path read Harbor's `retry_can_help` table only for
+  `GRADER_EXCEPTION_TYPES` other than `RewardFileNotFoundError` (`JudgeCliStaleError`,
+  `JudgeCliCheckFailedError`, `VerifierTimeoutError`, `RewardFileEmptyError`,
+  `VerifierOutputParseError`, and `RegradeError` stay non-retryable, while
+  `AddRewardkitDirError`, `AddTestsDirError`, `DownloadVerifierDirError`,
+  `TaskImageBuildSetupError`, `VerifierTransportError`, and `ApiUsageLimitError` keep
+  `retry_can_help`; `RewardFileNotFoundError` with or without stdout and every exception
+  outside `GRADER_EXCEPTION_TYPES`, such as `CancelledError` or `AuthenticationError`,
+  stay retryable as before).
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

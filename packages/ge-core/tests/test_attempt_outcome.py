@@ -2543,6 +2543,38 @@ def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
     assert rewardkit.retryable is True
 
 
+@pytest.mark.parametrize(
+    ("exception_type", "verifier_stdout", "retryable"),
+    [
+        ("CancelledError", None, True),
+        ("CancelledError", "collecting\n..\n", True),
+        ("AuthenticationError", None, True),
+        ("RewardFileNotFoundError", None, True),
+        ("RewardFileNotFoundError", "../tests/test_outputs.py .\n", True),
+        ("JudgeCliStaleError", None, False),
+        ("JudgeCliCheckFailedError", None, False),
+        ("VerifierTimeoutError", "collecting\n..\n", False),
+        ("RewardFileEmptyError", None, False),
+        ("VerifierOutputParseError", None, False),
+        ("RegradeError", None, False),
+        ("AddRewardkitDirError", None, True),
+    ],
+)
+def test_batch_incomplete_attestation_retryability_scopes_to_grader_exceptions(
+    exception_type: str, verifier_stdout: str | None, retryable: bool
+) -> None:
+    """Only GRADER_EXCEPTION_TYPES except RewardFileNotFoundError read Harbor's row."""
+    from ge_core.harbor.attempt_outcome import classify_grader_attestation
+
+    failure = classify_grader_attestation(
+        "batch_grader_incomplete",
+        verifier_stdout=verifier_stdout,
+        exception_info={"exception_type": exception_type},
+    )
+    assert failure is not None
+    assert failure.retryable is retryable
+
+
 def test_a_batch_grader_names_a_judge_credential_without_a_refusal_line() -> None:
     """A judge CLI auth failure is named even with no NOT SCORED line."""
     from ge_core.harbor.attempt_outcome import (
