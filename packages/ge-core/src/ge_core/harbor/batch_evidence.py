@@ -278,9 +278,7 @@ def _shim_state_dir[P: TaskPath](phase_root: P) -> P | None:
     return None
 
 
-def _read_json(
-    path: TaskPath, *, root: TaskPath | None = None
-) -> dict[str, Any] | None:
+def _read_json(path: TaskPath, *, root: TaskPath | None) -> dict[str, Any] | None:
     """The JSON object at *path*, or None when unreadable or not an object."""
     try:
         value = json.loads(read_confined_text(path, root=root))
@@ -290,7 +288,7 @@ def _read_json(
 
 
 def _read_present_json(
-    path: TaskPath, *, root: TaskPath | None = None
+    path: TaskPath, *, root: TaskPath | None
 ) -> dict[str, Any] | None:
     """As `_read_json`, but a storage error other than a missing or refused file
     propagates so an outage stays retryable while a symlink or FIFO is final."""

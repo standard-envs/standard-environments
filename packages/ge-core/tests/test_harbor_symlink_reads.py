@@ -170,14 +170,14 @@ def test_reward_errors_refuses_symlinks_dangling_links_and_fifos_with_named_erro
     (t1 / "verifier").mkdir(parents=True)
     (t1 / "verifier" / "reward-errors.json").symlink_to(secret)
     with pytest.raises(InvalidRewardErrors):
-        read_reward_errors(t1 / "verifier" / "reward-errors.json")
+        read_reward_errors(t1 / "verifier" / "reward-errors.json", root=t1)
     assert INVALID_REWARD_DIMENSION in collect_reward_errors(t1)
 
     t2 = tmp_path / "t2"
     (t2 / "verifier").mkdir(parents=True)
     (t2 / "verifier" / "reward-errors.json").symlink_to(tmp_path / "missing.json")
     with pytest.raises(InvalidRewardErrors):
-        read_reward_errors(t2 / "verifier" / "reward-errors.json")
+        read_reward_errors(t2 / "verifier" / "reward-errors.json", root=t2)
     assert INVALID_REWARD_DIMENSION in collect_reward_errors(t2)
 
     t3 = tmp_path / "t3"
@@ -187,7 +187,7 @@ def test_reward_errors_refuses_symlinks_dangling_links_and_fifos_with_named_erro
     def _read_fifo() -> None:
         """Assert reading a FIFO sidecar raises InvalidRewardErrors."""
         with pytest.raises(InvalidRewardErrors):
-            read_reward_errors(t3 / "verifier" / "reward-errors.json")
+            read_reward_errors(t3 / "verifier" / "reward-errors.json", root=t3)
 
     _with_alarm(2, "read_reward_errors hung on FIFO", _read_fifo)
 
@@ -384,9 +384,9 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
         mac_patch.setattr(batch_evidence, "read_confined_text", read_confined_text)
         assert batch_evidence._read_present_json(good, root=root) is None
 
-    # Local Path reads require a Path root (ValueError, not a silent refusal).
+    # Local Path reads with a non-Path root raise ValueError, not a silent refusal.
     with pytest.raises(ValueError, match="Path root"):
-        read_confined_text(good)
+        read_confined_text(good, root=None)
 
     # batch_evidence._trial_dirs refuses symlinked trial dirs and result.json,
     # and read_batch_handle returns None on a symlink loop without crashing.
@@ -489,8 +489,8 @@ def test_traversable_taskpath_and_inspect_batch_runs_refuse_linked_trial(
 
     mem = _MemoryTraversable()
     assert safe_read.entry_present(mem) is True  # type: ignore[arg-type]
-    assert read_confined_text(mem) == "traversable"  # type: ignore[arg-type]
-    assert read_confined_bytes(mem) == b"traversable"  # type: ignore[arg-type]
+    assert read_confined_text(mem, root=None) == "traversable"  # type: ignore[arg-type]
+    assert read_confined_bytes(mem, root=None) == b"traversable"  # type: ignore[arg-type]
 
     if os.name != "posix":
         pytest.skip("POSIX symlink test")
@@ -606,3 +606,77 @@ def test_traversable_taskpath_and_inspect_batch_runs_refuse_linked_trial(
     )[grader_tid]
     assert verdict_cancel.authority == "batch_attested"
     assert verdict_cancel.reason is None
+
+
+def test_verifier_companion_read_through_linked_task_dir_and_refuses_escape(
+    tmp_path: Path,
+) -> None:
+    """Companions under linked task dirs work; symlinks escaping task dir do not."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    verifier_dir = tmp_path / "verifier"
+    verifier_dir.mkdir()
+    (verifier_dir / "grade_details.json").write_text(
+        json.dumps(
+            {
+                "verifier_results": [
+                    {
+                        "verifier_id": "v1",
+                        "score": 1.0,
+                        "status": "ok",
+                        "verifier_result_values": {
+                            "judge_grade": "pass",
+                            "grade_rationale": "ok",
+                        },
+                    }
+                ],
+                "scoring_results": {"final_score": 1.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    real_task = tmp_path / "store" / "task"
+    (real_task / "tests").mkdir(parents=True)
+    (real_task / "tests" / "grading_config.json").write_text(
+        json.dumps(
+            {
+                "verifiers": [
+                    {
+                        "verifier_id": "v1",
+                        "verifier_values": {"criteria": "must match companion"},
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    linked_store = tmp_path / "linked_store"
+    linked_store.symlink_to(tmp_path / "store")
+
+    details = collect_verifier_details(verifier_dir, task_dir=linked_store / "task")
+    assert details is not None
+    assert details["reward"]["criteria"][0]["description"] == "must match companion"
+
+    _, outside_cfg = _outside(
+        tmp_path,
+        "grading_config.json",
+        json.dumps(
+            {
+                "verifiers": [
+                    {
+                        "verifier_id": "v1",
+                        "verifier_values": {"criteria": "LEAKED_COMPANION"},
+                    }
+                ]
+            }
+        ),
+    )
+    escape_task = tmp_path / "escape_task"
+    (escape_task / "tests").mkdir(parents=True)
+    (escape_task / "tests" / "grading_config.json").symlink_to(outside_cfg)
+
+    escaped = collect_verifier_details(verifier_dir, task_dir=escape_task)
+    assert escaped is not None
+    assert escaped["reward"]["criteria"][0]["description"] is None

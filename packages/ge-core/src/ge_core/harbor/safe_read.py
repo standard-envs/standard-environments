@@ -145,9 +145,7 @@ def entry_present(path: TaskPath) -> bool:
 
 
 @contextmanager
-def open_confined_bytes(
-    path: TaskPath, *, root: TaskPath | None = None
-) -> Iterator[BinaryIO]:
+def open_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> Iterator[BinaryIO]:
     """Open *path* in binary read mode, refusing local symlinks and special files."""
     if not isinstance(path, Path):
         with path.open("rb") as stream:
@@ -164,7 +162,7 @@ def open_confined_bytes(
 def open_confined_text(
     path: TaskPath,
     *,
-    root: TaskPath | None = None,
+    root: TaskPath | None,
     encoding: str = "utf-8",
     errors: str = "strict",
 ) -> Iterator[TextIO]:
@@ -180,7 +178,7 @@ def open_confined_text(
         yield text
 
 
-def read_confined_bytes(path: TaskPath, *, root: TaskPath | None = None) -> bytes:
+def read_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> bytes:
     """Read raw bytes from *path*, refusing local symlinks and special files."""
     with open_confined_bytes(path, root=root) as stream:
         return stream.read()
@@ -189,7 +187,7 @@ def read_confined_bytes(path: TaskPath, *, root: TaskPath | None = None) -> byte
 def read_confined_text(
     path: TaskPath,
     *,
-    root: TaskPath | None = None,
+    root: TaskPath | None,
     encoding: str = "utf-8",
     errors: str = "strict",
 ) -> str:

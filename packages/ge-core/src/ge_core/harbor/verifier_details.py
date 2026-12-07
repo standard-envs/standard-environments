@@ -396,7 +396,7 @@ def _inside(task_dir: TaskPath, relative: str) -> TaskPath | None:
 
 
 def _read_json(
-    path: TaskPath | None, limit: int, *, root: TaskPath | None = None
+    path: TaskPath | None, limit: int, *, root: TaskPath | None
 ) -> object | None:
     """The JSON at *path* read under *limit*; None when absent or invalid."""
     if path is None:
@@ -414,7 +414,7 @@ def _read_json(
 
 
 def _read_object(
-    path: TaskPath | None, limit: int, *, root: TaskPath | None = None
+    path: TaskPath | None, limit: int, *, root: TaskPath | None
 ) -> Mapping[str, Any] | None:
     """The JSON object at *path*, or None when it is not an object."""
     document = _read_json(path, limit, root=root)
@@ -450,11 +450,14 @@ def collect_verifier_details(
     document = _read_json(path, MAX_DETAILS_BYTES, root=read_root)
     if document is None:
         raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
-    companion = (
-        _read_object(
-            _inside(task_dir, row.companion), MAX_COMPANION_BYTES, root=task_dir
-        )
+    companion_path = (
+        _inside(task_dir, row.companion)
         if task_dir is not None and row.companion is not None
+        else None
+    )
+    companion = (
+        _read_object(companion_path, MAX_COMPANION_BYTES, root=companion_path.parent)
+        if companion_path is not None
         else None
     )
     return row.convert(document, companion)

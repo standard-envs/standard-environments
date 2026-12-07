@@ -21,8 +21,15 @@
   details: "Follow-up tidy only: extracted _redact_secrets in _gateway_smoke.py with identical redaction behavior, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; no documented behavior changed."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "agent9/fix-harbor-symlink-reads-tidy"
-  at: "2026-12-07T11:17:59.935110Z"
+  at: "2026-12-07T11:26:24.251845Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched all 4 notes with rg for _scrub_secrets, _format_provenance, _read_lock_digest, _collect_reward_details, agent_lock_digest, record_job, and smoke-gateway (0 matches); the rest of each note was not re-read."
-  details: "Follow-up tidy only: extracted _redact_secrets in _gateway_smoke.py with identical redaction behavior, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; no documented behavior changed."
+  method: "Dependency-only: searched with rg and read lines 2380-2430 against verifier_details.py, reward_errors.py, safe_read.py, and results.py; the rest of the note was not re-read."
+  details: "Follow-up tidy only: made root a required keyword in safe_read.py, verifier_details.py, and reward_errors.py, passed companion_path.parent as root for verified companions in verifier_details.py, passed root=batch_root to agent _read_lock_digest and added a review note in results.py; documented verifier details and confinement behavior is unchanged."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/fix-harbor-symlink-reads-tidy"
+  at: "2026-12-07T11:26:24.251845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 555-574 of okf/architectures/two-vm-gcp-batch.md against batch_evidence._read_json and _read_present_json; rest of note not re-read."
+  details: "Made root a required keyword argument on batch_evidence._read_json/_read_present_json and safe_read readers; all production callers already passed root, so documented confinement and error semantics are unchanged."
