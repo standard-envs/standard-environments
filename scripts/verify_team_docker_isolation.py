@@ -152,14 +152,18 @@ def _start_http_in_sandbox(sb: Any, port: int, body: str) -> None:
         "    def log_message(self, *a): pass\n"
         "class S(socketserver.ThreadingTCPServer):\n"
         "    allow_reuse_address = True\n"
-        f"S(('0.0.0.0', {port}), H).serve_forever()\n"
+        f"srv = S(('0.0.0.0', {port}), H)\n"
+        f"with open('/tmp/srv_{port}.fifo', 'w') as ready:\n"
+        "    ready.write('READY\\n')\n"
+        "srv.serve_forever()\n"
     )
     sb.write_file(f"/tmp/srv_{port}.py", script)
     start = sb.execute_command(
+        f"rm -f /tmp/srv_{port}.fifo && mkfifo /tmp/srv_{port}.fifo; "
         f"nohup python3 /tmp/srv_{port}.py >/tmp/srv_{port}.log 2>&1 </dev/null & "
-        f"for i in $(seq 30); do "
-        f"curl -fsS -m 1 http://127.0.0.1:{port}/healthz >/dev/null 2>&1 && exit 0; "
-        f"sleep 0.1; done; cat /tmp/srv_{port}.log >&2; exit 1"
+        f"timeout 5 head -n 1 /tmp/srv_{port}.fifo >/dev/null && "
+        f"curl -fsS -m 1 http://127.0.0.1:{port}/healthz >/dev/null || "
+        f"{{ cat /tmp/srv_{port}.log >&2; exit 1; }}"
     )
     if start.exit_code != 0:
         raise RuntimeError(
