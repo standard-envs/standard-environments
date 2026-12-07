@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { clearPendingWrites, PENDING_WRITE_MS } from "@/lib/pending-writes";
 
-import { createBillingOrganization, fetchBillingMembers, fetchBillingOrganizations, inviteToOrganization, setMemberRole } from "./organizations-client";
+import { acceptInvitation, createBillingOrganization, fetchBillingMembers, fetchBillingOrganizations, inviteToOrganization, setMemberRole } from "./organizations-client";
 import { billingFromZero, membersFromZero, useBillingChanges, useBillingMembers, useBillingOrganizations } from "./organizations-hooks";
 
 /** The replica answers each case holds. */
@@ -19,6 +19,7 @@ vi.mock("@/lib/zero-reads", /** Mock the three organization reads beside the rea
 }));
 vi.mock("./organizations-client", /** Replace the REST calls these cases drive. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("./organizations-client")>()),
+  acceptInvitation: vi.fn(),
   createBillingOrganization: vi.fn(),
   fetchBillingMembers: vi.fn(),
   fetchBillingOrganizations: vi.fn(),
@@ -142,7 +143,8 @@ it("keeps an expired invitation through a replica change to another member", /**
   expect(hook.result.current.read.data?.invitations).toEqual([CAROL]);
 });
 
-it("lets go of an expired role change once the replica's row for that member moves", /** A moved row is a newer answer than the write. */ async () => {
+/** Render Acme's members beside the changes, make Bob an owner and let that write's one shot end with REST answering. */
+async function makeBobOwnerAndExpire() {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   replica.detail = ACME_DETAIL;
   vi.mocked(setMemberRole).mockResolvedValue(undefined);
@@ -151,9 +153,37 @@ it("lets go of an expired role change once the replica's row for that member mov
   await act(/** Make Bob an owner. */ async () => { await hook.result.current.changes.setRole.mutateAsync({ organizationId: ACME, userId: "bob", role: "owner" }); });
   act(/** End the write's one shot. */ () => vi.advanceTimersByTime(PENDING_WRITE_MS));
   await waitFor(() => expect(hook.result.current.read.isSuccess).toBe(true));
+  return hook;
+}
+
+it("keeps an expired role change through a display-name change on the same member", /** Only the role it set can end the fallback. */ async () => {
+  const hook = await makeBobOwnerAndExpire();
 
   replica.detail = { ...ACME_DETAIL, members: [ACME_DETAIL.members[0], { ...ACME_DETAIL.members[1], user: { displayName: "Robert" } }] };
   hook.rerender();
 
-  expect(hook.result.current.read.data?.members.find(/** Bob's row. */ (each) => each.userId === "bob")).toMatchObject({ displayName: "Robert", role: "member" });
+  expect(hook.result.current.read.data?.members.find(/** Bob's row. */ (each) => each.userId === "bob")).toMatchObject({ role: "owner" });
+});
+
+it("lets go of an expired role change once the replica no longer lists that member", /** The role it set has moved to nothing. */ async () => {
+  const hook = await makeBobOwnerAndExpire();
+
+  replica.detail = { ...ACME_DETAIL, members: [ACME_DETAIL.members[0]] };
+  hook.rerender();
+
+  expect(hook.result.current.read.data?.members.map(/** Each member's id. */ (each) => each.userId)).toEqual([ME]);
+});
+
+it("keeps an accepted invitation gone until the replica lists the organization and drops the invitation", /** The organization and invitation lists are separate reads. */ async () => {
+  const org = { organizationId: "new", name: "Newco", kind: "shared", createdAt: T0 };
+  replica.usable = [];
+  replica.received = [{ invitationId: "inv-9", organizationId: "new", email: "me@example.test", role: "member", createdAt: T0, organization: org }];
+  vi.mocked(acceptInvitation).mockResolvedValue({ organizationId: "new", name: "Newco", kind: "shared", role: "member" });
+  const { result, rerender } = renderHook(/** The list read and the changes. */ () => ({ read: useBillingOrganizations(ME, "me@example.test"), changes: useBillingChanges(ME) }), { wrapper: provider() });
+  await act(/** Accept the invitation. */ async () => { await result.current.changes.accept.mutateAsync("inv-9"); });
+
+  replica.usable = [{ ...org, members: [member("new", ME, "member")] }];
+  rerender();
+
+  expect(result.current.read.data?.invitations).toEqual([]);
 });

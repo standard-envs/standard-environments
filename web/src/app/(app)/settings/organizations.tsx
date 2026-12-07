@@ -92,6 +92,8 @@ function OrganizationCard({ organization, changes }: {
 }) {
   const { identity } = useIdentity();
   const shared = organization.kind === "shared";
+  // The card shows its members and invitations in full, so each shared one needs its own read: one Zero query, and REST only when the
+  // replica cannot answer. Deferring or batching the reads waits for a measured page with many shared organizations (Code rule 12).
   const detail = useBillingMembers(organization.organizationId, shared);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<BillingRole>("member");

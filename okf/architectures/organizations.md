@@ -301,9 +301,10 @@ until the replica shows it (create, accept, invite, withdraw, role change, remov
 leave), then the page refreshes the read once. A removal counts as shown only when a replica
 row lacks the item, so while REST answers it stays gone until its one shot ends. When the shot
 ends first, REST rereads and the answer stays on screen until that read returns; the
-fallback then ends only when the replica shows the write or its own row for the member,
-invitation or organization the write names changes, so a change to another row does not
-end it.
+fallback then ends only when the replica shows the one value the write set (a role, or
+whether a member, invitation or organization is listed) or that value changes to another, so
+a change to anything else, a member's display name included, does not end it. An accepted
+invitation counts as shown only when the organization is listed and the invitation is gone.
 
 Accepting needs an email WorkOS has verified, and local sign-in is `dev_header`, so a local
 run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.

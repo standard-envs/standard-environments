@@ -103,3 +103,10 @@
   status: pass
   method: "Reread the Reads sentence on the members read after the epoch change against zero-reads.tsx (useZeroDisplayAnswer settle and listener) and its test. The rest of the note was not read again."
   details: "STA-65-F: the members read goes to REST while disconnected and through the reconnect's re-sync, and takes the replica's row back once the new connection answers completely."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T23:58:38.868453Z"
+  kind: reread
+  status: pass
+  method: "Reread the Writes paragraph (the sentence on when an expired write's REST fallback ends) against organizations-hooks.ts (remember, listsOrganization, listsInvitation, listsMember, memberRoleIn, viewerRoleIn and the accept, invite, withdraw, setRole and removeMember writes) and pending-writes.ts (matches, supersedes, useExpiredWrites). The rest of the note was not read again."
+  details: "STA-65-F: an expired write ends on the one value it set (a role, or whether a member, invitation or organization is listed) or that value moving to another, not on any change to its row; an accepted invitation needs the organization listed and the invitation gone."
