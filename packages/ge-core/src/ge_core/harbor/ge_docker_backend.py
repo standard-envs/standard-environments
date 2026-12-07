@@ -99,16 +99,31 @@ def _container_ip_on_network(container: Any, network_name: str) -> str:
 def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
     """Wait on the sidecar log stream until ready arrives or *timeout* expires."""
     effective_timeout = _SIDECAR_READY_TIMEOUT_SEC if timeout is None else timeout
-    stream = owner.logs(stream=True, follow=True)
     done = threading.Event()
+    stream_lock = threading.Lock()
+    stream_ref: list[Any] = []
+    cancelled = False
     chunks: list[str] = []
     ready = False
     stream_error: list[BaseException] = []
 
+    def _close_stream(stream: Any) -> None:
+        """Best-effort close of a Docker log stream."""
+        close_fn = getattr(stream, "close", None)
+        if callable(close_fn):
+            with contextlib.suppress(Exception):
+                close_fn()
+
     def _consume() -> None:
-        """Read *stream* until the ready marker arrives, EOF, or close."""
+        """Open and read the log stream until ready, EOF, error, or cancellation."""
         nonlocal ready
         try:
+            stream = owner.logs(stream=True, follow=True)
+            with stream_lock:
+                if cancelled:
+                    _close_stream(stream)
+                    return
+                stream_ref.append(stream)
             for chunk in stream:
                 text = (
                     chunk.decode("utf-8", errors="replace")
@@ -129,12 +144,14 @@ def _wait_sidecar_ready(owner: Any, *, timeout: float | None = None) -> None:
     try:
         finished = done.wait(timeout=effective_timeout)
     finally:
-        close_fn = getattr(stream, "close", None)
-        if callable(close_fn):
-            with contextlib.suppress(Exception):
-                close_fn()
+        with stream_lock:
+            cancelled = True
+            active = stream_ref[0] if stream_ref else None
+        if active is not None:
+            _close_stream(active)
     if not finished:
-        reader.join(timeout=1.0)
+        if active is not None:
+            reader.join(timeout=1.0)
         buf = "".join(chunks)
         raise RuntimeError(
             f"egress sidecar did not become ready within {effective_timeout:g}s: "

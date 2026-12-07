@@ -893,3 +893,51 @@ def test_wait_sidecar_ready_times_out_closes_stream_and_cleans_up(
     ]
     assert len(egress_nets) == 1
     assert egress_nets[0].removed is True
+
+
+def test_wait_sidecar_ready_bounds_stalled_logs_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`owner.logs()` itself is bounded by the sidecar readiness deadline."""
+    import threading
+    import time
+
+    _client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
+    release = threading.Event()
+    late_closed = threading.Event()
+
+    class _LateStream:
+        """Stream returned after the deadline expires."""
+
+        def __iter__(self) -> _LateStream:
+            """Return iterator."""
+            return self
+
+        def __next__(self) -> bytes:
+            """Yield nothing."""
+            raise StopIteration
+
+        def close(self) -> None:
+            """Record that the late stream was closed immediately."""
+            late_closed.set()
+
+    class _SlowOwner:
+        """Fake container whose logs() API call blocks past the readiness timeout."""
+
+        status = "running"
+
+        def logs(self, **_kw: Any) -> _LateStream:
+            """Block until released, then return a stream."""
+            release.wait(timeout=2.0)
+            return _LateStream()
+
+        def reload(self) -> None:
+            """No-op reload."""
+
+    t0 = time.monotonic()
+    with pytest.raises(RuntimeError, match="did not become ready"):
+        backend_mod._wait_sidecar_ready(_SlowOwner(), timeout=0.05)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5
+    release.set()
+    assert late_closed.wait(timeout=1.0) is True
