@@ -221,6 +221,12 @@ class RepoImportTask(Base):
     review_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )
+    #: Published presence flag; keeps full review_snapshot payloads in PostgreSQL.
+    has_review_snapshot: Mapped[bool] = mapped_column(
+        sa.Boolean,
+        sa.Computed("review_snapshot IS NOT NULL", persisted=True),
+        nullable=False,
+    )
     machine_result_role: Mapped[MachineResultRole] = mapped_column(
         sa.Text, nullable=False, default="task_score", server_default="task_score"
     )

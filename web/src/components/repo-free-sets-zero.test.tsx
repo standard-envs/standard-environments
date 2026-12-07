@@ -11,6 +11,7 @@ const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | und
 
 vi.mock("@/lib/zero-reads", () => ({
   useZeroRepoSources: /** The rows this test holds. */ () => replica.sources,
+  useZeroRepoImports: /** Unused here; leave imports on REST. */ () => undefined,
 }));
 
 import { IdentityProvider } from "@/lib/identity";

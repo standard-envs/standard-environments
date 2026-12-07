@@ -772,6 +772,31 @@
       ]
     },
     {
+      "table": "repo_import_tasks",
+      "columns": [
+        "has_review_snapshot",
+        "import_id",
+        "path",
+        "reason",
+        "state",
+        "task_id",
+        "trusted"
+      ]
+    },
+    {
+      "table": "repo_imports",
+      "columns": [
+        "commit_sha",
+        "created_at",
+        "finished_at",
+        "import_id",
+        "manifest_path",
+        "reason",
+        "source_id",
+        "state"
+      ]
+    },
+    {
       "table": "repo_sources",
       "columns": [
         "created_at",

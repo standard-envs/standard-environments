@@ -142,3 +142,32 @@ def test_publication_json_is_valid_json_with_the_login() -> None:
     """The login is named once, beside the list."""
     data = json.loads(zero_publication.PUBLICATION_FILE.read_text())
     assert data["zero_server_db_login"].endswith(".iam")
+
+
+def test_repo_imports_publish_named_columns_only() -> None:
+    """Internal manifest, scan and review payloads never leave PostgreSQL."""
+    tables = {
+        item["table"]: set(item["columns"])
+        for item in zero_publication.load_document()["tables"]
+    }
+    assert tables["repo_imports"] == {
+        "import_id",
+        "source_id",
+        "manifest_path",
+        "commit_sha",
+        "state",
+        "reason",
+        "created_at",
+        "finished_at",
+    }
+    assert tables["repo_import_tasks"] == {
+        "import_id",
+        "path",
+        "state",
+        "task_id",
+        "trusted",
+        "reason",
+        "has_review_snapshot",
+    }
+    assert "repo_import_trees" not in tables
+    assert "repo_blob_objects" not in tables

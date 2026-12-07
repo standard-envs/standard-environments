@@ -9,7 +9,10 @@ import type { ZeroRepoSource } from "@/lib/zero-reads";
 /** The replica's repository rows for this test. */
 const replica = vi.hoisted(() => ({ sources: undefined as ZeroRepoSource[] | undefined }));
 
-vi.mock("@/lib/zero-reads", () => ({ useZeroRepoSources: /** The rows this test holds. */ () => replica.sources }));
+vi.mock("@/lib/zero-reads", () => ({
+  useZeroRepoSources: /** The rows this test holds. */ () => replica.sources,
+  useZeroRepoImports: /** Unused here; leave imports on REST. */ () => undefined,
+}));
 
 import { IdentityProvider } from "@/lib/identity";
 import { act } from "@testing-library/react";

@@ -26,7 +26,12 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { addPendingWrite, applyPending, onPendingWritesCleared, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { zeroQueryStatus } from "@/lib/zero-query";
-import { useZeroRepoSources, type ZeroRepoSource } from "@/lib/zero-reads";
+import {
+  useZeroRepoImports,
+  useZeroRepoSources,
+  type ZeroRepoImport,
+  type ZeroRepoSource,
+} from "@/lib/zero-reads";
 import { formatRelative } from "@/lib/utils";
 
 export const repoImportKeys = {
@@ -40,6 +45,40 @@ export const repoImportKeys = {
 
 /** The pending-write key for one account's repository list. */
 export const repoSourcesWriteKey = (userId: string) => `repo-sources:${userId}`;
+
+/** The pending-write key for one repository eval set's import list. */
+export const repoImportsWriteKey = (
+  userId: string,
+  sourceId: string,
+  manifestPath: string | null,
+) => `repo-imports:${userId}:${sourceId}:${manifestPath ?? "*"}`;
+
+/** Hold a newly started import over the replica until its row arrives. */
+export function markRepoImportWrite(
+  userId: string,
+  sourceId: string,
+  manifestPath: string | null,
+  item: RepoImport,
+): void {
+  addPendingWrite<RepoImport[] | undefined>(
+    repoImportsWriteKey(userId, sourceId, manifestPath),
+    {
+      subject: `import:${item.import_id}`,
+      apply: /** Put the started import first without exceeding the 20-row window. */ (rows) => [
+        item,
+        ...(rows ?? []).filter(
+          /** Drop any earlier copy of the same import. */ (each) => each.import_id !== item.import_id,
+        ),
+      ].slice(0, 20),
+      matches: /** Match by import id alone so replica progress is never overwritten. */ (replica) =>
+        Array.isArray(replica)
+        && replica.some(
+          /** Match this started import row. */ (row) =>
+            !!row && typeof row === "object" && (row as { importId?: string }).importId === item.import_id,
+        ),
+    },
+  );
+}
 
 /** The latest kind marked for each repository subject, per account. */
 const writeKinds = new Map<string, Map<string, "add" | "remove">>();
@@ -279,17 +318,54 @@ export function useRepoSources(enabled = true) {
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
-/** One eval set's imports (every set's for a null one), re-read as a running one moves. */
+/** One replica import row in the page's shape, with its review-supported folder count. */
+function repoImportFromZero(row: ZeroRepoImport): RepoImport {
+  return {
+    import_id: row.importId,
+    source_id: row.sourceId,
+    manifest_path: row.manifestPath ?? null,
+    commit_sha: row.commitSha,
+    state: row.state as RepoImport["state"],
+    reason: row.reason ?? null,
+    created_at: new Date(row.createdAt).toISOString(),
+    finished_at:
+      row.finishedAt === null || row.finishedAt === undefined
+        ? null
+        : new Date(row.finishedAt).toISOString(),
+    tasks: row.tasks.map(/** One replica folder row in the page's shape. */ (task) => ({
+      path: task.path,
+      state: task.state as RepoImport["tasks"][number]["state"],
+      task_id: task.taskId ?? null,
+      trusted: task.trusted,
+      reason: task.reason ?? null,
+    })),
+    human_review_task_count: row.tasks.filter(
+      /** Count folders carrying a human-review snapshot. */ (task) => task.hasReviewSnapshot,
+    ).length,
+  };
+}
+
+/** One eval set's imports (every set's for a null one); Zero answers live, REST + SSE on fallback. */
 export function useRepoImports(sourceId: string, manifestPath: string | null) {
   const { identity } = useIdentity();
   const queryKey = repoImportKeys.setImports(identity.userId, sourceId, manifestPath);
-  const imports = useQuery({
+  const writeKey = repoImportsWriteKey(identity.userId, sourceId, manifestPath);
+  const zero = useZeroRepoImports(sourceId, manifestPath, true);
+  const rows = Array.isArray(zero) ? zero : undefined;
+  const expired = useWriteExpired(writeKey, rows);
+  const rest = useQuery({
     queryKey,
-    queryFn: ({ signal }) => fetchRepoImports(sourceId, manifestPath, signal),
+    queryFn: /** REST answers when no replica rows are held or a started import expired. */ ({ signal }) =>
+      fetchRepoImports(sourceId, manifestPath, signal),
+    enabled: (rows === undefined || expired) && zero !== ZERO_PENDING,
   });
-  const running = imports.data?.some((item) => item.state === "running") ?? false;
-  useLiveSubjects([running && liveSubject.repoImports(identity.userId)], queryKey);
-  return imports;
+  const fromZero = rows !== undefined;
+  const base = rows ? rows.map(repoImportFromZero) : rest.data;
+  const writes = usePendingWrites<RepoImport[] | undefined>(writeKey, rows);
+  const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
+  const running = data?.some(/** Whether any shown import is still running. */ (item) => item.state === "running") ?? false;
+  useLiveSubjects([(!fromZero || expired) && running && liveSubject.repoImports(identity.userId)], queryKey);
+  return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
 /** Starts an import of one eval set's newest commit; the list rereads so its progress
@@ -303,7 +379,13 @@ export function useStartImport(
   const { identity } = useIdentity();
   return useMutation({
     mutationFn: () => startRepoImport(sourceId, manifestPath),
-    onSuccess: onStarted,
+    onSuccess: /** Hold the started import until Zero delivers it, then notify the caller. */ (item) => {
+      markRepoImportWrite(identity.userId, sourceId, manifestPath, item);
+      if (item.manifest_path !== manifestPath) {
+        markRepoImportWrite(identity.userId, sourceId, item.manifest_path, item);
+      }
+      onStarted?.(item);
+    },
     onSettled: async () => {
       // A start names a link from before eval sets; the sources reread so it follows.
       await queryClient.invalidateQueries({ queryKey: repoImportKeys.sources(identity.userId) });

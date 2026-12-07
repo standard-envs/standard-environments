@@ -200,3 +200,10 @@ test('verdicts publish only the owner marker and deferred roster fields', /** Pi
   assert.deepEqual(columnsOf('agent_verdicts'), ['context', 'harness', 'position', 'reprobe_due', 'user_id', 'verdict']);
   assert.equal(columnsOf('agent_verdict_inputs'), undefined);
 });
+
+test('repo imports publish only display columns and keep internal scan and review payloads private', /** Pin repo_imports and repo_import_tasks allowlists and unpublished helper tables. */ () => {
+  assert.deepEqual(columnsOf('repo_imports'), ['commit_sha', 'created_at', 'finished_at', 'import_id', 'manifest_path', 'reason', 'source_id', 'state']);
+  assert.deepEqual(columnsOf('repo_import_tasks'), ['has_review_snapshot', 'import_id', 'path', 'reason', 'state', 'task_id', 'trusted']);
+  assert.equal(columnsOf('repo_import_trees'), undefined);
+  assert.equal(columnsOf('repo_blob_objects'), undefined);
+});

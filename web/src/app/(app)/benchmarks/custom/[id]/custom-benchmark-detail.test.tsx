@@ -58,6 +58,8 @@ vi.mock("@/lib/zero-reads", /** Provide controllable Zero read stubs for benchma
   useZeroRunGroupList: () => undefined,
   /** Disable replicated repo sources so detail tests use stubbed REST sources. */
   useZeroRepoSources: () => undefined,
+  /** Disable replicated repo imports so detail tests use stubbed REST imports. */
+  useZeroRepoImports: () => undefined,
   /** Disable replicated person names so REST answers. */
   useZeroPersonNames: () => ({ rows: undefined, held: false }),
   /** Return stub invalidation callback. */

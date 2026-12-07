@@ -132,7 +132,9 @@ Every read also asks GitHub whether the owner still has access. Connect stores t
 ## Human-review support count
 
 An import response includes `human_review_task_count`, calculated from task rows
-whose effective review snapshot was captured during that import. The Repositories
+whose effective review snapshot was captured during that import (and from the published
+stored generated boolean `has_review_snapshot` when read through Zero, keeping
+`review_snapshot` in PostgreSQL). The Repositories
 page shows this count as supported tasks. It reports the saved import capability;
 it does not re-read the repository manifest when the page loads. The import and
 launch binding is described in [repository imports](repo-imports.md).

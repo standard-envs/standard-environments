@@ -93,6 +93,12 @@ const campaignArgs = z.object({campaignId: z.uuid()});
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** One custom benchmark header, by id. */
 const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
+/** One repository's import history, optionally narrowed to one canonical eval-set manifest path. */
+const repoImportsArgs = z.object({
+  sourceId: lowerUuid,
+  manifestPath: z.string().min(1).max(255).nullable().default(null),
+  limit: z.number().int().min(1).max(50).default(20),
+}).strict();
 /** One billing organization, by id. */
 const billingOrganizationArgs = z.object({organizationId: lowerUuid}).strict();
 /** One canonical dataset publication header, by id. */
@@ -242,7 +248,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'jobs.viewport': jobViewportArgs,
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
-  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'agentVerdicts.list': agentVerdictArgs,
@@ -680,6 +686,16 @@ export const queries = defineQueries({
         .whereExists('benchmark', /** The linked benchmark is not archived; an archived one frees its set. */
           benchmark => benchmark.where('archivedAt', 'IS', null))
         .orderBy('manifestPath', 'asc'))),
+    // One repository's newest imports with their folders; owners read their own and admins/devs read any, matching REST.
+    imports: defineQuery(repoImportsArgs, /** Imports for *sourceId*, gated to the source's owner for non-admin roles. */ ({args, ctx}) => {
+      let rows = zql.repoImports.where('sourceId', args.sourceId);
+      if (args.manifestPath !== null) rows = rows.where('manifestPath', args.manifestPath);
+      if (mayReadAdminRows(ctx) === false) {
+        rows = rows.whereExists('source', /** The repository row this non-admin viewer owns. */ source => source.where('ownerId', ctx.userId));
+      }
+      return rows.orderBy('createdAt', 'desc').orderBy('importId', 'desc').limit(args.limit)
+        .related('tasks', /** Every imported folder of this import, by path. */ tasks => tasks.orderBy('path', 'asc'));
+    }),
   },
   organizations: {
     // Orgs the viewer is a named member of, with every member and the fresh GitHub members of each.
