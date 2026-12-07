@@ -152,3 +152,10 @@
   status: pass
   method: "Read the refresh transaction, concurrent sharing, cancellation and event passages against _sync_one, _shared_sync, refresh_missing_picks and _write_releases; the separate-process advisory lock and database clock ordering remain. Other sections were not reread."
   details: "Release the request and clock sessions before download and share only the in-flight harness sync within a process."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T19:41:53.453603Z"
+  kind: reread
+  status: pass
+  method: "After rebasing STA-577, read the registry-count and recovery passages against housekeeping and test_schedules: remote lane reconcile is unconditional; secret GC and plugin renewal are gated, while WorkOS deletion and revocation recovery run within reconcile. Other sections were not reread."
+  details: "With both WorkOS identity and harness-release schedule rows retired, two settings-gated rows remain."
