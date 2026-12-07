@@ -462,13 +462,15 @@ and `attempts_failure` (the ticket 166 demotion `_demote_failed_attempts` calls)
 it. `grading_exception_reason` maps Harbor's `RegradeError` to
 `source_evidence_invalid` (the recorded run lacks an input the verifier declares), a
 Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES`, which extends
-`VERIFIER_ONLY_EXCEPTIONS` with `ApiUsageLimitError` and `RegradeError`) to
+`GRADING_ONLY_TYPES` with `ApiUsageLimitError` and `RegradeError`) to
 `verifier_not_scored`, and any other exception to `grader_exception`.
-`VERIFIER_ONLY_EXCEPTIONS` (`AddRewardkitDirError`, `AddTestsDirError`,
-`DownloadVerifierDirError`, `JudgeCliCheckFailedError`, `JudgeCliStaleError`,
-`RewardFileEmptyError`, `RewardFileNotFoundError`, `TaskImageBuildSetupError`,
-`VerifierOutputParseError`, `VerifierTimeoutError`, `VerifierTransportError`) is also
-reused by `regrade_policy.GRADING_ONLY_TYPES`, so single-step jobs failing through
+`GRADING_ONLY_TYPES` (`attempt_outcome.py`, imported by `regrade_policy.py`, holding
+`AddRewardkitDirError`, `AddTestsDirError`, `DownloadVerifierDirError`,
+`JudgeCliCheckFailedError`, `JudgeCliStaleError`, `RewardFileEmptyError`,
+`RewardFileNotFoundError`, `TaskImageBuildSetupError`, `VerifierOutputParseError`,
+`VerifierTimeoutError`, and `VerifierTransportError` — where `TaskImageBuildSetupError`
+classifies in phase `agent` on agent image builds and `verifier` on `tests:` builds,
+which is why source proof is required) makes single-step jobs failing through
 `job_demotion` fail at the `grader` stage and multi-step and Batch-attestation attempts
 fail in the `verifier` phase (`verifier_not_scored`) when raising
 `JudgeCliStaleError`, `JudgeCliCheckFailedError`, or `AddRewardkitDirError`. Proved

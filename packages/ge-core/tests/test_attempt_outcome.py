@@ -2558,6 +2558,7 @@ def test_a_grader_with_no_stdout_names_the_recorded_exception() -> None:
         ("VerifierOutputParseError", None, False),
         ("RegradeError", None, False),
         ("AddRewardkitDirError", None, True),
+        ("AddRewardkitDirError", "collecting\n..\n", True),
     ],
 )
 def test_batch_incomplete_attestation_retryability_scopes_to_grader_exceptions(

@@ -11,7 +11,9 @@ from harbor.verifier import verifier as harbor_verifier
 from ge_core.harbor.attempt_outcome import (
     GRADER_EXCEPTION_TYPES,
     TRANSIENT_AGENT_EXCEPTIONS,
-    VERIFIER_ONLY_EXCEPTIONS,
+)
+from ge_core.harbor.attempt_outcome import (
+    GRADING_ONLY_TYPES as ATTEMPT_OUTCOME_GRADING_ONLY_TYPES,
 )
 from ge_core.harbor.error_policy import (
     REWARD_VALID_TYPES,
@@ -153,18 +155,19 @@ def test_the_verifier_failures_0_25_named_stay_grader_exceptions():
     assert _VERIFIER_FAILURES <= GRADER_EXCEPTION_TYPES
 
 
-def test_every_harbor_verifier_exception_is_verifier_only() -> None:
-    """Every exception defined in `harbor.verifier.verifier` belongs to
-    `VERIFIER_ONLY_EXCEPTIONS`, shared by `GRADER_EXCEPTION_TYPES` and regrades."""
+def test_every_harbor_verifier_exception_is_in_grading_only_types() -> None:
+    """Every exception defined in `harbor.verifier.verifier` belongs to the shared
+    `GRADING_ONLY_TYPES` set backing both `GRADER_EXCEPTION_TYPES` and regrades."""
     verifier_classes = {
         name
         for name, cls in inspect.getmembers(harbor_verifier, inspect.isclass)
         if cls.__module__ == harbor_verifier.__name__ and issubclass(cls, BaseException)
     }
     assert verifier_classes
-    assert verifier_classes <= VERIFIER_ONLY_EXCEPTIONS
-    assert VERIFIER_ONLY_EXCEPTIONS <= GRADER_EXCEPTION_TYPES
-    assert GRADING_ONLY_TYPES == VERIFIER_ONLY_EXCEPTIONS
+    assert verifier_classes <= GRADING_ONLY_TYPES
+    assert GRADING_ONLY_TYPES is ATTEMPT_OUTCOME_GRADING_ONLY_TYPES
+    assert GRADING_ONLY_TYPES <= GRADER_EXCEPTION_TYPES
+    assert "TaskImageBuildSetupError" in GRADING_ONLY_TYPES
     assert "RegradeError" in GRADER_EXCEPTION_TYPES
     assert "ApiUsageLimitError" in GRADER_EXCEPTION_TYPES
     assert "RegradeError" not in GRADING_ONLY_TYPES

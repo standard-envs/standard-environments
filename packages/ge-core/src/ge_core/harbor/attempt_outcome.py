@@ -316,8 +316,9 @@ _IMAGE_BUILD_FAILURES = {
     "TaskImageBuildError": TASK_IMAGE_BUILD_FAILED,
 }
 
-#: Harbor exceptions raised only at the verifier stage (shared by outcome and regrade).
-VERIFIER_ONLY_EXCEPTIONS = frozenset(
+#: Grader exceptions a regrade treats as grading-only when the agent's run is
+#: proved; `TaskImageBuildSetupError` can also come from the agent's image.
+GRADING_ONLY_TYPES = frozenset(
     {
         "AddRewardkitDirError",
         "AddTestsDirError",
@@ -333,9 +334,9 @@ VERIFIER_ONLY_EXCEPTIONS = frozenset(
     }
 )
 
-#: Grader-stage exceptions (verifier-only set plus usage limits and RegradeError);
+#: Grader-stage exceptions (`GRADING_ONLY_TYPES` plus usage limits and `RegradeError`);
 #: hand-listed since Harbor's 0.28 error table names no stage (`test_error_policy.py`).
-GRADER_EXCEPTION_TYPES = VERIFIER_ONLY_EXCEPTIONS | {
+GRADER_EXCEPTION_TYPES = GRADING_ONLY_TYPES | {
     "ApiUsageLimitError",
     REGRADE_ERROR,
 }
@@ -749,8 +750,8 @@ def _trial_exception_kind(exception_info: Mapping[str, Any] | None) -> str | Non
 
 
 def _grader_retryable(kind: str | None) -> bool:
-    """Read Harbor's policy only for grader exceptions other than a missing reward
-    file; every other exception stays retryable as before."""
+    """Read Harbor's policy only for grader exceptions; keep `RewardFileNotFoundError`
+    retryable on Batch even with no stdout so blank and printed paths agree."""
     if (
         kind is None
         or kind == "RewardFileNotFoundError"

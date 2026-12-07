@@ -19,7 +19,6 @@ from ge_core.harbor.attempt_outcome import (
     GATEWAY_USAGE_KEY,
     GRADER_EXCEPTION_TYPES,
     USAGE_FIELDS,
-    VERIFIER_ONLY_EXCEPTIONS,
     AttemptFailure,
     _amount,
     _recorded_costs,
@@ -27,6 +26,9 @@ from ge_core.harbor.attempt_outcome import (
     exception_detail,
     recorded_agent_failure,
     scored_agent_error,
+)
+from ge_core.harbor.attempt_outcome import (
+    GRADING_ONLY_TYPES as GRADING_ONLY_TYPES,
 )
 from ge_core.harbor.step_agents import agent_skipped, steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
@@ -43,11 +45,6 @@ def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
     if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
         return SOURCE_AGENT_OUTCOME_UNAVAILABLE
     return "source agent failed; rerun the agent"
-
-
-#: Grader exceptions no agent phase raises, by Harbor's and SE's error tables: only
-#: these may be admitted as grading-only, since a shared type cannot prove its phase.
-GRADING_ONLY_TYPES = VERIFIER_ONLY_EXCEPTIONS
 
 
 def _record_proves_agent(record: Mapping[str, Any]) -> bool:
