@@ -349,6 +349,7 @@ async def test_running_poll_serves_shape_scrubbed_preview_after_revocation(
     session.get.return_value = SimpleNamespace(
         user_id="dev-contributor", secret_ref="deleted-ref"
     )
+    session.execute.return_value = SimpleNamespace(all=lambda: [])
     context = AsyncMock()
     context.__aenter__.return_value = session
     secrets = SimpleNamespace(get=AsyncMock(side_effect=SecretNotFound("deleted-ref")))

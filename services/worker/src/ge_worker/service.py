@@ -161,7 +161,6 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     gateway_redaction_materials,
     lane_output_storage_for,
-    plugin_gateway_secret_refs,
 )
 from ge_api.services.job_serving_providers import record_job_serving_providers
 from ge_api.services.jobs import (
@@ -4900,15 +4899,10 @@ class JobService:
         )
         secret_owner_id = secret_owner_id or route_credential_id
         source = job.credential_source or CredentialSource.UNKNOWN
-        plugin_refs: tuple[str, ...] | None = None
         if secret_owner_id is None and job.gateway_route is None:
-            plugin_refs = await plugin_gateway_secret_refs(session, job.job_id)
-            if not plugin_refs:
-                return source, shape_scrub, None
+            return source, shape_scrub, None
 
-        secrets = await self._run_redaction_secrets(
-            session, job, plugin_refs=plugin_refs
-        )
+        secrets = await self._run_redaction_secrets(session, job)
         return (
             source,
             (_scrubber_over(secrets) if secrets else shape_scrub),
@@ -6228,11 +6222,7 @@ class JobService:
         await session.flush()
 
     async def _run_redaction_secrets(
-        self,
-        session: AsyncSession,
-        job: JobSubmission,
-        *,
-        plugin_refs: tuple[str, ...] | None = None,
+        self, session: AsyncSession, job: JobSubmission
     ) -> list[str]:
         """Collect bound, owner-live, gateway, and captured redaction materials."""
         credential_ids = {
@@ -6264,9 +6254,7 @@ class JobService:
                 )
             )
         secrets.extend(
-            await gateway_redaction_materials(
-                session, self._services.secrets, job, plugin_refs=plugin_refs
-            )
+            await gateway_redaction_materials(session, self._services.secrets, job)
         )
         # An unreadable capture raises into the caller's retry or skip path.
         secrets.extend(await self._captured_redaction_materials(session, job))
@@ -6282,15 +6270,10 @@ class JobService:
             job.gateway_route is not None
             and job.gateway_route.credential_id is not None
         )
-        plugin_refs: tuple[str, ...] | None = None
         if not has_bound and job.gateway_route is None:
-            plugin_refs = await plugin_gateway_secret_refs(session, job.job_id)
-            if not plugin_refs:
-                return shape_scrub
+            return shape_scrub
         try:
-            secrets = await self._run_redaction_secrets(
-                session, job, plugin_refs=plugin_refs
-            )
+            secrets = await self._run_redaction_secrets(session, job)
         except JobLogRedactionUnavailable:
             return None
         return _scrubber_over(secrets)

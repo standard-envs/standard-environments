@@ -827,16 +827,18 @@ async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from ge_core.models.credential import CredentialSource
+    from ge_core.models.credential import CredentialRole, CredentialSource
     from ge_core.ports.secrets import SecretNotFound
     from ge_worker import service as worker_service
 
     agent_gw = "WorkerAgentGw7xZ9N2pQ6rT4uV8wA1bC5d"
     judge_gw = "WorkerJudgeGw7xZ9N2pQ6rT4uV8wA1bC5d"
+    judge_account = "WorkerJudgeAcct4hK7mP2sV9xZ1cB3n"
     plugin_judge = "WorkerPluginJudge9mLx2Qv7Wz4Tn8pR1s"
     secrets_map = {
         "vault:agent-gw": agent_gw,
         "vault:judge-gw": judge_gw,
+        "vault:judge-byok": judge_account,
         "vault:plugin-judge": plugin_judge,
     }
     store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets_map[ref]))
@@ -882,22 +884,27 @@ async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
     assert session_both.execute.await_count == 1
     assert_plugin_query(session_both.execute.await_args.args[0], job_both.job_id)
 
-    # Case 2: Judge-only PluginRunGatewayRoute without JobCredential or JobGatewayRoute.
+    # Case 2: Judge-only PluginRunGatewayRoute under a bound JUDGE JobCredential.
+    judge_cred_id = uuid4()
+    judge_cred = SimpleNamespace(user_id="owner", secret_ref="vault:judge-byok")
     job_plugin = SimpleNamespace(
         job_id=uuid4(),
         submitted_by="owner",
         gateway_route=None,
         credential_source=CredentialSource.BYO_API_KEY,
-        credential_for=lambda _role: None,
+        credential_for=lambda role: (
+            judge_cred_id if role is CredentialRole.JUDGE else None
+        ),
     )
     session_plugin = SimpleNamespace(
-        get=AsyncMock(return_value=None),
+        get=AsyncMock(return_value=judge_cred),
         execute=AsyncMock(
             return_value=SimpleNamespace(all=lambda: [("vault:plugin-judge",)])
         ),
     )
     preview_scrub = await svc._live_preview_scrubber(session_plugin, job_plugin)
     assert preview_scrub is not None
+    assert judge_account not in preview_scrub(f"verifier printed {judge_account}")
     assert plugin_judge not in preview_scrub(f"verifier printed {plugin_judge}")
     assert session_plugin.execute.await_count == 1
     assert_plugin_query(session_plugin.execute.await_args.args[0], job_plugin.job_id)
@@ -907,7 +914,7 @@ async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
         session_plugin, job_plugin
     )
     assert source is CredentialSource.BYO_API_KEY
-    assert provenance_id is None
+    assert provenance_id == judge_cred_id
     assert plugin_judge not in terminal_scrub(f"verifier printed {plugin_judge}")
     assert session_plugin.execute.await_count == 1
     assert_plugin_query(session_plugin.execute.await_args.args[0], job_plugin.job_id)

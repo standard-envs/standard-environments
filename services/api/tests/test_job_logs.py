@@ -1885,23 +1885,13 @@ async def test_gateway_secret_registry_covers_both_route_tables(
     from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute
     from ge_api.services import credentials, job_logs
 
-    expected_job_cols = tuple(
-        col.key
-        for col in credentials._SECRET_REFERENCE_COLUMNS
-        if col.class_ is JobGatewayRoute
+    assert credentials.secret_reference_attributes(JobGatewayRoute) == (
+        "secret_ref",
+        "judge_secret_ref",
     )
-    expected_plugin_cols = tuple(
-        col.key
-        for col in credentials._SECRET_REFERENCE_COLUMNS
-        if col.class_ is PluginRunGatewayRoute
+    assert credentials.secret_reference_attributes(PluginRunGatewayRoute) == (
+        "secret_ref",
     )
-    assert credentials.secret_reference_attributes(JobGatewayRoute) == expected_job_cols
-    assert (
-        credentials.secret_reference_attributes(PluginRunGatewayRoute)
-        == expected_plugin_cols
-    )
-    assert set(expected_job_cols) >= {"secret_ref", "judge_secret_ref"}
-    assert "secret_ref" in expected_plugin_cols
 
     # Simulate a third role column added to the registry without editing job_logs.
     extra_col = SimpleNamespace(class_=JobGatewayRoute, key="critic_secret_ref")

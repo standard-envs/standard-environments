@@ -9,7 +9,7 @@ import os
 import stat
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,11 +135,7 @@ async def plugin_gateway_secret_refs(
 
 
 async def gateway_redaction_materials(
-    session: AsyncSession,
-    store: SecretStore,
-    job: JobSubmission,
-    *,
-    plugin_refs: Sequence[str] | None = None,
+    session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> list[str]:
     """Resolve every gateway role secret for *job*; skip deleted vault blobs."""
     refs: list[str] = []
@@ -155,9 +151,7 @@ async def gateway_redaction_materials(
             ref = getattr(gateway_route, attr, None)
             if ref is not None:
                 refs.append(ref)
-    if plugin_refs is None:
-        plugin_refs = await plugin_gateway_secret_refs(session, job.job_id)
-    refs.extend(ref for ref in plugin_refs if ref is not None)
+    refs.extend(await plugin_gateway_secret_refs(session, job.job_id))
     materials: list[str] = []
     for ref in dict.fromkeys(refs):
         materials.extend(await _vault_material(store, ref))

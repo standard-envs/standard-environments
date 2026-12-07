@@ -3615,7 +3615,7 @@ credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
 material, the submitter's live secrets and token patterns: `gateway_redaction_materials` (`job_logs.py`)
 collects every `JobGatewayRoute` secret-ref column listed in `_SECRET_REFERENCE_COLUMNS` (`secret_ref`,
 `judge_secret_ref`) and every `PluginRunGatewayRoute` row for `job_id` (one query per scrubber built,
-covering judge-only plugin routes even without a bound credential or `JobGatewayRoute`). Final ingest
+covering judge-only plugin routes under a bound `JUDGE` credential without a `JobGatewayRoute`). Final ingest
 and terminal previews build this scrubber before `_ack_terminal` and `finish` release and delete the
 gateway keys; a later read or `save_trial_records` pass skips a missing vault blob rather than refusing
 (at which point the virtual token is already revoked on LiteLLM and `SHAPES` still matches token shapes),
