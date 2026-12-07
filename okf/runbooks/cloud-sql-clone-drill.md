@@ -81,9 +81,10 @@ gcloud sql operations list --instance=<inst>-drill-<mmdd> --project=$P --account
 Pass `--async` and wait on the operation. Without it, gcloud stops waiting after
 600 s and exits 1 ("taking longer than expected") while the clone keeps running. The
 clone operation's start and end times are the restore time. A clone inherits
-deletion protection and connector enforcement from its source. On 2026-12-03 Cloud SQL
-ran a `BACKUP_VOLUME` operation on each clone, and each clone operation ended a few
-seconds after it.
+deletion protection and connector enforcement from its source. The source also sets
+`log_lock_waits = on` (STA-399); the drill's checks read restored rows, not that flag.
+On 2026-12-03 Cloud SQL ran a `BACKUP_VOLUME` operation on each clone, and each clone
+operation ended a few seconds after it.
 
 ## 3. Log in to the clone only
 

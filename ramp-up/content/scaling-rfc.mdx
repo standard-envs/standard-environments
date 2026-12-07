@@ -25,7 +25,7 @@ Checked against the standard system-design fundamentals, today's design leaves e
 | Disaster recovery | Backups exist, but there is no target for data loss or recovery time, no restore drill, and no stance on a us-east1 outage | Decision 3; a phase 1 drill |
 | Caching | Only per-process caches. Nothing says what Cloudflare caches at the edge | Phase 1 check |
 | Consistency | Read replicas lag behind the primary, and nothing says which pages may show stale data | Phase 3 replicas; open questions |
-| Query performance | Query Insights is on with application tags (`infra/control-plane/modules/cloud-sql/main.tf:92-97`), but nobody reviews what it captures and nothing alerts on slow queries | Phase 1, slow-query review and alert |
+| Query performance | Query Insights is on with application tags (`infra/control-plane/modules/cloud-sql/main.tf:114-119`), but nobody reviews what it captures and nothing alerts on slow queries | Phase 1, slow-query review and alert |
 | Failure testing | A load test is planned, but nothing tests past the limit, and no drill stops the VM, Temporal or an outside service (WorkOS, model providers, GCS) | Phase 1, on staging |
 
 ## Where we are
