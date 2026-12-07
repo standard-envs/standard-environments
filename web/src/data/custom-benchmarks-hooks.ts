@@ -661,6 +661,8 @@ function useCustomBenchmarkRestFallback({
     query.data !== undefined &&
     (latchedRefusal === undefined || latestDataOrder > latchedRefusal.refusalOrder);
   const recordedRefusal = zeroDataPresent && !confirmedSuccess ? latchedRefusal : undefined;
+  // Review finding (an identity change leaves Zero's rows up) shown invalid: a changed identity
+  // gets a new query client, and only another read's refusal leaves the 401 stand-in.
   const postZeroRefused =
     zeroDataPresent &&
     ((query.isError && ownAccessFailure(query.error) && errorOrder > activeSnapshotOrder) ||

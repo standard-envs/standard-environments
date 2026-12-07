@@ -20,6 +20,8 @@ interface PendingReset {
   readonly done: Promise<void>;
 }
 
+// Review finding (answers outlive their queries) shown invalid: a collected refusal must still hide
+// the scope's older pages, and dropping a collected success would revive an older refusal.
 /** A client's REST answers since its first refusal, oldest first by query hash. */
 type Answers = Map<string, { readonly queryKey: QueryKey; readonly refused: boolean }>;
 
@@ -105,6 +107,8 @@ export function isQueryAccessRefused(
   return refusalByQuery.has(cachedQuery) || (cachedQuery.state.status === "error" && accessFailure(cachedQuery.state.error));
 }
 
+// Review finding (partial matching widens other callers) shown invalid: a scope given by `queryKey`
+// always matched this way, and the hook's other callers pass only strings and numbers.
 /** Match the keys under *scopeKey*, whose last part may name only some of a key's dimensions. */
 function inScope(scopeKey: QueryKey) {
   return /** Whether *candidate* is in the scope. */ (candidate: readonly unknown[]) => partialMatchKey(candidate, scopeKey);

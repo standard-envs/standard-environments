@@ -211,6 +211,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const ownerScope = JSON.stringify(ownerKey), listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
   const [first, setFirst] = useState<{ owner: string; id: string | null }>();
   if (listedFirst !== undefined && (first?.owner !== ownerScope || first.id !== listedFirst)) setFirst({ owner: ownerScope, id: listedFirst });
+  // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only
+  // while the list is hidden, and the list's next answer replaces it.
   // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
   const effectiveGroupId = groupId ?? (first?.owner === ownerScope ? first.id : null);
   const pageScope = groupScopes.page(ownerKey, effectiveGroupId, partitionId);
@@ -269,6 +271,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   useLiveSubjects([
     restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && liveSubject.leaderboard(benchmarkId),
   ], restKey);
+  // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
+  // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
   const query = summaryRefused ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
     : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
   // A first answer is the page itself arriving, not a change to it.

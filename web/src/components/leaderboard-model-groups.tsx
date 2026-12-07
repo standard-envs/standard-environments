@@ -226,6 +226,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     for (const { cached, error } of snapshots) cached.setState({ data: undefined, dataUpdatedAt: 0, ...(modelGroupAccessFailure(error) ? { error, status: "error" as const } : {}) });
   }, [queryClient, ownerScope, scopeUnavailable]);
   // After the effect above, which cancels the page reads already running.
+  // Review finding (a disabled summary is read) shown invalid: this summary is always enabled;
+  // Analyze, which disables its own, never calls this hook.
   useReadRefusedAgain(summaryRefused, summaryQuery, live.row);
   useReadRefusedAgain(pageRefused && restEnabled, restQuery, live.row);
   const writable = canEdit && summary?.editable && !summary.archived && summary.task_count > 0 && (ownerKind !== "dataset" || audience !== "public" || isAdmin);
