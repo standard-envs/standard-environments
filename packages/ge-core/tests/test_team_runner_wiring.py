@@ -729,3 +729,150 @@ def test_ge_team_environment_unwraps_policy_resolution_from_upstream_methods(
     pol = NetworkPolicy(network_mode=NetworkMode.ALLOWLIST, allowed_hosts=["hub.local"])
     assert env.agent_policy(pol, "agent-1") == pol
     assert env.hub_policy(pol) == pol
+
+
+def test_local_runner_forwards_frozen_images_to_ge_team_environment(
+    tmp_path: Path,
+) -> None:
+    """`LocalHarborRunner` forwards frozen mirror aliases to `GeTeamEnvironment`."""
+    orig = "ghcr.io/org/team@sha256:" + "a" * 64
+    mirror = "us-east1-docker.pkg.dev/p/ge/team@sha256:" + "b" * 64
+    runner = LocalHarborRunner(work_dir=tmp_path)
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={
+            "agents": [{"name": TEAM_AGENT_NAME}],
+            "tasks": [{"path": str(tmp_path / "team-prebuilt")}],
+            "environment": {"kwargs": {"n_agents": 2}},
+        },
+        environment="docker",
+        environment_kwargs={"images": {orig: mirror}},
+    )
+    rendered = runner._render_config(spec)
+    assert rendered["environment"]["import_path"] == TEAM_ENVIRONMENT_IMPORT_PATH
+    assert rendered["environment"]["kwargs"]["frozen_images"] == {orig: mirror}
+
+
+async def test_ge_team_environment_resolves_frozen_images_for_hub_agents_and_verifier(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`GeTeamEnvironment.start()` rewrites frozen image aliases on all members."""
+    import types as pytypes
+
+    from harbor.models.task.config import EnvironmentConfig
+    from test_ge_docker_backend import _install_fake_bespokelabs
+
+    from ge_core.harbor.team_environment import GeTeamEnvironment
+
+    _install_fake_bespokelabs(monkeypatch)
+
+    orig = "ghcr.io/org/team@sha256:" + "a" * 64
+    mirror = "us-east1-docker.pkg.dev/p/ge/team@sha256:" + "b" * 64
+    task_dir = tmp_path / "prebuilt-team"
+    env_dir = task_dir / "environment"
+    tests_dir = task_dir / "tests"
+    env_dir.mkdir(parents=True)
+    tests_dir.mkdir(parents=True)
+
+    seen_starts: list[tuple[str, ...]] = []
+
+    class _FakeSandboxMember:
+        """Fake upstream SandboxMember for separate verifier mode."""
+
+        def __init__(
+            self,
+            *,
+            environment_dir: Path,
+            task_env_config: EnvironmentConfig,
+            session_id: str,
+            backend: str,
+        ) -> None:
+            """Store config."""
+            self.environment_dir = environment_dir
+            self.task_env_config = task_env_config
+            self.session_id = session_id
+            self.backend = backend
+
+        async def start(self, force_build: bool) -> None:
+            """Record effective docker_image at verifier start."""
+            del force_build
+            seen_starts.append(("verifier", str(self.task_env_config.docker_image)))
+
+    class _FakeTeamEnv:
+        """Fake upstream TeamEnvironment with hub and two agents."""
+
+        def __init__(
+            self,
+            *,
+            environment_dir: Path,
+            task_env_config: EnvironmentConfig,
+            **kwargs: Any,
+        ) -> None:
+            """Store config and member copies."""
+            del kwargs
+            self.environment_dir = environment_dir
+            self.task_env_config = task_env_config
+            self.hub = pytypes.SimpleNamespace(
+                task_env_config=task_env_config.model_copy(deep=True)
+            )
+            self.agents = {
+                "agent-1": pytypes.SimpleNamespace(
+                    task_env_config=task_env_config.model_copy(deep=True)
+                ),
+                "agent-2": pytypes.SimpleNamespace(
+                    task_env_config=task_env_config.model_copy(deep=True)
+                ),
+            }
+
+        async def start(self, force_build: bool) -> None:
+            """Record effective docker_image across env, hub, and agents."""
+            del force_build
+            seen_starts.append(
+                (
+                    "team",
+                    str(self.task_env_config.docker_image),
+                    str(self.hub.task_env_config.docker_image),
+                    str(self.agents["agent-1"].task_env_config.docker_image),
+                    str(self.agents["agent-2"].task_env_config.docker_image),
+                )
+            )
+
+    fake_mah = pytypes.ModuleType("multi_agent_harness")
+    fake_harbor = pytypes.ModuleType("multi_agent_harness.harbor")
+    fake_env = pytypes.ModuleType("multi_agent_harness.harbor.environment")
+    fake_env.TeamEnvironment = _FakeTeamEnv  # type: ignore[attr-defined]
+    fake_env.SandboxMember = _FakeSandboxMember  # type: ignore[attr-defined]
+    fake_env.TEAM_KWARGS = {"n_agents", "hub_size_at"}  # type: ignore[attr-defined]
+    fake_env.is_separate_verifier = (  # type: ignore[attr-defined]
+        lambda d, sid: (
+            "__verifier__" in str(sid or "") or Path(str(d or "")).name == "tests"
+        )
+    )
+    for name, module in (
+        ("multi_agent_harness", fake_mah),
+        ("multi_agent_harness.harbor", fake_harbor),
+        ("multi_agent_harness.harbor.environment", fake_env),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    team_env = GeTeamEnvironment(
+        environment_dir=env_dir,
+        task_env_config=EnvironmentConfig(docker_image=orig),
+        n_agents=2,
+        frozen_images={orig: mirror},
+    )
+    await team_env.start(force_build=False)
+
+    verifier_env = GeTeamEnvironment(
+        environment_dir=tests_dir,
+        session_id="trial__verifier__tests",
+        task_env_config=EnvironmentConfig(docker_image=orig),
+        n_agents=2,
+        frozen_images={orig: mirror},
+    )
+    await verifier_env.start(force_build=False)
+
+    assert seen_starts == [
+        ("team", mirror, mirror, mirror, mirror),
+        ("verifier", mirror),
+    ]

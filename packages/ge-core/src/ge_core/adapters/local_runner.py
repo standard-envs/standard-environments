@@ -720,9 +720,8 @@ class LocalHarborRunner:
         )
         team_job = is_team_job_config(config)
         if team_job:
-            # Team jobs use GeTeamEnvironment on gcpbatch (where runner.py stages
-            # frozen images locally before Harbor runs); on-demand source builds
-            # stay on SourceDockerEnvironment until team source-build support lands.
+            # Team jobs use GeTeamEnvironment on gcpbatch/docker (handling both
+            # frozen digest aliases and on_demand isolated source builds).
             environment["import_path"] = TEAM_ENVIRONMENT_IMPORT_PATH
             environment["kwargs"] = team_environment_kwargs(
                 environment.get("kwargs") or {}
@@ -781,6 +780,11 @@ class LocalHarborRunner:
                 **(config.get("verifier") or {}),
                 "extra_allowed_hosts": [judge_host],
             }
+        frozen_aliases = {
+            alias: ref
+            for alias, ref in frozen_images(spec.environment_kwargs).items()
+            if alias != ref
+        }
         if source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -794,24 +798,19 @@ class LocalHarborRunner:
                     self._source_build_registry_token_path
                 ),
             }
-        elif (
-            not team_job
-            and environment["type"] == "docker"
-            and (
-                aliases := {
-                    alias: ref
-                    for alias, ref in frozen_images(spec.environment_kwargs).items()
-                    if alias != ref
-                }
-            )
-        ):
+        elif not team_job and environment["type"] == "docker" and frozen_aliases:
             # The daemon is shared: builds and services read the digest, never the tag.
             # Review (Codex, PR 666) asked that admission also find aliases in files
             # with `!reset`/`!override`. Not here: that parser freezes images for
             # every lane and predates this; an alias it never froze has no digest
             # to pin, and no published compose file carries a tag.
             environment["import_path"] = _PINNED_ENVIRONMENT
-            environment["kwargs"] = {"frozen_images": aliases}
+            environment["kwargs"] = {"frozen_images": frozen_aliases}
+        if team_job and frozen_aliases:
+            environment["kwargs"] = {
+                **(environment.get("kwargs") or {}),
+                "frozen_images": frozen_aliases,
+            }
         if not team_job and environment["import_path"] is not None:
             requested = HarborEnvironmentConfig.model_validate(environment)
             # Pinned Harbor rejects SSH on imports before building Docker; our adapter

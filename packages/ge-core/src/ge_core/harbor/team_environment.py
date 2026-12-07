@@ -12,9 +12,10 @@ from typing import Any
 from harbor.environments.base import BaseEnvironment
 from harbor.environments.capabilities import EnvironmentResourceCapabilities
 
-#: Source-build kwargs forwarded by `LocalHarborRunner` before `TeamEnvironment`.
+#: Source-build and frozen-image kwargs forwarded by `LocalHarborRunner`.
 _SOURCE_BUILD_KWARGS = frozenset(
     {
+        "frozen_images",
         "source_build_state",
         "source_build_images",
         "source_build_registry_hosts",
@@ -156,7 +157,15 @@ def _source_aware_env_class(
         """`TeamEnvironment`/`SandboxMember` subclass running isolated source builds."""
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
-            """Extract GE source-build kwargs before delegating to *base_cls*."""
+            """Extract GE source-build and frozen-image kwargs before *base_cls*."""
+            raw_frozen = kwargs.pop("frozen_images", None) or {}
+            if raw_frozen:
+                from ge_core.harbor.pinned_environment import validate_digest_aliases
+
+                validate_digest_aliases(raw_frozen)
+            self._ge_frozen_images: dict[str, str] = {
+                alias: ref for alias, ref in raw_frozen.items() if alias != ref
+            }
             raw_state = kwargs.pop("source_build_state", None)
             self._ge_source_state = Path(raw_state) if raw_state else None
             self._ge_source_images = kwargs.pop("source_build_images", None)
@@ -239,6 +248,11 @@ def _source_aware_env_class(
                                     "team source image cleanup failed"
                                 )
                             raise
+            if self._ge_frozen_images:
+                task_cfg = getattr(self, "task_env_config", None)
+                image = getattr(task_cfg, "docker_image", None)
+                if image in self._ge_frozen_images:
+                    _propagate_built_image(self, self._ge_frozen_images[image])
             await super().start(force_build=force_build)
 
         async def stop(self, delete: bool) -> None:
