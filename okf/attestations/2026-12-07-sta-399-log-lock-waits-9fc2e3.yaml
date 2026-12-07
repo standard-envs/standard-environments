@@ -26,3 +26,10 @@
   status: pass
   method: "Read the Lock pile-ups section (lines 1368-1372) against infra/control-plane/modules/cloud-sql/main.tf and the new log_lock_waits flag; added the waiter/holder log lookup. The rest of the runbook was not re-read."
   details: "STA-399 review nit: after waiters time out, Cloud SQL logs the still-waiting and holder-pid lines; a bare pid only names the holder when other log lines carry its user or statement."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "agent10/sta-399-log-lock-waits"
+  at: "2026-12-07T15:15:35.495442Z"
+  kind: reread
+  status: pass
+  method: "Read the Clone section (lines 73-86) against infra/control-plane/modules/cloud-sql/main.tf; added the log_lock_waits note. The rest of the runbook was not re-read."
+  details: "STA-399 adds log_lock_waits = on to the source; the clone drill checks restored rows, not that flag."
