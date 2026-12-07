@@ -338,9 +338,10 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
         """Simulate a retryable storage I/O error."""
         raise OSError(errno.EIO, "storage unreachable")
 
-    monkeypatch.setattr(batch_evidence, "read_confined_text", _storage_outage)
-    with pytest.raises(OSError, match="storage unreachable"):
-        batch_evidence._read_present_json(good, root=root)
+    with monkeypatch.context() as io_patch:
+        io_patch.setattr(batch_evidence, "read_confined_text", _storage_outage)
+        with pytest.raises(OSError, match="storage unreachable"):
+            batch_evidence._read_present_json(good, root=root)
 
     with pytest.raises(ConfinedReadRefusedError):
         read_confined_text(secret, root=root)
@@ -381,12 +382,14 @@ def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
         mac_patch.setattr(safe_read.os, "open", _eopnotsupp_on_leaf)
         with pytest.raises(ConfinedReadRefusedError):
             read_confined_text(good, root=root)
-        mac_patch.setattr(batch_evidence, "read_confined_text", read_confined_text)
         assert batch_evidence._read_present_json(good, root=root) is None
 
-    # Local Path reads with a non-Path root raise ValueError, not a silent refusal.
-    with pytest.raises(ValueError, match="Path root"):
+    # Local Path reads with a non-Path root raise TypeError so JSON helpers do
+    # not swallow a forgotten root as ValueError/None.
+    with pytest.raises(TypeError, match="Path root"):
         read_confined_text(good, root=None)
+    with pytest.raises(TypeError, match="Path root"):
+        batch_evidence._read_json(good, root=None)
 
     # batch_evidence._trial_dirs refuses symlinked trial dirs and result.json,
     # and read_batch_handle returns None on a symlink loop without crashing.

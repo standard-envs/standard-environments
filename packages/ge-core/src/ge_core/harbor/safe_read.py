@@ -152,7 +152,7 @@ def open_confined_bytes(path: TaskPath, *, root: TaskPath | None) -> Iterator[Bi
             yield stream
         return
     if not isinstance(root, Path):
-        raise ValueError(f"local confined read requires a Path root: {path}")
+        raise TypeError(f"local confined read requires a Path root: {path}")
     fd = _open_local_confined_fd(path, root=root)
     with os.fdopen(fd, "rb") as stream:
         yield stream
