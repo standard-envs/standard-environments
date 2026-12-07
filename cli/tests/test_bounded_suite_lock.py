@@ -554,7 +554,7 @@ def test_a_killed_holder_wakes_a_waiting_run(
 def test_an_older_exclusive_suite_lock_blocks_a_new_lane(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A legacy exclusive lock and a lane slot never use one worker database."""
+    """A legacy exclusive suite lock holds a new lane back until it is released."""
     locks = tmp_path / "locks"
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
     os.makedirs(locks, mode=0o700)
