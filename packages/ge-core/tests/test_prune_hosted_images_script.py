@@ -311,10 +311,14 @@ def test_current_and_previous_release_payloads_hold_plugin_run(
         path.write_text(
             json.dumps(
                 {
+                    "commit": "c" * 40,
                     "control_plane": "r/ge/control-plane@sha256:" + "1" * 64,
                     "web": "r/ge/web@sha256:" + "2" * 64,
                     "plugin_run": f"r/ge/plugin-run@sha256:{digest}",
                     "zero": "r/ge/zero@sha256:" + "4" * 64,
+                    "sidecar": "r/ge/sidecar@sha256:" + "3" * 64,
+                    "billing_job": "r/ge/control-plane@sha256:" + "5" * 64,
+                    "alembic_head": "head",
                 }
             )
         )
@@ -1040,7 +1044,8 @@ def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() ->
     holds = module.bundle_holds(bundles, module.DEFAULT_REGISTRY)
 
     # plugin-run is not in a committed eval bundle since the alert-triage eval was
-    # deleted; deploy holds it from the current and previous release payloads (below).
+    # deleted; test_current_and_previous_release_payloads_hold_plugin_run proves deploy
+    # holds it from the current and previous payloads.
     assert {"judge-bridge"} <= set(holds)
 
 
