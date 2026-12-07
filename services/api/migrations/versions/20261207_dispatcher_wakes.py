@@ -52,11 +52,13 @@ def upgrade() -> None:
     """)
     for table, changes in WORK.items():
         work = " OR ".join(f"({change})" for change in changes)
+        # bounded: DDL only; defines a trigger and touches no rows.
         op.execute(
             f"CREATE TRIGGER {table}_dispatcher_insert AFTER INSERT ON {table} "
             "FOR EACH ROW EXECUTE FUNCTION wake_dispatcher()"
         )
         # No column list: `UPDATE OF look_at` misses a look a BEFORE trigger set.
+        # bounded: DDL only; defines a trigger and touches no rows.
         op.execute(
             f"CREATE TRIGGER {table}_dispatcher_update AFTER UPDATE ON {table} "
             f"FOR EACH ROW WHEN ({work}) EXECUTE FUNCTION wake_dispatcher()"
