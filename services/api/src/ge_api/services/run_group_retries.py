@@ -93,6 +93,7 @@ from ge_api.services.jobs import (
     replacement_images,
     retry_grading_job,
 )
+from ge_api.services.launch_organization import retry_organization
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
     group_spends_owner_keys,
@@ -2626,6 +2627,7 @@ def _build_frozen_replacement(
         job_id=replacement_job_id,
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
+        organization_id=retry_organization(source, source.submitted_by),
         task_id=slot.task_id,
         deployment=source.deployment,
         status=RunStatus.PENDING,
@@ -2699,6 +2701,7 @@ def _build_frozen_grading_replacement(
         job_id=uuid4(),
         kind=HARBOR_RUN_KIND,
         submitted_by=source.submitted_by,
+        organization_id=retry_organization(source, source.submitted_by),
         task_id=slot.task_id,
         deployment=source.deployment,
         status=RunStatus.PENDING,
@@ -2752,6 +2755,7 @@ def _build_version_regrade_retry(
         job_id=uuid4(),
         kind=source.kind,
         submitted_by=source.submitted_by,
+        organization_id=retry_organization(source, source.submitted_by),
         task_id=source.task_id,
         deployment=source.deployment,
         status=RunStatus.PENDING,

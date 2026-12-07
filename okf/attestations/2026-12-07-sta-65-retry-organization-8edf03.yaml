@@ -1,0 +1,56 @@
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:54.564476Z"
+  kind: reread
+  status: pass
+  method: "Read billing organization kinds, provisioning, launch attribution and retry paragraphs against identity tables and services, the two migrations, retry writers and rerun launch propagation; checked label and metering call sites."
+  details: "Documented source-organization inheritance and the submitter boundary."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:55.666890Z"
+  kind: reread
+  status: pass
+  method: "Read ID-01 and organization credential-scope passages against the route signatures, rerun calls, request schemas and generated OpenAPI check; searched for retry, regrade, rerun, submitted_by and organization; the remaining body was not reread."
+  details: "Internal attribution adds no caller-supplied organization or credential authority."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:56.912300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for retry, regrade, rerun, submitted_by and organization; none describes retry billing organization attribution. Other passages were not reread."
+  details: "The shared source files gained internal billing attribution; the notes describe other behavior."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:56.912300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for retry, regrade, rerun, submitted_by and organization; none describes retry billing organization attribution. Other passages were not reread."
+  details: "The shared source files gained internal billing attribution; the notes describe other behavior."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:56.912300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for retry, regrade, rerun, submitted_by and organization; none describes retry billing organization attribution. Other passages were not reread."
+  details: "The shared source files gained internal billing attribution; the notes describe other behavior."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:56.912300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for retry, regrade, rerun, submitted_by and organization; none describes retry billing organization attribution. Other passages were not reread."
+  details: "The shared source files gained internal billing attribution; the notes describe other behavior."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:56.912300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for retry, regrade, rerun, submitted_by and organization; none describes retry billing organization attribution. Other passages were not reread."
+  details: "The shared source files gained internal billing attribution; the notes describe other behavior."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-65-retry-organization"
+  at: "2026-12-07T17:40:56.912300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note body for retry, regrade, rerun, submitted_by and organization; none describes retry billing organization attribution. Other passages were not reread."
+  details: "The shared source files gained internal billing attribution; the notes describe other behavior."

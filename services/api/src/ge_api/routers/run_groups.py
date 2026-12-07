@@ -433,6 +433,7 @@ async def _fan_out_group(
     continuations: Mapping[str | None, TaskContinuation],
     model_admission: ModelAdmission,
     campaign_id: UUID | None = None,
+    organization_id: UUID | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
@@ -498,6 +499,7 @@ async def _fan_out_group(
             model_catalogs=settings.credential_model_catalogs,
             n_attempts=launch.n_attempts,
             submitted_by=principal.user_id,
+            organization_id=organization_id,
             may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             estimated_usd=launch.estimated_usd,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
@@ -534,6 +536,7 @@ async def _fan_out_group(
         jobs,
         comparison_id=comparison_id,
         campaign_id=campaign_id,
+        organization_id=organization_id,
     )
     return group, jobs
 
@@ -595,6 +598,7 @@ async def submit_group(
     campaign_id: UUID | None = None,
     *,
     model_admission: ModelAdmission,
+    organization_id: UUID | None = None,
 ) -> RunGroupRead:
     """Prepare, check and fan out one group, or replay the one its key already made;
     *rerun_of* marks it as Run again's rerun, *campaign_id* as that campaign's join."""
@@ -655,6 +659,7 @@ async def submit_group(
         continuations=continuations,
         model_admission=model_admission,
         campaign_id=campaign_id,
+        organization_id=organization_id,
     )
     if rerun_of is not None:
         group.launch_request = launch_record(body.selection.mode, body.run, rerun_of)
@@ -784,6 +789,7 @@ async def submit_comparison(
     rerun_of: UUID | None = None,
     *,
     model_admission: ModelAdmission,
+    organization_id: UUID | None = None,
 ) -> RunGroupComparisonRead:
     """Prepare, check and fan out every sibling of one comparison, or replay them;
     *rerun_of* marks them as Run again's rerun of that comparison."""
@@ -974,6 +980,7 @@ async def submit_comparison(
                 credential_preflight=credential_preflight,
                 continuations=continuations,
                 model_admission=model_admission,
+                organization_id=organization_id,
             )
         # Run again replays the comparison from its totals, not each sibling's share.
         group.launch_request = launch_record(

@@ -467,6 +467,9 @@ to `organizations.organization_id`, indexed; see `okf/architectures/organization
 `launch_organization(NEW.submitted_by)` (`admin`/`dev` to `Standard Environments`, others to
 their personal organization), while preserving explicit `organization_id` values once step 3's
 chooser supplies them; no request body accepts `organization_id` yet (ID-01).
+Retries and reruns copy a source launch's organization only when the replacement has
+the same submitter. A different submitter falls back to their own trigger-selected
+default; a rerun passes the chosen organization to both its group and every child job.
 
 ## Inline launch presentation
 

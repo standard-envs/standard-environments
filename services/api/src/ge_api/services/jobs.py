@@ -108,6 +108,7 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.harness_releases import HarnessVersionRefused, release_digests
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.launch_organization import retry_organization
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     borrowed_catalog,
@@ -2284,6 +2285,7 @@ async def retry_agent_job(
         gateway_route=gateway_route,
         kind=source.kind,
         submitted_by=source.submitted_by,
+        organization_id=retry_organization(source, source.submitted_by),
         task_id=source.task_id,
         deployment=source.deployment,
         retry_of_job_id=source.job_id,
@@ -2769,6 +2771,7 @@ async def retry_grading_job(
         gateway_route=gateway_route,
         kind=grading.kind,
         submitted_by=submitted_by,
+        organization_id=retry_organization(grading, submitted_by),
         task_id=task.task_id,
         deployment=grading.deployment,
         retry_of_trial_id=trial.trial_id,
@@ -4636,6 +4639,7 @@ async def submit_task_job(
     catalogs: ModelCatalogService | None = None,
     n_attempts: int = 1,
     submitted_by: str | None = None,
+    organization_id: UUID | None = None,
     estimated_usd: float | None = None,
     estimated_tokens_per_trial: int = DEFAULT_JOB_ESTIMATED_TOKENS_PER_TRIAL,
     blended_usd_per_million_tokens: float = (
@@ -5381,6 +5385,7 @@ async def submit_task_job(
         ),
         kind=HARBOR_RUN_KIND,
         submitted_by=submitted_by,
+        organization_id=organization_id,
         task_id=task.task_id,
         status=RunStatus.PENDING,
         environment=environment,

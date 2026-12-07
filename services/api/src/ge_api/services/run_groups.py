@@ -1176,6 +1176,7 @@ async def finalize_run_group(
     *,
     comparison_id: UUID | None = None,
     campaign_id: UUID | None = None,
+    organization_id: UUID | None = None,
 ) -> RunGroup:
     """Persist one group only after every child agrees on resolved identity."""
     if prepared.replayed or prepared.source_digest is None:
@@ -1298,6 +1299,7 @@ async def finalize_run_group(
         ),
         dataset_manifest_digest=prepared.source_digest,
         submitted_by=principal.user_id,
+        organization_id=organization_id,
         idempotency_key=body.idempotency_key,
         request_digest=prepared.request_digest,
         task_set_digest=task_set_digest,
