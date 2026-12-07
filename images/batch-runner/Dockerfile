@@ -83,22 +83,21 @@ RUN set -eux; \
 # Bake multi-agent-harness's hub runtime (uv, Python 3.12, hub-constraints venv)
 # once into /opt/ge/hub-runtime.tar so trials never fetch from astral.sh or PyPI.
 RUN set -eux; \
-    curl -fsSL -o /tmp/uv.tgz \
+    BUILD_DIR=/var/cache/ge-hub-build; \
+    mkdir -p "${BUILD_DIR}/uv-extract" "${BUILD_DIR}/uv-cache" /opt/multi-agent-harness/bin; \
+    curl -fsSL -o "${BUILD_DIR}/uv.tgz" \
       "https://github.com/astral-sh/uv/releases/download/${HUB_UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz"; \
-    echo "${HUB_UV_SHA256}  /tmp/uv.tgz" | sha256sum -c -; \
-    mkdir -p /opt/multi-agent-harness/bin /tmp/uv-extract; \
-    tar -xzf /tmp/uv.tgz -C /tmp/uv-extract; \
-    install -m 0755 /tmp/uv-extract/uv-x86_64-unknown-linux-gnu/uv /opt/multi-agent-harness/bin/uv; \
-    rm -rf /tmp/uv.tgz /tmp/uv-extract; \
-    export UV_PYTHON_INSTALL_DIR=/opt/multi-agent-harness/python UV_CACHE_DIR=/tmp/hub-uv-cache; \
+    echo "${HUB_UV_SHA256}  ${BUILD_DIR}/uv.tgz" | sha256sum -c -; \
+    tar -xzf "${BUILD_DIR}/uv.tgz" -C "${BUILD_DIR}/uv-extract"; \
+    install -m 0755 "${BUILD_DIR}/uv-extract/uv-x86_64-unknown-linux-gnu/uv" /opt/multi-agent-harness/bin/uv; \
+    export UV_PYTHON_INSTALL_DIR=/opt/multi-agent-harness/python UV_CACHE_DIR="${BUILD_DIR}/uv-cache"; \
     /opt/multi-agent-harness/bin/uv venv -q --python 3.12 --python-preference only-managed /opt/multi-agent-harness/venv; \
-    HUB_WHEEL=$(python -c "from pathlib import Path; from multi_agent_harness.harbor import hubruntime; print(hubruntime.build_wheel(Path('/tmp'), Path('/opt/ge/multi-agent-harness')))"); \
+    HUB_WHEEL=$(python -c "from pathlib import Path; from multi_agent_harness.harbor import hubruntime; print(hubruntime.build_wheel(Path('/var/cache/ge-hub-build'), Path('/opt/ge/multi-agent-harness')))"); \
     /opt/multi-agent-harness/bin/uv pip install -q --python /opt/multi-agent-harness/venv/bin/python \
       -c /opt/ge/multi-agent-harness/src/multi_agent_harness/harbor/hub-constraints.txt \
       "multi-agent-harness[hub] @ file://${HUB_WHEEL}"; \
-    rm -rf /tmp/hub-uv-cache "${HUB_WHEEL}"; \
     tar -cf /opt/ge/hub-runtime.tar -C / opt/multi-agent-harness; \
-    rm -rf /opt/multi-agent-harness
+    rm -rf "${BUILD_DIR}" /opt/multi-agent-harness
 
 LABEL org.opencontainers.image.title="ge-batch-runner" \
       ge.harbor.commit="${HARBOR_COMMIT}" \

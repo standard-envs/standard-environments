@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -279,8 +280,10 @@ def _checkout_pinned_commit(url: str, commit: str, checkout: Path) -> None:
 def stage_bespokelabs_sandbox_source(out_dir: Path) -> Path:
     """Stage pinned `bespokelabs-sandbox` source without building a wheel."""
     dest = out_dir / "bespokelabs-sandbox"
-    with tempfile.TemporaryDirectory(prefix="ge-bespokelabs-") as scratch:
-        checkout = Path(scratch) / "sandbox-router"
+    scratch = out_dir.parent / f".stage-bespokelabs-{uuid.uuid4().hex[:8]}"
+    scratch.mkdir(parents=True, exist_ok=True)
+    try:
+        checkout = scratch / "sandbox-router"
         _checkout_pinned_commit(
             BESPOKELABS_SANDBOX_URL, BESPOKELABS_SANDBOX_COMMIT, checkout
         )
@@ -293,6 +296,8 @@ def stage_bespokelabs_sandbox_source(out_dir: Path) -> Path:
         dest.mkdir(parents=True, exist_ok=True)
         shutil.copy2(pyproject, dest / "pyproject.toml")
         shutil.copytree(checkout / "src", dest / "src")
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     return dest
 
 
@@ -300,8 +305,10 @@ def stage_multi_agent_harness_source(out_dir: Path) -> Path:
     """Stage the pinned `multi-agent-harness` checkout tree for editable `.pth` import
     and `hubruntime.build_wheel()`."""
     dest = out_dir / "multi-agent-harness"
-    with tempfile.TemporaryDirectory(prefix="ge-mah-") as scratch:
-        checkout = Path(scratch) / "mac-bench"
+    scratch = out_dir.parent / f".stage-mah-{uuid.uuid4().hex[:8]}"
+    scratch.mkdir(parents=True, exist_ok=True)
+    try:
+        checkout = scratch / "mac-bench"
         _checkout_pinned_commit(
             MULTI_AGENT_HARNESS_URL, MULTI_AGENT_HARNESS_COMMIT, checkout
         )
@@ -315,6 +322,8 @@ def stage_multi_agent_harness_source(out_dir: Path) -> Path:
                 f"{MULTI_AGENT_HARNESS_SUBDIR}/"
             )
         shutil.copytree(src_dir, dest)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
     return dest
 
 

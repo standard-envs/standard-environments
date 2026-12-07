@@ -153,17 +153,18 @@ def _start_http_in_sandbox(sb: Any, port: int, body: str) -> None:
         "class S(socketserver.ThreadingTCPServer):\n"
         "    allow_reuse_address = True\n"
         f"srv = S(('0.0.0.0', {port}), H)\n"
-        f"with open('/tmp/srv_{port}.fifo', 'w') as ready:\n"
+        f"with open('/run/ge-probe-{port}.fifo', 'w') as ready:\n"
         "    ready.write('READY\\n')\n"
         "srv.serve_forever()\n"
     )
-    sb.write_file(f"/tmp/srv_{port}.py", script)
+    sb.write_file(f"/run/ge-probe-{port}.py", script)
     start = sb.execute_command(
-        f"rm -f /tmp/srv_{port}.fifo && mkfifo /tmp/srv_{port}.fifo; "
-        f"nohup python3 /tmp/srv_{port}.py >/tmp/srv_{port}.log 2>&1 </dev/null & "
-        f"timeout 5 head -n 1 /tmp/srv_{port}.fifo >/dev/null && "
+        f"rm -f /run/ge-probe-{port}.fifo && mkfifo /run/ge-probe-{port}.fifo; "
+        f"nohup python3 /run/ge-probe-{port}.py "
+        f">/run/ge-probe-{port}.log 2>&1 </dev/null & "
+        f"timeout 5 head -n 1 /run/ge-probe-{port}.fifo >/dev/null && "
         f"curl -fsS -m 1 http://127.0.0.1:{port}/healthz >/dev/null || "
-        f"{{ cat /tmp/srv_{port}.log >&2; exit 1; }}"
+        f"{{ cat /run/ge-probe-{port}.log >&2; exit 1; }}"
     )
     if start.exit_code != 0:
         raise RuntimeError(
