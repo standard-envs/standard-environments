@@ -12,3 +12,17 @@
   status: unknown
   method: "Dependency-only: searched okf/research/litellm-runtime-route-inventory.md for litellm_image, litellm-proxy, 7975c4d3, pydantic, and fastapi (0 matches); the runtime route inventory is unchanged. The body was not re-read."
   details: "Updated litellm_image digest in infra/litellm/gcp/variables.tf for F-litellm-pydantic-cves."
+- note: "okf/architectures/network-topology.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-07T03:51:56.716996Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/architectures/network-topology.md for litellm, fastapi, and pydantic; only the Cloud Run service names ge-litellm-poc and ge-litellm-poc-runtime appear (lines 67-68) with no image or overlay package details. The rest of the note was not re-read."
+  details: "Updated the litellm-proxy image row in infra/gcpbatch/README.md to name all five overlaid packages."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "agent9/fix-litellm-pydantic-cves"
+  at: "2026-12-07T03:51:57.957213Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/benchmark-onboarding.md for litellm, fastapi, and pydantic; zero matches in the body (only a historical verification note on line 20). The rest of the note was not re-read."
+  details: "Updated the litellm-proxy image row in infra/gcpbatch/README.md to name all five overlaid packages."
