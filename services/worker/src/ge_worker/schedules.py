@@ -79,6 +79,10 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
             reconcile,
             "reconcile_remote_lanes",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
+            # Only WorkOS deletions and revocations stay in this 300 s reconcile because
+            # they revoke access; pending invitations sync at start, on invitation
+            # webhooks/owner writes, and expire at expires_at, while profiles fill at
+            # sign-in, start, and user.updated (Code rule 10: no periodic polling).
             "Re-sends revoke and delete wakes, catches up lost WorkOS deletion and "
             "revocation webhooks, wakes syncs, seals missed reviews and "
             "builds, wakes local exits and held heads, repairs missed campaign cells "
