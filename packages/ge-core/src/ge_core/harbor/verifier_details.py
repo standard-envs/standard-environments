@@ -434,14 +434,20 @@ def detail_format(verifier_dir: TaskPath) -> VerifierDetailFormat | None:
 
 
 def collect_verifier_details(
-    verifier_dir: TaskPath, *, task_dir: TaskPath | None
+    verifier_dir: TaskPath,
+    *,
+    task_dir: TaskPath | None,
+    root: TaskPath | None = None,
 ) -> dict[str, Any] | None:
     """RewardKit-shaped details, or None when the grader wrote no details file."""
+    if isinstance(verifier_dir, Path) and verifier_dir.is_symlink():
+        raise InvalidVerifierDetails(f"verifier directory is a link: {verifier_dir}")
     row = detail_format(verifier_dir)
     if row is None:
         return None
     path = verifier_dir / row.filename
-    document = _read_json(path, MAX_DETAILS_BYTES, root=verifier_dir)
+    read_root = root if root is not None else verifier_dir
+    document = _read_json(path, MAX_DETAILS_BYTES, root=read_root)
     if document is None:
         raise InvalidVerifierDetails(f"unreadable verifier details at {path}")
     companion = (

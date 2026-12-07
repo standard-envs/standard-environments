@@ -1,14 +1,19 @@
-"""Red-first tests for symlink- and FIFO-safe GE Harbor readers (PR B)."""
+"""Tests for symlink-, socket-, and FIFO-safe GE Harbor readers (PR B)."""
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import signal
+import socket
+import tempfile
 from pathlib import Path
 
 import pytest
 
+from ge_core.gcp_batch.usage import verifier_timeouts
+from ge_core.harbor import batch_evidence
 from ge_core.harbor.attempt_outcome import (
     collect_agent_final_message,
     collect_agent_model_call_evidence,
@@ -21,6 +26,12 @@ from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     read_reward_errors,
 )
+from ge_core.harbor.safe_read import (
+    ConfinedReadRefusedError,
+    open_confined_bytes,
+    read_confined_bytes,
+    read_confined_text,
+)
 from ge_core.harbor.verifier_details import (
     VERIFIER_DETAIL_FORMATS,
     InvalidVerifierDetails,
@@ -29,6 +40,7 @@ from ge_core.harbor.verifier_details import (
 
 
 def _outside(tmp_path: Path, name: str, content: str) -> tuple[Path, Path]:
+    """Create a host file outside the trial directory."""
     outside_dir = tmp_path / "outside"
     outside_dir.mkdir(exist_ok=True)
     secret = outside_dir / name
@@ -41,7 +53,10 @@ class _HangTimeout(BaseException):
 
 
 def _with_alarm(seconds: int, message: str, fn):
+    """Run *fn* under SIGALRM so a blocking FIFO open fails fast."""
+
     def _handler(_signum, _frame):
+        """Raise ``_HangTimeout`` when SIGALRM fires."""
         raise _HangTimeout(message)
 
     old = signal.signal(signal.SIGALRM, _handler)
@@ -56,6 +71,7 @@ def _with_alarm(seconds: int, message: str, fn):
 def test_attempt_outcome_readers_refuse_symlinks_parent_links_and_fifos(
     tmp_path: Path,
 ) -> None:
+    """Attempt-outcome readers return None on links, linked parents, and FIFOs."""
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
@@ -78,7 +94,6 @@ def test_attempt_outcome_readers_refuse_symlinks_parent_links_and_fifos(
         ),
     )
 
-    # Leaf symlinks
     t1 = tmp_path / "t1"
     (t1 / "verifier").mkdir(parents=True)
     (t1 / "agent").mkdir(parents=True)
@@ -89,7 +104,6 @@ def test_attempt_outcome_readers_refuse_symlinks_parent_links_and_fifos(
     assert collect_agent_final_message(t1) is None
     assert collect_agent_model_call_evidence(t1) == (None, None)
 
-    # Symlinked parent directories
     t2 = tmp_path / "t2"
     t2.mkdir()
     (outside_dir / "test-stdout.txt").write_text("LEAKED_PARENT_STDOUT\n")
@@ -101,7 +115,6 @@ def test_attempt_outcome_readers_refuse_symlinks_parent_links_and_fifos(
     assert collect_agent_final_message(t2) is None
     assert collect_agent_model_call_evidence(t2) == (None, None)
 
-    # FIFOs must not hang
     t3 = tmp_path / "t3"
     (t3 / "verifier").mkdir(parents=True)
     (t3 / "agent").mkdir(parents=True)
@@ -134,6 +147,7 @@ def test_attempt_outcome_readers_refuse_symlinks_parent_links_and_fifos(
 def test_reward_errors_refuses_symlinks_dangling_links_and_fifos_with_named_error(
     tmp_path: Path,
 ) -> None:
+    """Reward-error sidecar links and FIFOs raise InvalidRewardErrors."""
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
@@ -143,76 +157,81 @@ def test_reward_errors_refuses_symlinks_dangling_links_and_fifos_with_named_erro
         json.dumps({"reward": {"status": "errored", "error": "LEAKED_HOST_ERR"}}),
     )
 
-    # Live symlink -> InvalidRewardErrors (never reads host file)
     t1 = tmp_path / "t1"
     (t1 / "verifier").mkdir(parents=True)
     (t1 / "verifier" / "reward-errors.json").symlink_to(secret)
     with pytest.raises(InvalidRewardErrors):
         read_reward_errors(t1 / "verifier" / "reward-errors.json")
-    collected1 = collect_reward_errors(t1)
-    assert INVALID_REWARD_DIMENSION in collected1
+    assert INVALID_REWARD_DIMENSION in collect_reward_errors(t1)
 
-    # Dangling symlink -> InvalidRewardErrors (never looks missing!)
     t2 = tmp_path / "t2"
     (t2 / "verifier").mkdir(parents=True)
     (t2 / "verifier" / "reward-errors.json").symlink_to(tmp_path / "missing.json")
     with pytest.raises(InvalidRewardErrors):
         read_reward_errors(t2 / "verifier" / "reward-errors.json")
-    collected2 = collect_reward_errors(t2)
-    assert INVALID_REWARD_DIMENSION in collected2
+    assert INVALID_REWARD_DIMENSION in collect_reward_errors(t2)
 
-    # FIFO -> InvalidRewardErrors without hanging
     t3 = tmp_path / "t3"
     (t3 / "verifier").mkdir(parents=True)
     os.mkfifo(t3 / "verifier" / "reward-errors.json")
 
     def _read_fifo() -> None:
+        """Assert reading a FIFO sidecar raises InvalidRewardErrors."""
         with pytest.raises(InvalidRewardErrors):
             read_reward_errors(t3 / "verifier" / "reward-errors.json")
 
     _with_alarm(2, "read_reward_errors hung on FIFO", _read_fifo)
 
 
-def test_verifier_details_refuses_symlinks_dangling_links_and_fifos_with_named_error(
+def test_verifier_details_refuses_symlinks_linked_dirs_dangling_and_fifos(
     tmp_path: Path,
 ) -> None:
+    """Verifier details refuse links, symlinked verifier dirs, dangling links, FIFOs."""
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
     filename = VERIFIER_DETAIL_FORMATS[0].filename
-    _, secret = _outside(
-        tmp_path, "details.json", json.dumps({"reward": {"score": 1.0}})
+    outside_dir, secret = _outside(
+        tmp_path, filename, json.dumps({"reward": {"score": 1.0}})
     )
 
-    # Live symlink -> InvalidVerifierDetails (never reads host file, never None)
     v1 = tmp_path / "v1"
     v1.mkdir()
     (v1 / filename).symlink_to(secret)
     with pytest.raises(InvalidVerifierDetails):
         collect_verifier_details(v1, task_dir=None)
 
-    # Dangling symlink -> InvalidVerifierDetails (never looks absent!)
     v2 = tmp_path / "v2"
     v2.mkdir()
     (v2 / filename).symlink_to(tmp_path / "does-not-exist.json")
     with pytest.raises(InvalidVerifierDetails):
         collect_verifier_details(v2, task_dir=None)
 
-    # FIFO -> InvalidVerifierDetails without hanging
     v3 = tmp_path / "v3"
     v3.mkdir()
     os.mkfifo(v3 / filename)
 
     def _read_fifo() -> None:
+        """Assert reading a FIFO details file raises InvalidVerifierDetails."""
         with pytest.raises(InvalidVerifierDetails):
             collect_verifier_details(v3, task_dir=None)
 
     _with_alarm(2, "collect_verifier_details hung on FIFO", _read_fifo)
 
+    # Symlinked verifier/ directory itself must also raise InvalidVerifierDetails.
+    t4 = tmp_path / "t4"
+    t4.mkdir()
+    (t4 / "verifier").symlink_to(outside_dir)
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(t4 / "verifier", task_dir=None)
+    with pytest.raises(InvalidVerifierDetails):
+        collect_verifier_details(t4 / "verifier", task_dir=None, root=t4)
+
 
 def test_regrade_policy_collection_failed_refuses_symlink_and_fifo_manifest(
     tmp_path: Path,
 ) -> None:
+    """Regrade manifest checks fail closed on links, linked parents, and FIFOs."""
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
@@ -221,25 +240,21 @@ def test_regrade_policy_collection_failed_refuses_symlink_and_fifo_manifest(
     valid_manifest = json.dumps([convention_row()])
     outside_dir, secret = _outside(tmp_path, "manifest.json", valid_manifest)
 
-    # Sanity check: regular valid manifest passes (collection_failed is False)
     t_ok = tmp_path / "t_ok"
     (t_ok / "artifacts").mkdir(parents=True)
     (t_ok / "artifacts" / "manifest.json").write_text(valid_manifest, encoding="utf-8")
     assert collection_failed(t_ok) is False
 
-    # Leaf symlink to valid outside manifest must fail closed (return True)
     t1 = tmp_path / "t1"
     (t1 / "artifacts").mkdir(parents=True)
     (t1 / "artifacts" / "manifest.json").symlink_to(secret)
     assert collection_failed(t1) is True
 
-    # Symlinked artifacts/ dir must fail closed (return True)
     t2 = tmp_path / "t2"
     t2.mkdir()
     (t2 / "artifacts").symlink_to(outside_dir)
     assert collection_failed(t2) is True
 
-    # FIFO at manifest.json must fail closed without hanging
     t3 = tmp_path / "t3"
     (t3 / "artifacts").mkdir(parents=True)
     os.mkfifo(t3 / "artifacts" / "manifest.json")
@@ -249,23 +264,18 @@ def test_regrade_policy_collection_failed_refuses_symlink_and_fifo_manifest(
     )
 
 
-def test_safe_read_primitives_and_batch_evidence_read_json(
+def test_safe_read_primitives_batch_evidence_and_usage_refuse_links_and_sockets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Confined reads, batch_evidence, and usage refuse links, FIFOs, and sockets."""
     if os.name != "posix":
-        pytest.skip("POSIX symlink/FIFO test")
+        pytest.skip("POSIX symlink/FIFO/socket test")
 
-    import errno
-
-    from ge_core.harbor import batch_evidence
-    from ge_core.harbor.safe_read import (
-        ConfinedReadRefusedError,
-        open_confined_bytes,
-        read_confined_bytes,
-        read_confined_text,
+    outside_dir, secret = _outside(
+        tmp_path,
+        "secret.json",
+        json.dumps({"exception_info": {"exception_type": "VerifierTimeoutError"}}),
     )
-
-    outside_dir, secret = _outside(tmp_path, "secret.json", '{"leaked": true}')
     root = tmp_path / "root"
     (root / "sub").mkdir(parents=True)
     good = root / "sub" / "good.json"
@@ -283,8 +293,7 @@ def test_safe_read_primitives_and_batch_evidence_read_json(
     assert batch_evidence._read_json(link, root=root) is None
     assert batch_evidence._read_json(linked_parent / "secret.json", root=root) is None
 
-    # _read_present_json treats symlink/parent-link/FIFO as a final None
-    # (never retries forever), while a genuine storage OSError still propagates.
+    # _read_present_json treats symlink/parent-link/FIFO/socket as a final None.
     assert batch_evidence._read_present_json(good, root=root) == {"ok": True}
     assert batch_evidence._read_present_json(link, root=root) is None
     assert (
@@ -300,7 +309,22 @@ def test_safe_read_primitives_and_batch_evidence_read_json(
         is None
     )
 
+    # Bind a Unix domain socket in a short /tmp dir (AF_UNIX 108-byte limit).
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ge-sock-") as sock_tmp:
+        sock_root = Path(sock_tmp)
+        sock_path = sock_root / "s.sock"
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.bind(os.fspath(sock_path))
+            assert batch_evidence._read_present_json(sock_path, root=sock_root) is None
+            with pytest.raises(ConfinedReadRefusedError):
+                read_confined_text(sock_path, root=sock_root)
+        finally:
+            sock.close()
+
+    # Genuine storage OSError still propagates from _read_present_json.
     def _storage_outage(*_args, **_kwargs):
+        """Simulate a retryable storage I/O error."""
         raise OSError(errno.EIO, "storage unreachable")
 
     monkeypatch.setattr(batch_evidence, "read_confined_text", _storage_outage)
@@ -313,3 +337,9 @@ def test_safe_read_primitives_and_batch_evidence_read_json(
         read_confined_text(linked_parent / "secret.json", root=root)
     with pytest.raises(IsADirectoryError), open_confined_bytes(root / "sub", root=root):
         pass
+
+    # gcp_batch.usage.verifier_timeouts refuses symlinked result.json.
+    job_out = tmp_path / "job_out"
+    (job_out / "t1").mkdir(parents=True)
+    (job_out / "t1" / "result.json").symlink_to(secret)
+    assert verifier_timeouts(job_out) == 0

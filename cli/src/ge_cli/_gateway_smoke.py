@@ -31,7 +31,7 @@ from ge_core.harbor.harness_registry import (
 )
 from ge_core.harbor.safe_read import (
     ConfinedReadRefusedError,
-    read_confined_bytes,
+    open_confined_bytes,
     read_confined_text,
 )
 from ge_core.models.model_shapes import is_self_hosted_judge_route
@@ -159,11 +159,15 @@ def _scrub_secrets(root: Path, secrets: Sequence[str]) -> list[str]:
     return dropped
 
 
+_TRIAL_SUBDIRS = frozenset({"agent", "artifacts", "steps", "verifier"})
+
+
 def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
     """Copy regular files under *src_root* to *dst_root*, skipping links/specials."""
     skipped: list[str] = []
 
     def _copy_dir(src_dir: Path, dst_dir: Path) -> None:
+        """Recursively stream regular files from *src_dir* into *dst_dir*."""
         dst_dir.mkdir(parents=True, exist_ok=True)
         for entry in sorted(src_dir.iterdir()):
             if entry.name in _CHANNEL_NAMES:
@@ -178,11 +182,16 @@ def _copy_regular_tree(src_root: Path, dst_root: Path) -> list[str]:
                 _copy_dir(entry, target)
             elif stat.S_ISREG(st.st_mode):
                 try:
-                    data = read_confined_bytes(entry, root=src_root)
+                    with open_confined_bytes(entry, root=src_root) as src_stream:
+                        file_stat = os.fstat(src_stream.fileno())
+                        with target.open("wb") as dst_stream:
+                            shutil.copyfileobj(src_stream, dst_stream)
+                    os.chmod(target, stat.S_IMODE(file_stat.st_mode) & 0o777)
+                    os.utime(target, ns=(file_stat.st_atime_ns, file_stat.st_mtime_ns))
                 except ConfinedReadRefusedError:
+                    target.unlink(missing_ok=True)
                     skipped.append(rel)
                     continue
-                target.write_bytes(data)
             else:
                 skipped.append(rel)
 
@@ -198,13 +207,22 @@ def _reject_non_regular_trial_results(job_dir: Path) -> None:
     """Fail if any trial-level ``result.json`` is a symlink or special file."""
     for result_path in sorted(job_dir.rglob("result.json")):
         relative = result_path.relative_to(job_dir)
-        if "steps" in relative.parts or "verifier" in relative.parts:
+        if _TRIAL_SUBDIRS.intersection(relative.parts):
             continue
         st = os.lstat(result_path)
         if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
             raise ValueError(
                 f"gateway smoke record refuses non-regular result.json: {result_path}"
             )
+
+
+def _format_provenance_entry(name: str, secrets: Sequence[str]) -> str:
+    """Redact any secret from an agent-chosen path and escape it for Markdown."""
+    redacted = name
+    for secret in secrets:
+        if secret:
+            redacted = redacted.replace(secret, _REDACTED)
+    return redacted.encode("unicode_escape").decode("ascii").replace("`", "\\`")
 
 
 def record_job(
@@ -255,10 +273,12 @@ def record_job(
             f"finished {payload.get('finished_at')}, "
             f"rewards {rewards}, exception {payload.get('exception_info')}"
         )
-    lines.extend(f"- Dropped (held gateway key material): `{name}`" for name in dropped)
-    lines.extend(
-        f"- Skipped (symlink or non-regular entry): `{name}`" for name in skipped
-    )
+    for name in dropped:
+        entry = _format_provenance_entry(name, secrets)
+        lines.append(f"- Dropped (held gateway key material): `{entry}`")
+    for name in skipped:
+        entry = _format_provenance_entry(name, secrets)
+        lines.append(f"- Skipped (symlink or non-regular entry): `{entry}`")
     (dest / "PROVENANCE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return dest
 

@@ -1,4 +1,4 @@
-"""Red-first tests for symlink- and FIFO-safe retained agent metadata reads (PR B)."""
+"""Tests for symlink- and FIFO-safe retained agent metadata and ingest reads (PR B)."""
 
 from __future__ import annotations
 
@@ -9,11 +9,13 @@ from pathlib import Path
 
 import pytest
 
+from ge_api.services.results import _collect_reward_details, _read_lock_digest
 from ge_api.services.retained_agent_metadata import (
     _atif_document,
     _atif_documents,
     _open_retained_session,
     _steps_without_agent,
+    collect_retained_agent_metrics,
 )
 
 
@@ -22,7 +24,10 @@ class _HangTimeout(BaseException):
 
 
 def _with_alarm(seconds: int, message: str, fn):
+    """Run *fn* under SIGALRM so a blocking FIFO open fails fast."""
+
     def _handler(_signum, _frame):
+        """Raise ``_HangTimeout`` when SIGALRM fires."""
         raise _HangTimeout(message)
 
     old = signal.signal(signal.SIGALRM, _handler)
@@ -35,6 +40,7 @@ def _with_alarm(seconds: int, message: str, fn):
 
 
 def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> None:
+    """Retained agent readers refuse symlinks and FIFOs without hanging."""
     if os.name != "posix":
         pytest.skip("POSIX symlink/FIFO test")
 
@@ -63,14 +69,12 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
     secret_session = outside / "s.jsonl"
     secret_session.write_text('{"type":"session_meta"}\n', encoding="utf-8")
 
-    # _atif_document / _atif_documents refuse leaf symlink & FIFO
     agent1 = tmp_path / "t1" / "agent"
     agent1.mkdir(parents=True)
     (agent1 / "trajectory.json").symlink_to(secret_atif)
     assert _atif_document(agent1) is None
     assert list(_atif_documents([agent1])) == [None]
 
-    # _atif_document refuses FIFO without hanging
     agent2 = tmp_path / "t2" / "agent"
     agent2.mkdir(parents=True)
     os.mkfifo(agent2 / "trajectory.json")
@@ -79,13 +83,11 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
         is None
     )
 
-    # _steps_without_agent refuses symlinked result.json
     trial3 = tmp_path / "t3"
     trial3.mkdir()
     (trial3 / "result.json").symlink_to(secret_result)
     assert _steps_without_agent(trial3) == set()
 
-    # _open_retained_session still refuses leaf symlink & FIFO (via shared helper)
     sess_link = agent1 / "s.jsonl"
     sess_link.symlink_to(secret_session)
     with pytest.raises(OSError), _open_retained_session(sess_link):
@@ -95,7 +97,81 @@ def test_retained_agent_metadata_refuses_symlinks_and_fifos(tmp_path: Path) -> N
     os.mkfifo(sess_fifo)
 
     def _open_fifo() -> None:
+        """Assert opening a FIFO retained session raises OSError."""
         with pytest.raises(OSError), _open_retained_session(sess_fifo):
             pass
 
     _with_alarm(2, "_open_retained_session hung on FIFO", _open_fifo)
+
+
+def test_symlinked_step_keeps_coverage_incomplete_and_does_not_fallback(
+    tmp_path: Path,
+) -> None:
+    """A symlinked step agent leaves totals incomplete and never falls back to root."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    valid_atif = json.dumps(
+        {
+            "agent": {"name": "codex", "model_name": "m"},
+            "final_metrics": {
+                "total_prompt_tokens": 100,
+                "total_completion_tokens": 25,
+                "total_cached_tokens": 0,
+            },
+            "steps": [],
+        }
+    )
+    (outside / "trajectory.json").write_text(valid_atif, encoding="utf-8")
+
+    # Step a is regular, step b/agent is symlinked: total_prompt_tokens must NOT
+    # be reported as complete (100) while step b is unreadable.
+    trial1 = tmp_path / "trial1"
+    (trial1 / "steps" / "a" / "agent").mkdir(parents=True)
+    (trial1 / "steps" / "a" / "agent" / "trajectory.json").write_text(
+        valid_atif, encoding="utf-8"
+    )
+    (trial1 / "steps" / "b").mkdir(parents=True)
+    (trial1 / "steps" / "b" / "agent").symlink_to(outside)
+
+    summary1 = collect_retained_agent_metrics(trial1)
+    assert summary1 is not None
+    assert len(summary1["trajectories"]) == 2
+    assert summary1.get("total_prompt_tokens") is None
+
+    # Every step symlinked must NOT fall back to root agent/trajectory.json.
+    trial2 = tmp_path / "trial2"
+    (trial2 / "agent").mkdir(parents=True)
+    (trial2 / "agent" / "trajectory.json").write_text(valid_atif, encoding="utf-8")
+    (trial2 / "steps").mkdir(parents=True)
+    (trial2 / "steps" / "only").symlink_to(outside)
+
+    summary2 = collect_retained_agent_metrics(trial2)
+    assert summary2 is not None
+    assert summary2.get("total_prompt_tokens") is None
+
+
+def test_results_ingest_helpers_refuse_symlinks(tmp_path: Path) -> None:
+    """Ingest helpers refuse symlinked verifier dirs and lock.json files."""
+    if os.name != "posix":
+        pytest.skip("POSIX symlink test")
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "reward-details.json").write_text(
+        json.dumps({"reward": {"score": 1.0}}), encoding="utf-8"
+    )
+    secret_lock = outside / "lock.json"
+    secret_lock.write_text(
+        json.dumps({"task": {"digest": "sha256:" + ("a" * 64)}}), encoding="utf-8"
+    )
+
+    trial = tmp_path / "trial"
+    trial.mkdir()
+    (trial / "verifier").symlink_to(outside)
+    (trial / "lock.json").symlink_to(secret_lock)
+
+    assert _collect_reward_details(trial) == {}
+    assert _read_lock_digest(trial / "lock.json") is None

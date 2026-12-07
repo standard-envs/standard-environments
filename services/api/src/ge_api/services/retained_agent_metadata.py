@@ -135,28 +135,29 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
 
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     """Bound expected step agents before choosing a single root fallback."""
+    steps_root = trial_dir / "steps"
+    if isinstance(steps_root, Path) and steps_root.is_symlink():
+        return []
     try:
         entries = list(islice(_step_entries(trial_dir), _MAX_RETAINED_STEP_ENTRIES + 1))
     except OSError:
         return []
     if len(entries) > _MAX_RETAINED_STEP_ENTRIES:
         return []
+    # Keep symlinked step directories in the expected list so complete_metrics
+    # sees incomplete coverage rather than summing only the unlinked subset or
+    # falling back to root agent/; readers still refuse to traverse them.
     steps = [
         path
         for path in sorted(entries)
-        if not (isinstance(path, Path) and path.is_symlink()) and path.is_dir()
+        if (isinstance(path, Path) and path.is_symlink()) or path.is_dir()
     ]
     if steps:
         skipped = _steps_without_agent(trial_dir)
-        return [
-            step / "agent"
-            for step in steps
-            if step.name not in skipped
-            and not (isinstance(step / "agent", Path) and (step / "agent").is_symlink())
-        ]
+        return [step / "agent" for step in steps if step.name not in skipped]
     root = trial_dir / "agent"
     if isinstance(root, Path) and root.is_symlink():
-        return []
+        return [root]
     return [root] if root.is_dir() else []
 
 
@@ -207,8 +208,17 @@ def _open_retained_session(path: TaskPath) -> Iterator[TextIO]:
         yield stream
 
 
+def _local_agent_dir_is_linked(agent_dir: TaskPath) -> bool:
+    """True when a local agent dir or its step parent is a symlink."""
+    return isinstance(agent_dir, Path) and (
+        agent_dir.is_symlink() or agent_dir.parent.is_symlink()
+    )
+
+
 def _atif_document(agent_dir: TaskPath) -> Mapping[str, Any] | None:
     """Read one bounded retained trajectory without trusting its shape."""
+    if _local_agent_dir_is_linked(agent_dir):
+        return None
     path = agent_dir / "trajectory.json"
     try:
         with open_confined_bytes(path, root=agent_dir) as stream:
@@ -225,15 +235,16 @@ def _atif_documents(agents: list[TaskPath]) -> Iterator[Mapping[str, Any] | None
     """Bound all retained step trajectories before parsing any of their payloads."""
     remaining = _MAX_ATIF_BYTES
     for agent in agents:
+        if _local_agent_dir_is_linked(agent):
+            continue
         path = agent / "trajectory.json"
         try:
-            with open_confined_bytes(path, root=agent) as stream:
-                size = (
-                    path.stat().st_size
-                    if isinstance(path, ManifestPath)
-                    else os.fstat(stream.fileno()).st_size
-                )
-            remaining -= size
+            if isinstance(path, ManifestPath):
+                if path.is_file():
+                    remaining -= path.stat().st_size
+            else:
+                with open_confined_bytes(path, root=agent) as stream:
+                    remaining -= os.fstat(stream.fileno()).st_size
         except OSError:
             continue
         if remaining < 0:
@@ -256,6 +267,8 @@ def _session_metrics(
         if session_budget is not None
         else _RetainedSessionBudget.create()
     )
+    if _local_agent_dir_is_linked(agent_dir):
+        return {}
     if budget.remaining_files <= 0 or budget.remaining_bytes <= 0:
         return {}
     if paths is None:
@@ -274,17 +287,21 @@ def _session_metrics(
         latest = None
         session_id = path.name
         try:
-            with _open_retained_session(path) as session:
-                size = (
-                    path.stat().st_size
-                    if isinstance(path, ManifestPath)
-                    else os.fstat(session.fileno()).st_size
-                )
+            if isinstance(path, ManifestPath):
+                size = path.stat().st_size
                 if size > budget.remaining_bytes:
                     budget.remaining_bytes = 0
                     invalid_usage = True
                     break
                 budget.remaining_bytes -= size
+            with _open_retained_session(path) as session:
+                if not isinstance(path, ManifestPath):
+                    size = os.fstat(session.fileno()).st_size
+                    if size > budget.remaining_bytes:
+                        budget.remaining_bytes = 0
+                        invalid_usage = True
+                        break
+                    budget.remaining_bytes -= size
                 for line in session:
                     try:
                         event = json.loads(line)

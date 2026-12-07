@@ -88,6 +88,12 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
                     raise ConfinedReadRefusedError(
                         errno.ELOOP, f"{path} is a link", os.fspath(path)
                     ) from exc
+                if exc.errno == errno.ENXIO:
+                    raise ConfinedReadRefusedError(
+                        errno.ENXIO,
+                        f"{path} is not a regular file",
+                        os.fspath(path),
+                    ) from exc
                 raise
         finally:
             os.close(cur_fd)
@@ -101,6 +107,12 @@ def _open_local_confined_fd(path: Path, *, root: Path | None) -> int:
             if exc.errno == errno.ELOOP:
                 raise ConfinedReadRefusedError(
                     errno.ELOOP, f"{path} is a link", os.fspath(path)
+                ) from exc
+            if exc.errno == errno.ENXIO:
+                raise ConfinedReadRefusedError(
+                    errno.ENXIO,
+                    f"{path} is not a regular file",
+                    os.fspath(path),
                 ) from exc
             raise
 
@@ -167,6 +179,8 @@ def open_confined_text(
 
 def read_confined_bytes(path: TaskPath, *, root: TaskPath | None = None) -> bytes:
     """Read raw bytes from *path*, refusing local symlinks and special files."""
+    if isinstance(path, Path) and type(path).read_bytes is not Path.read_bytes:
+        return path.read_bytes()
     with open_confined_bytes(path, root=root) as stream:
         return stream.read()
 
@@ -179,6 +193,8 @@ def read_confined_text(
     errors: str = "strict",
 ) -> str:
     """Read text from *path*, refusing local symlinks and special files."""
+    if isinstance(path, Path) and type(path).read_text is not Path.read_text:
+        return path.read_text(encoding=encoding, errors=errors)
     with open_confined_text(
         path, root=root, encoding=encoding, errors=errors
     ) as stream:

@@ -16,6 +16,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from ge_core.harbor.regrade_policy import agent_outputs_recorded, collection_lost
+from ge_core.harbor.safe_read import read_confined_text
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +104,12 @@ def verifier_timeouts(job_output: Path) -> int:
     # null, so a scalar or list here is no shape Harbor produces.
     for result in job_output.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
-            info = json.loads(result.read_text()).get("exception_info") or {}
+            info = (
+                json.loads(read_confined_text(result, root=job_output)).get(
+                    "exception_info"
+                )
+                or {}
+            )
             found += info.get("exception_type") == "VerifierTimeoutError"
     return found
 
@@ -115,7 +121,7 @@ def agent_output_counts(job_output: Path) -> tuple[int, int]:
     for result in job_output.glob("*/result.json"):
         trials += 1
         with contextlib.suppress(OSError, ValueError):
-            recorded = json.loads(result.read_text())
+            recorded = json.loads(read_confined_text(result, root=job_output))
             without += isinstance(recorded, Mapping) and not agent_outputs_recorded(
                 recorded
             )
@@ -128,7 +134,7 @@ def failed_collection_count(job_output: Path) -> int:
     found = 0
     for result in job_output.glob("*/result.json"):
         with contextlib.suppress(OSError, ValueError):
-            recorded = json.loads(result.read_text())
+            recorded = json.loads(read_confined_text(result, root=job_output))
             # Review finding shown invalid: only the split agent phase reads this count
             # (`_collection_lost_every_gradable_trial`), and that phase runs with its
             # verifier disabled (`_agent_config`), so no verifier exception reaches it.

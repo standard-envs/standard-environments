@@ -34,6 +34,7 @@ from ge_cli import _harbor
 from ge_cli._harbor import InvalidRewardFile
 from ge_core.harbor.errors import classify_exception
 from ge_core.harbor.reward_errors import reward_error_category
+from ge_core.harbor.safe_read import read_confined_text
 from ge_core.harbor.scoring import NoMainScore, main_score
 from ge_core.models.task import (
     RUNG_TARGETS,
@@ -421,7 +422,7 @@ def _trial_exception(trial_dir: Path) -> TrialException | None:
     """
     path = trial_dir / "result.json"
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(read_confined_text(path, root=trial_dir, encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(payload, dict):
