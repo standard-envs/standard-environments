@@ -22,6 +22,8 @@ def _changed(*columns: str) -> str:
     return f"({old}) IS DISTINCT FROM ({new})"
 
 
+# Review: "a cancel or a new retry time sends no notice" was shown invalid: the
+# `job_submissions_look_at` trigger sets `look_at` on either, so `LOOK` covers it.
 #: Each table the dispatcher serves, with the changes to a row that are its work.
 JOB = (_changed("status", "terminal_status", "workflow_run_id"), LOOK, DUE, HELD)
 RUN = (_changed("status", "execution", "deployment"), LOOK)

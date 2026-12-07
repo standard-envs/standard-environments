@@ -36,13 +36,15 @@ import ge_api.db.base as _dbbase
 # SHIM: Settings() needs the private `harbor` fork; deployment defaults to "local".
 _dbbase.get_settings = cast(Any, lambda: types.SimpleNamespace(deployment="local"))
 
-from ge_api.db.session import (  # noqa: E402
-    set_dispatcher_waker,
-    wake_dispatcher_on_commit,
-)
+from ge_api.db.session import wake_dispatcher_on_commit  # noqa: E402
 from ge_api.db.tables import JobSubmission  # noqa: E402
+from ge_api.services.worker_wakes import (  # noqa: E402
+    QUEUE_CHANNEL,
+    worker_wakes,
+)
 from ge_core.ports.runner import RunStatus  # noqa: E402
 from ge_worker import store  # noqa: E402
+from ge_worker.dispatcher_wakes import dispatcher_wakes  # noqa: E402
 from ge_worker.phases import phase_of  # noqa: E402
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow  # noqa: E402
 from ge_worker.workflows.job_workflow import JobWorkflow  # noqa: E402
@@ -111,12 +113,10 @@ async def harbor_ends(job_id: UUID | str) -> None:
         )
         await s.commit()
     await note("exit", job_id, "Harbor exits: look_at = now()")
-    await client.get_workflow_handle("job-dispatcher").signal("wake")
 
 
 async def waker() -> None:
-    """The process's dispatcher waker (worker/main.py): the `wake` signal after a commit
-    that flagged a pass."""
+    """The `wake` signal the control worker sends for each commit's notice."""
     await client.get_workflow_handle("job-dispatcher").signal("wake")
 
 
@@ -436,6 +436,12 @@ async def task_qa() -> int:
     return 0
 
 
+@activity.defn(name="dispatch_trace_conversions")
+async def trace_conversions() -> int:
+    """Convert no traces; the fake dispatcher has none."""
+    return 0
+
+
 ACTIVITIES: list[Callable[..., Any]] = [
     bind,
     state,
@@ -453,6 +459,7 @@ ACTIVITIES: list[Callable[..., Any]] = [
     admit,
     start_plugin_runs,
     task_qa,
+    trace_conversions,
     start_awaiters,
     drain_held_image_handoffs,
     wake_due,
@@ -461,7 +468,7 @@ ACTIVITIES: list[Callable[..., Any]] = [
 
 # ---------------------------------------------------------------- scenarios
 async def submit(**knobs) -> UUID:
-    """What the API does at submit: insert a PENDING row (then wake the dispatcher)."""
+    """What the API does at submit: insert a PENDING row, whose trigger notifies."""
     async with maker() as s:
         job = await store.enqueue(
             s, harbor_job_config={"demo": True}, environment="docker"
@@ -472,7 +479,6 @@ async def submit(**knobs) -> UUID:
         f"[{str(job.job_id)[:4]}] API submit                  "
         "INSERT job_submissions (pending)"
     )
-    await client.get_workflow_handle("job-dispatcher").signal("wake")
     return job.job_id
 
 
@@ -527,9 +533,16 @@ def flush(title: str) -> None:
 async def main() -> None:
     """Run each lifecycle scenario against the time-skipping Temporal server."""
     global client
-    async with await WorkflowEnvironment.start_time_skipping() as env:
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        engine.connect() as listening,
+    ):
         client = env.client
-        set_dispatcher_waker(waker)
+        # worker/main.py: each notice reaches the worker's one listener.
+        driver = (await listening.get_raw_connection()).driver_connection
+        await driver.add_listener(QUEUE_CHANNEL, worker_wakes.receive)
+        worker_wakes.resync()
+        stop = asyncio.Event()
         async with Worker(
             client,
             task_queue=QUEUE,
@@ -542,8 +555,9 @@ async def main() -> None:
                 id="job-dispatcher",
                 task_queue=QUEUE,
             )
-            # The worker's own reconcile nudges the dispatcher every 3 s here, against
-            # schedules.DISPATCHER_NUDGE in production; the demo's retry is only 5 s.
+            wakes = asyncio.create_task(dispatcher_wakes(waker, "local", stop))
+            # The reconcile wakes the dispatcher every 3 s here, against 300 s in
+            # production; the demo's retry is only 5 s.
             await client.start_workflow(
                 ReconcileWorkflow.run,
                 ReconcileInput(
@@ -610,7 +624,6 @@ async def main() -> None:
                 f"[{str(j)[:4]}] API cancel                  "
                 "UPDATE cancel_requested_at = now() (trigger sets look_at)"
             )
-            await client.get_workflow_handle("job-dispatcher").signal("wake")
             await wait_row(j, lambda r: r.status is RunStatus.CANCELLED, "cancel")
             await finished(j)
             flush("4. cancel while running: cancel_requested_at outranks everything")
@@ -657,7 +670,6 @@ async def main() -> None:
                 )
                 await s.commit()
             await note("orphan", j, "reconcile_orphans released")
-            await client.get_workflow_handle("job-dispatcher").signal("wake")
             await wait_row(j, lambda r: r.workflow_run_id is not None, "rebound")
             await harbor_ends(j)  # Harbor finishes for the new chain
             await wait_row(
@@ -680,7 +692,8 @@ async def main() -> None:
                 "attempts =", row.attempts, "(the new chain never re-launched Harbor)"
             )
 
-            set_dispatcher_waker(None)
+            stop.set()
+            await wakes
             await client.get_workflow_handle("reconcile").terminate("demo over")
             await client.get_workflow_handle("job-dispatcher").terminate("demo over")
             async with maker() as s:

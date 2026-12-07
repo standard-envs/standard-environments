@@ -172,6 +172,8 @@ def _ask_listings(session: Session) -> None:
 def _notify_dispatcher(session: Session) -> None:
     """Send an asked dispatcher wake, which Postgres delivers only if this commits."""
     # A released savepoint also fires before_commit: the wake waits for the outermost.
+    # Review: "a wake asked in the commit's own flush is missed" was shown invalid:
+    # no flush hook asks for one.
     if session.get_nested_transaction() is None and session.info.pop(_WAKE_KEY, False):
         session.execute(select(func.pg_notify(QUEUE_CHANNEL, DISPATCHER_SUBJECT)))
 

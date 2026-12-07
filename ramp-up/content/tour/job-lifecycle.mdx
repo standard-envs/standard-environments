@@ -20,7 +20,7 @@ sequenceDiagram
     participant S as JobService (activities)
     participant R as JobRunner (docker or gcpbatch)
     API->>DB: INSERT status=pending, workflow_run_id NULL
-    API-->>D: signal wake (after_commit listener)
+    API-->>D: signal wake (NOTIFY on commit)
     D->>S: dispatch_start_workflows
     S->>J: start_workflow id=job-ID, USE_EXISTING
     J->>S: job_bind
@@ -58,7 +58,7 @@ sequenceDiagram
 
 ### Submit inserts the row
 
-`status=pending`, `orchestration='temporal'`, `workflow_run_id NULL`. An after-commit listener signals `wake`, but that is only a speed-up: the dispatcher also runs every 30 s.
+`status=pending`, `orchestration='temporal'`, `workflow_run_id NULL`. The insert's trigger notifies the control worker, which signals `wake`. The reconcile loop also signals it every 300 s, in case a notice is lost.
 
 ### The dispatcher starts one workflow per row
 
