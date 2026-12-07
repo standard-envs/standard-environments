@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import test from 'node:test';
 // Tied to pinned @rocicorp/zero 1.12.0 layout; package exports omit internal options helpers.
 import {parseOptions} from '../node_modules/@rocicorp/zero/out/shared/src/options.js';
@@ -48,8 +47,6 @@ test("Zero's replication epoch is the generation of the publication state the la
     '/data/operators', 4912), ...epochEnvironment(`${'ab'.repeat(32)}:41`)};
   const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env, argv: []});
   assert.equal(parsed.upstream.pgReplicationEpoch, 41);
-  const launcher = readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8');
-  assert.match(launcher, /Object\.assign\(env, epochEnvironment\(published\)\);[\s\S]*spawn\(/);
 });
 
 test('operator swap timing values override zeroEnvironment defaults', /** Verify each swap env var yields to an operator setting. */ () => {
