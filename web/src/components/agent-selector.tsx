@@ -1599,27 +1599,25 @@ export function AgentSelector({
                 {target.harness}
               </span>
               {pickHarnessVersions && agent.harnessVersions ? (
-                <fieldset className="contents">
-                  <HarnessVersionPicker
-                    harness={target.harness}
-                    admin={capabilities.isAdmin}
-                    devUserId={viewerId}
-                    disabled={targetLocked}
-                    versions={agent.harnessVersions}
-                    value={target.harnessVersion}
-                    pinRequiredFor={pinRequiredFor}
-                    error={versionFallback && rowError
-                      ? rowError.message
-                      : harnessVersionError?.index === index ? harnessVersionError.message : undefined}
-                    onChange={(version) =>
-                      emitTargets(
-                        targets.map((item, itemIndex) =>
-                          itemIndex === index ? withHarnessVersion(item, version) : item,
-                        ),
-                      )
-                    }
-                  />
-                </fieldset>
+                <HarnessVersionPicker
+                  harness={target.harness}
+                  admin={capabilities.isAdmin}
+                  devUserId={viewerId}
+                  disabled={targetLocked}
+                  versions={agent.harnessVersions}
+                  value={target.harnessVersion}
+                  pinRequiredFor={pinRequiredFor}
+                  error={versionFallback && rowError
+                    ? rowError.message
+                    : harnessVersionError?.index === index ? harnessVersionError.message : undefined}
+                  onChange={(version) =>
+                    emitTargets(
+                      targets.map((item, itemIndex) =>
+                        itemIndex === index ? withHarnessVersion(item, version) : item,
+                      ),
+                    )
+                  }
+                />
               ) : null}
               <div data-launch-step="credential" className="grid min-w-0 gap-1">
                 <span className="font-mono text-[10.5px] text-faint">

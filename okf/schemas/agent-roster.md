@@ -797,8 +797,8 @@ A non-owner outside `local` also gets `gateway_models: null`: the launcher offer
 
 ## OpenAPI export and custom benchmarks (2026-09-30)
 
-`openapi.json` gains the custom benchmark, fork and private-version routes and
-`custom_benchmark_id` on run groups. The agent roster's schemas and routes in the
-export are unchanged.
+`openapi.json` includes the custom benchmark, fork and private-version routes and
+`custom_benchmark_id` on run groups. It also declares the admin harness-release refresh
+route; the agent roster schemas are unchanged.
 
 The export also declares [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks), with `AppendOwnedTasks` and `OwnedTaskReference`. Since 2026-10-12 the create body is `CustomBenchmarkCreate`, which may carry `tasks`, a list of `OwnedTaskReference`.

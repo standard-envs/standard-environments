@@ -134,7 +134,6 @@ class WorkerSettings(BaseSettings):
     reconcile_interval_seconds: int = DEFAULT_RECONCILE_INTERVAL_SECONDS
     #: How often the vault orphan sweep runs (`collect_orphaned_secrets`); 0 disables.
     secret_gc_interval_seconds: int = Field(default=7 * 24 * 3600, ge=0)
-    #: How often the harness CLI release catalog re-syncs from npm; 0 disables.
     #: The main VM closes finished jobs' open usage attempts for the billing job.
     usage_close_enabled: bool = False
     #: The `ge-billing` job's export table, `project.dataset.table`; bills that project.

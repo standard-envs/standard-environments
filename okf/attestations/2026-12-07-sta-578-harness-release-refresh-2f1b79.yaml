@@ -72,16 +72,16 @@
   by: "codex/sta-578"
   at: "2026-12-07T17:37:12.453765Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Searched for harness release refresh, refreshHarnessReleases and the added route; existing refresh hits cover endpoint or conversation behavior, not this release catalog. Other sections were not reread."
-  details: "client.ts adds only the harness release refresh request and error label."
+  details: "client.ts adds only the harness release refresh request and error label.\nRetraction: The original entry recorded a search, not a reread; specific source passages are now checked separately."
 - note: "okf/architectures/task-qa.md"
   by: "codex/sta-578"
   at: "2026-12-07T17:37:12.453765Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Searched for harness release refresh, refreshHarnessReleases and the added route; existing refresh hits cover endpoint or conversation behavior, not this release catalog. Other sections were not reread."
-  details: "client.ts adds only the harness release refresh request and error label."
+  details: "client.ts adds only the harness release refresh request and error label.\nRetraction: The original entry recorded a search, not a reread; specific source passages are now checked separately."
 - note: "okf/architectures/in-app-docs.md"
   by: "codex/sta-578"
   at: "2026-12-07T17:37:12.457342Z"
@@ -96,3 +96,45 @@
   status: unknown
   method: "Dependency-only: Searched for harness-release-sync, harness release and platform_models after live-events and temporal notes changed; no changed claim in these notes. Other sections were not reread."
   details: "Only dependent event and schedule notes changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:39.645798Z"
+  kind: reread
+  status: pass
+  method: "Read the recorded replay status passage against hooks.ts withRecordedVersion; complete and error retain recorded status with no phase while running rows remain live. The picker retry helper is separate. Other sections were not reread."
+  details: "No outcome replay behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:40.756881Z"
+  kind: reread
+  status: pass
+  method: "Read the held-round leaderboard progress paragraph against useDatasetLeaderboard in hooks.ts: the held round is in the progress key and reads, and the dataset event invalidates the shared key. Other sections were not reread."
+  details: "The picker retry helper changes no dataset leaderboard read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:41.844808Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load UI mapping passage against client.ts endpointModel wire parsing: load_options maps to loadOptions and its requested and observed values. Other sections were not reread."
+  details: "The client change adds a harness release refresh request, not a Studio model mapping."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:43.115249Z"
+  kind: reread
+  status: pass
+  method: "Read the composer refusal paragraph against conversation.tsx send, task-qa-client.ts qaRequest and client.ts requestErrorDetail: failures retain the request id and show retry guidance. Other sections were not reread."
+  details: "The new Harness releases error subject does not alter Task QA refusals."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:15:29.984104Z"
+  kind: reread
+  status: pass
+  method: "Read the harness version and OpenAPI export passages against the agents refresh route and generated openapi.json path and responses; other sections were not reread."
+  details: "The generated API contract declares the new administrator harness release refresh route."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:26:49.528417Z"
+  kind: reread
+  status: pass
+  method: "Read the registry count and settings-gated row passage against schedules.housekeeping and test_schedules: remote lane reconcile is unconditional; secret GC, plugin renewal and WorkOS identity are gated. Other sections were not reread."
+  details: "The removed harness release schedule leaves three settings-gated rows."

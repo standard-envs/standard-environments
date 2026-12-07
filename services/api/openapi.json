@@ -36947,6 +36947,42 @@
         ]
       }
     },
+    "/agents/harness-releases/{harness}/refresh": {
+      "post": {
+        "description": "Refresh one harness's stored versions for administrators.",
+        "operationId": "refreshHarnessRelease",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "harness",
+            "required": true,
+            "schema": {
+              "title": "Harness",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Harness Release",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/agents/openrouter/models": {
       "get": {
         "description": "Search and page over the full snapshot (ticket 169), not just the\nfirst page already sent to the browser.",
