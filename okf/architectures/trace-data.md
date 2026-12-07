@@ -115,19 +115,18 @@ worker threads), skipping credential-shape refusal per D4 (conversion masks
 before storage and display), whereas `kind: "task"` keeps `member_scan` and
 `check_upload_secrets`. Once storage I/O finishes, finalize locks
 `trace_folders` then `upload_sessions` (matching folder deletion order),
-inserts a `trace_groups` row with `status='uploaded'`, `upload_manifest_digest`,
+and inserts a `trace_groups` row with `status='uploaded'`, `upload_manifest_digest`,
 and `lead_path` (neither field is returned on `TraceGroupRead`; `lead_path`
 preserves uploader lead order for multi-file Antigravity groups across sorted
-CAS manifests), and registers the single wake path in `dispatch_wakes()`
-(`TraceGroup: frozenset({"status"})` in `db/session.py`) with no duplicate
-`pg_notify` trigger so the conversion worker (STA-283, step 5 of STA-172)
-consumes uploaded groups without polling. `UploadSession.kind` loads and binds
+CAS manifests). The insert's trigger (`trace_groups_dispatcher_insert`)
+notifies the job dispatcher in the same commit, so the conversion worker
+(STA-283, step 5 of STA-172) consumes uploaded groups without polling. `UploadSession.kind` loads and binds
 through an `UploadSessionKind` `TypeDecorator` over the text column. Repeat
 finalize returns HTTP 200 with the same `TraceGroupRead`.
 
 ## Trace conversion
 
-When `TraceGroup.status` commits as `uploaded`, `dispatch_wakes()` wakes
+When a `trace_groups` row commits as `uploaded`, its trigger's notice wakes
 `JobDispatcherWorkflow`, whose `dispatch_trace_conversions` pass claims
 unassigned rows for the active deployment (paged in `uploaded_at` order by
 `_PASS_LIMIT`), transitions `uploaded` to `converting`, and starts

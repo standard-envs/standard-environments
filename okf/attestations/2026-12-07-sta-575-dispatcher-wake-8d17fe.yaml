@@ -1,0 +1,28 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/sta-575-dispatcher-wake"
+  at: "2026-12-07T19:54:24.952400Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for dispatcher, nudge, reconcile, wake, 30 s, live-events and temporal-orchestration; no line states when a dispatcher pass runs. Not otherwise re-read."
+  details: "STA-575: the dispatcher is woken by a database notice instead of a 30-second timer, which these notes do not describe."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent1/sta-575-dispatcher-wake"
+  at: "2026-12-07T19:54:24.952400Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for dispatcher, nudge, reconcile, wake, 30 s, live-events and temporal-orchestration; no line states when a dispatcher pass runs. Not otherwise re-read."
+  details: "STA-575: the dispatcher is woken by a database notice instead of a 30-second timer, which these notes do not describe."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent1/sta-575-dispatcher-wake"
+  at: "2026-12-07T19:54:25.997670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for dispatcher, wake, temporal_control, credential_import, expiry backfill and after_commit, and read each matching line; none says who signals the dispatcher. Not otherwise re-read."
+  details: "STA-575: the API no longer signals the dispatcher over Temporal, and the CLI's expiry backfill now notifies it in its own commit."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/sta-575-dispatcher-wake"
+  at: "2026-12-07T19:54:25.997670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for dispatcher, wake, temporal_control, credential_import, expiry backfill and after_commit, and read each matching line; none says who signals the dispatcher. Not otherwise re-read."
+  details: "STA-575: the API no longer signals the dispatcher over Temporal, and the CLI's expiry backfill now notifies it in its own commit."

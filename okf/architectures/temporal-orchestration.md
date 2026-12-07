@@ -365,9 +365,9 @@ quota-waiting rows, with Studio lanes and run-group concurrency allocated
 jointly. Only a row whose workflow
 marked it waiting (`wait_reason` capacity) is admissible. The `mark_waiting`
 commit that makes it admissible asks for a dispatcher pass itself
-(`wake_dispatcher_on_commit`), since `wait_reason` is not a column the commit hook
-watches; without it a pass that ran before the mark left the row to the 30 s
-reconcile nudge. The dispatcher then signals `wake` to each admitted job. A workflow launches only a reservation it
+(`wake_dispatcher_on_commit`), since `wait_reason` is not a column the wake trigger
+reads; without it a pass that ran before the mark would leave the row to the
+reconcile's wake. The dispatcher then signals `wake` to each admitted job. A workflow launches only a reservation it
 just saw admitted; `job_launch` has one attempt, and any other RUNNING row
 without a handle goes through `job_recover_launch`, which adopts a handle, waits
 while the runtime may be live, fails an exhausted row, or requeues it.
@@ -410,15 +410,43 @@ wake that lands on the closing run is still read. A worker that lost its cache r
 wait since the job began: a queued job had held 1,053 events after 36 wakes. The patch id carries the run's wait
 count (`continue-after-wait-v1/<n>`) because `workflow.patched` keeps its first answer per id for the rest of a run:
 a run opened before the change answers `False` for every wait it replays, and the next count's id lets it continue
-at the first wake a new worker handles. An `after_commit` listener in
-`ge_api.db.session` still signals the dispatcher when a row is added or changed, so a pass runs
-at once; it waits for the outermost commit, since a released savepoint also fires `after_commit`,
-and only the outermost rollback drops it. Its table registry (`dispatch_wakes`) names `job_submissions`,
-plugin-run `analyses` and `task_qa_sessions` (a new row, or a changed `status`), and the two
-`preparation_builds` inserts and the `mark_waiting` commit that makes a row admissible ask for the same wake
-directly (`wake_dispatcher_on_commit`). A lost signal
-costs at most one nudge (30 s): the reconcile loop signals the dispatcher itself, and starts the
-`wake_dispatcher` row (signal-with-start) only when no dispatcher is running to take the signal.
+at the first wake a new worker handles.
+
+The commit that gives the dispatcher work wakes it, whichever process or deployment made the
+commit (migration `20261207_dispatcher_wakes`). A trigger on `job_submissions`, `analyses`,
+`task_qa_sessions` and `trace_groups` sends `queue:dispatcher:<deployment>` on
+`ge_worker_queues` inside the writing transaction: a rolled-back write sends nothing, and a
+commit that changes many of one deployment's rows sends one notice. A row with no deployment
+sends the bare `queue:dispatcher:`, which every deployment hears. Every insert notifies. An
+update notifies when:
+
+- a job's `status`, `terminal_status` or `workflow_run_id` changed, or its
+  `placement_held_at` went from empty to set (the run gave up its VM slot);
+- a job's `due_at` changed to a time not past when the transaction began. A past one sends
+  nothing, because its owner writes it back on each wake while a Batch cancel is pending;
+- an analysis's, Task QA chat's or trace group's `status`, `execution` or `deployment` changed;
+- any of the four's `look_at` was set.
+
+The control worker's `dispatcher_wakes` task listens for its own deployment's subject and the
+bare one, and calls `wake_dispatcher` (signal-with-start) on each notice, at start and when its
+listener reconnects, backing off only after a failed call. A change those triggers miss asks in
+its transaction with `wake_dispatcher_on_commit`, which sends the bare subject as the outermost
+transaction commits: the two `preparation_builds` inserts, the `mark_waiting` commit that makes a
+row admissible, a group's pause and resume, and a run whose handle moved to holding no VM or whose
+runner-preparation slot changed.
+
+A lost notice costs at most one reconcile period (300 s by default, never under 60 s): the
+reconcile loop signals the dispatcher itself, and starts the `wake_dispatcher` row
+(signal-with-start) only when no dispatcher is running to take the signal. Six waits have no
+commit that can notify this deployment, so they end on that signal or any earlier pass:
+
+1. a Studio lane freed in Studio's own screen while a job waits for it;
+2. a Studio load lease running out, or the local Docker runner coming back;
+3. Temporal refusing a start or a signal during a pass;
+4. a row or held-image group locked during the pass, whose holder then rolls back;
+5. another deployment freeing a VM slot while this one is at the VM ceiling;
+6. a Batch placement past its deadline.
+
 `TIMERLESS_WAITS` is a deprecated marker: histories from before it no longer replay. Every activity heartbeats, and its heartbeat timeout
 (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
 another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in
@@ -521,8 +549,7 @@ purpose: both stacks share one Batch estate.
 ## Reconcile loop
 
 One long-lived workflow per deployment, `reconcile.<deployment>`, runs every housekeeping row.
-`ReconcileWorkflow` loops on one timer aligned to the 30 s dispatcher nudge; the removed
-`batch-status-sweep` no longer sets a 10 s tick. Each iteration starts the rows whose
+`ReconcileWorkflow` loops on one timer at its shortest row's period, 300 s by default. Each iteration starts the rows whose
 period it crossed since the previous iteration (`ReconcileRow(row id, every_ticks, method)`;
 `every_ticks` rounds down, so a row never runs less often than asked, and a late wake loses no
 period) as `HousekeepingWorkflow` children (id `housekeeping-<row>.<deployment>`, parent close
@@ -534,14 +561,14 @@ delivers as `ChildWorkflowError` with a `CancelledError` cause.
 After the parent continues as new, an abandoned child's failure does not reach the closed run or carry
 into the new one ([Temporal child workflows](https://docs.temporal.io/child-workflows)); that late failure
 gets no warning from the old parent. A row still
-running refuses its second start and is skipped, so a slow row never delays another. Every
-tick (30 s) it also signals the dispatcher directly; a signal that finds no
+running refuses its second start and is skipped, so a slow row never delays another. Once per
+`remote-lane-reconcile` period (300 s by default) it also signals the dispatcher directly; a signal that finds no
 dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts the
 `wake_dispatcher` row, which starts one. The loop reads no database. It continues as new every
-`iterations_per_run` (40, about 20 minutes at 30 s, lowered from 180 on 2026-11-23 after the
+`iterations_per_run` (40, about 3 hours 20 minutes at 300 s, lowered from 180 on 2026-11-23 after the
 2026-11-20 deadlock at event 1577) iterations or when the server suggests it, carrying the last
-tick in its input, so a run's history stays near 560 events (14 per iteration at the default
-rows; it was near 2,500 at 180). The lower count also ends the run once it is reached
+tick in its input, so a run's history stays near 650 events (16 in an iteration that starts one child and
+signals the dispatcher, measured 2026-12-07; it was near 2,500 at 180). The lower count also ends the run once it is reached
 (`reconcile-adopt-iteration-bound`, one marker, and only on that tick), so a deploy does not
 leave the loop to finish the range it started with. A `configure` signal
 sets the bound from its next tick, so a run already open at 180 ends at the new 40 on its next
@@ -742,9 +769,9 @@ chat marks on its own connection first, then cuts the runs in a second transacti
 (`credentials._cut_runs`) that takes only the rows no other transaction holds (`FOR NO KEY
 UPDATE SKIP LOCKED`, the cancel's own lock): a held unlaunched run is refused at launch, a held
 launched one is cancelled by its owner's reconcile, and a failure there is logged without
-undoing the revocation. A writer cannot wake another deployment's workflows. A run it cancels
-there gets a `look_at` from the status trigger, and that deployment's next dispatcher pass
-(nudged every 30 s) wakes it. Its Task QA chats, and plugin runs no write cancelled or
+undoing the revocation. A writer cannot signal another deployment's workflows. A run it cancels
+there gets a `look_at` from the status trigger, and the same commit notifies that deployment's
+dispatcher, whose pass wakes it. Its Task QA chats, and plugin runs no write cancelled or
 marked, wait for `remote-lane-reconcile` (`JobActivities.reconcile_remote_lanes`), which
 runs `recover_local` (`mark_revoked_runs` for its own deployment, then the `exited`,
 `deleted` and `held` steps, signalling what they find) as an isolated step before
@@ -770,9 +797,9 @@ status changes with no message are still found by the remote-lane reconcile
 Four writes that end a person's or credential's access set `look_at` on the live rows each
 reaches that this stack owns (`deployment`), in the write's own transaction
 (`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A write
-marks no other stack's row, because only this stack's dispatcher is signalled; a foreign run a
-revocation cancels gets its `look_at` from the status trigger, and its owner's next dispatcher
-pass wakes it. The four writes: a tombstone page marks the plugin runs and Task QA chats its
+marks no other stack's row; a foreign run a revocation cancels gets its `look_at` from the
+status trigger, and the same commit notifies its owner's dispatcher, whose pass wakes it. The
+four writes: a tombstone page marks the plugin runs and Task QA chats its
 deleted accounts submitted, own or pay for; a credential revoke marks the plugin runs and
 chats using that credential; a plugin settings save marks the chats on that plugin; a role
 change marks the chats that user owns. Probe rejection marks chats in a savepoint on its

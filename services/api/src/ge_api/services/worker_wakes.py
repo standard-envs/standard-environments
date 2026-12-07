@@ -10,7 +10,7 @@ from typing import Any
 
 LIVE_CHANNEL = "ge_live_changes"
 QUEUE_CHANNEL = "ge_worker_queues"
-#: A dispatcher notice ends in its deployment; one that ends here is every one's.
+#: A dispatcher notice adds its deployment after this; one that adds none wakes all.
 DISPATCHER_SUBJECT = "queue:dispatcher:"
 
 

@@ -176,8 +176,8 @@ survive the restart; activities in flight retry after their heartbeat timeout.
   folded `orphans` step (`reconcile_orphans`) of `remote-lane-reconcile` clears the row's `workflow_run_id` at the reconcile interval (300 s default)
   and the dispatcher starts a new one from the row.
 - `temporal workflow describe -w reconcile.<deployment>` shows the deployment's one
-  reconcile loop; terminating it stops every housekeeping sweep and the dispatcher's 30 s
-  nudge until the next worker start signal-with-starts it again. A single sweep is turned off
+  reconcile loop; terminating it stops every housekeeping sweep and the dispatcher's recovery
+  wake until the next worker start signal-with-starts it again. A single sweep is turned off
   by its setting, since `schedules.housekeeping` is the registry the loop runs.
 - An `analyze-rebuild-<kind>-<owner>` run whose workflow tasks still time out once the worker's
   load has settled cannot replay its history and never recovers. `TemporalReportedProblems` then

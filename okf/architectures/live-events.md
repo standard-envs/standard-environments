@@ -1191,10 +1191,9 @@ authorization and durable evidence rules.
    transaction and asks for a dispatcher wake. A full pass at startup or on that wake
    drains the asks under each group's lock before due delivery; it arms an unarmed
    head now and leaves an armed head untouched. A busy group or row-locked head keeps
-   its asks for a later pass while other groups proceed; a successful release wakes
-   the dispatcher after commit. The existing reconcile wake recovers a lost signal;
-   under default settings its tick is 30 s; the interval follows the reconcile tick
-   and is 60 s when its shortest configured row is 60 s.
+   its asks for a later pass while other groups proceed; a successful release notifies
+   the dispatcher in its own commit. The reconcile's wake recovers a lost notice, once
+   per reconcile period (300 s by default, never under 60 s).
    Normal cancellation transfers the timer atomically and adds no probe here; after
    a crash the committed ask arms an unarmed successor on a dispatcher pass. A departure
    without an ask relies on startup recovery.
@@ -1299,10 +1298,9 @@ authorization and durable evidence rules.
     the live sessions with `ge_api.services.task_qa_expiry.mark_expiring_sessions`, which writes a
     fresh `look_at` (`clock_timestamp()`) even over a pending one: a wake that delivered the
     pending look before the import committed read no expiry, and the dispatcher clears a
-    look only while it still equals the one delivered. The import then
-    asks a dispatcher wake on commit, and `wake_due` signals each marked session. In
-    `ge credentials import`, which has no dispatcher waker, the reconcile's dispatcher nudge
-    runs that pass, within one nudge period. A secret replace (`replace_credential_secret`)
+    look only while it still equals the one delivered. Each mark's
+    commit notifies the dispatcher, from `ge credentials import` as from the API, and
+    `wake_due` signals each marked session. A secret replace (`replace_credential_secret`)
     marks nothing: it stores `_row_expiry`, which is None for every sign-in a conversation
     can run on that is never refreshed, so it can only clear an expiry, and a deadline armed
     before that clear polls, finds no expiry and keeps the conversation. Since 2026-11-21
@@ -1346,9 +1344,9 @@ authorization and durable evidence rules.
   both streams' one-second batch hold are marked allowed waits.
 - `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
-  one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
-  registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has one unconditional row and one settings-gated row.
+  one recurring timer: its tick is its shortest row's period (300 s by default), and it
+  starts the registry rows whose periods it crossed as `HousekeepingWorkflow` children
+  without awaiting them. The registry has one unconditional row and one settings-gated row.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `workos_deletions` via
   `reconcile_workos_deletions`, `workos_revocations` via `reconcile_workos_revocations`
@@ -1383,9 +1381,9 @@ authorization and durable evidence rules.
   then marks and cancels, in a second transaction that cannot undo them, the queued runs no
   other transaction holds (`FOR NO KEY UPDATE SKIP LOCKED`). A held run stays queued: an
   unlaunched one is refused at launch, and a launched one waits for its owner's reconcile.
-  Neither cancel is limited to the writer's deployment, but a writer marks and signals only
-  its own. A run cancelled on another deployment gets its `look_at` from the status trigger,
-  and that deployment's next dispatcher pass (nudged every 30 s) wakes it. Before this
+  Neither cancel is limited to the writer's deployment, but a writer marks only its own
+  rows. A run cancelled on another deployment gets its `look_at` from the status trigger,
+  and the same commit notifies that deployment's dispatcher, whose pass wakes it. Before this
   change a deployment's 10 s row found the chats and inactive people another stack's write
   had ended; now `remote-lane-reconcile` runs local recovery (marking and waking its own
   revoked plugin runs and Task QA chats) as an isolated step before live remote-lane scans,
@@ -1402,8 +1400,10 @@ authorization and durable evidence rules.
   commit; `remote-lane-reconcile`'s local-recovery step signals a deleted row's still-open
   workflow when that wake failed and wakes held group heads, so both wait for its next run.
   `JobDispatcherWorkflow` holds no timer: it waits for a `wake` signal or its earliest
-  stored `look_at`/`due_at`, and the loop's 30 s signal recovers a lost dispatcher wake
-  (`wake_dispatcher` starts one).
+  stored `look_at`/`due_at`. The commit that gives it work notifies `queue:dispatcher:` on
+  `ge_worker_queues` (temporal-orchestration.md, Waking and timers), and the loop's own
+  signal, once per reconcile period (300 s by default), recovers a lost notice
+  (`wake_dispatcher` starts a dispatcher that is gone).
 - WorkOS identity sync no longer has a standalone schedule row or timer (the `identity-sync`
   compose service was deleted earlier and the `workos-identity` row was retired in STA-577).
   Signed `user.deleted`, `session.revoked`, `user.updated`, and `invitation.{created,accepted,resent,revoked}`

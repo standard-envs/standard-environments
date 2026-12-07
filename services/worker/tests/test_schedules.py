@@ -601,7 +601,10 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         "transaction holds"
     ) in note
     assert "Neither cancel is limited to the writer's deployment" in note
-    assert "that deployment's next dispatcher pass (nudged every 30 s) wakes it" in note
+    assert (
+        "the same commit notifies that deployment's dispatcher, whose pass wakes it"
+        in note
+    )
     assert (
         "now `remote-lane-reconcile` runs local recovery (marking and waking its own "
         "revoked plugin runs and Task QA chats) as an isolated step before live "
