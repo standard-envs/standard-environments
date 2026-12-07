@@ -103,10 +103,10 @@ class User(Base):
 
 
 class AccountProfileRow(Base):
-    """One account's owner-only profile row and call-record switch for the replica.
+    """One account's owner-only row for the replica; `write_account_profile` writes it.
 
-    `write_account_profile` writes it in the user's transaction; no secret is copied.
-    """
+    It copies `users` fields, none of them secret, except `last_launch_organization_id`,
+    which is kept only here."""
 
     __tablename__ = "account_profile_rows"
 
@@ -125,6 +125,15 @@ class AccountProfileRow(Base):
     )
     record_gateway_calls: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
+    )
+    #: The organization the account last chose for a launch; null is no choice yet.
+    last_launch_organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey(
+            "organizations.organization_id",
+            name="fk_account_profile_rows_last_launch_organization",
+            ondelete="SET NULL",
+        ),
     )
 
 

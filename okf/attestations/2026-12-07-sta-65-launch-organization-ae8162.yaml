@@ -1,0 +1,140 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:34.775611Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits: launch attribution, retries and rollout boundary in organizations.md; Billing organization attribution in run-submission.md; the starts-and-joins paragraphs in campaigns.md; the account_profile_rows paragraph in zero-display-sync.md; Decision 1 in adr-0013. Checked against launch_organization.py, deps.py, schemas.py, the jobs, run_groups and campaigns routers, prepare_run_group, account_profile.py, identity tables and the new migration. The rest of each note was not reread."
+  details: "A launch request may name its organization: 404 when the caller may not launch under it, 403 from an API key, and the choice is saved on account_profile_rows."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:34.775611Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits: launch attribution, retries and rollout boundary in organizations.md; Billing organization attribution in run-submission.md; the starts-and-joins paragraphs in campaigns.md; the account_profile_rows paragraph in zero-display-sync.md; Decision 1 in adr-0013. Checked against launch_organization.py, deps.py, schemas.py, the jobs, run_groups and campaigns routers, prepare_run_group, account_profile.py, identity tables and the new migration. The rest of each note was not reread."
+  details: "A launch request may name its organization: 404 when the caller may not launch under it, 403 from an API key, and the choice is saved on account_profile_rows."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:34.775611Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits: launch attribution, retries and rollout boundary in organizations.md; Billing organization attribution in run-submission.md; the starts-and-joins paragraphs in campaigns.md; the account_profile_rows paragraph in zero-display-sync.md; Decision 1 in adr-0013. Checked against launch_organization.py, deps.py, schemas.py, the jobs, run_groups and campaigns routers, prepare_run_group, account_profile.py, identity tables and the new migration. The rest of each note was not reread."
+  details: "A launch request may name its organization: 404 when the caller may not launch under it, 403 from an API key, and the choice is saved on account_profile_rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:34.775611Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits: launch attribution, retries and rollout boundary in organizations.md; Billing organization attribution in run-submission.md; the starts-and-joins paragraphs in campaigns.md; the account_profile_rows paragraph in zero-display-sync.md; Decision 1 in adr-0013. Checked against launch_organization.py, deps.py, schemas.py, the jobs, run_groups and campaigns routers, prepare_run_group, account_profile.py, identity tables and the new migration. The rest of each note was not reread."
+  details: "A launch request may name its organization: 404 when the caller may not launch under it, 403 from an API key, and the choice is saved on account_profile_rows."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:34.775611Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR edits: launch attribution, retries and rollout boundary in organizations.md; Billing organization attribution in run-submission.md; the starts-and-joins paragraphs in campaigns.md; the account_profile_rows paragraph in zero-display-sync.md; Decision 1 in adr-0013. Checked against launch_organization.py, deps.py, schemas.py, the jobs, run_groups and campaigns routers, prepare_run_group, account_profile.py, identity tables and the new migration. The rest of each note was not reread."
+  details: "A launch request may name its organization: 404 when the caller may not launch under it, 403 from an API key, and the choice is saved on account_profile_rows."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:35.897774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for require_session, uses_api_key, organization_id, launch_organization, retry_organization, account_profile, request_digest and _canonical_run_intent; no hit describes who pays for a launch or what a launch request may send. The notes were not read."
+  details: "Shared files (openapi.json, deps.py, schemas.py, identity tables, the jobs and run_groups routers, services/run_groups.py) gained an optional launch organization."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T20:58:55.203145Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for settings-api-keys, organization and API key; no hit describes the sentence this PR adds to that guide. The note was not read."
+  details: "The API keys guide gained one paragraph; no target or seeding rule changed."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-launch-organization"
+  at: "2026-12-07T21:18:25.179617Z"
+  kind: reread
+  status: pass
+  method: "Reread the bullet 'A launch can name its organization' against _incompatible_active_fields and submit_task_job in services/jobs.py, create_job in routers/jobs.py and remember_organization. The rest of the note was not reread."
+  details: "A repeated single job that names a different organization is refused while it is pending or running."

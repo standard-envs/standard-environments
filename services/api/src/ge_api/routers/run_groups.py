@@ -24,6 +24,7 @@ from ge_api.db.tables.run_groups import RunGroup
 from ge_api.deps import (
     Admin,
     ApiConfig,
+    ByApiKey,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -31,6 +32,7 @@ from ge_api.deps import (
     ImageLivenessDep,
     ImagePublisher,
     ModelCatalogs,
+    refuse_key_organization,
 )
 from ge_api.schemas import (
     ComparisonVerdictRead,
@@ -76,6 +78,11 @@ from ge_api.services.jobs import (
     require_stored_archive,
     submit_task_job,
 )
+from ge_api.services.launch_organization import (
+    chosen_organization,
+    remember_organization,
+)
+from ge_api.services.organizations import OrganizationNotFound
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_keys import store_group_keys
 from ge_api.services.run_group_lanes import (
@@ -258,7 +265,7 @@ def http_refusals(*, comparison_run: int | None = None) -> Iterator[None]:
     prefix = f"compared version {comparison_run}: " if comparison_run else ""
     try:
         yield
-    except RunGroupNotFound as exc:
+    except (RunGroupNotFound, OrganizationNotFound) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"{prefix}{exc}"
         ) from exc
@@ -557,8 +564,10 @@ async def create_run_group(
     body: RunGroupSubmitRequest,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+    by_api_key: ByApiKey,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    refuse_key_organization(by_api_key, body.organization_id)
     with http_refusals():
         admission = await ModelAdmission().prime(
             session,
@@ -607,6 +616,7 @@ async def submit_group(
     )
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
+    chosen = await chosen_organization(session, principal.user_id, body.organization_id)
     from ge_api.services.skill_refinement import benchmark_skill_default
 
     body = await benchmark_skill_default(session, principal, body)
@@ -659,7 +669,7 @@ async def submit_group(
         continuations=continuations,
         model_admission=model_admission,
         campaign_id=campaign_id,
-        organization_id=organization_id,
+        organization_id=chosen or organization_id,
     )
     if rerun_of is not None:
         group.launch_request = launch_record(body.selection.mode, body.run, rerun_of)
@@ -671,6 +681,7 @@ async def submit_group(
     read = await read_run_group(session, group.group_id, principal)
     await store_run_group(session, group, read)
     await store_group_keys(session, [group.group_id], created=True)
+    await remember_organization(session, principal.user_id, chosen)
     return read
 
 
@@ -703,6 +714,7 @@ def _comparison_siblings(
                 selection=body.selection,
                 idempotency_key=f"{body.idempotency_key}:{index}",
                 run=run.model_copy(update=split),
+                organization_id=body.organization_id,
             )
         )
     return siblings
@@ -724,9 +736,11 @@ async def create_run_group_comparison(
     body: RunGroupComparisonSubmitRequest,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+    by_api_key: ByApiKey,
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
+    refuse_key_organization(by_api_key, body.organization_id)
 
     async def authorize_prices() -> bool:
         """Preview the comparison's shared source and its owned launch keys."""
@@ -811,6 +825,7 @@ async def submit_comparison(
         return RunGroupComparisonRead(comparison_id=replayed_id, groups=replayed)
     if any(entry.replayed for entry in prepared):
         raise RunGroupRefused("idempotency key belongs to another run intent")
+    chosen = await chosen_organization(session, principal.user_id, body.organization_id)
     from ge_api.services.skill_refinement import benchmark_skill_default
 
     siblings = [
@@ -980,7 +995,7 @@ async def submit_comparison(
                 credential_preflight=credential_preflight,
                 continuations=continuations,
                 model_admission=model_admission,
-                organization_id=organization_id,
+                organization_id=chosen or organization_id,
             )
         # Run again replays the comparison from its totals, not each sibling's share.
         group.launch_request = launch_record(
@@ -1006,6 +1021,7 @@ async def submit_comparison(
     for group, read in zip(created, reads, strict=True):
         await store_run_group(session, group, read)
     await store_group_keys(session, [group.group_id for group in created], created=True)
+    await remember_organization(session, principal.user_id, chosen)
     return RunGroupComparisonRead(comparison_id=comparison_id, groups=reads)
 
 
