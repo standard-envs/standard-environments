@@ -20,6 +20,7 @@ from ge_api.services.dataset_pipelines import (
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_core.ports.gateway_cleanup import CleanupVersion
 
 
 def _definition() -> DatasetPipelineDefinition:
@@ -513,6 +514,24 @@ async def test_the_round_registry_is_one_workflow_per_deployment() -> None:
         ("round-registry.prod", "ge-runs-control.prod", "ask"),
         ("round-registry.mine", "ge-runs-control.mine", "ask"),
     ]
+
+
+async def test_a_cleanup_ask_sends_its_secrets_before_the_ask() -> None:
+    """`discard` only stores, so the pass that `ask` starts must find them stored."""
+    calls: list[tuple[str, object]] = []
+
+    class Recording:
+        """A Temporal client that records starts."""
+
+        async def start_workflow(self, *_args, **kwargs):  # type: ignore[no-untyped-def]
+            """Record the start's signal."""
+            calls.append((kwargs["start_signal"], [*kwargs["start_signal_args"]]))
+
+    control = TemporalDatasetWorkflowClient(TemporalSettings(), client=Recording())  # type: ignore[arg-type]
+    discarded = CleanupVersion("secret", "file:0a")
+    await control.start_gateway_cleanup([discarded])
+    await control.start_gateway_cleanup()
+    assert calls == [("discard", [[discarded]]), ("ask", []), ("ask", [])]
 
 
 class _RefusingStartClient:

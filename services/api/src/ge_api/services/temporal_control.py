@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 from contextlib import suppress
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -30,6 +31,7 @@ from ge_api.services.dataset_pipelines import (
 from ge_api.temporal_client import RunnerPublicationClient
 from ge_core.config import Settings, TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
+from ge_core.ports.gateway_cleanup import CleanupVersion
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImageRequest,
@@ -465,9 +467,19 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             start_signal="ask",
         )
 
-    async def start_gateway_cleanup(self) -> None:
+    async def start_gateway_cleanup(
+        self, versions: Sequence[CleanupVersion] = ()
+    ) -> None:
         """Start the deployment's gateway cleanup, or signal the running one for one
         more pass, so any number of commits cost one pass and none is missed."""
+        # `discard` only stores: a worker from before it ignores it, and a run that
+        # worker left open replays the same on this one. `ask` starts the pass.
+        if versions:
+            await self._signal_gateway_cleanup("discard", list(versions))
+        await self._signal_gateway_cleanup("ask")
+
+    async def _signal_gateway_cleanup(self, signal: str, *args: object) -> None:
+        """Send the deployment's cleanup *signal*, starting it when none runs."""
         client = await self._client()
         await client.start_workflow(
             "GatewayCleanupWorkflow",
@@ -475,7 +487,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             id=self._settings.gateway_cleanup_workflow_id,
             task_queue=self._settings.control_task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
-            start_signal="ask",
+            start_signal=signal,
+            start_signal_args=args,
         )
 
     async def start_round_registry(self) -> None:

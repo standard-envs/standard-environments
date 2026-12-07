@@ -147,6 +147,7 @@ from ge_api.services.follow_origin import (
     write_user_follow_origin,
 )
 from ge_api.services.gateway_call_deletion import request_call_deletion
+from ge_api.services.gateway_cleanup import destroy_secret
 from ge_api.services.model_catalogs import (
     credential_live_account_catalog,
     credential_models_catalog,
@@ -201,7 +202,6 @@ from ge_core.ports.secrets import SecretStore
 from ge_core.run_plugins import DEFAULT_ROLE, Plugin
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings", tags=["settings"])
 
 _VALIDATION_PROCESS_SLOTS = asyncio.Semaphore(4)
@@ -797,10 +797,7 @@ async def update_user_credential(
     # As the endpoint edit does: commit, then destroy the blob nothing points at.
     await session.commit()
     if replaced is not None:
-        try:
-            await services.secrets.delete(replaced)
-        except Exception:
-            logger.exception("credential edit: cleanup pending for %s", replaced)
+        await destroy_secret(services.secrets, replaced)
     return _read(credential)
 
 
@@ -840,14 +837,9 @@ async def delete_user_credential(
             ),
         ) from exc
     # Commit the revoke, then destroy the blob; a failed delete leaves a revoked row
-    # whose blob the next DELETE or the orphan sweep removes.
+    # whose blob the next DELETE or the gateway cleanup removes.
     await session.commit()
-    try:
-        await services.secrets.delete(credential.secret_ref)
-    except Exception:
-        logger.exception(
-            "credential revoke: cleanup pending for %s", credential.secret_ref
-        )
+    await destroy_secret(services.secrets, credential.secret_ref)
     return _read(credential)
 
 

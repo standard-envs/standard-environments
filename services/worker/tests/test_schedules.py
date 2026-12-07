@@ -381,17 +381,6 @@ def test_a_sub_second_poll_interval_does_not_add_a_batch_status_schedule() -> No
     assert "batch-status-sweep" not in rows
 
 
-def test_the_secret_gc_is_scheduled_weekly_unless_disabled() -> None:
-    """Nothing scheduled `collect_orphaned_secrets`, so unreferenced vault material
-    only ever grew; one weekly row runs it, and 0 removes the row."""
-    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
-
-    assert rows["secret-gc"].every == timedelta(days=7)
-    assert rows["secret-gc"].method == "collect_orphaned_secrets"
-    disabled = housekeeping(WorkerSettings(secret_gc_interval_seconds=0))
-    assert "secret-gc" not in {row.schedule_id for row in disabled}
-
-
 def test_the_remote_lane_reconcile_runs_at_the_reconcile_interval() -> None:
     """The reconcile holds the only Batch look, so its row keeps the configured period:
     a faster one brings back per-row reads, a slower one delays status events."""
@@ -508,9 +497,10 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
     assert len({row.schedule_id for row in rows}) == len(rows)
     for row in rows:
         assert row.kind and row.reason.strip(), row.schedule_id
-    assert {"remote-lane-reconcile", "secret-gc"} <= {row.schedule_id for row in rows}
+    assert "remote-lane-reconcile" in {row.schedule_id for row in rows}
     assert "workos-identity" not in {row.schedule_id for row in rows}
     assert "harness-release-sync" not in {row.schedule_id for row in rows}
+    assert "secret-gc" not in {row.schedule_id for row in rows}
 
 
 def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
@@ -564,7 +554,6 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
 
     unconditional = housekeeping(
         WorkerSettings(
-            secret_gc_interval_seconds=0,
             reconcile_interval_seconds=0,
         )
     )
@@ -574,7 +563,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 1 and gated == 1
+    assert len(unconditional) == 1 and gated == 0
     assert {
         "relay-lapses",
         "campaign-reconcile",

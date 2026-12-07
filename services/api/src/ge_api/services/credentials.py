@@ -24,7 +24,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import count
@@ -63,6 +63,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.access_looks import live_chats, mark_access_looks, runs_spending
 from ge_api.services.gateway_cleanup import (
+    discard_secret,
     request_gateway_cleanup,
     start_gateway_cleanup,
 )
@@ -123,6 +124,7 @@ from ge_core.models.model_providers import (
 )
 from ge_core.models.saved_key_routes import saved_key_name
 from ge_core.models.task_secrets import provider_for_env
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -136,7 +138,7 @@ from ge_core.ports.secrets import (
     SecretNotFound,
     SecretStore,
 )
-from ge_core.run_plugins import JUDGE_ROLE
+from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_core.scrubber import (
     CredentialTooShort,
     fingerprint,
@@ -147,8 +149,8 @@ from ge_core.scrubber import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "collect_orphaned_secrets",
     "lock_secret_registry",
+    "orphaned_secrets",
     "settings_secret_refs",
     "SPENDLESS_AGENTS",
     "CREDENTIAL_KIND_LABELS",
@@ -673,6 +675,7 @@ async def _publish_credential_refresh(
     store_credential_display(credential)
     # The login's gateway entries name a replaced token; the cleanup pass drops them.
     request_gateway_cleanup(session)
+    discard_secret(session, staged.source_ref)
     await session.flush()
     return credential
 
@@ -1033,6 +1036,7 @@ async def preflight_probe(
                 if not independent:
                     credential.revoked_at = moment
                     store_credential_display(credential, now=moment)
+                    discard_secret(session, credential.secret_ref)
                 elif persisted is not None:
                     for name in (
                         "revoked_at",
@@ -1154,6 +1158,7 @@ async def _persist_revocation(
                     UserCredential.label,
                     UserCredential.expires_at,
                     UserCredential.revoked_at,
+                    UserCredential.secret_ref,
                 )
             )
             metadata = result.mappings().one_or_none()
@@ -1186,7 +1191,7 @@ async def _persist_revocation(
     # its launch reads this committed revocation and refuses, as
     # `test_a_queued_run_a_revoke_skipped_is_refused_at_launch` shows.
     await _cut_runs(bind, credential_id, moment)
-    start_gateway_cleanup()
+    start_gateway_cleanup([] if persisted is None else [persisted.secret_ref])
     return True, persisted
 
 
@@ -1794,10 +1799,7 @@ async def register_credential(
         #
         # This closes the flush window, which is the one the race actually
         # uses. It does not close a failure *after* the flush and before the
-        # request-scoped commit; that residue is swept by
-        # `ge-ingest credentials gc` (`collect_orphaned_secrets`), and the
-        # reason it is a sweep rather than a rollback hook is in that
-        # function's docstring.
+        # request-scoped commit; the next worker start deletes that residue.
         with contextlib.suppress(sa.exc.InvalidRequestError):
             session.expunge(credential)
         await store.delete(ref)
@@ -2200,28 +2202,41 @@ async def _live_secret_refs(session: AsyncSession) -> set[str]:
     return live
 
 
-async def collect_orphaned_secrets(
+async def _launching_key_refs(
+    session: AsyncSession, lifecycle: GatewayRouteLifecycle
+) -> set[str]:
+    """The refs a launch writes before it commits the row naming them: a plugin route's
+    key on this gateway, and an unfinished job's own-key judge."""
+    routes = await session.scalars(sa.select(PluginRunGatewayRoute.route_id))
+    jobs = await session.scalars(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.status.not_in(
+                (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+            )
+        )
+    )
+    judges = (role_route_id(job_id, JUDGE_ROLE) for job_id in jobs)
+    return {lifecycle.secret_ref(route_id) for route_id in (*routes, *judges)}
+
+
+async def orphaned_secrets(
     session: AsyncSession,
-    store: EnumerableSecretStore,
+    refs: Iterable[str],
+    lifecycle: GatewayRouteLifecycle | None,
     *,
-    keep: Collection[str] = (),
-    dry_run: bool = False,
-    limit: int | None = None,
+    keep: Iterable[str] = (),
 ) -> list[str]:
-    """Sweep at most `limit` refs no live row or `keep` names, matched by hex across
-    backends so a migrated store's rollback copy survives; dry-run only reports."""
-    if limit is not None and limit < 0:
-        raise ValueError("limit must be zero or more")
+    """The *refs* listed before this call that no row, launch or *keep* names. None can
+    be named later, so the caller ends this transaction, then deletes them."""
+    # Before the columns: a launch that ends in between has committed its row by then.
+    launching = (
+        set() if lifecycle is None else await _launching_key_refs(session, lifecycle)
+    )
     await lock_secret_registry(session)
-    live_refs = await _referenced_secret_refs(session, retired=False)
-    referenced = {_secret_hex(ref) for ref in live_refs | set(keep)}
-    orphaned = sorted(
-        [ref async for ref in store.iter_refs() if _secret_hex(ref) not in referenced]
-    )[:limit]
-    if not dry_run:
-        for ref in orphaned:
-            await store.delete(ref)
-    return orphaned
+    live = await _referenced_secret_refs(session, retired=False)
+    # By hex across backends, so a migrated store's rollback copy stays.
+    named = {_secret_hex(ref) for ref in (*live, *launching, *keep)}
+    return sorted(ref for ref in refs if _secret_hex(ref) not in named)
 
 
 @dataclass(frozen=True)

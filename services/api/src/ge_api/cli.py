@@ -149,10 +149,10 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
-    collect_orphaned_secrets,
     credential_health,
     list_credentials,
     migrate_secret_store,
+    orphaned_secrets,
     settings_secret_refs,
 )
 from ge_api.services.dataset_catalog import (
@@ -1556,7 +1556,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=_non_negative_int,
         default=None,
-        help="Delete at most this many per run; the registry lock blocks launches.",
+        help="Delete at most this many per run.",
     )
 
     cred_migrate = credentials_sub.add_parser(
@@ -5430,14 +5430,18 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
     """Sweep orphaned secret material. Prints references, never values."""
     settings = get_settings()
     store = build_secret_store(settings)
+    refs = [ref async for ref in store.iter_refs()]
     async with session_scope() as session:
-        orphaned = await collect_orphaned_secrets(
+        orphaned = await orphaned_secrets(
             session,
-            store,
+            refs,
+            build_services(settings).gateway_route_lifecycle,
             keep=settings_secret_refs(settings),
-            dry_run=args.dry_run,
-            limit=args.limit,
         )
+    orphaned = orphaned[: args.limit]
+    if not args.dry_run:
+        for ref in orphaned:
+            await store.delete(ref)
     verb = "would delete" if args.dry_run else "deleted"
     print(f"secret store      {settings.secrets.backend.value}")
     print(f"{verb:<17} {len(orphaned)}")

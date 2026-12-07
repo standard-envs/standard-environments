@@ -32,7 +32,6 @@ def test_campaign_reconcile_row_retired_across_deployments() -> None:
     """`campaign-reconcile` is removed while service entry points stay callable."""
     unconditional = housekeeping(
         WorkerSettings(
-            secret_gc_interval_seconds=0,
             usage_close_enabled=False,
             reconcile_interval_seconds=0,
         )

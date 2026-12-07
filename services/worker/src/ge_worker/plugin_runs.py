@@ -55,7 +55,7 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.gateway_cleanup import request_gateway_cleanup
+from ge_api.services.gateway_cleanup import discard_secret, request_gateway_cleanup
 from ge_api.services.gateway_login_models import ensure_login_model
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
@@ -929,6 +929,7 @@ async def activate_gateway(
             raise PluginRunUnavailable("the run's key is still live on another gateway")
         # No live key holds the route to its old gateway (a cutover since it was
         # frozen, or its last key lapsed), so its next key is minted on this one.
+        discard_secret(session, route.secret_ref)
         route.gateway_id = lifecycle.gateway_id
         route.secret_ref = lifecycle.secret_ref(route.route_id)
     if upstream is None:

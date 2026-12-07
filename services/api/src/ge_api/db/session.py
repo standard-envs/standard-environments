@@ -291,21 +291,28 @@ def _forget_score_drain(session: Session) -> None:
 @event.listens_for(Session, "after_commit")
 def _start_gateway_cleanup_after_commit(session: Session) -> None:
     """Ask for the gateway cleanup this transaction asked for, once it has committed."""
-    from ge_api.services.gateway_cleanup import CLEANUP_KEY, start_gateway_cleanup
+    from ge_api.services.gateway_cleanup import (
+        CLEANUP_KEY,
+        DISCARD_KEY,
+        start_gateway_cleanup,
+    )
 
     # A released savepoint also fires after_commit: the ask waits for the outermost.
-    if session.get_nested_transaction() is None and session.info.pop(CLEANUP_KEY, None):
-        start_gateway_cleanup()
+    if session.get_nested_transaction() is None:
+        discarded = session.info.pop(DISCARD_KEY, ())
+        if session.info.pop(CLEANUP_KEY, None) or discarded:
+            start_gateway_cleanup(discarded)
 
 
 @event.listens_for(Session, "after_rollback")
 def _forget_gateway_cleanup(session: Session) -> None:
     """A rolled-back transaction left nothing to clean, so it asks for nothing."""
-    from ge_api.services.gateway_cleanup import CLEANUP_KEY
+    from ge_api.services.gateway_cleanup import CLEANUP_KEY, DISCARD_KEY
 
     # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
     if session.get_nested_transaction() is None:
         session.info.pop(CLEANUP_KEY, None)
+        session.info.pop(DISCARD_KEY, None)
 
 
 @event.listens_for(Session, "after_commit")

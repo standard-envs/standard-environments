@@ -177,6 +177,15 @@ async def test_deleting_a_missing_reference_is_a_no_op(tmp_path: Path) -> None:
     await store.delete("kms:" + "0" * 32)
 
 
+async def test_a_deleted_secrets_reference_is_not_issued_again(tmp_path: Path) -> None:
+    """The cleanup deletes with no lock held, so a later put must not reuse the ref."""
+    store, _ = _store(tmp_path, FakeKms())
+    deleted = await store.put("one")
+    await store.delete(deleted)
+
+    assert await store.put("one") != deleted
+
+
 async def test_every_stored_reference_is_listed(tmp_path: Path) -> None:
     store, _ = _store(tmp_path, FakeKms())
     first = await store.put("one")

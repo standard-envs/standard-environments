@@ -426,11 +426,11 @@ class _Starts:
         return self.handle
 
 
-async def _ask(client: Client) -> WorkflowHandle[Any, Any]:
+async def _ask(client: Client, *versions: CleanupVersion) -> WorkflowHandle[Any, Any]:
     """Ask for cleanup exactly as a commit's starter does, and return its handle."""
     starts = _Starts(client)
     starter = TemporalDatasetWorkflowClient(SETTINGS, client=cast(Client, starts))
-    await starter.start_gateway_cleanup()
+    await starter.start_gateway_cleanup(versions)
     assert starts.handle is not None
     return starts.handle
 
@@ -595,6 +595,132 @@ async def test_an_open_legacy_run_adopts_the_versioned_pass(monkeypatch) -> None
         steps = await timeline(env.client, run.id)
     assert passes.versioned_calls == [False, True, True]
     assert steps == ["pass", "30", "fired", "pass", "60", "fired", "pass"]
+
+
+#: A secret a commit gave up.
+DISCARDED = CleanupVersion("secret", "file:0a")
+
+
+class DiscardPass:
+    """A cleanup pass that records what was due, and refuses as often as it is told."""
+
+    def __init__(self, refusals: int = 0) -> None:
+        """Refuse every due target in the first *refusals* passes that have one."""
+        self.refusals = refusals
+        self.due: list[list[CleanupVersion]] = []
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.arrived = asyncio.Event()
+
+    @property
+    def tries(self) -> int:
+        """How many passes tried the discarded secret."""
+        return sum(DISCARDED in due for due in self.due)
+
+    @activity.defn(name="gateway_cleanup_pass")
+    async def run(self, request: CleanupRequest) -> CleanupResult:
+        """Record the pass, wait for the gate, and refuse or finish what was due."""
+        self.due.append(request.due)
+        self.arrived.set()
+        await self.gate.wait()
+        if request.due and self.refusals:
+            self.refusals -= 1
+            return CleanupResult(refused=request.due, retained=request.held)
+        return CleanupResult(retained=request.held)
+
+
+async def test_a_discarded_secret_is_due_in_the_pass_its_commit_asks_for() -> None:
+    """One pass takes it, and the run ends with nothing left to do."""
+    passes = DiscardPass()
+    async with _running(passes) as client:
+        await _result(await _ask(client, DISCARDED))
+    assert passes.tries == 1
+
+
+async def test_a_secret_discarded_during_a_pass_is_due_in_the_next() -> None:
+    """The open pass began before its commit, so the same run takes it next."""
+    passes = DiscardPass()
+    passes.gate.clear()
+    async with _running(passes) as client:
+        await _ask(client)
+        async with asyncio.timeout(10):
+            await passes.arrived.wait()
+        run = await _ask(client, DISCARDED)
+        passes.gate.set()
+        await _result(run)
+    assert passes.due == [[], [DISCARDED]]
+
+
+async def test_a_refused_secret_is_tried_again_across_a_continue_as_new(
+    monkeypatch,
+) -> None:
+    """The run that hands over carries the refused secret to the one that retries it."""
+    monkeypatch.setattr(
+        workflow.Info,
+        "is_continue_as_new_suggested",
+        lambda info: info.continued_run_id is None and bool(passes.tries),
+    )
+    passes = DiscardPass(refusals=2)
+    async with _running(passes, unsandboxed=True) as client:
+        run = await _ask(client, DISCARDED)
+        await _result(run)
+        steps = await timeline(client, run.id)
+    assert passes.tries == 3
+    assert "continued" in steps
+
+
+async def test_a_run_the_last_release_left_open_replays_with_its_discards(
+    monkeypatch,
+) -> None:
+    """A new API signals `discard` to a worker that has no such signal; the worker that
+    replaces it replays that run and takes the secret in its next pass."""
+    passes = DiscardPass()
+    passes.gate.clear()
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=SETTINGS.control_task_queue,
+            activities=[passes.run],
+        ),
+    ):
+        workflow_worker = {
+            "task_queue": SETTINGS.control_task_queue,
+            "workflows": [GatewayCleanupWorkflow],
+            "max_cached_workflows": 0,
+            "workflow_runner": UnsandboxedWorkflowRunner(),
+        }
+        signals = workflow._Definition.must_from_class(GatewayCleanupWorkflow).signals
+        with monkeypatch.context() as last_release:
+            last_release.delitem(signals, "discard")
+            async with Worker(env.client, **workflow_worker):
+                await _ask(env.client)
+                async with asyncio.timeout(10):
+                    await passes.arrived.wait()
+                run = await _ask(env.client, DISCARDED)
+        async with Worker(env.client, **workflow_worker):
+            passes.gate.set()
+            await _result(run)
+        history = await run.fetch_history()
+    assert passes.due == [[], [DISCARDED]]
+    assert "WORKFLOW_TASK_FAILED" not in str(history.to_json())
+
+
+async def test_a_discard_alone_starts_no_pass() -> None:
+    """It only stores, so a run an older worker left open replays the same commands."""
+    passes = DiscardPass()
+    passes.gate.clear()
+    async with _running(passes) as client:
+        run = await _ask(client)
+        async with asyncio.timeout(10):
+            await passes.arrived.wait()
+        await run.signal("discard", [DISCARDED])
+        passes.gate.set()
+        await asyncio.sleep(0.2)
+        assert passes.due == [[]]
+
+        await _result(await _ask(client))
+    assert passes.due == [[], [DISCARDED]]
 
 
 async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:

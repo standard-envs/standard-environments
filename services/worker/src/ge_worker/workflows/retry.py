@@ -95,8 +95,8 @@ RESTART_EXEMPT: dict[str, str] = {
         "again after a wait that doubles"
     ),
     "gateway_cleanup_pass": (
-        "a refused key, entry or context stays unreleased, and the workflow runs the "
-        "pass again after a wait that doubles"
+        "a refused key, entry, context or secret stays unreleased, and the workflow "
+        "runs the pass again after a wait that doubles"
     ),
     "score_drain_pass": (
         "a failed family keeps its queued row, and the next score change asks for "

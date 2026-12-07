@@ -75,13 +75,21 @@ class GatewayCleanupWorkflow:
     """Clean new work on an ask and retry each refused version on its own deadline."""
 
     def __init__(self) -> None:
-        """No ask has arrived yet."""
+        """No ask and no discarded secret has arrived yet."""
         self.asked = False
+        self.discarded: list[CleanupVersion] = []
 
     @workflow.signal
     def ask(self) -> None:
         """Run one more pass: each start that joins this run sends it."""
         self.asked = True
+
+    @workflow.signal
+    def discard(self, versions: list[CleanupVersion]) -> None:
+        """Keep the secrets a commit gave up for the pass its `ask` starts."""
+        # Storing is all it may do: a run an older worker left open issued no command
+        # for it, and replays here.
+        self.discarded.extend(versions)
 
     @workflow.run
     async def run(self, request: GatewayCleanupInput) -> None:
@@ -137,6 +145,9 @@ class GatewayCleanupWorkflow:
         scan_new = request.scan_new
         failed = request.failed_passes
         while True:
+            for version in self.discarded:
+                retries.setdefault(version, _CleanupRetry(version, 0, None))
+            self.discarded.clear()
             include_new = scan_new or self.asked
             if not include_new and not retries:
                 return

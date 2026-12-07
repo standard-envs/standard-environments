@@ -32,7 +32,6 @@ def test_folded_schedule_rows_removed_while_entry_points_stay_callable() -> None
     """`orphan-reconcile`, `review-runner-relaunch`, and `usage-close` are gone."""
     unconditional = housekeeping(
         WorkerSettings(
-            secret_gc_interval_seconds=0,
             reconcile_interval_seconds=0,
         )
     )

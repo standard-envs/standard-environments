@@ -6,7 +6,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
 
-CleanupKind = Literal["job", "route", "login", "context"]
+#: `secret` names one vault ref a row gave up as its `row_id`; `vault`, every ref.
+CleanupKind = Literal["job", "route", "login", "context", "secret", "vault"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,10 @@ class CleanupVersion:
     gateway_id: str | None = None
     token_fingerprint: str | None = None
     generation_at: datetime | None = None
+
+
+#: The target that checks every secret in the vault.
+VAULT = CleanupVersion("vault", "")
 
 
 @dataclass(frozen=True)
