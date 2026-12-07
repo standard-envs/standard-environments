@@ -25,20 +25,6 @@ export const customBenchmarkKeys = {
   /** Query key for one custom benchmark's REST member walk. */
   members: (devUserId: string, benchmarkId: string) =>
     ["custom-benchmarks", devUserId, benchmarkId, "members"] as const,
-  /** Prefix covering page counts and shared unrunnable ids for one custom benchmark. */
-  memberCounts: (devUserId: string, benchmarkId: string) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "member-counts"] as const,
-  /** Shared cache key for benchmark-wide unrunnable member ids for one membership snapshot. */
-  memberUnrunnable: (devUserId: string, benchmarkId: string, membershipKey = "") =>
-    ["custom-benchmarks", devUserId, benchmarkId, "member-counts", "unrunnable", membershipKey] as const,
-  /** Query key for one visible member page's batched viewer facts. */
-  memberCountsForPage: (
-    devUserId: string,
-    benchmarkId: string,
-    taskIds: readonly string[],
-    membershipKey = "",
-  ) =>
-    ["custom-benchmarks", devUserId, benchmarkId, "member-counts", membershipKey, ...taskIds] as const,
   behindForks: behindForksKeys.list,
   behindForksSummary: behindForksKeys.summary,
   /** Query key for one custom benchmark's rounds list. */

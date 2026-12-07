@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:45:27.782281Z"
+  kind: reread
+  status: pass
+  method: "Read custom member, count, fork and fallback passages against Zero queries, web member hook, REST route and focused tests; other sections not reverified."
+  details: "Tasks consumes stored viewer facts and falls back to the member GET; the web counts POST and prewarm are removed while the API route stays for older clients."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:45:27.782281Z"
+  kind: reread
+  status: pass
+  method: "Read custom member, count, fork and fallback passages against Zero queries, web member hook, REST route and focused tests; other sections not reverified."
+  details: "Tasks consumes stored viewer facts and falls back to the member GET; the web counts POST and prewarm are removed while the API route stays for older clients."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:46:00.232318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom counts route, CustomBenchmarkTaskCounts, useCustomBenchmarkMemberCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only the web member facts and its request inventory changed; the API counts route remains."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:46:00.232318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom counts route, CustomBenchmarkTaskCounts, useCustomBenchmarkMemberCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only the web member facts and its request inventory changed; the API counts route remains."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:46:00.232318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom counts route, CustomBenchmarkTaskCounts, useCustomBenchmarkMemberCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only the web member facts and its request inventory changed; the API counts route remains."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:46:00.232318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom counts route, CustomBenchmarkTaskCounts, useCustomBenchmarkMemberCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only the web member facts and its request inventory changed; the API counts route remains."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:46:00.232318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom counts route, CustomBenchmarkTaskCounts, useCustomBenchmarkMemberCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only the web member facts and its request inventory changed; the API counts route remains."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-468"
+  at: "2026-12-06T07:46:00.232318Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the custom counts route, CustomBenchmarkTaskCounts, useCustomBenchmarkMemberCounts and customBenchmarks.memberDocuments; no matches. The rest was not read."
+  details: "Only the web member facts and its request inventory changed; the API counts route remains."

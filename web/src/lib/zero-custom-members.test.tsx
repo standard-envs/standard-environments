@@ -1,14 +1,9 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { openCustomMemberList } from "./zero-custom-members";
+import { openCustomMemberList, pickCustomMemberList, type ZeroCustomMember } from "./zero-custom-members";
 import { ZERO_PENDING } from "./zero-connection";
-import {
-  ZeroReadProvider,
-  useZeroCustomMemberDocuments,
-  useZeroCustomMemberList,
-  useZeroCustomMemberPage,
-} from "./zero-reads";
+import { ZeroReadProvider, useZeroCustomMemberList, useZeroCustomMemberPage } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -19,6 +14,25 @@ vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")
 const BENCH_ID = "11111111-1111-4111-8111-111111111111";
 
 afterEach(resetSync);
+
+it("detaches member facts from later replica mutations", /** A retained answer must not mutate in place. */ () => {
+  const row = {
+    taskId: "task", tags: [], appSlugs: [],
+    runReadiness: { runnable: true, admission: "accepted", reason: null },
+    runKeys: [{ key: "user:alice" }],
+    viewerCounts: [{ key: "user:alice", runCount: 3, gradedTrialCount: 2 }],
+    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 2, can_update: true } }] },
+  };
+  const snapshot = pickCustomMemberList({ total: 1, items: [row as unknown as ZeroCustomMember] });
+  row.runReadiness.runnable = false;
+  row.runKeys[0].key = "user:bob";
+  row.viewerCounts[0].runCount = 9;
+  row.forkFacts.viewerOrigins[0].origin.latest_version = 3;
+  expect(snapshot.items[0]).toMatchObject({
+    runReadiness: { runnable: true }, runKeys: [{ key: "user:alice" }],
+    viewerCounts: [{ runCount: 3 }], forkFacts: { viewerOrigins: [{ origin: { latest_version: 2 } }] },
+  });
+});
 
 it("composes a custom benchmark member page from the count and keyset window", /** Combine scalar count and limit+1 keyset window into one page snapshot. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
@@ -269,23 +283,6 @@ it("keeps a complete chained custom member list when the next window fires synch
   } finally {
     pushSpy.mockRestore();
   }
-});
-
-it("warms visible custom member task documents only for non-empty task id lists", /** Skip materializing memberDocuments when visible taskIds is empty. */ async () => {
-  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
-  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
-  /** Render the warmed document count for the visible page ids. */
-  function Probe({ taskIds }: { taskIds: string[] }) {
-    const docs = useZeroCustomMemberDocuments(BENCH_ID, taskIds, true);
-    return <span data-testid="docs">{Array.isArray(docs) ? String(docs.length) : docs === ZERO_PENDING ? "pending" : "rest"}</span>;
-  }
-  const view = render(<ZeroReadProvider><Probe taskIds={[]} /></ZeroReadProvider>);
-  expect(sync.queries).toHaveLength(0);
-  view.rerender(<ZeroReadProvider><Probe taskIds={["t1", "t2"]} /></ZeroReadProvider>);
-  await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  expect(sync.queries[0]).toEqual({ customMemberDocuments: { benchmarkId: BENCH_ID, taskIds: ["t1", "t2"] } });
-  act(() => sync.listeners[0]([{ taskId: "t1", ordinal: 0, tags: [], appSlugs: [], document: { taskId: "t1", projectorVersion: 1, state: "ready", payload: {} } }], "complete"));
-  expect(screen.getByTestId("docs")).toHaveTextContent("1");
 });
 
 it("coalesces a same-count two-window swap delivered synchronously in one poke without emitting the removed member", /** Synchronous sibling-window poke updates flush once via microtask and never publish removed rows. */ async () => {

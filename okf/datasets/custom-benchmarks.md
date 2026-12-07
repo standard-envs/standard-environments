@@ -1394,14 +1394,14 @@ with no foreign key to `custom_benchmarks`), kept current by statement triggers 
 with a taxonomy write's `a_` trigger locking `tasks` first and its `z_` trigger refreshing these rows after the canonical member trigger, since 2026-12-05), and published to Zero for `customBenchmarks.members`,
 `customBenchmarks.memberCount`, and `customBenchmarks.memberDocuments` (each gated by both
 `custom_benchmark_keys` and `task_keys`). The Tasks tab (`useCustomBenchmarkMembers` and
-`MemberTable`) reads custom members from Zero first (chaining 500-row keyset windows via
-`useZeroCustomMemberList` for full-order editing and Task QA), warms visible-page ready v1 task
-documents via `useZeroCustomMemberDocuments`, and fetches visible-page viewer-scoped run/graded
-counts, `can_run`, `run_readiness`, `source_benchmark`, `fork_origin`, and benchmark-wide
-`unrunnable_task_ids` via `POST /custom-benchmarks/{id}/tasks/counts` (failing closed on
-`401`/`403`/`404` and falling back to `GET /custom-benchmarks/{id}/tasks` when Zero is absent,
-revoked, or counts hits a non-access error, with `useZeroRevocationGate` masking cached REST rows on revocation until fresh REST confirms access). `useMembersRefreshOnSettle` invalidates
-`memberCounts` when run groups settle, and the Task QA refinement evaluation picker
+`MemberTable`) reads the complete member list and its stored counts, run keys,
+readiness and viewer-specific fork facts from Zero. It uses user-specific count
+overrides before evidence overrides before the signed-in baseline and selects only
+runnable members, including off-page rows. An unavailable, revoked or incomplete
+replica falls back to `GET /custom-benchmarks/{id}/tasks`; the revocation gate masks
+cached REST rows until a fresh read confirms access. The page no longer opens
+`customBenchmarks.memberDocuments` or calls the counts POST; that query stays published for tabs still running an earlier bundle. The API route stays for older open clients. `useMembersRefreshOnSettle`
+invalidates the REST member fallback when run groups settle. The Task QA picker
 (`web/src/components/task-qa/refinement.tsx`) pages custom members from `useZeroCustomMemberPage`
 with REST fallback. Since 2026-12-04 (STA-374 A1) each member row also stores its family's run and
 graded-trial counts and its task's readiness, filled by the shared counts refresh (with startup
@@ -1410,10 +1410,10 @@ since 2026-12-05, STA-441 PR 1) and kept through a
 reorder or repin, and `task_run_keys` stores each member's `runnable_to` keys (a View grant gives
 none, an Edit grant `bench_edit:<benchmark>` while the benchmark is live), which `customBenchmarks.members`
 relates for the viewer ([zero display sync](../architectures/zero-display-sync.md), Custom member
-counts); the Tasks tab still reads the counts route until STA-374 B. A2 stores exact source and viewer-specific fork-origin facts for both membership types through
+counts); A2 stores exact source and viewer-specific fork-origin facts for both membership types through
 the same behind-fork drain; the Zero member query only opens ready facts and each viewer’s
-origin/current latest task through their live task keys. The page still reads the counts route. The
-REST summary route uses
+origin/current latest task through their live task keys. An absent viewer origin causes
+an authorized REST fallback; an explicit null is a complete answer. The REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting
 the complete member list. It is read on every tab under those conditions only; a failed summary shows
 an error with Retry while keeping the benchmark available. Opening the action fetches a fresh complete

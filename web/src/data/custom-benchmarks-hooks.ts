@@ -861,7 +861,6 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
   const refresh = useCallback(() => {
     const filters: QueryFilters[] = [
       { queryKey: customBenchmarkKeys.leaderboard(devUserId, benchmarkId) },
-      { queryKey: customBenchmarkKeys.memberCounts(devUserId, benchmarkId) },
       { queryKey: customBenchmarkKeys.members(devUserId, benchmarkId), exact: true },
       { queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId), exact: true },
     ];

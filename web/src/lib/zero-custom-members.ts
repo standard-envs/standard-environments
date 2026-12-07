@@ -1,7 +1,9 @@
-import type { Row, Zero } from "@rocicorp/zero";
+import type { Zero } from "@rocicorp/zero";
 
 import { MAX_MEMBER_PAGE_SIZE, queries } from "../../../services/zero/src/queries";
 import type { Schema } from "../../../services/zero/src/schema";
+import type { RunReadiness } from "@/data/dataset-client";
+import type { ZeroCanonicalForkFact, ZeroCanonicalViewerCount } from "./zero-reads";
 import type { ZeroFileView as FileView } from "./zero-dataset-facets";
 
 /** One custom benchmark member row replicated in `custom_benchmark_task_members`. */
@@ -12,11 +14,11 @@ export type ZeroCustomMember = {
   primaryDomainKey?: string | null; primaryCapabilityKey?: string | null; visibility: string;
   provenance: string; state: string; version: number; digest: string;
   forkedFromDigest?: string | null; createdAt: number;
-};
-
-/** One custom member row with its ready v1 task display document. */
-export type ZeroCustomMemberDocumentRow = ZeroCustomMember & {
-  document?: Row<Schema["tables"]["taskDisplay"]> | null;
+  signedInRunCount?: number; signedInGradedTrialCount?: number;
+  runReadiness?: RunReadiness | null;
+  runKeys?: readonly { key: string }[];
+  viewerCounts?: readonly ZeroCanonicalViewerCount[];
+  forkFacts?: ZeroCanonicalForkFact | null;
 };
 
 /** One complete custom benchmark member page, with its exact total and next ordinal cursor. */
@@ -208,18 +210,18 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
 /** Copy chained custom member list arrays into plain arrays. */
 export const pickCustomMemberList = (list: ZeroCustomMemberList): ZeroCustomMemberList => ({
   total: list.total,
-  items: list.items.map(/** Clone mutable tag and appSlug lists. */ (row) => ({
+  items: list.items.map(/** Detach member facts from the replica view. */ (row) => ({
     ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
+    ...(row.runReadiness ? { runReadiness: { ...row.runReadiness } } : {}),
+    ...(row.runKeys ? { runKeys: row.runKeys.map(/** Detach a run key. */ (key) => ({ ...key })) } : {}),
+    ...(row.viewerCounts ? { viewerCounts: row.viewerCounts.map(/** Detach a viewer count. */ (count) => ({ ...count })) } : {}),
+    ...(row.forkFacts ? { forkFacts: {
+      ...row.forkFacts,
+      ...(row.forkFacts.viewerOrigins ? { viewerOrigins: row.forkFacts.viewerOrigins.map(
+        /** Detach one viewer's origin. */ (viewer) => ({
+          ...viewer, ...(viewer.origin ? { origin: { ...viewer.origin } } : {}),
+        }),
+      ) } : {}),
+    } } : {}),
   })),
-});
-
-/** Open visible-page custom member task documents in the local Zero replica. */
-export function openCustomMemberDocuments(zero: Zero<Schema>, key: string): FileView {
-  const query = JSON.parse(key) as { benchmarkId: string; taskIds: string[] };
-  return zero.materialize(queries.customBenchmarks.memberDocuments(query), { ttl: 60 }) as FileView;
-}
-
-/** Clone a member document row before the view updates. */
-export const pickCustomMemberDocument = (row: ZeroCustomMemberDocumentRow): ZeroCustomMemberDocumentRow => ({
-  ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
 });

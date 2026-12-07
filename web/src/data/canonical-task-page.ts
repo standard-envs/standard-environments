@@ -42,7 +42,7 @@ function findViewerCount(
 /** Resolve stored counts, readiness and complete viewer fork facts from Zero rows, preferring `user:<id>` over `audience:evidence` over `signed_in`. */
 export function zeroPageFacts(
   userId: string,
-  rows: readonly ZeroCanonicalMember[],
+  rows: readonly Pick<ZeroCanonicalMember, "taskId" | "signedInRunCount" | "signedInGradedTrialCount" | "runReadiness" | "forkedFromDigest" | "forkFacts" | "viewerCounts">[],
 ): ReadonlyMap<string, datasetApi.BenchmarkTaskCount> | undefined {
   const viewerKey = `user:${userId}`;
   const out = new Map<string, datasetApi.BenchmarkTaskCount>();
