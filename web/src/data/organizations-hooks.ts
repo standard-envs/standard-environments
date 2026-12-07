@@ -82,8 +82,8 @@ const isRow = (read: unknown): read is ZeroBillingDetail => typeof read === "obj
 /** The account's organizations and the invitations it can accept: the replica answers, REST only when it cannot. */
 export function useBillingOrganizations(userId: string, email?: string | null) {
   const enabled = !!userId;
-  const usable = useZeroUsableOrganizations(enabled);
-  // The browser can run `received` only with the session's email; without one, REST answers the list.
+  // The browser can run `received` only with the session's email; without one, REST answers the whole list.
+  const usable = useZeroUsableOrganizations(enabled && !!email);
   const received = useZeroReceivedInvitations(enabled && !!email);
   const fromZero = Array.isArray(usable) && Array.isArray(received);
   const zeroPending = enabled && [usable, received].some(/** Any read still starting. */ (rows) => rows === ZERO_PENDING);
@@ -217,7 +217,7 @@ export function useBillingChanges(userId: string) {
       onSuccess: /** Keep the invitation gone until the replica agrees. */ (_none, { organizationId, invitationId }, context) => {
         remember<BillingMembers | undefined>(membersKey(organizationId), `invitation:${invitationId}`, context?.sequence,
           /** Drop the invitation. */ (base) => withMembers(base, { withdrawn: invitationId }),
-          /** The replica no longer lists it. */ (replica) => !(replica as BillingMembers | undefined)?.invitations.some(/** The invitation sought. */ (each) => each.invitationId === invitationId));
+          /** A replica row no longer lists it. */ (replica) => replica !== undefined && !(replica as BillingMembers).invitations.some(/** The invitation sought. */ (each) => each.invitationId === invitationId));
         refreshMembers(organizationId);
       },
     }),
@@ -246,12 +246,12 @@ export function useBillingChanges(userId: string) {
         if (member === userId) {
           remember<BillingOrganizations | undefined>(listKey(userId), `org:${organizationId}`, context?.sequence,
             /** Drop the organization one left. */ (base) => withoutOrganization(base, organizationId),
-            /** The replica no longer lists it. */ (replica) => !listsOrganization(replica, organizationId));
+            /** A replica list no longer holds it. */ (replica) => replica !== undefined && !listsOrganization(replica, organizationId));
           refreshList();
         } else {
           remember<BillingMembers | undefined>(membersKey(organizationId), `member:${member}`, context?.sequence,
             /** Drop the member. */ (base) => withMembers(base, { member }),
-            /** The replica no longer lists them. */ (replica) => !(replica as BillingMembers | undefined)?.members.some(/** The member sought. */ (each) => each.userId === member));
+            /** A replica row no longer lists them. */ (replica) => replica !== undefined && !(replica as BillingMembers).members.some(/** The member sought. */ (each) => each.userId === member));
         }
         refreshMembers(organizationId);
       },

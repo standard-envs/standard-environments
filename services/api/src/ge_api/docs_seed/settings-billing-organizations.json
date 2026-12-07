@@ -1,7 +1,7 @@
 {
   "slug": "settings-billing-organizations",
   "title": "Organizations",
-  "position": 6,
+  "position": 3,
   "parent_slug": "credentials",
   "blocks": [
     {"id": "settings-billing-organizations-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "An organization is who pays for compute. Every account has a ", "styles": {}}, {"type": "text", "text": "Personal", "styles": {"bold": true}}, {"type": "text", "text": " one, and you can create shared ones and invite people into them. Task orgs, the names tasks are published under, are a separate tab: see ", "styles": {}}, {"type": "link", "href": "/docs/settings-organizations", "content": [{"type": "text", "text": "Task orgs", "styles": {}}]}, {"type": "text", "text": ".", "styles": {}}], "children": []},

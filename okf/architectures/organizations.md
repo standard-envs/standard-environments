@@ -290,13 +290,14 @@ target keys are `settings-organizations`, `-create`, `-invitations` and `-member
 `useBillingMembers` reads `.detail` for that organization. REST (`GET /organizations`,
 `GET /organizations/{id}/members`) answers only when no replica does, and again once, a
 single `PENDING_WRITE_MS` after a write the replica has not shown. Nothing re-reads on a
-timer. The browser runs `received` only when the identity carries an email. Local
-`dev_header` sign-in has none, so there the list (organizations and invitations) reads
+timer. The browser opens `usable` and `received` only when the identity carries an email.
+Local `dev_header` sign-in has none, so there the list (organizations and invitations) reads
 `GET /organizations`, and each card's members still read Zero.
 
 **Writes** go to the `/organizations` routes. Each answer stays over the replica's rows
 until the replica shows it (create, accept, invite, withdraw, role change, remove or
-leave), then the page refreshes the read once.
+leave), then the page refreshes the read once. A removal counts as shown only when a replica
+row lacks the item, so while REST answers it stays gone until its one shot ends.
 
 Accepting needs an email WorkOS has verified, and local sign-in is `dev_header`, so a local
 run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.

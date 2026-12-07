@@ -16,9 +16,10 @@ import type { ZeroBillingDetail, ZeroBillingOrganization, ZeroReceivedInvitation
 
 import { Organizations } from "./organizations";
 
-/** The replica answers this test holds, set per case; `detailReads` records each detail read's id and switch. */
+/** The replica answers this test holds, set per case; `usableReads` and `detailReads` record each read's switch. */
 const replica = vi.hoisted(/** The replica answers this test holds. */ () => ({
   usable: [] as ZeroBillingOrganization[] | undefined,
+  usableReads: [] as boolean[],
   received: [] as ZeroReceivedInvitation[] | undefined,
   detail: {} as Record<string, ZeroBillingDetail | undefined>,
   detailReads: [] as { id: string | undefined; enabled: boolean }[],
@@ -26,7 +27,10 @@ const replica = vi.hoisted(/** The replica answers this test holds. */ () => ({
 
 vi.mock("@/lib/zero-reads", /** Mock the three organization reads beside the real module. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
-  useZeroUsableOrganizations: /** The organizations this test holds. */ (enabled: boolean) => (enabled ? replica.usable : undefined),
+  useZeroUsableOrganizations: /** The organizations this test holds. */ (enabled: boolean) => {
+    replica.usableReads.push(enabled);
+    return enabled ? replica.usable : undefined;
+  },
   useZeroReceivedInvitations: /** The invitations this test holds. */ (enabled: boolean) => (enabled ? replica.received : undefined),
   useZeroOrganizationDetail: /** One organization's detail this test holds. */ (id: string | undefined, enabled: boolean) => {
     replica.detailReads.push({ id, enabled });
@@ -98,6 +102,7 @@ beforeEach(/** Start each case with an empty replica, signed in. */ () => {
   replica.usable = [];
   replica.received = [];
   replica.detail = {};
+  replica.usableReads = [];
   replica.detailReads = [];
 });
 
@@ -196,6 +201,77 @@ it("wraps a long unbroken name, member name and invited email inside the card", 
   expect(within(card).getByRole("heading", { level: 2 })).toHaveClass("[overflow-wrap:anywhere]");
   expect(within(card).getByText("Bob")).toHaveClass("[overflow-wrap:anywhere]");
   expect(within(card).getByText("carol@example.test")).toHaveClass("[overflow-wrap:anywhere]");
+});
+
+/** A REST-only stub whose reads always return Acme with Bob and an invitation to Carol, however many writes succeed. */
+function staleRest() {
+  replica.usable = undefined;
+  replica.received = undefined;
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") return response(null, 204);
+    if (url === apiUrl("/organizations")) {
+      return response({ organizations: [{ organization_id: ACME, name: "Acme", kind: "shared", role: "owner" }], invitations: [] });
+    }
+    return response({
+      members: [{ user_id: ME, display_name: "Me", role: "owner" }, { user_id: "bob", display_name: "Bob", role: "member" }],
+      invitations: [{ invitation_id: "inv-1", email: "carol@example.test", role: "member" }],
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return {
+    /** How many times *path* was read. */
+    reads: (path: string) => fetchMock.mock.calls.filter(/** Reads of this path. */ ([url]) => url === apiUrl(path)).length,
+  };
+}
+
+/** Let the answer of a request that just went out reach the page. */
+const settle = () => new Promise<void>(/** Wait one macrotask. */ (done) => { setTimeout(done, 0); });
+
+it("keeps a removed member and a withdrawn invitation gone while only REST answers, and REST is still stale", /** With no replica row a removal has not landed, so its answer stays shown. */ async () => {
+  const rest = staleRest();
+  const user = userEvent.setup();
+  mount();
+
+  await user.click(await screen.findByRole("button", { name: "Remove Bob from Acme" }));
+  await waitFor(/** The members were read again. */ () => expect(rest.reads(`/organizations/${ACME}/members`)).toBeGreaterThanOrEqual(2));
+  await settle();
+  expect(screen.queryByRole("button", { name: "Remove Bob from Acme" })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Withdraw invitation to carol@example.test" }));
+  await waitFor(/** The members were read again after the withdrawal. */ () => expect(rest.reads(`/organizations/${ACME}/members`)).toBeGreaterThanOrEqual(3));
+  await settle();
+  expect(screen.queryByRole("button", { name: "Withdraw invitation to carol@example.test" })).not.toBeInTheDocument();
+});
+
+it("keeps a left organization gone while only REST answers, and REST is still stale", /** With no replica row, leaving has not landed, so the card stays gone. */ async () => {
+  const rest = staleRest();
+  const user = userEvent.setup();
+  mount();
+
+  await user.click(await screen.findByRole("button", { name: "Leave Acme" }));
+  await waitFor(/** The list was read again. */ () => expect(rest.reads("/organizations")).toBeGreaterThanOrEqual(2));
+  await settle();
+
+  expect(screen.queryByRole("article", { name: "Organization Acme" })).not.toBeInTheDocument();
+});
+
+it("opens no replica read of the list when the identity has no email, since REST answers it", /** The replica's organizations would never be used there. */ () => {
+  noFetch().mockResolvedValue(response({ organizations: [], invitations: [] }));
+
+  mount(identityStore.PRESETS.contributor);
+
+  expect(replica.usableReads.length).toBeGreaterThan(0);
+  expect(replica.usableReads.every(/** Each read was off. */ (enabled) => !enabled)).toBe(true);
+});
+
+it("opens with the create form and no explanatory note above it", /** The in-app guide carries the explanation; the page shows no unrequested text. */ () => {
+  replica.usable = [usable(HOME, "Personal", "personal", "owner")];
+  noFetch();
+
+  mount();
+
+  expect(screen.getByRole("heading", { name: "Create an organization" })).toBeInTheDocument();
+  expect(screen.queryByText(/who pays for compute/i)).not.toBeInTheDocument();
 });
 
 it("states a message once when the list read and a write fail with the same one", /** An API that is down fails both, and the single error line must not repeat itself. */ async () => {

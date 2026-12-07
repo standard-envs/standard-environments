@@ -29,10 +29,6 @@ export function Organizations() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
-        An organization is who pays for compute. Task orgs, the names tasks are published under, are a separate tab.
-      </p>
-
       <section data-docs-target="settings-organizations-create" tabIndex={-1} className="surface-card space-y-3 p-4">
         <h2 className="text-[12.5px] font-medium">Create an organization</h2>
         <div className="flex flex-wrap items-end gap-4 text-[12px]">
