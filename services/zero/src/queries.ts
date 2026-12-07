@@ -93,6 +93,8 @@ const campaignArgs = z.object({campaignId: z.uuid()});
 const campaignViewportArgs = z.object({campaignIds: z.array(z.uuid()).min(1).max(100)});
 /** One custom benchmark header, by id. */
 const benchmarkArgs = z.object({benchmarkId: lowerUuid}).strict();
+/** One billing organization, by id. */
+const billingOrganizationArgs = z.object({organizationId: lowerUuid}).strict();
 /** One canonical dataset publication header, by id. */
 const datasetArgs = z.object({datasetId: lowerUuid}).strict();
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
@@ -234,6 +236,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'runGroups.reviewEvents': groupArgs, 'runGroups.forSource': groupListArgs, 'runGroups.idsForSource': groupListArgs,
   'runGroups.ownForSource': groupListArgs, 'tasks.display': taskId, 'trials.display': trialDisplayArgs, 'viewer.generation': viewerArgs,
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
+  'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'agentVerdicts.list': agentVerdictArgs,
   'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
@@ -686,6 +689,29 @@ export const queries = defineQueries({
         .where('userId', ctx.userId).where('accountType', 'Organization')
         .where('verifiedAt', '>', Date.now() - GITHUB_MEMBERSHIP_MS)
         .orderBy('accountLogin', 'asc')),
+  },
+  billingOrganizations: {
+    // The organizations the viewer may use, with their own member row. The internal one goes by role, since its member
+    // rows outlive a demotion; a client has no role and keeps what the server synced.
+    usable: defineQuery(viewerArgs, /** The viewer's organizations, oldest first. */ ({ctx}) => zql.billingOrganizations
+      .where(/** A membership, or the role the internal one asks for. */ ({or, and, cmp, exists}) => or(
+        and(cmp('kind', '!=', 'internal'), exists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId))),
+        ...(ctx.role === undefined || isAdminRole(ctx.role) ? [cmp('kind', 'internal')] : [])))
+      .related('members', /** The viewer's own row only. */ member => member.where('userId', ctx.userId))
+      .orderBy('createdAt', 'asc').orderBy('organizationId', 'asc')),
+    // One organization the viewer is in, with every member and pending invitation; the internal one's rows are not kept current.
+    detail: defineQuery(billingOrganizationArgs, /** The organization, for its members alone. */ ({args, ctx}) => zql.billingOrganizations
+      .where('organizationId', args.organizationId).where('kind', '!=', 'internal')
+      .whereExists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId))
+      .related('members', /** Every member by name, in the order they joined. */ members =>
+        members.related('user').orderBy('createdAt', 'asc').orderBy('userId', 'asc'))
+      .related('invitations', /** Every pending invitation, oldest first. */ invitations =>
+        invitations.orderBy('createdAt', 'asc').orderBy('invitationId', 'asc'))
+      .one()),
+    // Invitations to the viewer's own email; a viewer with none matches no row, as no invitation's email is empty.
+    received: defineQuery(viewerArgs, /** The viewer's invitations, oldest first, each with its organization. */ ({ctx}) =>
+      zql.billingOrganizationInvitations.where('email', ctx.email ?? '').related('organization')
+        .orderBy('createdAt', 'asc').orderBy('invitationId', 'asc')),
   },
   people: {
     // Review finding (rename `scrubOwners` to `users` for this read), left as is: the name predates it (`viewer.generation` reads a

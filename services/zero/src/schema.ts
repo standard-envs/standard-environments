@@ -163,6 +163,19 @@ const githubInstallationGrants = table('githubInstallationGrants').from('github_
   accountLogin: string().from('account_login'), accountType: string().from('account_type'),
   verifiedAt: number().from('verified_at'),
 }).primaryKey('userId', 'installationId');
+// A billing organization, not a task org (`okf/architectures/organizations.md`); who created it stays unpublished.
+const billingOrganizations = table('billingOrganizations').from('organizations').columns({
+  organizationId: string().from('organization_id'), name: string(), kind: string(), createdAt: number().from('created_at'),
+}).primaryKey('organizationId');
+// One account's role in a billing organization; its name comes from `users`, and no email is published.
+const billingOrganizationMembers = table('billingOrganizationMembers').from('organization_members').columns({
+  organizationId: string().from('organization_id'), userId: string().from('user_id'), role: string(), createdAt: number().from('created_at'),
+}).primaryKey('organizationId', 'userId');
+// One pending invitation: its email goes to the organization's members and the account that holds it; who sent it stays unpublished.
+const billingOrganizationInvitations = table('billingOrganizationInvitations').from('organization_invitations').columns({
+  invitationId: string().from('invitation_id'), organizationId: string().from('organization_id'),
+  email: string(), role: string(), createdAt: number().from('created_at'),
+}).primaryKey('invitationId');
 // The benchmark each eval set of a connected repository keeps.
 const repoBenchmarks = table('repoBenchmarks').from('repo_benchmarks').columns({
   benchmarkId: string().from('benchmark_id'), sourceId: string().from('source_id'),
@@ -523,6 +536,16 @@ const orgMemberRelations = relationships(orgMembers, /** A named member's publis
 const githubInstallationGrantRelations = relationships(githubInstallationGrants, /** A grant holder's published account name and role. */ ({one}) => ({
   user: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
 }));
+const billingOrganizationRelations = relationships(billingOrganizations, /** A billing organization's members and pending invitations. */ ({many}) => ({
+  members: many({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizationMembers}),
+  invitations: many({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizationInvitations}),
+}));
+const billingOrganizationMemberRelations = relationships(billingOrganizationMembers, /** A member's published account name and role. */ ({one}) => ({
+  user: one({sourceField: ['userId'], destField: ['userId'], destSchema: scrubOwners}),
+}));
+const billingOrganizationInvitationRelations = relationships(billingOrganizationInvitations, /** The organization an invitation joins. */ ({one}) => ({
+  organization: one({sourceField: ['organizationId'], destField: ['organizationId'], destSchema: billingOrganizations}),
+}));
 const canonicalDatasetPublicationRelations = relationships(canonicalDatasetPublications, /** Each publication joins its legacy datasets row, stored facet pairs and counts, and stale marks. */ ({many, one}) => ({
   dataset: one({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: datasets}),
   facetPairs: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetPairs}),
@@ -546,11 +569,12 @@ const customBenchmarkTaskMemberRelations = relationships(customBenchmarkTaskMemb
   forkFacts: one({sourceField: ['taskId'], destField: ['taskId'], destSchema: benchmarkMemberForkFacts}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, orgs, orgMembers, githubInstallationGrants, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
-  relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, billingOrganizationInvitations, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+  relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, billingOrganizationInvitationRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
-/** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none. */
-export type SyncContext = {userId: string; keys?: string[]; role?: string};
+/** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none.
+ *  `email` is the viewer's own, in lower case: the server's is the stored one, a client's only narrows what it was sent. */
+export type SyncContext = {userId: string; keys?: string[]; role?: string; email?: string | null};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

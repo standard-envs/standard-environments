@@ -20,6 +20,7 @@ covers:
   - "services/api/tests/test_organizations_launch_cols.py"
   - "packages/ge-core/tests/test_organizations_metering_label.py"
   - "services/worker/tests/test_organizations_metering.py"
+  - "services/zero/tests/billing-organizations.test.ts"
 sources:
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"
@@ -166,9 +167,9 @@ an API key gets 403 (`deps.require_session`).
 
 | Route | Who may call it | What it does |
 | --- | --- | --- |
-| `GET /organizations` | any account | Lists the caller's organizations, and the invitations sent to their stored email |
+| `GET /organizations` | any account | Lists the caller's organizations, and the invitations sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
 | `POST /organizations` | any account | Creates a `shared` organization the caller owns |
-| `GET /organizations/{id}/members` | any member | Lists members by name, never email, and pending invitations with their email |
+| `GET /organizations/{id}/members` | any member, but not of `internal` | Lists members by name, never email, and pending invitations with their email |
 | `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
 | `DELETE /organizations/{id}/invitations/{invitation_id}` | an owner | Withdraws an invitation |
 | `POST /organizations/invitations/{invitation_id}/accept` | the invited account | Joins |
@@ -176,6 +177,8 @@ an API key gets 403 (`deps.require_session`).
 | `DELETE /organizations/{id}/members/{user_id}` | an owner, or that member | Removes a member, or leaves |
 
 Someone outside the organization gets 404, the same as for one that does not exist.
+Anyone asking who is in `internal` gets 404 too, because a role change does not update
+its member rows.
 A 409 with the reason refuses:
 
 - every membership change to a `personal` or `internal` organization;
@@ -213,11 +216,30 @@ When the platform owner invites an email with no account, to an organization the
 the route also sends the WorkOS invitation People sends, unless one is still open.
 Withdrawing the organization's invitation does not revoke that one; People does.
 
+## Live reads (step 3, STA-65)
+
+Zero publishes named columns of `organizations`, `organization_members` and
+`organization_invitations`. Three queries (`services/zero/src/queries.ts`) give the same
+rows as the two REST reads above:
+
+| Query | Who gets rows | What it returns |
+| --- | --- | --- |
+| `billingOrganizations.usable` | any account | Their organizations, each with their own member row; `internal` for an admin or dev only |
+| `billingOrganizations.detail` | a member, but not of `internal` | One organization, its members by name, and its pending invitations with their email |
+| `billingOrganizations.received` | the invited account | The invitations sent to their stored email, each with its organization |
+
+`internal` goes by the role stored when Zero last asked the query server, so a demoted
+admin's open tab can keep it until zero-cache's next 300-second check.
+
+For `received`, the query server reads the viewer's own `users.email`, which is in no
+publication. The browser runs the same query with its session's email, so when the two
+differ it shows no invitations.
+
 ## Rollout boundary
 
-No request body accepts `organization_id` yet (ID-01 holds), and Zero does not publish
-the organization tables. Still to come: the Zero publication, the launch chooser,
-organization-visible runs, Settings → Compute usage grouping by organization, per-user
-invoice line items, and a billing Settings tab at `settings?section=organizations`. That
-URL still opens the task-org tab, now named Settings → Task orgs (section id
-`task-orgs`, `okf/architectures/task-orgs.md`), until the billing tab ships.
+No request body accepts `organization_id` yet (ID-01 holds), and no page reads the Zero
+queries yet. Still to come: the launch chooser, organization-visible runs, Settings →
+Compute usage grouping by organization, per-user invoice line items, and a billing
+Settings tab at `settings?section=organizations`. That URL still opens the task-org tab,
+now named Settings → Task orgs (section id `task-orgs`,
+`okf/architectures/task-orgs.md`), until the billing tab ships.

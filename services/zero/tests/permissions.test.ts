@@ -5,7 +5,7 @@ import {HELD_DEADLINE_MS} from '../src/handler.ts';
 import {permissionsReader, readerClient} from '../src/permissions.ts';
 
 /** Answer from rows while recording the SQL template and bound values. */
-function answering(rows: {permissions: string[]; role: string}[], bound: unknown[][], queries: string[]): postgres.Sql {
+function answering(rows: {permissions: string[]; role: string; email: string | null}[], bound: unknown[][], queries: string[]): postgres.Sql {
   return ((/** Record the query and values bound into the read. */ strings: TemplateStringsArray, ...values: unknown[]) => {
     queries.push(strings.join('?'));
     bound.push(values);
@@ -25,14 +25,14 @@ test('the reader client bounds every read with the server-side statement timeout
 // Review finding (no real-schema test of deactivation) shown invalid: Tests rules 5 and 9 bar a database
 // here (STA-107, STA-445). handler.test.ts refuses an account whose stored list is empty; the trigger that
 // empties it on deactivation is schema code no database-free test reaches.
-test('the reader returns the stored list and role, and an empty list and role for an unknown account', /** Answer the
+test('the reader returns the stored list, role and email, and empty ones for an unknown account', /** Answer the
  *  read from rows the test hands it. */ async () => {
   const bound: unknown[][] = [];
   const queries: string[] = [];
-  const stored = [{permissions: ['user:alice', 'org:acme'], role: 'lab'}];
-  assert.deepEqual(await permissionsReader(answering(stored, bound, queries))('alice'), {keys: ['user:alice', 'org:acme'], role: 'lab'});
-  assert.deepEqual(await permissionsReader(answering([], bound, queries))('nobody'), {keys: [], role: ''});
+  const stored = [{permissions: ['user:alice', 'org:acme'], role: 'lab', email: 'alice@example.com'}];
+  assert.deepEqual(await permissionsReader(answering(stored, bound, queries))('alice'), {keys: ['user:alice', 'org:acme'], role: 'lab', email: 'alice@example.com'});
+  assert.deepEqual(await permissionsReader(answering([], bound, queries))('nobody'), {keys: [], role: '', email: null});
   assert.deepEqual(bound, [['alice'], ['nobody']]);
-  const expectedQuery = 'SELECT permissions, role FROM public.users WHERE user_id = ?';
+  const expectedQuery = 'SELECT permissions, role, lower(email) AS email FROM public.users WHERE user_id = ?';
   assert.deepEqual(queries, [expectedQuery, expectedQuery]);
 });

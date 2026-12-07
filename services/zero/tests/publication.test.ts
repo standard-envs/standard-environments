@@ -120,10 +120,10 @@ test('the vault publishes only owner metadata, prepared usage and deployment opt
 });
 
 // Review finding (docstrings sit inline before the callbacks), shown invalid: Code rule 2 asks a docstring of every function, an inline callback included.
-test('accounts replicate their id, name, role and two counters, and the permission list and role stay a server read', /** Pin the accounts allowlist: of a profile only the display name and role reach a browser, never email or the permission list; the query server reads the stored list and role. */ () => {
+test('accounts replicate their id, name, role and two counters, and the permission list, role and email stay a server read', /** Pin the accounts allowlist: of a profile only the display name and role reach a browser, never email or the permission list; the query server reads the stored list, role and email. */ () => {
   const columns = committed.tables.find(/** Locate the accounts table. */ (entry: {table: string}) => entry.table === 'users')?.columns;
   assert.deepEqual(columns, ['display_name', 'display_scrub_generation', 'permissions_generation', 'role', 'user_id']);
-  assert.deepEqual(committed.server_reads, [{table: 'users', columns: ['user_id', 'permissions', 'role']}]);
+  assert.deepEqual(committed.server_reads, [{table: 'users', columns: ['user_id', 'permissions', 'role', 'email']}]);
   assert.deepEqual(columnsOf('people_directory_rows'), ['created_at', 'display_name', 'email', 'github_username', 'has_identity', 'is_active', 'linkedin_url', 'owner_key', 'role', 'user_id', 'website_url']);
   assert.deepEqual(columnsOf('people_invitations'), ['created_at', 'email', 'expires_at', 'invitation_id', 'owner_key', 'state']);
   assert.deepEqual(columnsOf('people_directory_state'), ['checked_at', 'configured', 'interval_seconds', 'invitations_at', 'owner_key', 'state_id']);
@@ -134,6 +134,13 @@ test('org tables publish their display columns, and grants only non-secret colum
   assert.deepEqual(columns('orgs'), ['display_name', 'github_installation_id', 'github_login', 'name']);
   assert.deepEqual(columns('org_members'), ['org', 'role', 'user_id']);
   assert.deepEqual(columns('github_installation_grants'), ['account_login', 'account_type', 'installation_id', 'user_id', 'verified_at']);
+});
+
+test('billing organizations publish no email but a pending invitation’s', /** Pin the billing organization allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('organizations'), ['created_at', 'kind', 'name', 'organization_id']);
+  assert.deepEqual(columns('organization_members'), ['created_at', 'organization_id', 'role', 'user_id']);
+  assert.deepEqual(columns('organization_invitations'), ['created_at', 'email', 'invitation_id', 'organization_id', 'role']);
 });
 
 test('canonical datasets and publications publish approved Library and header columns only', /** Pin datasets and canonical_dataset_publications allowlists. */ () => {

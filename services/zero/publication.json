@@ -7,7 +7,8 @@
       "columns": [
         "user_id",
         "permissions",
-        "role"
+        "role",
+        "email"
       ]
     }
   ],
@@ -597,6 +598,34 @@
         "org",
         "role",
         "user_id"
+      ]
+    },
+    {
+      "table": "organization_invitations",
+      "columns": [
+        "created_at",
+        "email",
+        "invitation_id",
+        "organization_id",
+        "role"
+      ]
+    },
+    {
+      "table": "organization_members",
+      "columns": [
+        "created_at",
+        "organization_id",
+        "role",
+        "user_id"
+      ]
+    },
+    {
+      "table": "organizations",
+      "columns": [
+        "created_at",
+        "kind",
+        "name",
+        "organization_id"
       ]
     },
     {

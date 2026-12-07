@@ -1121,14 +1121,16 @@ class OrgGithubLink(BaseModel):
 
 
 class OrganizationRead(BaseModel):
-    """A billing organization the caller belongs to, and their role in it."""
+    """A billing organization the caller can use, and their role in it.
+
+    The role is null for an admin or dev with no member row in the internal one."""
 
     model_config = ConfigDict(from_attributes=True)
 
     organization_id: UUID
     name: str
     kind: OrganizationKind
-    role: OrganizationRole
+    role: OrganizationRole | None
 
 
 class ReceivedInvitationRead(BaseModel):
