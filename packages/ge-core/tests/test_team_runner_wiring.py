@@ -1,17 +1,22 @@
-"""Fast unit tests for team runner wiring: LocalHarborRunner, sizing, build script."""
+"""Unit tests for team runner wiring: LocalHarborRunner, GcpBatchRunner, sizing."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
+from ge_core.gcp_batch.manifest import BatchPhase, PhaseManifest, manifest_object
 from ge_core.gcp_batch.shape import (
     DeclaredTask,
+    declared_task,
+    phase_seconds,
     sized_for,
     team_vm_resources,
 )
@@ -26,8 +31,20 @@ BUILD_SCRIPT = (
     Path(__file__).resolve().parents[3] / "scripts" / "build_batch_runner_image.py"
 )
 
+#: Representative 2c/4G task with a 2 h agent timeout and 10 min verifier timeout.
+TEAM_TASK_TOML = b"""
+[agent]
+timeout_sec = 7200.0
+[verifier]
+timeout_sec = 600.0
+[environment]
+cpus = 2
+memory_mb = 4096
+"""
+
 
 def _load_build_script():
+    """Dynamically load `scripts/build_batch_runner_image.py` for unit inspection."""
     spec = importlib.util.spec_from_file_location(
         "build_batch_runner_image_team", BUILD_SCRIPT
     )
@@ -38,9 +55,70 @@ def _load_build_script():
     return module
 
 
+async def _launch_team_job(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    toml: bytes = TEAM_TASK_TOML,
+    n_agents: int = 4,
+    n_attempts: int = 1,
+    runner_concurrency: int = 4,
+    hub_cpus: int = 2,
+    hub_memory_mb: int = 4096,
+    base_machine_type: str = "e2-standard-4",
+) -> tuple[Any, Any, Any]:
+    """Submit a team job via `GcpBatchRunner` and return `(harness, handle, typed)`."""
+    from ge_core.gcp_batch.testing import Harness, batch_settings
+
+    async def _fake_read(
+        _storage: Any, _digest: str, _patterns: Any
+    ) -> dict[str, bytes]:
+        """Return *toml* as `task.toml` for every bundle digest."""
+        return {"task.toml": toml}
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files", _fake_read
+    )
+    settings = batch_settings(machine_type=base_machine_type)
+    harness = Harness(tmp_path, settings=settings)
+    harness.runner._n_concurrent_trials = runner_concurrency
+
+    base_spec = harness.spec()
+    team_spec = JobSpec(
+        job_id=base_spec.job_id,
+        harbor_job_config={
+            "tasks": base_spec.harbor_job_config["tasks"],
+            "agents": [
+                {
+                    "name": TEAM_AGENT_NAME,
+                    "kwargs": {"harness": "codex", "orchestration": "lead"},
+                }
+            ],
+            "n_attempts": n_attempts,
+            "environment": {
+                "kwargs": {
+                    "n_agents": n_agents,
+                    "hub_cpus": hub_cpus,
+                    "hub_memory_mb": hub_memory_mb,
+                }
+            },
+        },
+        environment="gcpbatch",
+        environment_kwargs=dict(base_spec.environment_kwargs),
+        extra_env=dict(base_spec.extra_env),
+        credential=base_spec.credential,
+        litellm_key=base_spec.litellm_key,
+    )
+    handle = await harness.launch(team_spec)
+    typed = await harness.runner.read_typed_handle(team_spec.job_id)
+    assert typed is not None
+    return harness, handle, typed
+
+
 def test_local_runner_renders_team_job_with_ge_docker_and_single_concurrency(
     tmp_path: Path,
 ) -> None:
+    """`LocalHarborRunner` wires `team-agent`, `GeTeamEnvironment`, and `at_once=1`."""
     runner = LocalHarborRunner(work_dir=tmp_path, n_concurrent_trials=4)
     spec = JobSpec(
         job_id=uuid4(),
@@ -75,6 +153,7 @@ def test_local_runner_renders_team_job_with_ge_docker_and_single_concurrency(
 
 
 def test_local_runner_rejects_unadmitted_team_agent_kwargs(tmp_path: Path) -> None:
+    """`LocalHarborRunner` refuses script-path orchestration kwargs on team jobs."""
     runner = LocalHarborRunner(work_dir=tmp_path)
     for bad in ("/tmp/custom.py", "local_script.py"):
         spec = JobSpec(
@@ -94,8 +173,9 @@ def test_local_runner_rejects_unadmitted_team_agent_kwargs(tmp_path: Path) -> No
             runner._render_config(spec)
 
 
-def test_local_runner_rejects_mixed_team_and_single_agents(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(work_dir=tmp_path)
+def test_local_runner_keeps_mixed_job_on_default_environment(tmp_path: Path) -> None:
+    """A mixed team/single job is not refused and stays off `GeTeamEnvironment`."""
+    runner = LocalHarborRunner(work_dir=tmp_path, n_concurrent_trials=4)
     spec = JobSpec(
         job_id=uuid4(),
         harbor_job_config={
@@ -107,8 +187,106 @@ def test_local_runner_rejects_mixed_team_and_single_agents(tmp_path: Path) -> No
         },
         environment="docker",
     )
-    with pytest.raises(UnsafeModelRoute, match="Cannot mix team-agent"):
-        runner._render_config(spec)
+    rendered = runner._render_config(spec)
+    assert rendered["environment"].get("import_path") != TEAM_ENVIRONMENT_IMPORT_PATH
+    assert rendered["n_concurrent_trials"] == 4
+
+
+async def test_gcp_batch_runner_team_job_scales_waves_by_all_serial_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 4-attempt team job budgets 4 serial waves on `GcpBatchRunner`."""
+    harness, _handle, typed = await _launch_team_job(
+        tmp_path,
+        monkeypatch,
+        n_agents=2,
+        n_attempts=4,
+        runner_concurrency=4,
+    )
+    task = declared_task(TEAM_TASK_TOML)
+    one_wave = phase_seconds("agent", task, graded_in_place=True)
+    [request] = harness.batch.requests
+    assert typed.run_seconds["agent"] == 4 * one_wave
+    assert request.max_run_seconds == 4 * one_wave
+
+
+async def test_gcp_batch_runner_team_job_forces_at_once_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 4-attempt team job forces `at_once=1` on sizing and manifest concurrency."""
+    small_task = b"""
+[agent]
+timeout_sec = 300.0
+[verifier]
+timeout_sec = 60.0
+[environment]
+cpus = 1
+memory_mb = 1024
+"""
+    harness, _handle, typed = await _launch_team_job(
+        tmp_path,
+        monkeypatch,
+        toml=small_task,
+        n_agents=1,
+        n_attempts=4,
+        runner_concurrency=4,
+        hub_cpus=1,
+        hub_memory_mb=1024,
+        base_machine_type="e2-standard-4",
+    )
+    [request] = harness.batch.requests
+    # at_once=1 (alone=True): 1c/1G + 1c/1G hub + 2G reserve -> e2-standard-2.
+    # At once=4 (alone=False, bug): sized_for clamps to base e2-standard-4.
+    assert request.machine_type == "e2-standard-2"
+    assert typed.machine_type == "e2-standard-2"
+    raw_manifest = await harness.named.read(
+        manifest_object(typed.job_id, BatchPhase.AGENT)
+    )
+    manifest = PhaseManifest.model_validate(json.loads(raw_manifest))
+    assert manifest.n_concurrent_trials == 1
+
+
+async def test_gcp_batch_runner_team_job_grades_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GcpBatchRunner` grades team jobs in place with one AGENT manifest."""
+    harness, _handle, typed = await _launch_team_job(
+        tmp_path,
+        monkeypatch,
+        n_agents=2,
+        n_attempts=1,
+    )
+    assert typed.graded_in_place is True
+    assert typed.grader_machine_type is None
+    raw_agent = await harness.named.read(
+        manifest_object(typed.job_id, BatchPhase.AGENT)
+    )
+    agent_manifest = PhaseManifest.model_validate(json.loads(raw_agent))
+    assert (
+        agent_manifest.harbor_job_config.get("verifier", {}).get("disable") is not True
+    )
+    with pytest.raises(FileNotFoundError):
+        await harness.named.read(manifest_object(typed.job_id, BatchPhase.GRADER))
+
+
+async def test_gcp_batch_runner_team_job_sizes_vm_for_team_and_hub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GcpBatchRunner` sizes k=4 (2c/4G) + 2c/4G hub team job to `e2-standard-16`."""
+    harness, _handle, typed = await _launch_team_job(
+        tmp_path,
+        monkeypatch,
+        n_agents=4,
+        n_attempts=1,
+        runner_concurrency=1,
+        hub_cpus=2,
+        hub_memory_mb=4096,
+        base_machine_type="e2-standard-4",
+    )
+    [request] = harness.batch.requests
+    # 4 * (2c/4G) + (2c/4G) = 10c/20G + 2G host reserve = 22G -> e2-standard-16.
+    assert request.machine_type == "e2-standard-16"
+    assert typed.machine_type == "e2-standard-16"
 
 
 @pytest.mark.parametrize(
@@ -140,6 +318,7 @@ def test_team_vm_sizing_matches_documented_table(
     base: str,
     expected: str,
 ) -> None:
+    """`team_vm_resources` + `sized_for` match the documented team sizing table."""
     task = DeclaredTask(
         cpus=task_cpus,
         memory_mib=task_mem,
@@ -155,6 +334,7 @@ def test_team_vm_sizing_matches_documented_table(
 
 
 def test_build_batch_runner_image_pins_team_toolchain() -> None:
+    """Build script and Dockerfile pin source-staged team packages and hub runtime."""
     mod = _load_build_script()
     assert len(mod.BESPOKELABS_SANDBOX_COMMIT) == 40
     assert len(mod.MULTI_AGENT_HARNESS_COMMIT) == 40
@@ -163,7 +343,6 @@ def test_build_batch_runner_image_pins_team_toolchain() -> None:
         harbor_commit="a" * 40,
         harbor_wheel="harbor-0.1-py3-none-any.whl",
         rewardkit_wheel="harbor_rewardkit-0.1-py3-none-any.whl",
-        bespokelabs_sandbox_wheel="bespokelabs_sandbox-0.2.0-py3-none-any.whl",
         requirements="r" * 16,
         bootstrap="b" * 16,
         source_commit="deadbeef",
@@ -172,16 +351,14 @@ def test_build_batch_runner_image_pins_team_toolchain() -> None:
         tag="repo:main",
     )
     args = inputs.build_args()
-    assert (
-        args["BESPOKELABS_SANDBOX_WHEEL"]
-        == "bespokelabs_sandbox-0.2.0-py3-none-any.whl"
-    )
+    assert "BESPOKELABS_SANDBOX_WHEEL" not in args
     assert args["BESPOKELABS_SANDBOX_COMMIT"] == mod.BESPOKELABS_SANDBOX_COMMIT
     assert args["MULTI_AGENT_HARNESS_COMMIT"] == mod.MULTI_AGENT_HARNESS_COMMIT
     dockerfile = mod.DOCKERFILE.read_text()
-    assert "BESPOKELABS_SANDBOX_WHEEL" in dockerfile
+    assert "BESPOKELABS_SANDBOX_WHEEL" not in dockerfile
+    assert "/opt/ge/bespokelabs-sandbox" in dockerfile
     assert "/opt/ge/multi-agent-harness" in dockerfile
-    assert "ge-multi-agent-harness.pth" in dockerfile
+    assert "ge-team-toolchain.pth" in dockerfile
     assert "/opt/ge/hub-runtime.tar" in dockerfile
     assert "HUB_UV_SHA256" in dockerfile
 
@@ -189,6 +366,7 @@ def test_build_batch_runner_image_pins_team_toolchain() -> None:
 def test_ge_team_environment_preflight_surfaces_missing_packages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """`GeTeamEnvironment.preflight()` raises when `multi-agent-harness` is absent."""
     from ge_core.harbor.team_environment import GeTeamEnvironment
 
     monkeypatch.setitem(sys.modules, "multi_agent_harness", None)
@@ -196,29 +374,3 @@ def test_ge_team_environment_preflight_surfaces_missing_packages(
     monkeypatch.setitem(sys.modules, "multi_agent_harness.harbor.environment", None)
     with pytest.raises(RuntimeError, match="multi-agent-harness"):
         GeTeamEnvironment.preflight()
-
-
-def test_team_job_run_seconds_scales_by_all_serial_trials() -> None:
-    """Multi-attempt team jobs run serially (at_once=1), so waves == trials."""
-    from ge_core.gcp_batch.shape import phase_seconds, run_seconds, trial_count
-
-    task = DeclaredTask(
-        cpus=2,
-        memory_mib=4096,
-        task_cpus=2,
-        task_memory_mib=4096,
-        agent_sec=7200.0,
-        verifier_sec=600.0,
-    )
-    job_config = {
-        "agents": [{"name": TEAM_AGENT_NAME}],
-        "tasks": [{"path": "bundle://a"}],
-        "n_attempts": 4,
-    }
-    trials = trial_count(job_config)
-    assert trials == 4
-    expected = run_seconds(
-        "agent", task, floor=14400, graded_in_place=True, waves=trials
-    )
-    single_wave = phase_seconds("agent", task, graded_in_place=True)
-    assert expected == 4 * single_wave

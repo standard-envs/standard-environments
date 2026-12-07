@@ -116,7 +116,6 @@ class BuildInputs:
     #: depends on, since pip cannot install `-e ./packages/...` in the build.
     ge_core_wheel: str = ""
     workspace_wheels: tuple[str, ...] = ()
-    bespokelabs_sandbox_wheel: str = ""
     bespokelabs_sandbox_commit: str = BESPOKELABS_SANDBOX_COMMIT
     multi_agent_harness_commit: str = MULTI_AGENT_HARNESS_COMMIT
 
@@ -124,7 +123,6 @@ class BuildInputs:
         args = {
             "HARBOR_WHEEL": self.harbor_wheel,
             "REWARDKIT_WHEEL": self.rewardkit_wheel,
-            "BESPOKELABS_SANDBOX_WHEEL": self.bespokelabs_sandbox_wheel,
             "HARBOR_COMMIT": self.harbor_commit,
             "BESPOKELABS_SANDBOX_COMMIT": self.bespokelabs_sandbox_commit,
             "MULTI_AGENT_HARNESS_COMMIT": self.multi_agent_harness_commit,
@@ -253,6 +251,7 @@ def build_harbor_wheels(checkout: Path, out_dir: Path) -> list[Path]:
 
 
 def _checkout_pinned_commit(url: str, commit: str, checkout: Path) -> None:
+    """Shallow-clone `url` at exact `commit` into `checkout` and verify HEAD."""
     _git(
         "clone",
         "--quiet",
@@ -277,39 +276,24 @@ def _checkout_pinned_commit(url: str, commit: str, checkout: Path) -> None:
         raise PinMismatch(f"{url} resolved to {head}, not {commit}")
 
 
-def stage_bespokelabs_sandbox_wheel(out_dir: Path) -> Path:
-    """Build the pinned `bespokelabs-sandbox` wheel into `out_dir`."""
-    backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
-    build_options = (
-        ["--offline", "--no-index", "--find-links", backend_wheels]
-        if backend_wheels
-        else []
-    )
+def stage_bespokelabs_sandbox_source(out_dir: Path) -> Path:
+    """Stage pinned `bespokelabs-sandbox` source without building a wheel."""
+    dest = out_dir / "bespokelabs-sandbox"
     with tempfile.TemporaryDirectory(prefix="ge-bespokelabs-") as scratch:
         checkout = Path(scratch) / "sandbox-router"
-        built = Path(scratch) / "wheels"
-        built.mkdir()
         _checkout_pinned_commit(
             BESPOKELABS_SANDBOX_URL, BESPOKELABS_SANDBOX_COMMIT, checkout
         )
-        subprocess.run(
-            [
-                "uv",
-                "build",
-                *build_options,
-                "--quiet",
-                "--wheel",
-                "--out-dir",
-                str(built),
-            ],
-            cwd=checkout,
-            check=True,
-        )
-        wheels = sorted(built.glob("bespokelabs_sandbox-*.whl"))
-        if len(wheels) != 1:
-            names = [w.name for w in wheels]
-            raise PinMismatch(f"expected one bespokelabs_sandbox wheel, built {names}")
-        return Path(shutil.move(wheels[0], out_dir / wheels[0].name))
+        src_tree = checkout / "src" / "bespokelabs" / "sandbox"
+        pyproject = checkout / "pyproject.toml"
+        if not pyproject.is_file() or not src_tree.is_dir():
+            raise PinMismatch(
+                "pinned bespokelabs-sandbox checkout lacks src/bespokelabs/sandbox/"
+            )
+        dest.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(pyproject, dest / "pyproject.toml")
+        shutil.copytree(checkout / "src", dest / "src")
+    return dest
 
 
 def stage_multi_agent_harness_source(out_dir: Path) -> Path:
@@ -348,7 +332,7 @@ def stage(
     toolchain = stage_dir / "toolchain"
     toolchain.mkdir(parents=True)
     stage_harbor_wheels(pin, toolchain)
-    sandbox_wheel = stage_bespokelabs_sandbox_wheel(toolchain)
+    stage_bespokelabs_sandbox_source(toolchain)
     stage_multi_agent_harness_source(toolchain)
     requirements = export_requirements(REPO_ROOT)
     (toolchain / "requirements.txt").write_text(requirements)
@@ -370,7 +354,6 @@ def stage(
             harbor_commit=pin.commit,
             harbor_wheel=wheels["harbor"],
             rewardkit_wheel=wheels["harbor_rewardkit"],
-            bespokelabs_sandbox_wheel=sandbox_wheel.name,
             requirements=requirements_digest(requirements),
             bootstrap=bootstrap_ingredient(),
             recipe=recipe_ingredient(),

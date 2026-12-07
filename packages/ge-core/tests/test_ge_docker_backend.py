@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 import types
 from dataclasses import dataclass, field
@@ -10,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from ge_core.harbor import ge_docker_backend as mod
 from ge_core.harbor.team_environment import (
+    GE_DOCKER_BACKEND_NAME,
     GeTeamEnvironment,
     admit_team_agent_kwargs,
     is_team_job_config,
@@ -20,41 +21,51 @@ from ge_core.harbor.team_environment import (
 )
 
 
-def _install_fake_bespokelabs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
-    """Install minimal `bespokelabs.sandbox` stubs in `sys.modules`."""
+def _install_fake_bespokelabs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[types.ModuleType, types.ModuleType]:
+    """Install minimal `bespokelabs.sandbox` stubs (including `backends.docker`)."""
     pkg = types.ModuleType("bespokelabs")
     sandbox_pkg = types.ModuleType("bespokelabs.sandbox")
     backends_mod = types.ModuleType("bespokelabs.sandbox.backends")
+    docker_backend_mod = types.ModuleType("bespokelabs.sandbox.backends.docker")
     exceptions_mod = types.ModuleType("bespokelabs.sandbox.exceptions")
     types_mod = types.ModuleType("bespokelabs.sandbox.types")
 
     class SandboxError(Exception):
+        """Stub base sandbox error."""
+
         def __init__(self, message: str = "", **_kw: Any) -> None:
+            """Initialize the stub error with a message."""
             super().__init__(message)
 
     class BackendNotInstalledError(SandboxError):
-        pass
+        """Stub missing-backend error."""
 
     class SandboxConfigurationError(SandboxError):
-        pass
+        """Stub configuration error."""
 
     class SandboxCreationError(SandboxError):
-        pass
+        """Stub creation error."""
 
     class SandboxExecutionError(SandboxError):
-        pass
+        """Stub execution error."""
 
     class SandboxNotFoundError(SandboxError):
-        pass
+        """Stub missing-sandbox error."""
 
     @dataclass(frozen=True)
     class NetworkPolicy:
+        """Stub sandbox network policy."""
+
         mode: str = "public"
         domains: tuple[str, ...] = ()
         cidrs: tuple[str, ...] = ()
 
     @dataclass
     class SandboxConfig:
+        """Stub sandbox creation config."""
+
         backend: str = "ge-docker"
         cpu: float = 1.0
         memory_mb: int = 1024
@@ -69,28 +80,80 @@ def _install_fake_bespokelabs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleTy
 
     @dataclass
     class SandboxResult:
+        """Stub command execution result."""
+
         stdout: str = ""
         stderr: str = ""
         exit_code: int = 0
 
     @dataclass
     class FileInfo:
+        """Stub file listing entry."""
+
         path: str
         is_dir: bool = False
         size: int | None = None
 
     @dataclass
     class SnapshotInfo:
+        """Stub snapshot metadata."""
+
         snapshot_id: str
         backend: str
 
     @dataclass
     class ExposedPort:
+        """Stub exposed port descriptor."""
+
         port: int
         url: str
         headers: dict[str, str] = field(default_factory=dict)
 
+    class DockerSession:
+        """Stub upstream DockerSession base class."""
+
+        def __init__(self, *, container: Any, timeout: int) -> None:
+            """Store container and default timeout."""
+            self._container = container
+            self._timeout = timeout
+
+        @property
+        def sandbox_id(self) -> str:
+            """Return the container ID."""
+            return self._container.id
+
+        @property
+        def resume_token(self) -> dict[str, str]:
+            """Return the container resume token."""
+            return {"container_id": self._container.id}
+
+        def destroy(self) -> None:
+            """Remove the underlying container."""
+            if self._container is not None:
+                self._container.remove(force=True)
+
+    class DockerClient:
+        """Stub upstream DockerClient base class."""
+
+        supports_dockerfile = True
+
+        def __init__(self) -> None:
+            """Initialize client state."""
+            self._client: Any = None
+            self._built_images: dict[tuple[str, str], str] = {}
+
+        def _connect(self) -> Any:
+            """Return the injected Docker client stub."""
+            return self._client
+
+        def _ensure_image(self, image: str) -> None:
+            """Ensure *image* exists on the connected Docker client."""
+            self._connect().images.get(image)
+
     backends_mod.BACKENDS = {}  # type: ignore[attr-defined]
+    docker_backend_mod.DockerClient = DockerClient  # type: ignore[attr-defined]
+    docker_backend_mod.DockerSession = DockerSession  # type: ignore[attr-defined]
+    docker_backend_mod._DEFAULT_IMAGE = "python:3.11-slim"  # type: ignore[attr-defined]
     exceptions_mod.SandboxError = SandboxError  # type: ignore[attr-defined]
     exceptions_mod.BackendNotInstalledError = BackendNotInstalledError  # type: ignore[attr-defined]
     exceptions_mod.SandboxConfigurationError = SandboxConfigurationError  # type: ignore[attr-defined]
@@ -108,22 +171,30 @@ def _install_fake_bespokelabs(monkeypatch: pytest.MonkeyPatch) -> types.ModuleTy
         ("bespokelabs", pkg),
         ("bespokelabs.sandbox", sandbox_pkg),
         ("bespokelabs.sandbox.backends", backends_mod),
+        ("bespokelabs.sandbox.backends.docker", docker_backend_mod),
         ("bespokelabs.sandbox.exceptions", exceptions_mod),
         ("bespokelabs.sandbox.types", types_mod),
     ):
         monkeypatch.setitem(sys.modules, name, module)
-    return types_mod
+    monkeypatch.delitem(sys.modules, "ge_core.harbor.ge_docker_backend", raising=False)
+    backend_mod = importlib.import_module("ge_core.harbor.ge_docker_backend")
+    return types_mod, backend_mod
 
 
 class _FakeExecResult:
+    """Fake docker-py exec result."""
+
     def __init__(
         self, exit_code: int = 0, stdout: bytes = b"", stderr: bytes = b""
     ) -> None:
+        """Store exit code and demuxed stdout/stderr."""
         self.exit_code = exit_code
         self.output = (stdout, stderr)
 
 
 class _FakeContainer:
+    """Fake docker-py container recording exec calls and network attachments."""
+
     def __init__(
         self,
         cid: str,
@@ -132,6 +203,7 @@ class _FakeContainer:
         *,
         is_sidecar: bool = False,
     ) -> None:
+        """Initialize container attributes."""
         self.id = cid
         self.name = name
         self.kwargs = kwargs
@@ -143,26 +215,33 @@ class _FakeContainer:
         self.attrs: dict[str, Any] = {"NetworkSettings": {"Networks": self._networks}}
 
     def reload(self) -> None:
+        """Refresh NetworkSettings snapshot."""
         self.attrs = {"NetworkSettings": {"Networks": dict(self._networks)}}
 
     def logs(self, **_kw: Any) -> list[bytes]:
+        """Emit the Harbor sidecar ready marker."""
         return [
             b"harbor-docker-egress-control-sidecar ready: "
             b"initial egress policy is no-network\n"
         ]
 
     def exec_run(self, cmd: list[str], **_kw: Any) -> _FakeExecResult:
+        """Record an exec command and return exit 0."""
         self.exec_calls.append(list(cmd))
         return _FakeExecResult(0, b"ok\n", b"")
 
     def remove(self, force: bool = False) -> None:
+        """Mark the container removed."""
         del force
         self.removed = True
         self.status = "exited"
 
 
 class _FakeNetwork:
+    """Fake docker-py network tracking IP allocation and membership."""
+
     def __init__(self, name: str, *, internal: bool, subnet_idx: int) -> None:
+        """Initialize network metadata and IPAM config."""
         self.name = name
         self.internal = internal
         self.gateway = f"10.200.{subnet_idx}.1"
@@ -179,9 +258,11 @@ class _FakeNetwork:
         }
 
     def reload(self) -> None:
+        """No-op network reload."""
         return
 
     def connect(self, container: _FakeContainer) -> None:
+        """Attach *container* and assign a deterministic IP."""
         if "none" in container._networks and self.name != "none":
             raise RuntimeError("cannot connect network while attached to none")
         ip = f"10.200.{self._subnet_idx}.{self._next_host}"
@@ -190,17 +271,22 @@ class _FakeNetwork:
         self.connected.append(container.name)
 
     def disconnect(self, container: _FakeContainer, force: bool = False) -> None:
+        """Detach *container* from this network."""
         del force
         container._networks.pop(self.name, None)
         if container.name in self.connected:
             self.connected.remove(container.name)
 
     def remove(self) -> None:
+        """Mark the network removed."""
         self.removed = True
 
 
 class _FakeDockerClient:
+    """Fake docker-py client with in-memory containers and networks."""
+
     def __init__(self, *, fail_box_create: bool = False) -> None:
+        """Initialize empty container and network registries."""
         self.fail_box_create = fail_box_create
         self._net_seq = 10
         self._ctr_seq = 0
@@ -213,19 +299,27 @@ class _FakeDockerClient:
         self.containers = self._Containers(self)
 
     def ping(self) -> bool:
+        """Simulate a reachable daemon."""
         return True
 
     class _Images:
+        """Fake Docker images manager."""
+
         def get(self, ref: str) -> Any:
+            """Return a fake image object for *ref*."""
             return types.SimpleNamespace(id=f"sha256:{ref}")
 
     class _Networks:
+        """Fake Docker networks manager."""
+
         def __init__(self, parent: _FakeDockerClient) -> None:
+            """Bind to the parent fake client."""
             self._p = parent
 
         def create(
             self, name: str, *, driver: str = "bridge", internal: bool = False
         ) -> _FakeNetwork:
+            """Create and register a fake network."""
             del driver
             self._p._net_seq += 1
             net = _FakeNetwork(name, internal=internal, subnet_idx=self._p._net_seq)
@@ -233,13 +327,18 @@ class _FakeDockerClient:
             return net
 
         def get(self, name: str) -> _FakeNetwork:
+            """Return a registered fake network by name."""
             return self._p.created_networks[name]
 
     class _Containers:
+        """Fake Docker containers manager."""
+
         def __init__(self, parent: _FakeDockerClient) -> None:
+            """Bind to the parent fake client."""
             self._p = parent
 
         def run(self, **kwargs: Any) -> _FakeContainer:
+            """Create and register a fake container."""
             self._p._ctr_seq += 1
             name = kwargs.get("name", f"ctr-{self._p._ctr_seq}")
             if self._p.fail_box_create and name.startswith("ge-team-box-"):
@@ -255,10 +354,11 @@ class _FakeDockerClient:
             return ctr
 
         def get(self, cid: str) -> _FakeContainer:
+            """Return a registered fake container or raise NotFound."""
             if cid not in self._p.created_containers:
 
                 class NotFound(Exception):
-                    pass
+                    """Fake container-not-found error."""
 
                 raise NotFound(cid)
             return self._p.created_containers[cid]
@@ -266,33 +366,39 @@ class _FakeDockerClient:
 
 def _make_client(
     monkeypatch: pytest.MonkeyPatch, *, fail_box_create: bool = False
-) -> tuple[mod.GeDockerClient, _FakeDockerClient, types.ModuleType]:
-    types_mod = _install_fake_bespokelabs(monkeypatch)
+) -> tuple[Any, _FakeDockerClient, types.ModuleType, types.ModuleType]:
+    """Construct a `GeDockerClient` wired to `_FakeDockerClient`."""
+    types_mod, backend_mod = _install_fake_bespokelabs(monkeypatch)
     fake_docker = _FakeDockerClient(fail_box_create=fail_box_create)
-    client = mod.GeDockerClient(sidecar_image="harbor-sidecar:test")
+    client = backend_mod.GeDockerClient(sidecar_image="harbor-sidecar:test")
     client._client = fake_docker
-    return client, fake_docker, types_mod
+    return client, fake_docker, types_mod, backend_mod
 
 
 def test_register_ge_docker_backend_and_capabilities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _install_fake_bespokelabs(monkeypatch)
-    mod.register_ge_docker_backend()
+    """Registration exposes `ge-docker`, subclasses Docker backend, and sets modes."""
+    _types_mod, backend_mod = _install_fake_bespokelabs(monkeypatch)
+    backend_mod.register_ge_docker_backend()
     from bespokelabs.sandbox.backends import BACKENDS
+    from bespokelabs.sandbox.backends.docker import DockerClient, DockerSession
 
-    assert BACKENDS["ge-docker"] is mod.GeDockerClient
-    assert mod.GeDockerClient.supports_dockerfile is True
-    assert mod.GeDockerClient.network_modes == frozenset(
+    assert BACKENDS[GE_DOCKER_BACKEND_NAME] is backend_mod.GeDockerClient
+    assert issubclass(backend_mod.GeDockerClient, DockerClient)
+    assert issubclass(backend_mod.GeDockerSession, DockerSession)
+    assert backend_mod.GeDockerClient.supports_dockerfile is True
+    assert backend_mod.GeDockerClient.network_modes == frozenset(
         {"public", "none", "allowlist"}
     )
-    assert hasattr(mod.GeDockerSession, "set_network")
+    assert hasattr(backend_mod.GeDockerSession, "set_network")
 
 
 def test_hub_and_restricted_agent_topology_and_teardown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, fake_docker, types_mod = _make_client(monkeypatch)
+    """Hub and allowlist agent wire an internal link, hub-port nft, and teardown."""
+    client, fake_docker, types_mod, _backend_mod = _make_client(monkeypatch)
     NetworkPolicy = types_mod.NetworkPolicy
     SandboxConfig = types_mod.SandboxConfig
 
@@ -375,7 +481,8 @@ def test_hub_and_restricted_agent_topology_and_teardown(
 def test_agent_with_external_allowlist_creates_egress_and_filters_hub_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _fake_docker, types_mod = _make_client(monkeypatch)
+    """External allowlist agent gets an egress bridge while keeping hub internal."""
+    client, _fake_docker, types_mod, _backend_mod = _make_client(monkeypatch)
     NetworkPolicy = types_mod.NetworkPolicy
     SandboxConfig = types_mod.SandboxConfig
 
@@ -401,7 +508,10 @@ def test_agent_with_external_allowlist_creates_egress_and_filters_hub_host(
 def test_partial_create_failure_cleans_up_owner_and_networks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, fake_docker, types_mod = _make_client(monkeypatch, fail_box_create=True)
+    """Workload startup failure cleans up owner container and created networks."""
+    client, fake_docker, types_mod, _backend_mod = _make_client(
+        monkeypatch, fail_box_create=True
+    )
     SandboxConfig = types_mod.SandboxConfig
     from bespokelabs.sandbox.exceptions import SandboxCreationError
 
@@ -417,7 +527,8 @@ def test_partial_create_failure_cleans_up_owner_and_networks(
 def test_resume_missing_container_raises_not_found(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _fake_docker, _types_mod = _make_client(monkeypatch)
+    """Resuming a nonexistent container raises `SandboxNotFoundError`."""
+    client, _fake_docker, _types_mod, _backend_mod = _make_client(monkeypatch)
     from bespokelabs.sandbox.exceptions import SandboxNotFoundError
 
     with pytest.raises(SandboxNotFoundError):
@@ -427,7 +538,8 @@ def test_resume_missing_container_raises_not_found(
 def test_offline_sandbox_on_none_disconnects_before_connecting_egress(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _fake_docker, types_mod = _make_client(monkeypatch)
+    """Switching an offline sandbox from `none` to `public` detaches `none` first."""
+    client, _fake_docker, types_mod, _backend_mod = _make_client(monkeypatch)
     NetworkPolicy = types_mod.NetworkPolicy
     SandboxConfig = types_mod.SandboxConfig
 
@@ -443,18 +555,20 @@ def test_offline_sandbox_on_none_disconnects_before_connecting_egress(
 def test_build_uses_buildkit_iidfile_and_caches(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    client, _fake_docker, _types_mod = _make_client(monkeypatch)
+    """`_build` calls `docker buildx build --iidfile` and caches image IDs."""
+    client, _fake_docker, _types_mod, backend_mod = _make_client(monkeypatch)
     dockerfile = tmp_path / "Dockerfile"
     dockerfile.write_text("FROM scratch\n")
     calls: list[list[str]] = []
 
     def _fake_run(cmd: list[str], **_kw: Any) -> Any:
+        """Record the buildx invocation and write a fake image ID file."""
         calls.append(list(cmd))
         iid_path = Path(cmd[cmd.index("--iidfile") + 1])
         iid_path.write_text("sha256:" + "a" * 64 + "\n")
         return types.SimpleNamespace(returncode=0)
 
-    monkeypatch.setattr(mod.subprocess, "run", _fake_run)
+    monkeypatch.setattr(backend_mod.subprocess, "run", _fake_run)
     first = client._build(str(dockerfile), str(tmp_path))
     second = client._build(str(dockerfile), str(tmp_path))
     assert first == "sha256:" + "a" * 64
@@ -466,7 +580,8 @@ def test_build_uses_buildkit_iidfile_and_caches(
 def test_expose_port_seeds_prebaked_hub_runtime_archive(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    client, _fake_docker, types_mod = _make_client(monkeypatch)
+    """`expose_port` copies the pre-baked hub runtime archive into the hub container."""
+    client, _fake_docker, types_mod, _backend_mod = _make_client(monkeypatch)
     NetworkPolicy = types_mod.NetworkPolicy
     SandboxConfig = types_mod.SandboxConfig
 
@@ -486,11 +601,15 @@ def test_expose_port_seeds_prebaked_hub_runtime_archive(
 def test_team_environment_helpers_and_delegation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _install_fake_bespokelabs(monkeypatch)
+    """`GeTeamEnvironment` registers `ge-docker`, strips docker kwargs, validates."""
+    _types_mod, backend_mod = _install_fake_bespokelabs(monkeypatch)
     captured: dict[str, Any] = {}
 
     class _FakeTeamEnv:
+        """Fake upstream TeamEnvironment capturing constructor args."""
+
         def __init__(self, *args: Any, **kwargs: Any) -> None:
+            """Capture positional and keyword arguments."""
             captured["args"] = args
             captured["kwargs"] = kwargs
 
@@ -520,7 +639,7 @@ def test_team_environment_helpers_and_delegation(
     }
     from bespokelabs.sandbox.backends import BACKENDS
 
-    assert BACKENDS["ge-docker"] is mod.GeDockerClient
+    assert BACKENDS["ge-docker"] is backend_mod.GeDockerClient
     assert is_team_job_config({"agents": [{"name": "team-agent"}]}) is True
     assert is_team_job_config({"agents": [{"name": "codex"}]}) is False
     assert (

@@ -215,11 +215,11 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    counts both, and a two-phase job counts the larger. An
    image behind several local aliases is counted once. A job whose trials (tasks x agents x
    attempts) outnumber the trials Harbor runs at once (the admitted `n_concurrent_trials` stamp, else
-   the runner's setting, else 4) runs them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in
+   the runner's setting, else 4; team jobs always force `at_once=1` and `n_concurrent_trials=1`, so `waves == trials`) runs them in waves, and each phase's limit counts every wave (`shape.trial_waves`). Both submit paths settle the shape in
    `GcpBatchRunner._submit_shape` before writing a manifest or the credential secret, so a
    refused task leaves nothing for terminal cleanup to miss.
    Since 2026-11-01 each phase is sized for what it runs. The agent phase holds the task
-   environment, and every verifier environment too when graded in place. The grader holds its
+   environment, and every verifier environment too when graded in place; a multi-sandbox team job (`team-agent`) instead sizes the agent VM via `shape.team_vm_resources` to `n_agents * agent + hub + HOST_RESERVE_MIB` at `at_once=1` (below). The grader holds its
    verify passes: a separate verifier's own environment (the step's table, else the task
    verifier's, else a copy of the task's, as Harbor's `resolve_effective_verifier_env_config`
    resolves it) and a shared one's task environment. A separate verifier whose table declares no
@@ -377,8 +377,10 @@ with Docker, including candidate-byte charges before task facts are retained.
 
 The grader phase is a Harbor regrade of the agent's recorded output. At launch, a task
 with `[[steps]]` (each step's verifier runs in the one shared container, between agent
-steps) or one whose verifier resolves to `shared` mode is graded in place instead; until
-2026-10-15 Harbor could regrade neither, and since then a recorded trial regrades later
+steps), one whose verifier resolves to `shared` mode, or a multi-sandbox team job
+(`team-agent`, whose shared verifier grades the hub's repository and board state in place)
+is graded in place instead; until
+2026-10-15 Harbor could regrade neither multi-step nor shared-mode tasks, and since then a recorded trial regrades later
 (below).
 Until 2026-10-12 admission refused both. Now `resolve_sandbox` and
 `resolve_run_group_sandboxes` mark such a task with the `graded_in_place` sandbox
@@ -795,7 +797,7 @@ gains no database access. See the producer-first rollout and outage budget in
 
 Every phase's Batch job runs the toolchain image's bootstrap, which installs the
 launching worker's ge-core wheels from the shared CAS bucket (`-cas`, U9) before
-`ge_core.gcp_batch.runner` starts. `_create` ships them (`_code_env`) and puts
+`ge_core.gcp_batch.runner` starts. Alongside the pinned Harbor fork wheels and locked ge-core requirements (including `docker==7.1.0`), `images/batch-runner/Dockerfile` stages source checkouts of pinned `bespokelabs-sandbox` (`/opt/ge/bespokelabs-sandbox`, no wheel build) and `multi-agent-harness` (`/opt/ge/multi-agent-harness`, `harness/` subdir) on `sys.path` via `ge-team-toolchain.pth`, plus a pre-baked hub runtime archive (`/opt/ge/hub-runtime.tar`, carrying SHA-256-verified `uv 0.11.28`, managed Python 3.12, and the `hub-constraints.txt` venv) for team runs. `_create` ships them (`_code_env`) and puts
 `GE_CODE_STORE`/`GE_CODE_WHEELS` in the job's plain environment beside
 `GE_RUNNER_IMAGE`. `_runner_image` refuses, at submit and at every phase, an image
 whose toolchain contract differs or that has none (`runner_image_stale`). The shared
@@ -1243,7 +1245,7 @@ Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-author
 
 ## Multi-Sandbox Team Runner (`ge-docker`, 2026-12-07, STA-571)
 
-Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=True`, `at_once=1`) so the shared verifier grades the hub's team repository and board state directly. The batch-runner image stages pinned `bespokelabs-sandbox` (`a96416dd5b86`, `--no-deps`), `docker==7.1.0` (locked in `uv.lock`), the pinned `multi-agent-harness` checkout (`dbec43ff757c`, `harness/` at `/opt/ge/multi-agent-harness` via `.pth` so `hubruntime.build_wheel()` reads `pyproject.toml` unmodified), and a pre-baked hub runtime archive (`/opt/ge/hub-runtime.tar` carrying SHA-256-verified `uv 0.11.28`, managed Python 3.12, and the `hub-constraints.txt` venv). `GeDockerSession.expose_port()` extracts `/opt/ge/hub-runtime.tar` into the hub container before `TeamEnvironment._install_runtime()` runs, eliminating runtime downloads from `astral.sh` and PyPI.
+Team evaluations (`team-agent`) run on a single GCP Batch VM (`graded_in_place=True`, `at_once=1`, `waves == trials`, `n_concurrent_trials=1`) so the shared verifier grades the hub's team repository and board state directly. The batch-runner image stages pinned `bespokelabs-sandbox` (`a96416dd5b86`, source-staged at `/opt/ge/bespokelabs-sandbox` without a wheel build so `images/batch-runner/build-backends/` needs no `setuptools`), `docker==7.1.0` (locked in `uv.lock`), the pinned `multi-agent-harness` checkout (`dbec43ff757c`, `harness/` at `/opt/ge/multi-agent-harness`, both added to `sys.path` via `ge-team-toolchain.pth` so `hubruntime.build_wheel()` reads `pyproject.toml` unmodified), and a pre-baked hub runtime archive (`/opt/ge/hub-runtime.tar` carrying SHA-256-verified `uv 0.11.28`, managed Python 3.12, and the `hub-constraints.txt` venv). `GeDockerSession.expose_port()` extracts `/opt/ge/hub-runtime.tar` into the hub container before `TeamEnvironment._install_runtime()` runs, eliminating runtime downloads from `astral.sh` and PyPI.
 
 1. **Isolation (`ge_core.harbor.ge_docker_backend`):** `GeTeamEnvironment` registers `ge-docker` in `bespokelabs.sandbox.backends.BACKENDS` inside the Harbor subprocess and delegates unmodified to `multi_agent_harness.harbor.environment:TeamEnvironment` with `backend="ge-docker"` and `hub_size_at="start"`. Each hub and agent container shares its own network namespace with a pre-staged `harbor-egress-sidecar` (`sidecar_local_name()`) while dropping `NET_ADMIN`/`NET_RAW` on the workload container. Each agent attaches to the hub over its own `--internal` Docker bridge (`ge-team-link-<id>`), reaches only the hub gateway port (`:8080`, enforced by an in-netns `nft` table `ge_team_hub_port`), and is blocked from peer agents, VM host bridge gateways (`!gateway` in `network-policy bypass`), GCE metadata (`169.254.169.254`), and unapproved internet hosts. All packet rules live inside container network namespaces; the host firewall is never modified, and removing the containers removes all rules. `ge-docker` executes commands with blocking `docker exec` and does not poll (upstream `multi-agent-harness` keeps its own in-VM timers unchanged per principal ruling 2026-12-07).
 2. **VM sizing (`ge_core.gcp_batch.shape.team_vm_resources`):** Team jobs size the VM to `n_agents * agent_cpus + hub_cpus` and `n_agents * agent_memory_mib + hub_memory_mib + HOST_RESERVE_MIB` (`2048 MiB`, with `1` vCPU / `2048 MiB` defaults per container when `task.toml` omits `[environment]` limits), always at `at_once=1`.

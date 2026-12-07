@@ -2828,7 +2828,7 @@ class GcpBatchRunner:
                 model_route=route if phase is BatchPhase.AGENT else None,
                 gateway_channel=config.get("gateway_channel"),
                 submitted_by=spec.submitted_by,
-                n_concurrent_trials=self._n_concurrent_trials,
+                n_concurrent_trials=1 if team_job else self._n_concurrent_trials,
             )
             await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
@@ -3357,7 +3357,7 @@ class GcpBatchRunner:
                 else LaunchNeed(
                     cpus=team_cpus,
                     memory_mib=team_mem,
-                    at_once=1,
+                    at_once=at_once,
                     trials=trials,
                     declared=True,
                     reserve=True,

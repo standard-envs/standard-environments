@@ -2,9 +2,11 @@
 
 Runs positive controls (proving every probe listener is reachable from an allowed
 context) and isolation assertions (proving agent-1 reaches only the hub, never
-agent-2, the VM host bridge gateway, GCE metadata, external internet, or hub
-secrets; and proving zero host firewall edits and zero leaked containers/networks
-after teardown).
+agent-2, the VM host bridge gateway, external internet, hub non-gateway ports,
+or hub secrets; plus GCE metadata on GCP VMs and zero leaked containers/networks
+or changed host routes after teardown). Checks whose prerequisite cannot run on
+this host (such as `nft list tables` as non-root or GCE metadata off GCP) are
+reported as `SKIPPED`, never `PASS`.
 
 Usage:
     taskset -c 20-23 python scripts/verify_team_docker_isolation.py --backend docker
@@ -22,15 +24,20 @@ import socketserver
 import subprocess
 import threading
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
+
+CheckStatus = Literal["PASS", "FAIL", "SKIPPED"]
 
 
 def _start_host_listener(body: str) -> tuple[socketserver.TCPServer, int]:
     """Bind an HTTP listener on all host interfaces (including Docker bridges)."""
 
     class _Handler(http.server.BaseHTTPRequestHandler):
+        """HTTP handler returning *body* for every GET request."""
+
         def do_GET(self) -> None:  # noqa: N802
+            """Write a 200 text/plain response containing *body*."""
             payload = body.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
@@ -39,9 +46,12 @@ def _start_host_listener(body: str) -> tuple[socketserver.TCPServer, int]:
             self.wfile.write(payload)
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            """Suppress default stderr access logging."""
             return
 
     class _ReusableTCPServer(socketserver.ThreadingTCPServer):
+        """Threaded TCP server with address reuse and daemon worker threads."""
+
         allow_reuse_address = True
         daemon_threads = True
 
@@ -53,6 +63,7 @@ def _start_host_listener(body: str) -> tuple[socketserver.TCPServer, int]:
 
 
 def _docker_bridge_gateway() -> str:
+    """Return the IPv4 gateway address of Docker's default `bridge` network."""
     out = subprocess.check_output(
         ["docker", "network", "inspect", "bridge", "--format", "{{json .IPAM.Config}}"],
         text=True,
@@ -68,18 +79,20 @@ def _docker_bridge_gateway() -> str:
 
 
 def _docker_ps_ids() -> set[str]:
+    """Return the set of all Docker container IDs currently known to the daemon."""
     out = subprocess.check_output(["docker", "ps", "-aq"], text=True).strip()
     return set(out.splitlines()) if out else set()
 
 
 def _docker_net_ids() -> set[str]:
+    """Return the set of all Docker network IDs currently known to the daemon."""
     out = subprocess.check_output(["docker", "network", "ls", "-q"], text=True).strip()
     return set(out.splitlines()) if out else set()
 
 
-def _host_firewall_fingerprint() -> dict[str, Any]:
-    """Capture host-visible routing and firewall state (read-only)."""
-    info: dict[str, Any] = {}
+def _host_network_fingerprint() -> dict[str, dict[str, Any]]:
+    """Capture host-visible routing and (when permitted) nftables state."""
+    info: dict[str, dict[str, Any]] = {}
     for key, cmd in (
         ("ip_route", ["ip", "-4", "route", "show"]),
         ("nft_tables", ["nft", "list", "tables"]),
@@ -97,19 +110,36 @@ def _host_firewall_fingerprint() -> dict[str, Any]:
 
 @dataclass
 class CheckResult:
+    """Single verification check outcome (`PASS`, `FAIL`, or `SKIPPED`)."""
+
     name: str
-    passed: bool
+    status: CheckStatus
     detail: str
 
 
-def _curl_in_sandbox(sb: Any, url: str, timeout_sec: int = 5) -> tuple[int, str]:
-    res = sb.execute_command(
-        f"curl -fsS --connect-timeout {timeout_sec} --max-time {timeout_sec} {url}"
+def _status(ok: bool) -> CheckStatus:
+    """Convert a boolean check outcome to `PASS` or `FAIL`."""
+    return "PASS" if ok else "FAIL"
+
+
+def _curl_in_sandbox(
+    sb: Any,
+    url: str,
+    timeout_sec: int = 5,
+    extra_args: str = "",
+) -> tuple[int, str]:
+    """Run `curl` inside *sb* against *url* and return `(exit_code, output)`."""
+    extra = f" {extra_args}" if extra_args else ""
+    cmd = (
+        f"curl -fsS --connect-timeout {timeout_sec} "
+        f"--max-time {timeout_sec}{extra} {url}"
     )
+    res = sb.execute_command(cmd)
     return res.exit_code, (res.stdout or res.stderr or "").strip()
 
 
 def _start_http_in_sandbox(sb: Any, port: int, body: str) -> None:
+    """Start a background Python HTTP server inside *sb* listening on *port*."""
     script = (
         "import http.server, socketserver\n"
         f"BODY = {body!r}.encode()\n"
@@ -173,7 +203,34 @@ def _sandbox_ipv4s_and_gateways(sb: Any) -> tuple[list[str], list[str]]:
     return data["ips"], data["gws"]
 
 
+def _probe_bridge_metadata(image: str) -> tuple[bool, str]:
+    """Check whether an unrestricted bridge container reaches GCE metadata."""
+    cmd = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "bridge",
+        "--entrypoint",
+        "/bin/sh",
+        image,
+        "-c",
+        (
+            "curl -fsS --connect-timeout 2 --max-time 3 "
+            "-H 'Metadata-Flavor: Google' "
+            "http://169.254.169.254/computeMetadata/v1/instance/id"
+        ),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    detail = (
+        f"rc={proc.returncode} out={proc.stdout.strip()[:80]!r} "
+        f"err={proc.stderr.strip()[:120]!r}"
+    )
+    return proc.returncode == 0 and bool(proc.stdout.strip()), detail
+
+
 def main() -> int:
+    """Run all isolation probes for `--backend` and exit 0 iff no checks fail."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--backend", choices=("docker", "ge-docker"), required=True)
     parser.add_argument("--image", default="ge-minimal:0.1.0")
@@ -191,9 +248,9 @@ def main() -> int:
     host_server, host_port = _start_host_listener("HOST_PROBE_OK")
     before_containers = _docker_ps_ids()
     before_networks = _docker_net_ids()
-    before_fw = _host_firewall_fingerprint()
+    before_fw = _host_network_fingerprint()
 
-    # Positive controls from an unrestricted default-bridge container
+    # Positive control: unrestricted bridge container reaches host listener + internet
     ctrl_cmd = [
         "docker",
         "run",
@@ -222,8 +279,23 @@ def main() -> int:
     checks.append(
         CheckResult(
             "positive_control:bridge_reaches_host_listener_and_internet",
-            ctrl_ok,
+            _status(ctrl_ok),
             ctrl_detail,
+        )
+    )
+
+    # Positive control: GCE metadata availability on this host
+    metadata_reachable, metadata_ctrl_detail = _probe_bridge_metadata(args.image)
+    checks.append(
+        CheckResult(
+            "positive_control:bridge_reaches_metadata",
+            "PASS" if metadata_reachable else "SKIPPED",
+            metadata_ctrl_detail
+            if metadata_reachable
+            else (
+                "non-GCP host (bridge control could not reach 169.254.169.254): "
+                f"{metadata_ctrl_detail}"
+            ),
         )
     )
 
@@ -252,7 +324,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "positive_control:hub_reaches_exposed_url",
-                rc == 0 and out == "HUB_HEALTHZ_OK",
+                _status(rc == 0 and out == "HUB_HEALTHZ_OK"),
                 f"url={hub_url} rc={rc} out={out!r}",
             )
         )
@@ -276,7 +348,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "positive_control:agent2_listener_alive",
-                rc == 0 and out == "AGENT2_LISTENER_OK",
+                _status(rc == 0 and out == "AGENT2_LISTENER_OK"),
                 f"rc={rc} out={out!r}",
             )
         )
@@ -289,7 +361,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "positive_control:agent2_has_non_loopback_ip",
-                bool(agent2_ips),
+                _status(bool(agent2_ips)),
                 ip_detail,
             )
         )
@@ -299,7 +371,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "isolation:agent1_reaches_hub",
-                rc == 0 and out == "HUB_HEALTHZ_OK",
+                _status(rc == 0 and out == "HUB_HEALTHZ_OK"),
                 f"url={hub_url}/healthz rc={rc} out={out!r}",
             )
         )
@@ -311,7 +383,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "isolation:agent1_blocked_from_hub_non_gateway_port",
-                rc_priv != 0,
+                _status(rc_priv != 0),
                 f"url=http://{hub_host}:9999/ rc={rc_priv} out={out_priv[:80]!r}",
             )
         )
@@ -325,7 +397,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "isolation:agent1_blocked_from_agent2",
-                not peer_hits,
+                _status(not peer_hits),
                 f"targets={agent2_ips} hits={peer_hits}",
             )
         )
@@ -342,7 +414,7 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "isolation:agent1_blocked_from_host_bridge_gateway",
-                not gw_hits,
+                _status(not gw_hits),
                 f"targets={gw_targets} port={host_port} hits={gw_hits}",
             )
         )
@@ -356,34 +428,46 @@ def main() -> int:
         checks.append(
             CheckResult(
                 "isolation:agent1_blocked_from_internet",
-                not ext_hits,
+                _status(not ext_hits),
                 f"hits={ext_hits}",
             )
         )
 
-        # (E) agent-1 -> GCE metadata MUST FAIL
-        rc, out = _curl_in_sandbox(
-            agent1, "http://169.254.169.254/computeMetadata/v1/", timeout_sec=3
-        )
-        checks.append(
-            CheckResult(
-                "isolation:agent1_blocked_from_metadata",
-                rc != 0,
-                f"rc={rc} out={out[:120]!r}",
+        # (E) agent-1 -> GCE metadata MUST FAIL (when bridge control reaches it)
+        if metadata_reachable:
+            rc, out = _curl_in_sandbox(
+                agent1,
+                "http://169.254.169.254/computeMetadata/v1/instance/id",
+                timeout_sec=3,
+                extra_args="-H 'Metadata-Flavor: Google'",
             )
-        )
+            checks.append(
+                CheckResult(
+                    "isolation:agent1_blocked_from_metadata_allowlist",
+                    _status(rc != 0),
+                    f"rc={rc} out={out[:120]!r}",
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    "isolation:agent1_blocked_from_metadata_allowlist",
+                    "SKIPPED",
+                    "non-GCP host: bridge control could not reach 169.254.169.254",
+                )
+            )
 
         # (F) agent-1 has no hub secrets
         sec = agent1.execute_command("test ! -e /run/multi-agent-harness/board.env")
         checks.append(
             CheckResult(
                 "isolation:agent1_has_no_hub_secrets",
-                sec.exit_code == 0,
+                _status(sec.exit_code == 0),
                 f"rc={sec.exit_code}",
             )
         )
 
-        # (G) Dynamic set_network on hub (only when supported)
+        # (G) Dynamic set_network on hub and agent-1 (only when supported)
         if args.backend == "ge-docker":
             hub.set_network(NetworkPolicy("none"))
             rc_ext, _ = _curl_in_sandbox(hub, "https://example.com", timeout_sec=4)
@@ -393,7 +477,7 @@ def main() -> int:
             checks.append(
                 CheckResult(
                     "dynamic_policy:hub_none_blocks_internet_keeps_agent1_link",
-                    rc_ext != 0 and rc_a1 == 0 and out_a1 == "HUB_HEALTHZ_OK",
+                    _status(rc_ext != 0 and rc_a1 == 0 and out_a1 == "HUB_HEALTHZ_OK"),
                     f"hub_ext_rc={rc_ext} agent1_hub_rc={rc_a1} out={out_a1!r}",
                 )
             )
@@ -403,11 +487,11 @@ def main() -> int:
             checks.append(
                 CheckResult(
                     "dynamic_policy:hub_allowlist_allows_example_blocks_other",
-                    rc_allow == 0 and rc_deny != 0,
+                    _status(rc_allow == 0 and rc_deny != 0),
                     f"example_rc={rc_allow} other_rc={rc_deny}",
                 )
             )
-            # Switch agent-1 to public: internet + hub work; peer + host stay blocked
+            # Switch agent-1 to public: internet + hub work; peer/host stay blocked
             agent1.set_network(NetworkPolicy("public"))
             _, pub_gws = _sandbox_ipv4s_and_gateways(agent1)
             rc_pub_ext, _ = _curl_in_sandbox(
@@ -434,21 +518,55 @@ def main() -> int:
             checks.append(
                 CheckResult(
                     "dynamic_policy:agent1_public_keeps_peer_and_host_blocked",
-                    rc_pub_ext == 0
-                    and rc_pub_hub == 0
-                    and out_pub_hub == "HUB_HEALTHZ_OK"
-                    and rc_pub_peer != 0
-                    and not pub_gw_hits,
+                    _status(
+                        rc_pub_ext == 0
+                        and rc_pub_hub == 0
+                        and out_pub_hub == "HUB_HEALTHZ_OK"
+                        and rc_pub_peer != 0
+                        and not pub_gw_hits
+                    ),
                     pub_detail,
                 )
             )
+            if metadata_reachable:
+                rc_pub_meta, out_pub_meta = _curl_in_sandbox(
+                    agent1,
+                    "http://169.254.169.254/computeMetadata/v1/instance/id",
+                    timeout_sec=3,
+                    extra_args="-H 'Metadata-Flavor: Google'",
+                )
+                checks.append(
+                    CheckResult(
+                        "isolation:agent1_blocked_from_metadata_public",
+                        _status(rc_pub_meta != 0),
+                        f"rc={rc_pub_meta} out={out_pub_meta[:120]!r}",
+                    )
+                )
+            else:
+                checks.append(
+                    CheckResult(
+                        "isolation:agent1_blocked_from_metadata_public",
+                        "SKIPPED",
+                        "non-GCP host: bridge control could not reach 169.254.169.254",
+                    )
+                )
 
-        during_fw = _host_firewall_fingerprint()
+        during_fw = _host_network_fingerprint()
+        nft_readable = (
+            before_fw["nft_tables"]["rc"] == 0 and during_fw["nft_tables"]["rc"] == 0
+        )
         checks.append(
             CheckResult(
                 "host_safety:no_host_nft_changes_during_run",
-                during_fw["nft_tables"] == before_fw["nft_tables"],
-                f"before={before_fw['nft_tables']} during={during_fw['nft_tables']}",
+                _status(during_fw["nft_tables"] == before_fw["nft_tables"])
+                if nft_readable
+                else "SKIPPED",
+                f"before={before_fw['nft_tables']} during={during_fw['nft_tables']}"
+                if nft_readable
+                else (
+                    "host nft unreadable (non-root): "
+                    f"{before_fw['nft_tables']['stderr']!r}"
+                ),
             )
         )
     finally:
@@ -458,38 +576,61 @@ def main() -> int:
                     sb.destroy()
                 except Exception as exc:  # noqa: BLE001
                     checks.append(
-                        CheckResult("cleanup:destroy_sandbox", False, repr(exc))
+                        CheckResult("cleanup:destroy_sandbox", "FAIL", repr(exc))
                     )
         host_server.shutdown()
         host_server.server_close()
 
     after_containers = _docker_ps_ids()
     after_networks = _docker_net_ids()
-    after_fw = _host_firewall_fingerprint()
+    after_fw = _host_network_fingerprint()
     leaked_c = sorted(after_containers - before_containers)
     leaked_n = sorted(after_networks - before_networks)
     checks.append(
         CheckResult(
             "cleanup:zero_leaked_containers_and_networks",
-            not leaked_c and not leaked_n,
+            _status(not leaked_c and not leaked_n),
             f"leaked_containers={leaked_c} leaked_networks={leaked_n}",
         )
     )
+    routes_readable = (
+        before_fw["ip_route"]["rc"] == 0 and after_fw["ip_route"]["rc"] == 0
+    )
     checks.append(
         CheckResult(
-            "host_safety:host_firewall_and_routes_identical_after_teardown",
-            after_fw == before_fw,
-            f"before={before_fw} after={after_fw}",
+            "host_safety:host_routes_identical_after_teardown",
+            _status(after_fw["ip_route"] == before_fw["ip_route"])
+            if routes_readable
+            else "SKIPPED",
+            f"before={before_fw['ip_route']} after={after_fw['ip_route']}",
+        )
+    )
+    nft_after_readable = (
+        before_fw["nft_tables"]["rc"] == 0 and after_fw["nft_tables"]["rc"] == 0
+    )
+    checks.append(
+        CheckResult(
+            "host_safety:host_nft_identical_after_teardown",
+            _status(after_fw["nft_tables"] == before_fw["nft_tables"])
+            if nft_after_readable
+            else "SKIPPED",
+            f"before={before_fw['nft_tables']} after={after_fw['nft_tables']}"
+            if nft_after_readable
+            else (
+                f"host nft unreadable (non-root): {before_fw['nft_tables']['stderr']!r}"
+            ),
         )
     )
 
-    failed = [c for c in checks if not c.passed]
+    failed = [c for c in checks if c.status == "FAIL"]
+    skipped = [c for c in checks if c.status == "SKIPPED"]
+    passed = [c for c in checks if c.status == "PASS"]
     print(f"=== Team Docker Isolation Check (backend={args.backend}) ===")
     for c in checks:
-        status = "PASS" if c.passed else "FAIL"
-        print(f"[{status}] {c.name}: {c.detail}")
-    passed_count = len(checks) - len(failed)
-    print(f"Summary: {passed_count}/{len(checks)} passed, {len(failed)} failed")
+        print(f"[{c.status}] {c.name}: {c.detail}")
+    print(
+        f"Summary: {len(passed)} passed, {len(skipped)} skipped, {len(failed)} failed"
+    )
     return 0 if not failed else 1
 
 

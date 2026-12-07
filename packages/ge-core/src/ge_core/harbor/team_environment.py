@@ -1,9 +1,4 @@
-"""GE wiring for upstream `multi-agent-harness` (`TeamEnvironment` + `TeamAgent`).
-
-`GeTeamEnvironment` is a thin Harbor `BaseEnvironment` entry point that
-registers the `ge-docker` backend inside the `harbor run` subprocess and
-delegates unmodified to `multi_agent_harness.harbor.environment:TeamEnvironment`.
-"""
+"""GE wiring for upstream `multi-agent-harness` (`TeamEnvironment` + `TeamAgent`)."""
 
 from __future__ import annotations
 
@@ -14,8 +9,8 @@ from typing import Any
 from harbor.environments.base import BaseEnvironment
 from harbor.environments.capabilities import EnvironmentResourceCapabilities
 
-from ge_core.harbor.ge_docker_backend import BACKEND_NAME, register_ge_docker_backend
-
+#: Registered `bespokelabs-sandbox` backend name for GE's isolated Docker runner.
+GE_DOCKER_BACKEND_NAME = "ge-docker"
 #: Harness name used by GE job configs to select upstream `TeamAgent`.
 TEAM_AGENT_NAME = "team-agent"
 #: Upstream `TeamAgent` import path inside the batch-runner toolchain.
@@ -35,19 +30,6 @@ TEAM_AGENT_ADMITTED_KWARGS = frozenset(
 _BUNDLED_STRATEGY_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
-def is_mixed_team_job_config(job_config: Mapping[str, Any] | None) -> bool:
-    """Return True when *job_config* mixes `team-agent` with non-team agents."""
-    if not isinstance(job_config, Mapping):
-        return False
-    agents = job_config.get("agents")
-    if not isinstance(agents, list) or not agents:
-        return False
-    names = [agent.get("name") for agent in agents if isinstance(agent, Mapping)]
-    has_team = any(name == TEAM_AGENT_NAME for name in names)
-    has_other = any(name != TEAM_AGENT_NAME for name in names)
-    return has_team and has_other
-
-
 def is_team_job_config(job_config: Mapping[str, Any] | None) -> bool:
     """Return True when *job_config* exclusively requests the team runner."""
     if not isinstance(job_config, Mapping):
@@ -65,6 +47,7 @@ def is_team_job_config(job_config: Mapping[str, Any] | None) -> bool:
 
 
 def _positive_int(value: Any) -> int | None:
+    """Parse *value* as a positive integer, returning None otherwise."""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -111,12 +94,15 @@ def team_environment_kwargs(env_kwargs: Mapping[str, Any] | None) -> dict[str, A
     cleaned = {
         k: v for k, v in (env_kwargs or {}).items() if k not in _STRIPPED_ENV_KWARGS
     }
-    cleaned["backend"] = BACKEND_NAME
+    cleaned["backend"] = GE_DOCKER_BACKEND_NAME
     cleaned.setdefault("hub_size_at", "start")
     return cleaned
 
 
 def _upstream_team_environment_class() -> type[BaseEnvironment]:
+    """Register `ge-docker` and import upstream `TeamEnvironment`."""
+    from ge_core.harbor.ge_docker_backend import register_ge_docker_backend
+
     register_ge_docker_backend()
     from multi_agent_harness.harbor.environment import TeamEnvironment
 
@@ -127,12 +113,14 @@ class GeTeamEnvironment(BaseEnvironment):
     """Harbor environment entry point delegating unmodified to `TeamEnvironment`."""
 
     def __new__(cls, *args: Any, **kwargs: Any) -> BaseEnvironment:
+        """Instantiate upstream `TeamEnvironment` with `ge-docker` registered."""
         team_cls = _upstream_team_environment_class()
         cleaned = team_environment_kwargs(kwargs)
         return team_cls(*args, **cleaned)
 
     @classmethod
     def preflight(cls, kwargs: dict[str, Any] | None = None) -> None:
+        """Verify team packages are installed and delegate to `TeamEnvironment`."""
         try:
             team_cls = _upstream_team_environment_class()
         except ImportError as exc:
@@ -144,6 +132,7 @@ class GeTeamEnvironment(BaseEnvironment):
 
     @classmethod
     def resource_capabilities(cls) -> EnvironmentResourceCapabilities:
+        """Return upstream `TeamEnvironment` resource capabilities when installed."""
         try:
             team_cls = _upstream_team_environment_class()
             return team_cls.resource_capabilities()
@@ -152,18 +141,19 @@ class GeTeamEnvironment(BaseEnvironment):
 
     @staticmethod
     def type() -> str:
+        """Return the Harbor environment type label for team runs."""
         return "multi-agent-harness-team"
 
 
 __all__ = [
     "DEFAULT_TEAM_AGENTS",
+    "GE_DOCKER_BACKEND_NAME",
     "GeTeamEnvironment",
     "TEAM_AGENT_ADMITTED_KWARGS",
     "TEAM_AGENT_IMPORT_PATH",
     "TEAM_AGENT_NAME",
     "TEAM_ENVIRONMENT_IMPORT_PATH",
     "admit_team_agent_kwargs",
-    "is_mixed_team_job_config",
     "is_team_job_config",
     "team_environment_kwargs",
     "team_sizing_inputs",

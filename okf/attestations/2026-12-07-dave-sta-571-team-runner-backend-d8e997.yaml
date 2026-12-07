@@ -33,3 +33,17 @@
   status: pass
   method: "Updated both notes after headless Claude pre-push review: clarified gcpbatch vs local dev lane package availability and upstream in-VM timer ruling (2026-12-07)."
   details: "Post-review OKF updates for STA-571 PR 1."
+- note: "okf/architectures/lane-contract.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:05:37.346467Z"
+  kind: reread
+  status: pass
+  method: "Read the entire note including 'What decides it: the lane'\\''s row', 'The contract, and where GCP Batch does each part', and 'Multi-sandbox team runs' against local_runner.py, team_environment.py, ge_docker_backend.py, gcp_batch_runner.py, and images/batch-runner/Dockerfile; verified unit tests and 15 passed / 5 skipped / 0 failed isolation script run."
+  details: "Verified existing lane-contract claims hold and updated Multi-sandbox team runs for source-staged bespokelabs-sandbox, DockerClient/DockerSession subclassing, /opt/ge/hub-runtime.tar, and serial waves."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-571"
+  at: "2026-12-07T17:05:39.324423Z"
+  kind: reread
+  status: pass
+  method: "Read 'Phase 1: The Agent Virtual Machine' (VM sizing, at_once, waves), 'Multi-step and shared-verifier tasks run as one phase' (graded_in_place), 'Runner image and per-job code (2026-09-23)', and 'Multi-Sandbox Team Runner' against gcp_batch_runner.py, shape.py, images/batch-runner/Dockerfile, scripts/build_batch_runner_image.py, team_environment.py, and ge_docker_backend.py; proved all 4 GcpBatchRunner team tests red-then-green, built batch-runner --no-push with offline GE_RUNNER_BUILD_BACKENDS (no setuptools), measured put_archive 0.65s, and ran isolation script (15 passed, 5 skipped, 0 failed)."
+  details: "Updated existing graded-in-place, VM sizing/waves, and runner-image sections plus the team runner section so none understate team-agent behavior or source-staged bespokelabs-sandbox."

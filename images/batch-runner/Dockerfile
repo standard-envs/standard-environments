@@ -25,7 +25,6 @@ ARG HUB_UV_VERSION=0.11.28
 ARG HUB_UV_SHA256=e490a6464492183c5d4534a5527fb4440f7f2bb2f228162ad7e4afe076dc0224
 ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
-ARG BESPOKELABS_SANDBOX_WHEEL
 ARG HARBOR_COMMIT
 ARG BESPOKELABS_SANDBOX_COMMIT
 ARG MULTI_AGENT_HARNESS_COMMIT
@@ -70,15 +69,16 @@ COPY .ge-data/batch-runner-stage/toolchain /stage
 RUN set -eux; \
     pip install --no-cache-dir --require-hashes --only-binary=:all: --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps \
-      "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}" "/stage/${BESPOKELABS_SANDBOX_WHEEL}"; \
+      "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}"; \
     install -D -m 0644 /stage/runner_bootstrap.py /opt/ge/runner_bootstrap.py; \
     install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \
+    cp -a /stage/bespokelabs-sandbox /opt/ge/bespokelabs-sandbox; \
     cp -a /stage/multi-agent-harness /opt/ge/multi-agent-harness; \
-    python -c "import sysconfig; from pathlib import Path; (Path(sysconfig.get_path('purelib')) / 'ge-multi-agent-harness.pth').write_text('/opt/ge/multi-agent-harness/src\n')"; \
+    python -c "import sysconfig; from pathlib import Path; (Path(sysconfig.get_path('purelib')) / 'ge-team-toolchain.pth').write_text('/opt/ge/bespokelabs-sandbox/src\n/opt/ge/multi-agent-harness/src\n')"; \
     grep -q "sha256:$(sha256sum "/stage/${HARBOR_WHEEL}" | cut -d' ' -f1)" /opt/ge/harbor-wheels.json; \
     rm -rf /stage; \
     harbor --version; \
-    python -c "import harbor, google.cloud.storage, docker, bespokelabs.sandbox, multi_agent_harness.harbor.environment, multi_agent_harness.harbor.agent; print('toolchain ok')"
+    python -c "import harbor, google.cloud.storage, docker, bespokelabs.sandbox, bespokelabs.sandbox.backends.docker, multi_agent_harness.harbor.environment, multi_agent_harness.harbor.agent; print('toolchain ok')"
 
 # Bake multi-agent-harness's hub runtime (uv, Python 3.12, hub-constraints venv)
 # once into /opt/ge/hub-runtime.tar so trials never fetch from astral.sh or PyPI.

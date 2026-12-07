@@ -1,34 +1,40 @@
-"""Isolated Docker sandbox backend (`ge-docker`) for multi-agent-harness teams.
-
-Registers a `bespokelabs-sandbox` backend that isolates the hub and each agent
-inside its own network namespace owned by GE's pre-staged egress-control sidecar
-(`harbor-egress-sidecar`), with dedicated per-agent `--internal` hub links.
-
-Every packet filter rule (`nft` + transparent `egress-proxy` + `dns-snoop`)
-runs strictly inside each container's network namespace: the host firewall is
-never modified, runner traffic cannot be disrupted, and kernel teardown removes
-all rules automatically when containers are deleted.
-"""
+"""Isolated Docker sandbox backend (`ge-docker`) for multi-agent-harness teams."""
 
 from __future__ import annotations
 
 import contextlib
-import io
 import ipaddress
 import os
 import pathlib
 import subprocess
-import tarfile
 import tempfile
 import threading
 import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from ge_core.gcp_batch.egress import sidecar_local_name
+from bespokelabs.sandbox.backends import BACKENDS
+from bespokelabs.sandbox.backends.docker import (
+    _DEFAULT_IMAGE,
+    DockerClient,
+    DockerSession,
+)
+from bespokelabs.sandbox.exceptions import (
+    SandboxCreationError,
+    SandboxExecutionError,
+    SandboxNotFoundError,
+)
+from bespokelabs.sandbox.types import (
+    ExposedPort,
+    NetworkPolicy,
+    SandboxConfig,
+    SnapshotInfo,
+)
 
-BACKEND_NAME = "ge-docker"
-_DEFAULT_IMAGE = "python:3.12-slim"
+from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.harbor.team_environment import GE_DOCKER_BACKEND_NAME
+
+BACKEND_NAME = GE_DOCKER_BACKEND_NAME
 _HUB_HOST_SUFFIX = ".ge.internal"
 _SIDECAR_READY_MARKER = "harbor-docker-egress-control-sidecar ready:"
 _HUB_PORT_TABLE = "ge_team_hub_port"
@@ -52,24 +58,6 @@ _PRIVATE_DENY_CIDRS: tuple[str, ...] = (
 _ALLOWED_BACKEND_OPTIONS = frozenset(
     {"labels", "working_dir", "user", "stop_signal", "shm_size"}
 )
-
-
-def _sdk_exceptions() -> tuple[Any, ...]:
-    from bespokelabs.sandbox.exceptions import (
-        BackendNotInstalledError,
-        SandboxConfigurationError,
-        SandboxCreationError,
-        SandboxExecutionError,
-        SandboxNotFoundError,
-    )
-
-    return (
-        BackendNotInstalledError,
-        SandboxConfigurationError,
-        SandboxCreationError,
-        SandboxExecutionError,
-        SandboxNotFoundError,
-    )
 
 
 def _network_gateway(network: Any) -> str | None:
@@ -128,7 +116,6 @@ def _run_sidecar_cmd(
 ) -> str:
     """Run a control command inside the netns-owner sidecar and fail closed on error."""
     if stdin_bytes is not None:
-        # Pass small nft rulesets via argv -> stdin to avoid shell quoting.
         runner = (
             "import subprocess, sys; "
             "p = subprocess.run("
@@ -155,6 +142,7 @@ def _run_sidecar_cmd(
 
 
 def _hub_port_nft_ruleset(hub_ip: str, port: int) -> str:
+    """Build an in-netns nftables ruleset permitting only TCP *port* on *hub_ip*."""
     ipaddress.IPv4Address(hub_ip)
     if not 1 <= port <= 65535:
         raise ValueError(f"invalid hub port {port}")
@@ -171,8 +159,53 @@ def _hub_port_nft_ruleset(hub_ip: str, port: int) -> str:
     )
 
 
+def _split_external_targets(
+    policy: NetworkPolicy, hub_link: _HubLink | None
+) -> tuple[list[str], list[str]]:
+    """Return external allowlist domains (excluding the internal hub) and CIDRs."""
+    if policy.mode != "allowlist":
+        return [], []
+    hub_host = hub_link.hub_hostname if hub_link is not None else None
+    return [d for d in policy.domains if d != hub_host], list(policy.cidrs)
+
+
+def _policy_needs_egress(
+    policy: NetworkPolicy, external_domains: list[str], external_cidrs: list[str]
+) -> bool:
+    """Return True when *policy* requires an outbound internet bridge."""
+    if policy.mode == "public":
+        return True
+    return policy.mode == "allowlist" and bool(external_domains or external_cidrs)
+
+
+def _cleanup_partial(
+    *,
+    container: Any,
+    owner: Any,
+    egress_net: Any,
+    hub_link: _HubLink | None,
+) -> None:
+    """Best-effort teardown of partially created sandbox containers and networks."""
+    if container is not None:
+        with contextlib.suppress(Exception):
+            container.remove(force=True)
+    if owner is not None:
+        with contextlib.suppress(Exception):
+            owner.remove(force=True)
+    if hub_link is not None:
+        with contextlib.suppress(Exception):
+            hub_link.hub._detach_link_network(hub_link.network)
+        with contextlib.suppress(Exception):
+            hub_link.network.remove()
+    if egress_net is not None:
+        with contextlib.suppress(Exception):
+            egress_net.remove()
+
+
 @dataclass(frozen=True)
 class _HubLink:
+    """Per-agent `--internal` bridge connecting one agent netns to the hub netns."""
+
     hub: GeDockerSession
     hub_hostname: str
     hub_port: int
@@ -182,68 +215,39 @@ class _HubLink:
 
 
 class _ProviderStateProxy:
-    """Lightweight handle surfaced to sandbox_status() via provider_handle()."""
+    """Lightweight handle surfaced to `sandbox_status()` via `provider_handle()`."""
 
     def __init__(self, container: Any) -> None:
+        """Wrap *container* for live state inspection."""
         self._container = container
 
     @property
     def state(self) -> str:
+        """Return the container's normalized lifecycle state."""
         try:
             self._container.reload()
             status = str(self._container.status or "").lower()
         except Exception:  # noqa: BLE001
             return "not_found"
-        if status in ("exited", "dead"):
-            return "stopped"
-        return status
+        return "stopped" if status in ("exited", "dead") else status
 
 
-class GeDockerClient:
-    """Factory for isolated Docker team sandboxes (`ge-docker`)."""
+class GeDockerClient(DockerClient):
+    """Isolated Docker sandbox factory subclassing upstream `DockerClient`."""
 
-    supports_dockerfile = True
     network_modes = frozenset({"public", "none", "allowlist"})
-    network_option_keys = frozenset(
-        {"network_mode", "network", "network_disabled", "networking_config"}
-    )
 
     def __init__(self, *, sidecar_image: str | None = None) -> None:
-        BackendNotInstalledError, *_ = _sdk_exceptions()
-        try:
-            import docker
-        except ImportError as exc:
-            raise BackendNotInstalledError(
-                "Docker SDK not installed. Run: pip install docker"
-            ) from exc
-        self._docker = docker
-        self._client: Any = None
-        self._connect_lock = threading.Lock()
+        """Initialize the Docker SDK client and team session registry."""
+        super().__init__()
         self._state_lock = threading.Lock()
         self._build_lock = threading.Lock()
         self._built_images: dict[tuple[str, str], str] = {}
         self._exposed_hubs: dict[str, tuple[GeDockerSession, int]] = {}
         self._sidecar_image_override = sidecar_image
 
-    def _connect(self) -> Any:
-        _, _, SandboxCreationError, _, _ = _sdk_exceptions()
-        if self._client is None:
-            with self._connect_lock:
-                if self._client is None:
-                    try:
-                        client = self._docker.from_env()
-                        client.ping()
-                    except Exception as exc:
-                        raise SandboxCreationError(
-                            f"Cannot connect to Docker daemon: {exc}",
-                            backend=BACKEND_NAME,
-                            op="connect",
-                        ) from exc
-                    self._client = client
-        return self._client
-
     def _resolve_sidecar_image(self) -> str:
-        _, _, SandboxCreationError, _, _ = _sdk_exceptions()
+        """Return the local image ID of the pre-staged egress-control sidecar."""
         ref = (
             self._sidecar_image_override
             or os.environ.get("GE_DOCKER_SIDECAR_IMAGE")
@@ -262,34 +266,34 @@ class GeDockerClient:
     def _register_exposed_hub(
         self, hub: GeDockerSession, hostname: str, port: int
     ) -> None:
+        """Record an exposed hub session so subsequent agents attach to it."""
         with self._state_lock:
             self._exposed_hubs[hostname] = (hub, port)
 
     def _unregister_hub(self, hostname: str) -> None:
+        """Remove *hostname* from the active hub registry on teardown."""
         with self._state_lock:
             self._exposed_hubs.pop(hostname, None)
 
     def _find_hub_for_policy(
-        self, policy: Any
+        self, policy: NetworkPolicy | None
     ) -> tuple[GeDockerSession, str, int] | None:
+        """Resolve the live hub session targeted by *policy*, or None."""
         with self._state_lock:
             if not self._exposed_hubs:
                 return None
             if policy is not None and policy.mode == "allowlist":
                 for domain in policy.domains:
                     match = self._exposed_hubs.get(domain)
-                    if match is not None:
-                        hub, port = match
-                        if hub._alive:
-                            return hub, domain, port
-            # Public/unlisted agents attach to the most recently exposed live hub.
+                    if match is not None and match[0]._alive:
+                        return match[0], domain, match[1]
             for hostname, (hub, port) in reversed(list(self._exposed_hubs.items())):
                 if hub._alive:
                     return hub, hostname, port
             return None
 
-    def resume(self, data: dict) -> GeDockerSession:
-        _, _, SandboxCreationError, _, SandboxNotFoundError = _sdk_exceptions()
+    def resume(self, data: dict[str, Any]) -> GeDockerSession:
+        """Reattach to a running `ge-docker` container from serialized state."""
         client = self._connect()
         container_id = data.get("container_id")
         try:
@@ -309,10 +313,8 @@ class GeDockerClient:
         owner = None
         owner_id = data.get("owner_id")
         if owner_id:
-            try:
+            with contextlib.suppress(Exception):
                 owner = client.containers.get(owner_id)
-            except Exception:  # noqa: BLE001
-                owner = None
         return GeDockerSession(
             client=self,
             docker_client=client,
@@ -326,10 +328,8 @@ class GeDockerClient:
             timeout=int(data.get("timeout", 600)),
         )
 
-    def create(self, config: Any) -> GeDockerSession:
-        from bespokelabs.sandbox.types import NetworkPolicy
-
-        _, _, SandboxCreationError, _, _ = _sdk_exceptions()
+    def create(self, config: SandboxConfig) -> GeDockerSession:
+        """Create an isolated netns-owner sidecar and workload container."""
         docker_client = self._connect()
         sidecar_image = self._resolve_sidecar_image()
 
@@ -473,23 +473,8 @@ class GeDockerClient:
                 op="create",
             ) from exc
 
-    def _ensure_image(self, image: str) -> None:
-        _, _, SandboxCreationError, _, _ = _sdk_exceptions()
-        try:
-            self._client.images.get(image)
-        except Exception:
-            try:
-                self._client.images.pull(image)
-            except Exception as exc:
-                raise SandboxCreationError(
-                    f"Failed to pull Docker image '{image}': {exc}",
-                    backend=BACKEND_NAME,
-                    op="create",
-                ) from exc
-
     def _build(self, dockerfile: str, context_dir: str | None) -> str:
         """Build *dockerfile* with BuildKit (`docker buildx build`) and cache its ID."""
-        _, _, SandboxCreationError, _, _ = _sdk_exceptions()
         context = context_dir or os.path.dirname(dockerfile)
         key = (os.path.abspath(dockerfile), os.path.abspath(context))
         with self._build_lock:
@@ -532,52 +517,8 @@ class GeDockerClient:
             return image_id
 
 
-def _split_external_targets(
-    policy: Any, hub_link: _HubLink | None
-) -> tuple[list[str], list[str]]:
-    if policy.mode != "allowlist":
-        return [], []
-    hub_host = hub_link.hub_hostname if hub_link is not None else None
-    domains = [d for d in policy.domains if d != hub_host]
-    cidrs = list(policy.cidrs)
-    return domains, cidrs
-
-
-def _policy_needs_egress(
-    policy: Any, external_domains: list[str], external_cidrs: list[str]
-) -> bool:
-    if policy.mode == "public":
-        return True
-    if policy.mode == "allowlist":
-        return bool(external_domains or external_cidrs)
-    return False
-
-
-def _cleanup_partial(
-    *,
-    container: Any,
-    owner: Any,
-    egress_net: Any,
-    hub_link: _HubLink | None,
-) -> None:
-    if container is not None:
-        with contextlib.suppress(Exception):
-            container.remove(force=True)
-    if owner is not None:
-        with contextlib.suppress(Exception):
-            owner.remove(force=True)
-    if hub_link is not None:
-        with contextlib.suppress(Exception):
-            hub_link.hub._detach_link_network(hub_link.network)
-        with contextlib.suppress(Exception):
-            hub_link.network.remove()
-    if egress_net is not None:
-        with contextlib.suppress(Exception):
-            egress_net.remove()
-
-
-class GeDockerSession:
-    """One isolated Docker container backed by a dedicated egress sidecar netns."""
+class GeDockerSession(DockerSession):
+    """Isolated Docker container session subclassing upstream `DockerSession`."""
 
     def __init__(
         self,
@@ -593,33 +534,27 @@ class GeDockerSession:
         hub_link: _HubLink | None,
         timeout: int,
     ) -> None:
+        """Bind a workload container and its netns-owner sidecar resources."""
+        super().__init__(container=container, timeout=timeout)
         self._backend_client = client
         self._docker_client = docker_client
-        self._container = container
         self._owner = owner
         self._short_id = short_id
         self._hub_hostname = hub_hostname
         self._egress_network = egress_network
         self._egress_gateway = egress_gateway
         self._hub_link = hub_link
-        self._timeout = timeout
         self._policy_lock = threading.Lock()
         self._attached_links: dict[str, tuple[Any, str | None]] = {}
         self._exposed_port: int | None = None
-        self._current_policy: Any = None
+        self._current_policy: NetworkPolicy | None = None
         self._alive = True
         self._sandbox = (
             _ProviderStateProxy(container) if container is not None else None
         )
 
-    @property
-    def provider_resource_id(self) -> str | None:
-        value = getattr(self._container, "id", None)
-        return str(value) if value is not None else None
-
-    def expose_port(self, port: int) -> Any:
-        from bespokelabs.sandbox.types import ExposedPort
-
+    def expose_port(self, port: int) -> ExposedPort:
+        """Seed pre-baked hub runtime if present and expose *port* internally."""
         self._exposed_port = port
         self._seed_hub_runtime()
         self._backend_client._register_exposed_hub(self, self._hub_hostname, port)
@@ -630,9 +565,7 @@ class GeDockerSession:
         )
 
     def _seed_hub_runtime(self) -> None:
-        """Copy the pre-baked `/opt/multi-agent-harness` runtime into the hub
-        container before `TeamEnvironment._install_runtime()` runs, so trials
-        do not fetch `uv`, Python 3.12, or hub wheels from the internet."""
+        """Extract the pre-baked `/opt/multi-agent-harness` tar into the hub."""
         if self._container is None:
             return
         raw_path = os.environ.get("GE_TEAM_HUB_RUNTIME_TAR", _DEFAULT_HUB_RUNTIME_TAR)
@@ -658,6 +591,7 @@ class GeDockerSession:
             self._docker_client.networks.get("none").disconnect(self._owner)
 
     def _attach_link_network(self, link_net: Any) -> tuple[str, str | None]:
+        """Connect this hub's netns sidecar to an agent's `--internal` link."""
         with self._policy_lock:
             if not self._alive or self._owner is None:
                 raise RuntimeError("cannot attach agent link to destroyed hub")
@@ -671,14 +605,15 @@ class GeDockerSession:
             return hub_ip, link_gw
 
     def _detach_link_network(self, link_net: Any) -> None:
+        """Disconnect this hub's netns sidecar from *link_net* on agent teardown."""
         with self._policy_lock:
             self._attached_links.pop(link_net.name, None)
             if self._owner is not None:
                 with contextlib.suppress(Exception):
                     link_net.disconnect(self._owner, force=True)
 
-    def set_network(self, policy: Any) -> None:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
+    def set_network(self, policy: NetworkPolicy) -> None:
+        """Replace the running sandbox's in-netns egress policy."""
         try:
             with self._policy_lock:
                 self._apply_policy_to_owner(policy)
@@ -690,6 +625,7 @@ class GeDockerSession:
             ) from exc
 
     def _ensure_egress_attached_unlocked(self, need: bool) -> None:
+        """Attach or detach this session's dedicated outbound bridge."""
         if self._owner is None:
             return
         self._owner.reload()
@@ -710,14 +646,11 @@ class GeDockerSession:
                 if "none" in attached:
                     self._docker_client.networks.get("none").disconnect(self._owner)
                 self._egress_network.connect(self._owner)
-        else:
-            if (
-                self._egress_network is not None
-                and self._egress_network.name in attached
-            ):
-                self._egress_network.disconnect(self._owner)
+        elif self._egress_network is not None and self._egress_network.name in attached:
+            self._egress_network.disconnect(self._owner)
 
     def _apply_bypass_unlocked(self) -> None:
+        """Update sidecar bypass rules (hub `/32`, `!gateway`) and hub-port nft."""
         if self._owner is None:
             return
         bypass_args: list[str] = []
@@ -742,7 +675,8 @@ class GeDockerSession:
                 stdin_bytes=rules.encode("utf-8"),
             )
 
-    def _apply_policy_to_owner(self, policy: Any) -> None:
+    def _apply_policy_to_owner(self, policy: NetworkPolicy) -> None:
+        """Apply *policy* to the netns-owner sidecar via `network-policy`."""
         if self._owner is None:
             raise RuntimeError("sidecar netns owner is missing")
         external_domains, external_cidrs = _split_external_targets(
@@ -765,154 +699,8 @@ class GeDockerSession:
 
         self._current_policy = policy
 
-    def execute_code(self, code: str, language: str = "python") -> Any:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            return self._exec_with_timeout([language, "-c", code])
-        except SandboxExecutionError:
-            raise
-        except Exception as exc:
-            raise SandboxExecutionError(
-                f"ge-docker code execution failed: {exc}",
-                backend=BACKEND_NAME,
-                op="execute_code",
-            ) from exc
-
-    def execute_command(self, command: str, args: list[str] | None = None) -> Any:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            if args:
-                cmd = [command, *args]
-            else:
-                shell_dispatch = (
-                    "if command -v bash >/dev/null 2>&1; "
-                    'then exec bash -c "$1"; else exec sh -c "$1"; fi'
-                )
-                cmd = ["/bin/sh", "-c", shell_dispatch, "_", command]
-            return self._exec_with_timeout(cmd)
-        except SandboxExecutionError:
-            raise
-        except Exception as exc:
-            raise SandboxExecutionError(
-                f"ge-docker command execution failed: {exc}",
-                backend=BACKEND_NAME,
-                op="execute_command",
-            ) from exc
-
-    def list_files(self, path: str = "/") -> list[Any]:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            return self._list_files_find(path)
-        except SandboxExecutionError:
-            return self._list_files_ls(path)
-
-    def _list_files_find(self, path: str) -> list[Any]:
-        from bespokelabs.sandbox.types import FileInfo
-
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        result = self._container.exec_run(
-            ["find", path, "-maxdepth", "1", "-printf", "%y %s %P\n"],
-            demux=True,
-        )
-        stdout_bytes, stderr_bytes = result.output
-        if result.exit_code != 0:
-            stderr = (stderr_bytes or b"").decode(errors="replace")
-            raise SandboxExecutionError(
-                f"ge-docker list_files failed: find exited {result.exit_code}\n"
-                f"stderr={stderr}"
-            )
-        stdout = (stdout_bytes or b"").decode(errors="replace")
-        files: list[FileInfo] = []
-        for raw_line in stdout.strip().splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            parts = line.split(" ", 2)
-            if len(parts) < 3 or not parts[2]:
-                continue
-            file_type, size_str, name = parts
-            files.append(
-                FileInfo(
-                    path=f"{path.rstrip('/')}/{name}",
-                    is_dir=(file_type == "d"),
-                    size=int(size_str) if size_str.isdigit() else None,
-                )
-            )
-        return files
-
-    def _list_files_ls(self, path: str) -> list[Any]:
-        from bespokelabs.sandbox.types import FileInfo
-
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        result = self._container.exec_run(["ls", "-1F", path], demux=True)
-        stdout_bytes, stderr_bytes = result.output
-        if result.exit_code != 0:
-            stderr = (stderr_bytes or b"").decode(errors="replace")
-            raise SandboxExecutionError(
-                f"ge-docker list_files failed: ls exited {result.exit_code}\n"
-                f"stderr={stderr}"
-            )
-        stdout = (stdout_bytes or b"").decode(errors="replace")
-        files: list[FileInfo] = []
-        for raw_line in stdout.strip().splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            is_dir = line.endswith("/")
-            name = line.rstrip("*/=>@|")
-            files.append(FileInfo(path=f"{path.rstrip('/')}/{name}", is_dir=is_dir))
-        return files
-
-    def read_file(self, path: str) -> bytes:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            stream, _ = self._container.get_archive(path)
-            tar_bytes = b"".join(stream)
-            with tarfile.open(fileobj=io.BytesIO(tar_bytes)) as tar:
-                member = tar.getmembers()[0]
-                f = tar.extractfile(member)
-                if f is None:
-                    raise SandboxExecutionError(
-                        f"ge-docker read_file: '{path}' is not a regular file"
-                    )
-                return f.read()
-        except SandboxExecutionError:
-            raise
-        except Exception as exc:
-            raise SandboxExecutionError(f"ge-docker read_file failed: {exc}") from exc
-
-    def write_file(self, path: str, content: bytes | str) -> None:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            data = content if isinstance(content, bytes) else content.encode()
-            self._put_file(path, data)
-        except Exception as exc:
-            raise SandboxExecutionError(f"ge-docker write_file failed: {exc}") from exc
-
-    def upload_file(self, local_path: str, remote_path: str) -> None:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            data = pathlib.Path(local_path).read_bytes()
-            self._put_file(remote_path, data)
-        except Exception as exc:
-            raise SandboxExecutionError(f"ge-docker upload_file failed: {exc}") from exc
-
-    def download_file(self, remote_path: str, local_path: str) -> None:
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
-        try:
-            content = self.read_file(remote_path)
-            pathlib.Path(local_path).write_bytes(content)
-        except SandboxExecutionError:
-            raise
-        except Exception as exc:
-            raise SandboxExecutionError(
-                f"ge-docker download_file failed: {exc}"
-            ) from exc
-
-    def snapshot(self) -> Any:
-        from bespokelabs.sandbox.types import SnapshotInfo
-
-        _, _, _, SandboxExecutionError, _ = _sdk_exceptions()
+    def snapshot(self) -> SnapshotInfo:
+        """Commit the workload container and tag the snapshot as `ge-docker`."""
         try:
             result = self._container.commit()
             return SnapshotInfo(snapshot_id=result.id, backend=BACKEND_NAME)
@@ -920,6 +708,7 @@ class GeDockerSession:
             raise SandboxExecutionError(f"ge-docker snapshot failed: {exc}") from exc
 
     def session_state(self) -> dict[str, Any]:
+        """Serialize reattachable identifiers for this running `ge-docker` session."""
         return {
             "container_id": self._container.id if self._container else None,
             "owner_id": self._owner.id if self._owner else None,
@@ -929,13 +718,11 @@ class GeDockerSession:
         }
 
     def destroy(self) -> None:
+        """Remove workload, netns-owner sidecar, and per-session Docker networks."""
         self._alive = False
         if self._exposed_port is not None:
             self._backend_client._unregister_hub(self._hub_hostname)
-        if self._container is not None:
-            with contextlib.suppress(Exception):
-                self._container.remove(force=True)
-            self._container = None
+        super().destroy()
         if self._owner is not None:
             with contextlib.suppress(Exception):
                 self._owner.remove(force=True)
@@ -950,47 +737,12 @@ class GeDockerSession:
             with contextlib.suppress(Exception):
                 self._egress_network.remove()
             self._egress_network = None
-        # Clean up any orphaned link networks if hub is destroyed before an agent
         for net, _ in list(self._attached_links.values()):
             with contextlib.suppress(Exception):
                 net.remove()
         self._attached_links.clear()
 
-    def _exec_with_timeout(self, cmd: list[str]) -> Any:
-        from bespokelabs.sandbox.types import SandboxResult
-
-        wrapped = ["timeout", str(self._timeout), *cmd]
-        result = self._container.exec_run(wrapped, demux=True)
-        stdout, stderr = result.output
-        exit_code = result.exit_code or 0
-        if exit_code == 124:
-            return SandboxResult(
-                stdout=(stdout or b"").decode(errors="replace"),
-                stderr=f"Execution timed out after {self._timeout}s",
-                exit_code=124,
-            )
-        return SandboxResult(
-            stdout=(stdout or b"").decode(errors="replace"),
-            stderr=(stderr or b"").decode(errors="replace"),
-            exit_code=exit_code,
-        )
-
-    def _put_file(self, remote_path: str, data: bytes) -> None:
-        dir_path = os.path.dirname(remote_path) or "/"
-        file_name = os.path.basename(remote_path)
-        if dir_path != "/":
-            self._container.exec_run(["mkdir", "-p", dir_path])
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tar:
-            info = tarfile.TarInfo(name=file_name)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
-        buf.seek(0)
-        self._container.put_archive(dir_path, buf)
-
 
 def register_ge_docker_backend() -> None:
     """Register `ge-docker` in `bespokelabs.sandbox.backends.BACKENDS`."""
-    from bespokelabs.sandbox.backends import BACKENDS
-
     BACKENDS[BACKEND_NAME] = GeDockerClient
