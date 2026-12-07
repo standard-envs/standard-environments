@@ -1074,10 +1074,10 @@ no transitive dependency versions change.
 
 ## 2026-12-07 draft pin move for agent token reporting (`F-agent-token-gap`)
 
-The pin moved temporarily from `463b2365` (`patched/v0.28.0`) to `4972f4dd` (`fix/agent-token-gap`,
+The pin moved temporarily from `463b2365` (`patched/v0.28.0`) to `f14dc22b` (`fix/agent-token-gap`,
 `harbor-patches#128`, `F-agent-token-gap` / `STA-521`) for gateway smoke verification prior to
 merging `harbor-patches#128`. `packages/ge-core/pyproject.toml`, `packages/ge-criteria/pyproject.toml`,
-and `uv.lock` move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `4972f4dd`);
+and `uv.lock` move only the `harbor` and `harbor-rewardkit` git revisions (`463b2365` -> `f14dc22b`);
 no transitive dependency versions change.
 
 - **`swe-agent`** (`11a33102`, `d4d2d571`): reads `tokens_sent`, `tokens_received`, and `instance_cost`
@@ -1106,4 +1106,4 @@ no transitive dependency versions change.
   `compat.supportsUsageInStreaming=true` on custom `baseUrl` OpenAI-completions entries, preserves
   measured zero cache and `None` for missing/partial usage, and records `usage.cost.total` only when
   `totalOrigin == "provider-billed"`.
-- Unit-tested in Harbor (`5168 passed, 258 skipped` in `tests/unit/agents/installed/` + `tests/unit/utils/`).
+- Unit-tested in Harbor (`5173 passed, 258 skipped` in `tests/unit/agents/installed/` + `tests/unit/utils/`); `build_single_model_usage` returns `{}` when `n_input_tokens` or `n_output_tokens` is `None` (`f14dc22b`).
