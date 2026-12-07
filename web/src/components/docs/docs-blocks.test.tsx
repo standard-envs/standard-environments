@@ -33,7 +33,7 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(container.querySelector("#foreign")).toHaveTextContent("Video unavailable");
   });
 
-  it("shows an image or video that cannot be shown in the error status color", /** UI rule 2: a failure notice must not blend into body text. */ () => {
+  it("shows an image or video that cannot be shown in the error status color", /** UI rule 1: a failure notice must not blend into body text. */ () => {
     render(<DocsBlocks blocks={[
       { id: "bad-image", type: "image", props: { url: "https://example.com/a.png" }, children: [] },
       { id: "bad-video", type: "video", props: { url: "https://example.com/a.mp4" }, children: [] },
@@ -389,7 +389,7 @@ it("retries failed image loads a bounded number of times and offers manual retry
 });
 
 
-it("styles the media reveal and retry controls as buttons", /** Check UI rule 1 for every control a reader clicks on a media block. */ () => {
+it("styles the media reveal and retry controls as buttons", /** Check button styling on every control a reader clicks on a media block. */ () => {
   /** Expect the shared button styling, never a text link's underline. */
   const looksLikeAButton = (element: HTMLElement) => { expect(element).toHaveClass("inline-flex", "border"); expect(element).not.toHaveClass("underline"); };
   const { container } = render(<DocsBlocks blocks={[

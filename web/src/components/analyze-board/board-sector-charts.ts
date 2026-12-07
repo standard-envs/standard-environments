@@ -85,7 +85,7 @@ export function overallScores(v: View, metric: string, scope: string, fit: (n: n
   // notice a term with no scores shows.
   const of = v.m.d.sectors?.gate.tasks;
   // Review (local, STA-109), shown invalid: for every measure, All reads `mean`, not a median `value`, so its bars match
-  // the term bars beside it (`analyze_sectors` averages task means); the guide says so, and a caption breaks UI rule 3.
+  // the term bars beside it (`analyze_sectors` averages task means); the guide says so, and a caption breaks UI rule 2.
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row(metric, id);
     return r ? [{ config: id, value: r.mean, extra: [counted(metric, r.n, of)] }] : [];

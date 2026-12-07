@@ -2383,7 +2383,7 @@ stored line, opening at 0.50, over each lineup run group's share of tasks reachi
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
 rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
 stores. A card's `chart` draws these pickers where `build`'s chart would be, handed the card's `draw`.
-These four cards show their title alone, with no sub or why line (UI rule 3, as the composition card
+These four cards show their title alone, with no sub or why line (UI rule 2, as the composition card
 since #1875); the board's other cards keep theirs. Output speed is drawn in the Time and speed sector.
 Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
