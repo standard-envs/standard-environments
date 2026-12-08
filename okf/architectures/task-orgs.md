@@ -97,7 +97,7 @@ GitHub's `/user/installations` lists every installation the user can reach: the 
 
 ## Settings › Task orgs
 
-The tab's section id is `task-orgs` (`settings-sections.ts`) and its label is Task orgs, which leaves the Organizations name for billing organizations. `settings?section=organizations` still opens it until the billing tab ships (`SECTION_ALIASES`). Its in-app guide keeps the slug `settings-organizations`, because a new slug would add a second page beside the seeded one. The guide's title, text and target keys (`settings-task-orgs*`) change when an operator next runs Update and publish.
+The tab's section id is `task-orgs` (`settings-sections.ts`) and its label is Task orgs, which leaves the Organizations name for billing organizations. `settings?section=organizations` now opens the billing Organizations tab ([Billing organizations](organizations.md#settings-organizations-step-3-sta-65)); `SECTION_ALIASES` is empty. Its in-app guide keeps the slug `settings-organizations`, because a new slug would add a second page beside the seeded one. The guide's title, text and target keys (`settings-task-orgs*`) change when an operator next runs Update and publish.
 
 `/orgs` backs the section. All routes need the contributor role. Changes also need a browser session: an API key is refused (403, "this change takes a signed-in browser session, not an API key"), because membership outlives the key (TM-01). Only an owner changes an org (otherwise 409); an org the caller is not in is a 404:
 

@@ -1,7 +1,7 @@
 {
   "slug": "settings-admin",
   "title": "Admin settings",
-  "position": 5,
+  "position": 6,
   "parent_slug": "credentials",
   "blocks": [
     {"id": "settings-admin-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "These sections are for running the platform. Admins see the first two and owners see the rest. On WorkOS sign-in, destructive admin actions (purging failed runs, changing a person's role and closing a compute usage month) require a sign-in within the configured freshness window, 15 minutes by default (", "styles": {}}, {"type": "text", "text": "GE_IDENTITY__ADMIN_FRESH_AUTH_SECONDS", "styles": {"code": true}}, {"type": "text", "text": "); an older session is sent back through sign-in before retrying.", "styles": {}}], "children": []},

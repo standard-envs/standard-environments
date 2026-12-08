@@ -1,0 +1,112 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:53.228604Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then checked its new Settings \u203a Organizations section against organizations.tsx, organizations-hooks.ts, organizations-client.ts, settings-sections.ts and the billingOrganizations queries in services/zero/src/queries.ts. Accept's success path was not run."
+  details: "STA-65-F: added the Settings \u203a Organizations section, the covers rows for the page, client, hooks and guide, and rewrote the Rollout boundary now that the tab exists."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:14:55.336673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because docs_seed.json, docs-targets.ts, settings-sections.ts, settings-surface.tsx or zero-reads.tsx changed. Searched each for settings-organizations, section=organizations, SETTINGS_SECTIONS, useZeroNamedOrgs and billingOrganizations and found nothing the change makes stale; read docs-authoring.md's guide-list paragraph only. The rest of each note was not read."
+  details: "STA-65-F: adds one guide, four docs targets, one settings section and three Zero read hooks; none of these notes describes them."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:15:44.617618Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md, which each depends on, changed. Searched both for billingOrganizations, Billing organizations, settings-organizations, section=organizations and 'no page asks' and found no match. The rest of each note was not read."
+  details: "STA-65-F: zero-display-sync.md's Billing organizations paragraph now says Settings \u2192 Organizations reads the billing queries; neither note covers them."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T21:15:44.617618Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because zero-display-sync.md, which each depends on, changed. Searched both for billingOrganizations, Billing organizations, settings-organizations, section=organizations and 'no page asks' and found no match. The rest of each note was not read."
+  details: "STA-65-F: zero-display-sync.md's Billing organizations paragraph now says Settings \u2192 Organizations reads the billing queries; neither note covers them."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:29:14.229239Z"
+  kind: reread
+  status: pass
+  method: "Read the guide-list paragraph (lines 56-64) and searched the note for position, order, sidebar, sibling, settings- and organizations; checked the added Settings guide order against the position and parent_slug of the eight settings guide files and the tab order in settings-sections.ts. The rest of the 356-line note was not read."
+  details: "STA-65-F: states the Settings detail guide order by position, with Organizations at 3 before Task orgs at 4, Plugins at 5 and Admin at 6."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:29:15.508386Z"
+  kind: reread
+  status: pass
+  method: "Reread the sentences added after the first stamp (dev-header list reads REST, usable and received open only with an email, a removal counts as shown only when a replica row lacks the item, names wrap) against organizations-hooks.ts, organizations.tsx and organizations.test.tsx. The rest of the note was not read again."
+  details: "STA-65-F: adds the email-gated usable read and the removal rule to the Settings Organizations section."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:35:20.462749Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-65, STA-473 and STA-280 paragraphs (lines 49-57) and the classification rules at line 32, then checked the added sentence against the regenerated web/rest-inventory.json (the eight /organizations rows now list src/data/organizations-client.ts, the two GETs are page-read) and against the REST-enabled condition in organizations-hooks.ts. The rest of the note was not read."
+  details: "STA-65-F: the eight organizations operations are now called by organizations-client.ts; the two reads are page-read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T22:53:10.000000Z"
+  kind: reread
+  status: pass
+  method: "Reread the three passages changed after the review (the error-line sentence, the Reads sentence on the members read and the Writes sentence on expiry and supersession) against organizations.tsx lines 26-27 and 110, organizations-hooks.ts (shownRows, rowFor, moved) and zero-reads.tsx (useZeroOrganizationDetail, useZeroDisplayAnswer). The rest of the note was not read again."
+  details: "STA-65-F: a card's failed members read shows on that card; the members read falls back to REST while the replica is disconnected; an expired write's answer stays until REST answers and ends only on its own row's change."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T23:31:00.000000Z"
+  kind: reread
+  status: pass
+  method: "Reread the Billing organizations paragraph (line 659) against organizations-hooks.ts (shownRows, rowFor, moved), pending-writes.ts (useExpiredWrites) and zero-reads.tsx (useZeroDisplay, useZeroDisplayAnswer, useZeroOrganizationDetail, useZeroRowsAnswer's epoch handling). The rest of the note was not read."
+  details: "STA-65-F: an expired write's answer stays until REST answers; the members read opts into fallbackOnDisconnect, subscribing only while connected and stamping snapshots with the connection epoch."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T23:31:30.000000Z"
+  kind: reread
+  status: pass
+  method: "Reread the Reads sentence on the members read after the epoch change against zero-reads.tsx (useZeroDisplayAnswer settle and listener) and its test. The rest of the note was not read again."
+  details: "STA-65-F: the members read goes to REST while disconnected and through the reconnect's re-sync, and takes the replica's row back once the new connection answers completely."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organizations-page"
+  at: "2026-12-07T23:58:38.868453Z"
+  kind: reread
+  status: pass
+  method: "Reread the Writes paragraph (the sentence on when an expired write's REST fallback ends) against organizations-hooks.ts (remember, listsOrganization, listsInvitation, listsMember, memberRoleIn, viewerRoleIn and the accept, invite, withdraw, setRole and removeMember writes) and pending-writes.ts (matches, supersedes, useExpiredWrites). The rest of the note was not read again."
+  details: "STA-65-F: an expired write ends on the one value it set (a role, or whether a member, invitation or organization is listed) or that value moving to another, not on any change to its row; an accepted invitation needs the organization listed and the invitation gone."

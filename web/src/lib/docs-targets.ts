@@ -53,6 +53,12 @@ export const DOCS_TARGETS = [
   { key: "settings-repositories", label: "Settings: Repositories", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   { key: "settings-repositories-connect", label: "Settings: Connect GitHub", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   { key: "settings-repositories-import", label: "Settings: Import evals", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
+  // The section id fixes these keys (settings-surface.tsx) and the Task orgs rename freed them, so no row can keep the old meaning.
+  // The published Task orgs guide holds them until Update and publish, which rebinds both guides in one step.
+  { key: "settings-organizations", label: "Settings: Organizations", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
+  { key: "settings-organizations-create", label: "Settings: Create an organization", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
+  { key: "settings-organizations-invitations", label: "Settings: Invitations to you", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
+  { key: "settings-organizations-members", label: "Settings: Organization members", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
   { key: "settings-task-orgs", label: "Settings: Task orgs", href: "/settings?section=task-orgs", hostPaths: ["/settings"], slug: "settings-organizations", audience: "write" },
   { key: "settings-task-orgs-create", label: "Settings: Create an org", href: "/settings?section=task-orgs", hostPaths: ["/settings"], slug: "settings-organizations", audience: "write" },
   { key: "settings-task-orgs-members", label: "Settings: Task org members", href: "/settings?section=task-orgs", hostPaths: ["/settings"], slug: "settings-organizations", audience: "write" },

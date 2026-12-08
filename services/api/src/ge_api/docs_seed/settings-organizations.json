@@ -1,7 +1,7 @@
 {
   "slug": "settings-organizations",
   "title": "Task orgs",
-  "position": 3,
+  "position": 4,
   "parent_slug": "credentials",
   "blocks": [
     {"id": "settings-organizations-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "A task org is the ", "styles": {}}, {"type": "text", "text": "org", "styles": {"code": true}}, {"type": "text", "text": " in a task's ", "styles": {}}, {"type": "text", "text": "org/name", "styles": {"code": true}}, {"type": "text", "text": ". It controls who can publish and version evaluations under that name.", "styles": {}}], "children": []},

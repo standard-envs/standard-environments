@@ -156,6 +156,11 @@ export function clearPendingWrites(key?: string): void {
 
 /** Whether an unmatched expired write still needs REST, until the replica shows its commit. */
 export function useWriteExpired(key: string, replica: unknown): boolean {
+  return useExpiredWrites(key, replica).length > 0;
+}
+
+/** The unmatched expired writes for a key, for a hook that keeps their answers over the rows while REST rereads. */
+export function useExpiredWrites<T = unknown>(key: string, replica: unknown): readonly PendingWrite<T>[] {
   const list = useSyncExternalStore(
     subscribe,
     /** The expired writes for this key. */ () => (expired.get(key) ?? EMPTY) as readonly PendingWrite<unknown>[],
@@ -170,7 +175,7 @@ export function useWriteExpired(key: string, replica: unknown): boolean {
     });
     if (left.length !== list.length) { setExpired(key, left); emit(); }
   }, [key, list, replica]);
-  return list.length > 0;
+  return list as readonly PendingWrite<T>[];
 }
 
 /** Apply every live write to the rows currently shown. */

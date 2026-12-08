@@ -661,7 +661,7 @@ Since 2026-12-02 (STA-217) Settings → People reads accounts, pending invitatio
 
 ## Billing organizations
 
-Since 2026-12-07 (STA-65) `organizations`, `organization_members` and `organization_invitations` are published, and `billingOrganizations.usable`, `billingOrganizations.detail` and `billingOrganizations.received` read them. No page asks for them yet. [Billing organizations](organizations.md#live-reads-step-3-sta-65) says who gets which rows.
+Since 2026-12-07 (STA-65) `organizations`, `organization_members` and `organization_invitations` are published, and `billingOrganizations.usable`, `billingOrganizations.detail` and `billingOrganizations.received` read them. Settings → Organizations reads them through `useZeroUsableOrganizations`, `useZeroReceivedInvitations` and `useZeroOrganizationDetail`, and calls `GET /organizations` or `GET /organizations/{id}/members` only when no replica answers or a write outlives its one shot; a write's answer stays on the page until the replica shows it, or until its one shot ends and REST answers. The members read, `billingOrganizations.detail`, also reads REST while the replica is disconnected and until the reconnect's re-sync completes, the one display read that opts in (`fallbackOnDisconnect` on `useZeroDisplay`): it subscribes only while connected and stamps each snapshot with its connection's epoch, as `useZeroRowsAnswer` does. [Billing organizations](organizations.md#live-reads-step-3-sta-65) says who gets which rows.
 
 ## Activity counts
 
