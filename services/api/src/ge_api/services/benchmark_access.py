@@ -26,6 +26,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkTask,
 )
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
+from ge_api.services.organization_access import own_organizations
 from ge_api.services.task_access import (
     QueryViewer,
     is_published,
@@ -51,11 +52,21 @@ def edit_grant_applies(principal: Principal, benchmark: CustomBenchmark) -> bool
     )
 
 
+def member_benchmark(principal: Principal) -> sa.ColumnElement[bool]:
+    """Whether the selected benchmark is live and belongs to a shared organization
+    *principal* is in now, so it reads and runs for them as a published one does."""
+    return sa.and_(
+        CustomBenchmark.organization_id.in_(own_organizations(principal.user_id)),
+        CustomBenchmark.archived_at.is_(None),
+        CustomBenchmark.deletion_started_at.is_(None),
+    )
+
+
 def benchmark_access(
     principal: Principal, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
     """Owners and operators retain access; other accounts need an explicit grant, or
-    for reads a published benchmark."""
+    for reads a published benchmark or one of their organization's."""
     if principal.is_admin:
         return sa.true()
     # Review finding (PR 1498, throttle Community Prompts reads before GitHub) declined:
@@ -64,23 +75,27 @@ def benchmark_access(
     return sa.or_(
         CustomBenchmark.owner_id == principal.user_id,
         benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
-        sa.false() if edit else public_benchmark(),
+        *(() if edit else (public_benchmark(), member_benchmark(principal))),
     )
 
 
 def launch_access(principal: Principal) -> sa.ColumnElement[bool]:
-    """Who may launch runs over the benchmark: Edit access, or any signed-in account
-    on a published benchmark."""
+    """Who may launch runs over the benchmark: Edit access, its organization's members,
+    or any signed-in account on a published benchmark."""
     # Review finding (PR 1498, a lab account's Edit grant launches nothing) does not
     # hold: each selected task is checked with `runnable_to` next, so a lab account runs
     # tasks it owns or reaches by publication or direct share, and 409 names the rest
     # (`test_custom_run_checks_selected_task_execution_rights`).
-    return sa.or_(benchmark_access(principal, edit=True), public_benchmark())
+    return sa.or_(
+        benchmark_access(principal, edit=True),
+        public_benchmark(),
+        member_benchmark(principal),
+    )
 
 
-def may_launch(benchmark: CustomBenchmark, *, can_edit: bool) -> bool:
+def may_launch(benchmark: CustomBenchmark, *, can_edit: bool, member: bool) -> bool:
     """`launch_access` for one loaded benchmark; the launch checks liveness itself."""
-    return can_edit or is_published(benchmark)
+    return can_edit or member or is_published(benchmark)
 
 
 async def lock_in_id_order(

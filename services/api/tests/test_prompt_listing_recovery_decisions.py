@@ -25,6 +25,7 @@ from ge_api.services.prompt_instruction_recovery import (
 )
 from ge_api.services.prompt_task_listing import InstructionLocation
 from ge_core.layer_manifest import LayerEntry
+from ge_core.ports.identity import Principal, Role
 
 
 def _base(import_id=None):
@@ -395,3 +396,26 @@ async def test_a_workspace_on_the_current_import_offers_no_retained_instruction(
 
     assert found is None
     assert session.scalars.await_count == 0
+
+
+async def test_a_listing_leaves_out_a_task_hidden_from_the_reader(monkeypatch) -> None:
+    """A member's earlier private task inside the organization's benchmark drops out of
+    a teammate's Prompts, and the benchmark's other tasks still list."""
+    team, earlier = uuid4(), uuid4()
+    session = AsyncMock()
+    session.execute.return_value = [(team, "sha256:" + "1" * 64)]
+
+    async def project(_storage, batch, _drafts, _revisions, _digests, _budget):
+        """Each projected member's folder."""
+        return [row[0] for row in batch], []
+
+    monkeypatch.setattr(listing, "_project_task_batch", project)
+    tasks, unlisted = await listing.list_prompt_tasks(
+        session,
+        object(),
+        Principal(user_id="ben", role=Role.CONTRIBUTOR),
+        [("tasks/earlier", earlier, "ana", "e"), ("tasks/team", team, "ana", "t")],
+        {},
+    )
+
+    assert (tasks, unlisted) == (["tasks/team"], [])

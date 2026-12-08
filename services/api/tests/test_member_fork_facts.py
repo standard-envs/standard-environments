@@ -263,10 +263,13 @@ def test_schema_migration_freezes_invalidation_sql_and_never_backfills(
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    assert migration.member_fork_sql() == member_fork_invalidation.member_fork_sql()
+    # `test_member_access_keys_migration` pins the memberships' four statements.
+    assert (
+        migration.member_fork_sql() == member_fork_invalidation.member_fork_sql()[:-4]
+    )
     assert (
         migration.drop_member_fork_sql()
-        == member_fork_invalidation.drop_member_fork_sql()
+        == member_fork_invalidation.drop_member_fork_sql()[:-4]
     )
     ops = Mock(f=lambda name: name)
     monkeypatch.setattr(migration, "op", ops)

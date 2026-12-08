@@ -486,14 +486,15 @@ def test_migration_matches_the_service_run_keys_and_account_keys() -> None:
     )
     replaced = "CREATE OR REPLACE FUNCTION"
     assert migration["SOURCES"] == SOURCES
+    # `test_member_access_keys_migration` pins `ROWS` and `KEYS` to the service's.
     assert executed == [
         migration["MEMBER_REFRESH"],
-        run_keys[0],
+        migration["ROWS"],
         run_keys[1],
         migration["BACKFILL"],
         *run_keys[2:],
         migration["CATCH_UP"],
-        permission_sql()[0].replace("CREATE FUNCTION", replaced, 1),
+        migration["KEYS"],
         shares.replace("CREATE FUNCTION", replaced, 1),
         "SELECT refresh_user_permissions(ARRAY(SELECT user_id FROM users))",
     ]

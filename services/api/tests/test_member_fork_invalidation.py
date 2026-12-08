@@ -160,6 +160,25 @@ def test_user_change_includes_existing_and_new_member_facts() -> None:
     assert "FROM benchmark_member_fork_facts" in sql
 
 
+def test_a_membership_queues_as_a_change_to_its_account() -> None:
+    """A join or removal queues its accounts as `users` rows, which replay already
+    knows; queueing the membership itself would stop a worker of the release before."""
+    sql = _writer_sql("organization_members")
+    assert sql.count("SELECT 'users', jsonb_agg(to_jsonb(r)) FROM changed_rows r") == 3
+    assert "'organization_members'" not in sql
+    for rows in ("member_fork_old_rows", "member_fork_new_rows"):
+        assert f"SELECT organization_id, user_id FROM {rows}" in sql
+    assert "SELECT user_id, role, is_active FROM" in member_fork_replay_sql("users")
+    installed = "\n".join(member_fork_sql())
+    drop = drop_member_fork_sql()
+    for event in ("INSERT", "UPDATE", "DELETE"):
+        assert f"AFTER {event} ON organization_members" in installed
+        assert (
+            f"DROP TRIGGER member_fork_{event.lower()} ON organization_members" in drop
+        )
+    assert "DROP FUNCTION member_fork_organization_members()" in drop
+
+
 @pytest.mark.parametrize(
     "table", [t for t in WRITERS if t != "canonical_dataset_tasks"]
 )

@@ -25,7 +25,11 @@ from ge_api.routers.round_completion_http import (
     round_read,
 )
 from ge_api.schemas import DatasetLeaderboardProgressRead, RoundCompletionRead
-from ge_api.services.benchmark_access import benchmark_access, may_launch
+from ge_api.services.benchmark_access import (
+    benchmark_access,
+    may_launch,
+    member_benchmark,
+)
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -79,19 +83,16 @@ async def _owner(
         )
         if save:
             require_live(benchmark)
-    can_edit = True
+    can_edit, member = True, False
     if benchmark is not None:
-        can_edit = bool(
-            await session.scalar(
+        can_edit, member = (
+            await session.execute(
                 sa.select(
-                    sa.exists().where(
-                        CustomBenchmark.benchmark_id == owner_id,
-                        benchmark_access(principal, edit=True),
-                    )
-                )
+                    benchmark_access(principal, edit=True), member_benchmark(principal)
+                ).where(CustomBenchmark.benchmark_id == owner_id)
             )
-        )
-    return ModelGroupOwner(owner_id, principal, benchmark, kind, can_edit)
+        ).one()
+    return ModelGroupOwner(owner_id, principal, benchmark, kind, can_edit, member)
 
 
 async def _operation(
@@ -428,7 +429,9 @@ async def _completion_read(
         if owner.benchmark is not None:
             require_launchable(
                 owner.benchmark,
-                can_launch=may_launch(owner.benchmark, can_edit=owner.can_edit),
+                can_launch=may_launch(
+                    owner.benchmark, can_edit=owner.can_edit, member=owner.member
+                ),
             )
         found = await model_group_round_gap(
             session,

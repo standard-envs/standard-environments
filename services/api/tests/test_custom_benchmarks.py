@@ -344,14 +344,22 @@ def test_only_an_admin_changes_a_published_benchmark(
 
 
 @pytest.mark.parametrize(
-    ("visibility", "edit", "granted"),
-    [("public", False, True), ("private", True, True), ("private", False, False)],
+    ("visibility", "edit", "member", "granted"),
+    [
+        ("public", False, False, True),
+        ("private", True, False, True),
+        ("private", False, True, True),
+        ("private", False, False, False),
+    ],
 )
-def test_launch_is_granted_by_edit_access_or_publication(
-    visibility: str, edit: bool, granted: bool
+def test_launch_is_granted_by_edit_access_membership_or_publication(
+    visibility: str, edit: bool, member: bool, granted: bool
 ) -> None:
-    """A reader may launch on a published benchmark, or on a private one it may edit."""
-    held = OwnedBenchmark(benchmark(visibility=visibility), 0, edit_granted=edit)
+    """A reader may launch on a published benchmark, or on a private one it may edit or
+    whose shared organization it is in."""
+    held = OwnedBenchmark(
+        benchmark(visibility=visibility), 0, edit_granted=edit, member=member
+    )
 
     assert held.launch_granted is granted
 
@@ -364,7 +372,12 @@ async def test_a_page_reads_each_rows_count_access_source_and_owner(
     name, with the total; a shared list adds filters on a grant and another owner."""
     kept, granted = benchmark(), benchmark()
     session = Session(
-        executes=[[(kept, 3, False, True, "Ada"), (granted, 0, True, False, None)]],
+        executes=[
+            [
+                (kept, 3, False, True, "Ada", True),
+                (granted, 0, True, False, None, False),
+            ]
+        ],
         scalar=[7],
     )
     chosen: list[int] = []
@@ -387,7 +400,12 @@ async def test_a_page_reads_each_rows_count_access_source_and_owner(
 
     assert page == [
         OwnedBenchmark(
-            kept, 3, edit_granted=False, kept_by_repository=True, owner_name="Ada"
+            kept,
+            3,
+            edit_granted=False,
+            kept_by_repository=True,
+            owner_name="Ada",
+            member=True,
         ),
         OwnedBenchmark(granted, 0, edit_granted=True, kept_by_repository=False),
     ]
@@ -545,11 +563,13 @@ async def test_only_an_admin_reads_when_the_benchmark_was_listed(
     """A benchmark's detail carries its listing and refresh times for an admin alone,
     and none for a benchmark the public site does not list."""
     held = benchmark()
-    session = Session(scalar=[held], executes=[[(4, True, False, "Ada")], listing])
+    session = Session(
+        scalar=[held], executes=[[(4, True, False, "Ada", True)], listing]
+    )
 
     detail = await cb.owned_detail(session, principal, held.benchmark_id)
 
-    assert detail == OwnedBenchmark(held, 4, True, False, "Ada", *shown)
+    assert detail == OwnedBenchmark(held, 4, True, False, "Ada", True, *shown)
 
 
 @pytest.mark.parametrize(

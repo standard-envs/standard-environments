@@ -184,6 +184,13 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ),
 )
 
+#: The queued source each written table's rows go by. A membership moves what one
+#: account reads, so it queues as that account's `users` row would.
+_WRITERS = (
+    *((table, columns, table) for table, columns, _ in SOURCES),
+    ("organization_members", ("organization_id", "user_id"), "users"),
+)
+
 
 # Every candidate write uses the current member set; vanished facts are left for prune.
 _INVALIDATE = (
@@ -232,23 +239,23 @@ def member_fork_replay_sql(source: str) -> str:
     raise ValueError(f"Unknown member fork change source: {source}")
 
 
-def _enqueue(table: str, rows: str) -> str:
+def _enqueue(source: str, rows: str) -> str:
     """Store only nonempty transition seeds, without reading any dependency table."""
-    if table == "canonical_dataset_tasks":
+    if source == "canonical_dataset_tasks":
         columns = "source, task_ids, task_digests"
         values = "array_agg(r.task_id), array_agg(r.task_digest)"
-        source = "(SELECT DISTINCT task_id, task_digest FROM changed_rows) r"
+        seeds = "(SELECT DISTINCT task_id, task_digest FROM changed_rows) r"
     else:
         columns = "source, rows"
         values = "jsonb_agg(to_jsonb(r))"
-        source = "changed_rows r"
+        seeds = "changed_rows r"
     return f"""WITH changed_rows AS ({rows})
     INSERT INTO benchmark_member_fork_changes ({columns})
-    SELECT '{table}', {values} FROM {source}
+    SELECT '{source}', {values} FROM {seeds}
     HAVING count(*) > 0;"""
 
 
-def _trigger_sql(table: str, columns: tuple[str, ...]) -> tuple[str, ...]:
+def _trigger_sql(table: str, columns: tuple[str, ...], source: str) -> tuple[str, ...]:
     """Install one transition-table function and statement trigger for every event."""
     # As in key_triggers, use set differences: UPDATE OF forbids transition tables.
     old, new = "member_fork_old_rows", "member_fork_new_rows"
@@ -266,11 +273,11 @@ def _trigger_sql(table: str, columns: tuple[str, ...]) -> tuple[str, ...]:
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        {_enqueue(table, f"SELECT {listed} FROM {new}")}
+        {_enqueue(source, f"SELECT {listed} FROM {new}")}
     ELSIF TG_OP = 'DELETE' THEN
-        {_enqueue(table, f"SELECT {listed} FROM {old}")}
+        {_enqueue(source, f"SELECT {listed} FROM {old}")}
     ELSE
-        {_enqueue(table, moved)}
+        {_enqueue(source, moved)}
     END IF;
     IF FOUND THEN
         PERFORM pg_notify('ge_live_changes', 'queue:behind-forks');
@@ -290,7 +297,9 @@ $$""",
 def member_fork_sql() -> tuple[str, ...]:
     """Every statement installing the member fork invalidation triggers."""
     return tuple(
-        sql for table, columns, _ in SOURCES for sql in _trigger_sql(table, columns)
+        sql
+        for table, columns, source in _WRITERS
+        for sql in _trigger_sql(table, columns, source)
     )
 
 
@@ -298,7 +307,7 @@ def drop_member_fork_sql() -> tuple[str, ...]:
     """Remove the statement triggers and their functions before dropping fact tables."""
     return tuple(
         sql
-        for table, _, _ in SOURCES
+        for table, _, _ in _WRITERS
         for sql in (
             *(
                 f"DROP TRIGGER member_fork_{event} ON {table}"

@@ -196,6 +196,14 @@ SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "SELECT b.benchmark_id FROM custom_benchmarks b WHERE b.owner_id = r.user_id",
         ("user_id", "role", "is_active"),
     ),
+    (
+        "organization_members",
+        "SELECT b.benchmark_id FROM organizations g\n"
+        "                JOIN custom_benchmarks b ON b.owner_id = r.user_id\n"
+        "                WHERE g.organization_id = r.organization_id\n"
+        "                    AND g.kind = 'shared'",
+        ("organization_id", "user_id"),
+    ),
 )
 
 # Review note (PR 3148): taking pg_advisory_xact_lock here would invert lock order

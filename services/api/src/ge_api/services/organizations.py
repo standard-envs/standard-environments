@@ -28,10 +28,12 @@ from ge_api.schemas import (
     OrganizationsRead,
     ReceivedInvitationRead,
 )
+from ge_api.services.board_keys import lock_board_keys
 from ge_api.services.identity import (
     can_sign_in,
     join_invited_organizations,
     joined_another,
+    lock_joining_account,
 )
 from ge_core.ports.identity import OrganizationKind, OrganizationRole
 
@@ -209,6 +211,7 @@ async def create_organization(
     session: AsyncSession, user_id: str, name: str
 ) -> OrganizationRead:
     """Create a shared organization owned by the caller."""
+    await lock_joining_account(session, user_id)
     organization_id = uuid4()
     await session.execute(
         sa.insert(Organization).values(
@@ -420,6 +423,9 @@ async def remove_member(
             )
         else:
             await _keep_an_owner(session, organization_id, member_id)
+    # Locked before the membership goes, as a revoked benchmark share does: a board key
+    # write that read it commits first, so this statement's trigger drops that key too.
+    await lock_board_keys(session)
     await session.execute(
         sa.delete(OrganizationMember).where(*_membership(organization_id, member_id))
     )

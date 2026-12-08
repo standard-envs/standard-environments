@@ -346,8 +346,11 @@ async def read_visible_task_digests(
     session: AsyncSession,
     principal: Principal,
     task_ids: Sequence[UUID],
+    *,
+    skip_hidden: bool = False,
 ) -> dict[UUID, str]:
-    """Authorize the entire task selection before any manifest I/O."""
+    """Authorize the entire task selection before any manifest I/O, or with
+    *skip_hidden* only the tasks in it that *principal* may read."""
     if not task_ids:
         return {}
     rows = await session.execute(
@@ -359,6 +362,8 @@ async def read_visible_task_digests(
     digests = {task_id: digest for task_id, digest in rows}
     for task_id in task_ids:
         if task_id not in digests:
+            if skip_hidden:
+                continue
             raise TaskTreeNotFound(f"no task {task_id}")
         if digests[task_id] is None:
             raise TaskTreeUnavailable("task bundle is indexed but absent from storage")

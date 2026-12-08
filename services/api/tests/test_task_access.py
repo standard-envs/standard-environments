@@ -206,8 +206,8 @@ def test_visible_to_and_runnable_to_distinguish_read_and_edit_grants() -> None:
 
     read_branches = [_compile(part) for part in read_clause.clauses]
     run_branches = [_compile(part) for part in run_clause.clauses]
-    assert len(read_branches) == 7
-    assert len(run_branches) == 6
+    assert len(read_branches) == 8
+    assert len(run_branches) == 7
     scoped = ", ".join(f"'{value}'" for value in sorted(SHARE_SCOPED))
     _assert_contributor_common_branches(read_branches, scoped)
     _assert_contributor_common_branches(run_branches, scoped)

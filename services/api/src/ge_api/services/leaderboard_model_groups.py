@@ -98,6 +98,7 @@ class ModelGroupOwner:
     benchmark: CustomBenchmark | None = None
     kind: str = "custom"
     can_edit: bool = True
+    member: bool = False
 
     def holds(self) -> sa.ColumnElement[bool]:
         """The settings row this reader may see."""

@@ -1197,13 +1197,16 @@ async def _row_gap(
     current, names = await _current_tasks(
         session, source, page.task_keys, principal=principal, task_range=task_range
     )
-    # Review 1444: a key here is one the caller may see: a live page drops a member
-    # hidden from them (a hidden missing member reads as a complete round), and a stored
-    # page is refused to a caller who cannot see every key; the lookup filters anyway.
-    if absent := [names.get(key, key) for key in missing_keys if key not in current]:
+    absent = [key for key in missing_keys if key not in current]
+    # A member of the benchmark's organization may not read every task in it.
+    if any(key not in names for key in absent):
         raise RoundCompletionRefused(
-            f"{', '.join(absent)} is no longer in this benchmark, so the round"
-            " cannot be filled"
+            "this round has a task you cannot open, so you cannot fill it"
+        )
+    if absent:
+        raise RoundCompletionRefused(
+            f"{', '.join(names[key] for key in absent)} is no longer in this"
+            " benchmark, so the round cannot be filled"
         )
     missing = [current[key] for key in missing_keys]
     if task_range is not None:
@@ -1280,19 +1283,19 @@ async def _current_tasks(
     task_range: tuple[int, int] | None = None,
 ) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
     """Each scored task key's current task in `source` (the same task, else its family's
-    newest member, preferring one inside `task_range`), and every key's task name."""
+    newest member, preferring one in `task_range`), and the name of each key read."""
     # Review 1444: keys are task ids under Any version too; `comparison_members` puts
     # `*["org","name"]` in each value and keys a family by its first task id. An
     # Any-version private round plans with 200 (checked on worktree code, 2026-11-03).
-    keyed = {
-        str(task.task_id): task
-        for task in await session.scalars(
+    scored = (
+        await session.execute(
             # One array bind: a benchmark may hold more tasks than asyncpg binds.
-            sa.select(Task).where(
+            sa.select(Task, visible_to(principal)).where(
                 Task.task_id == sa.any_(uuid_array(UUID(key) for key in keys))
             )
         )
-    }
+    ).all()
+    keyed = {str(task.task_id): task for task, _ in scored}
     families = {(task.org, task.name) for task in keyed.values()}
     if source.custom_benchmark_id is not None:
         members = sa.select(Task, Task.name).join(
@@ -1340,7 +1343,7 @@ async def _current_tasks(
         if hit := (same or inside or family)[:1]:
             member, name = hit[0]
             current[key] = _CurrentTask(member.task_id, name, member.version)
-    return current, {key: task.name for key, task in keyed.items()}
+    return current, {str(task.task_id): task.name for task, read in scored if read}
 
 
 @dataclass(frozen=True, slots=True)

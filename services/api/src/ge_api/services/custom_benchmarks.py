@@ -31,6 +31,7 @@ from ge_api.services.benchmark_access import (
     benchmark_grant,
     launch_access,
     may_launch,
+    member_benchmark,
 )
 from ge_api.services.page_keys import close_benchmark_pages
 from ge_api.services.run_admission import run_readiness
@@ -79,14 +80,18 @@ class OwnedBenchmark:
     edit_granted: bool = False
     kept_by_repository: bool = False
     owner_name: str | None = None
+    #: Whether the caller is in the benchmark's shared organization.
+    member: bool = False
     #: When it was listed on the public site and last refreshed; admins' reads only.
     listed_at: datetime | None = None
     listing_refreshed_at: datetime | None = None
 
     @property
     def launch_granted(self) -> bool:
-        """Whether the caller may launch runs: Edit access, or a published benchmark."""
-        return may_launch(self.benchmark, can_edit=self.edit_granted)
+        """Whether the caller may launch runs, as `launch_access` answers it."""
+        return may_launch(
+            self.benchmark, can_edit=self.edit_granted, member=self.member
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,6 +415,7 @@ async def _benchmark_page(
             benchmark_access(principal, edit=True),
             _kept_by_repository(),
             _owner_name(),
+            member_benchmark(principal),
         )
         .where(*where)
         .order_by(*order)
@@ -421,8 +427,8 @@ async def _benchmark_page(
     )
     return (
         [
-            OwnedBenchmark(benchmark, count or 0, edit_granted, kept, owner)
-            for benchmark, count, edit_granted, kept, owner in rows.all()
+            OwnedBenchmark(benchmark, count or 0, edit_granted, kept, owner, member)
+            for benchmark, count, edit_granted, kept, owner, member in rows.all()
         ],
         total or 0,
     )
@@ -510,13 +516,14 @@ async def owned_detail(
 ) -> OwnedBenchmark:
     """The caller's benchmark with its member count."""
     benchmark = await load_owned(session, principal, benchmark_id, edit=False)
-    count, edit_granted, kept, owner = (
+    count, edit_granted, kept, owner, member = (
         await session.execute(
             sa.select(
                 _task_count(principal),
                 benchmark_access(principal, edit=True),
                 _kept_by_repository(),
                 _owner_name(),
+                member_benchmark(principal),
             ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
     ).one()
@@ -530,7 +537,13 @@ async def owned_detail(
             )
         ).one_or_none()
     return OwnedBenchmark(
-        benchmark, count or 0, edit_granted, kept, owner, *(listing or (None, None))
+        benchmark,
+        count or 0,
+        edit_granted,
+        kept,
+        owner,
+        member,
+        *(listing or (None, None)),
     )
 
 

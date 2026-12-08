@@ -5,7 +5,11 @@ from __future__ import annotations
 
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.key_triggers import trigger_sql
-from ge_api.services.run_visibility import EVIDENCE_KEY, OPEN_BENCHMARK_KEY
+from ge_api.services.run_visibility import (
+    EVIDENCE_KEY,
+    MEMBER_KEY,
+    OPEN_BENCHMARK_KEY,
+)
 
 #: Each table whose write changes a benchmark's read keys, with watched columns.
 SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -55,8 +59,8 @@ COUNT_SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 
 
 def _keys_select(named: str) -> str:
-    """The keys of benchmarks matching *named*: operators, owner/sharee key, and
-    the open-benchmark key while the benchmark is public and live."""
+    """The keys of benchmarks matching *named*: operators, owner/sharee key and, while
+    it is live, the public key when public and its organization's members' key."""
     return f"""SELECT b.benchmark_id, held.key
     FROM custom_benchmarks b
     CROSS JOIN LATERAL (
@@ -64,6 +68,10 @@ def _keys_select(named: str) -> str:
         UNION SELECT 'bench:' || b.benchmark_id
         UNION SELECT '{OPEN_BENCHMARK_KEY}'
             WHERE b.visibility = 'public'
+                AND b.archived_at IS NULL
+                AND b.deletion_started_at IS NULL
+        UNION SELECT '{MEMBER_KEY}' || o.organization_id FROM organizations o
+            WHERE o.organization_id = b.organization_id AND o.kind = 'shared'
                 AND b.archived_at IS NULL
                 AND b.deletion_started_at IS NULL
     ) held(key)
