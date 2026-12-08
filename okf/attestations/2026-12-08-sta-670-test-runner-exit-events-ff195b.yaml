@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-670-test-runner-exit-events"
+  at: "2026-12-08T13:14:13.682218Z"
+  kind: reread
+  status: pass
+  method: "Read test-polling inventory and local runner waiter, status and three affected tests against the change; unrelated architecture paths not reverified."
+  details: "Three runner test helpers now share an event-driven exit wait with a one-shot launch-intent expiry."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-670-test-runner-exit-events"
+  at: "2026-12-08T13:15:54.867617Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for live-events, polling, pytest_isolation, terminal and runner; only its source link names the changed note. Did not reread the full note or its code."
+  details: "The test-only runner wait does not change documentation persistence or its API."

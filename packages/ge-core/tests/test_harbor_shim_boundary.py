@@ -8,7 +8,6 @@ It deliberately does not import a prospective ``ge_core`` receipt/shim module.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import re
@@ -28,6 +27,7 @@ from ge_core.harbor.evidence import FilesystemEvidence, inspect_completed_run
 from ge_core.harbor.pin import HARBOR_PINNED_VERSION
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.pytest_isolation import await_terminal as _await_terminal
 
 
 def _spec() -> JobSpec:
@@ -35,18 +35,6 @@ def _spec() -> JobSpec:
         job_id=uuid4(),
         harbor_job_config={"agents": [{"name": "nop"}], "n_attempts": 1},
     )
-
-
-async def _await_terminal(
-    runner: LocalHarborRunner, handle: RunHandle, *, timeout: float = 10.0
-) -> RunHandle:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        handle = await runner.status(handle)
-        if handle.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
-            return handle
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"job never finished; last status {handle.status}")
 
 
 def _write_harbor_boundary(
