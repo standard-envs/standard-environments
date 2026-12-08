@@ -284,6 +284,42 @@ async def test_a_task_factory_set_before_the_timer_still_builds_tasks_and_comes_
     assert line["at"] == []
 
 
+async def test_server_timing_and_api_request_omit_removed_queue_stage(caplog):
+    """Removing leaderboard admission leaves no `queue_ms` field or `queue` timing."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    sent: list[dict] = []
+
+    async def app(scope, receive, send):
+        """Emit an empty 200 response."""
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        """Supply an empty request body."""
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        """Capture response ASGI messages."""
+        sent.append(message)
+
+    await RequestTimingMiddleware(app)(
+        {"type": "http", "method": "GET", "path": "/health", "query_string": b""},
+        receive,
+        send,
+    )
+    headers = dict(sent[0]["headers"])
+    server_timing = headers[b"server-timing"].decode("ascii")
+    assert "queue;dur=" not in server_timing
+    assert "auth;dur=" in server_timing
+    (record,) = [
+        json.loads(r.message.removeprefix("api_request "))
+        for r in caplog.records
+        if r.name == "uvicorn.error.ge_api.performance"
+        and r.message.startswith("api_request ")
+    ]
+    assert "queue_ms" not in record
+
+
 async def test_a_slow_step_that_stops_in_a_generator_coroutine_names_its_frame(caplog):
     """The frame chain follows a generator-based coroutine too, so `at` ends where the
     task really stopped."""

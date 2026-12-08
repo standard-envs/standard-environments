@@ -1,0 +1,86 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:17.292237Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sources list and the admission/deadline paragraphs (lines 1789-1802, 1954-1955, 2240, 2258-2262, 2302) against the deleted leaderboard_admission.py, routers/custom_benchmarks.py, routers/round_completion_http.py, services/custom_benchmark_leaderboard.py and services/round_completion.py; the rest of the note was not re-read."
+  details: "Removed leaderboard_admission.py from sources and updated settings, preview, leaderboard and round-completion paragraphs to reflect removal of the leaderboard admission slots (STA-574)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:18.266478Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1121-1122 against routers/datasets.py, routers/leaderboard_model_groups.py, routers/round_completion_http.py and performance.py; the rest of the note was not re-read."
+  details: "Updated the dataset leaderboard admission paragraph to reflect removal of admission slots and queue_ms (STA-574)."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:19.254453Z"
+  kind: reread
+  status: pass
+  method: "Read lines 207-209 against routers/campaigns.py (read_campaign_comparison_route); the rest of the note was not re-read."
+  details: "Updated GET /campaigns/{id}/comparison note to reflect removal of the admission slot (STA-574)."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:20.256735Z"
+  kind: reread
+  status: pass
+  method: "Read lines 388-390 against performance.py (RequestTimings, measure_stage, RequestTimingMiddleware); the rest of the note was not re-read."
+  details: "Removed leaderboard admission queue timing from the Server-Timing description (STA-574)."
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:21.260088Z"
+  kind: reread
+  status: pass
+  method: "Read line 2863 against routers/campaigns.py (read_campaign_comparison_route); the rest of the note was not re-read."
+  details: "Updated GET /campaigns/{id}/comparison sentence to reflect removal of leaderboard_admission (STA-574)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:22.244985Z"
+  kind: reread
+  status: pass
+  method: "Read line 406 against services/custom_benchmark_leaderboard.py (read_leaderboard); the rest of the note was not re-read."
+  details: "Updated fallback read sentence to reflect removal of leaderboard_admission (STA-574)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:23.231240Z"
+  kind: reread
+  status: pass
+  method: "Read lines 519-522 against routers/custom_benchmarks.py and services/custom_benchmark_leaderboard.py; the rest of the threat model was not re-read."
+  details: "Updated TM-14/TM-15 follow-up text to reflect removal of the per-principal leaderboard admission slot (STA-574)."
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:24.207741Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1524-1525 against performance.py and deleted leaderboard_admission.py; the rest of the runbook was not re-read."
+  details: "Updated Slow run-group pages Server-Timing sentence for removal of queue_ms (STA-574)."
+- note: "okf/architectures/capacity-model.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:46.360840Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (named because gcp-control-plane.md changed): searched for leaderboard_admission, admission slot, leaderboard slot, queue_ms, queue;, Server-Timing, four per process, per-principal, PRINCIPAL_SLOTS and PROCESS_SLOTS and found none; the notes were not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:46.360840Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (named because gcp-control-plane.md changed): searched for leaderboard_admission, admission slot, leaderboard slot, queue_ms, queue;, Server-Timing, four per process, per-principal, PRINCIPAL_SLOTS and PROCESS_SLOTS and found none; the notes were not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:47.372923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (named because custom-benchmarks.md changed): searched for leaderboard_admission, admission slot, leaderboard slot, queue_ms, queue;, Server-Timing, four per process, per-principal, PRINCIPAL_SLOTS and PROCESS_SLOTS and found none; the notes were not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:47.372923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (named because custom-benchmarks.md changed): searched for leaderboard_admission, admission slot, leaderboard slot, queue_ms, queue;, Server-Timing, four per process, per-principal, PRINCIPAL_SLOTS and PROCESS_SLOTS and found none; the notes were not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "antigravity/sta-574-leaderboard-slots"
+  at: "2026-12-08T05:16:47.372923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only (named because custom-benchmarks.md changed): searched for leaderboard_admission, admission slot, leaderboard slot, queue_ms, queue;, Server-Timing, four per process, per-principal, PRINCIPAL_SLOTS and PROCESS_SLOTS and found none; the notes were not read."

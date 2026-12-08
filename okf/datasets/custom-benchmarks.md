@@ -28,7 +28,6 @@ sources:
   - "web/src/app/(app)/benchmarks/custom/community-index.tsx"
   - "web/src/components/benchmark-sections.tsx"
   - "services/api/src/ge_api/leaderboard_budget.py"
-  - "services/api/src/ge_api/leaderboard_admission.py"
   - "services/api/src/ge_api/services/custom_benchmark_leaderboard.py"
   - "services/api/src/ge_api/services/leaderboard_sources.py"
   - "services/api/src/ge_api/services/leaderboard_settings.py"
@@ -1788,9 +1787,7 @@ metadata without scanning eligible trials or computing editor choices and save t
 It uses the full settings read's task-family and source-run visibility masking.
 No leaderboard read (settings, groups, groups summary, preview) locks the benchmark row
 (2026-11-16), so none waits behind a fork update or save holding it `FOR UPDATE`. A groups or
-settings save still takes the row `FOR UPDATE`, so two saves take turns. A viewer the stored entries
-cannot answer ends the read's transaction before queueing for the live read, so the wait holds
-no lock and the same user's save, which holds the admission slot, can finish.
+settings save still takes the row `FOR UPDATE`, so two saves take turns.
 `GET` and `PUT /custom-benchmarks/{id}/leaderboard/groups` read and replace saved
 groups; `POST /custom-benchmarks/{id}/leaderboard/groups/preview` previews filters.
 `GET` and `PUT .../leaderboard/groups/{group_id}/watch` read and turn on or off the analysis of a
@@ -1798,8 +1795,8 @@ saved group's new trials when its runs finish (`okf/architectures/analyze-board.
 groups"); anyone who may edit the benchmark may change it.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
-Both preview modes retain the shared admission; they score the owner's folded totals
-(STA-156, `okf/architectures/analyze-board.md`).
+Both preview modes score the owner's folded totals (STA-156,
+`okf/architectures/analyze-board.md`), with no admission slot (STA-574).
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
 `custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
@@ -1951,8 +1948,8 @@ the best funding tier the caller has), passing over a run whose skill overlay th
 replay a plain run it also pools; with none left it refuses as an overlay to upload) and over another user's owner-only job, including an owner-only skill overlay (`job_evidence_allowed`).
 Another user's owner-only trials are also left out of source choice, the replay document and the retired-lane message (`trial_evidence_allowed`), on `GET /custom-benchmarks/{id}/leaderboard/completion` and `GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion`, for Docker, GKE, GCP Batch and a retired lane alike. It
 handles the judge and regrades alike (a private round regrades only a trial one of this
-benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds under the caller's
-leaderboard slot (`routers/round_completion_http.py`). It leaves out a task the caller's own
+benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds
+(`routers/round_completion_http.py`), with no admission slot (STA-574). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
 On Docker, GKE and GCP Batch, when a retained trial records an agent-phase failure,
 round completion plans a new agent run instead of regrading that output, even if the
@@ -2237,7 +2234,7 @@ identifies task rules, not a run. Group IDs and private evidence remain filtered
 The benchmark owner retains access to comparison snapshots after source deletion;
 peer admins still need a visible source reference. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
-Settings reads/writes share leaderboard admission, with no deadline (since 2026-10-27);
+Settings reads/writes have no admission slot (STA-574) or deadline (since 2026-10-27);
 task choices use the same SQL reads. Settings list group headers and counts,
 loading tasks only for the saved source and the group requested with
 `source_group_id`. PUT rechecks that group against `source_version`. A deleted or
@@ -2255,11 +2252,9 @@ Choosing Current uses the saved source and version mode, and an out-of-range pag
 its Previous action. A run group seen settling after the page's first answer cancels
 in-flight member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
-Reads share public leaderboard admission: one request per principal, four per process.
-There is no deadline: until 2026-10-27 a ten-second one returned 503 with Retry-After: 1
-(carried over from public dataset leaderboards, with no recorded incident), and a read
-that waits is now answered, as the public dataset leaderboards and Task QA's group read
-are. Round completion keeps its 30-second deadline.
+Leaderboard reads hold no admission slot (`leaderboard_admission.py` removed, STA-574) and
+have no deadline (until 2026-10-27 a ten-second one returned 503 with Retry-After: 1).
+Round completion keeps its 30-second deadline.
 A saved group's read (`group_id` named, no `revision`) answers from the page its last
 board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
 plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits
@@ -2299,7 +2294,7 @@ the matcher then reads each attempt's task digest, job and task name from that e
 instead of joining `trials`. Since STA-156 a GET read the store does not answer scores
 those folded totals too, apart from a reader other than the owner, who reads live
 (STA-363); since STA-156b the round-gap GETs score them too once nothing is queued.
-Serialization stays inside admission. Saved comparisons filter, partition and count
+Saved comparisons filter, partition and count
 their evidence in SQL too, with the exclusion reasons in this precedence: run group,
 task family, version range, harness, harness version, model ("Model not allowed",
 only on a version the group lists models for). A missing run, harness, version or

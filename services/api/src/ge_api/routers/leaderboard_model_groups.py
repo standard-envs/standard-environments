@@ -1,6 +1,5 @@
 """Independent model-group settings, previews and ranked leaderboard pages."""
 
-import asyncio
 from typing import Annotated
 from uuid import UUID
 
@@ -8,7 +7,6 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmark, LeaderboardModelSettings
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
 from ge_api.leaderboard_model_schemas import (
@@ -111,50 +109,44 @@ async def _operation(
     offset: int = 0,
     sort: str | None = None,
 ):
-    """Apply existing owner permissions, admission and serialized optimistic writes."""
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
+    """Apply existing owner permissions and serialized optimistic writes."""
     try:
         parsed = parse_sort(sort.split(",") if sort else [])
-        async with leaderboard_admission.admission(slot):
-            owner = await _owner(
-                session, principal, owner_id, dataset=dataset, kind=kind, save=save
-            )
-            if save:
-                if not owner.editable():
-                    raise DatasetGroupForbidden(
-                        "only an admin can change public model groups"
-                    )
-                audience = principal.user_id if dataset and kind == "custom" else ""
-                await session.execute(
-                    sa.select(
-                        sa.func.pg_advisory_xact_lock(
-                            sa.func.hashtext(
-                                f"model-groups:{owner_id}:{kind}:{audience}"
-                            )
-                        )
+        owner = await _owner(
+            session, principal, owner_id, dataset=dataset, kind=kind, save=save
+        )
+        if save:
+            if not owner.editable():
+                raise DatasetGroupForbidden(
+                    "only an admin can change public model groups"
+                )
+            audience = principal.user_id if dataset and kind == "custom" else ""
+            await session.execute(
+                sa.select(
+                    sa.func.pg_advisory_xact_lock(
+                        sa.func.hashtext(f"model-groups:{owner_id}:{kind}:{audience}")
                     )
                 )
-                held = sa.select(LeaderboardModelSettings.id).where(owner.holds())
-                # No setup lock: a build stamps only the definition it read. Marking may
-                # still wait out a build's clear_mark-to-commit, with this row held.
-                await session.execute(held.with_for_update())
-            context = await model_group_context(session, owner)
-            # Review 4432548044: private callers fix compatible operation flags.
-            # FastAPI requires each save/preview's typed body before dispatch.
-            if save and body is not None:
-                context = await write_model_settings(session, context, body)
-                result = await read_model_settings(session, context)
-                await session.commit()
-                return result
-            if settings:
-                return await read_model_settings(session, context)
-            if summary:
-                return read_model_summary(context)
-            return await model_group_page(
-                session, context, body=body, limit=limit, offset=offset, sort=parsed
             )
+            held = sa.select(LeaderboardModelSettings.id).where(owner.holds())
+            # No setup lock: a build stamps only the definition it read. Marking may
+            # still wait out a build's clear_mark-to-commit, with this row held.
+            await session.execute(held.with_for_update())
+        context = await model_group_context(session, owner)
+        # Review 4432548044: private callers fix compatible operation flags.
+        # FastAPI requires each save/preview's typed body before dispatch.
+        if save and body is not None:
+            context = await write_model_settings(session, context, body)
+            result = await read_model_settings(session, context)
+            await session.commit()
+            return result
+        if settings:
+            return await read_model_settings(session, context)
+        if summary:
+            return read_model_summary(context)
+        return await model_group_page(
+            session, context, body=body, limit=limit, offset=offset, sort=parsed
+        )
     except DatasetGroupForbidden as exc:
         raise HTTPException(403, detail=str(exc)) from exc
     except BenchmarkRevisionNotFound as exc:
@@ -405,7 +397,7 @@ async def _round_gap_read(
         return found.progress
 
     try:
-        return await admitted_round_read(principal, gap)
+        return await admitted_round_read(gap)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -458,7 +450,7 @@ async def _completion_read(
         )
 
     try:
-        return completion_read(await admitted_round_read(principal, plan))
+        return completion_read(await admitted_round_read(plan))
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 

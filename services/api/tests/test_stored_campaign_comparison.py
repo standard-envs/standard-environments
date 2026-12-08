@@ -1,5 +1,6 @@
 """Stored comparison reads and the campaign changes that queue standings builds."""
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -85,6 +86,30 @@ async def test_comparison_answers_from_the_stored_row_only(stored, expected_stat
     assert "campaign_comparisons" in str(query)
     assert str(query).split("\nWHERE ", 1)[1] == str(expected).split("\nWHERE ", 1)[1]
     assert query.params == expected.params
+
+
+async def test_comparison_route_does_not_queue_concurrent_reads(monkeypatch):
+    """Five concurrent campaign comparison reads for one viewer enter together."""
+    from ge_api.routers import campaigns as campaigns_router
+
+    barrier = asyncio.Barrier(5)
+
+    async def slow_read(_session, _campaign_id):
+        """Hold until all five concurrent route calls enter."""
+        await barrier.wait()
+        return None
+
+    monkeypatch.setattr(campaigns_router, "read_campaign_comparison", slow_read)
+    replies = await asyncio.wait_for(
+        asyncio.gather(
+            *(
+                read_campaign_comparison_route(VIEWER, AsyncMock(), CAMPAIGN_ID)
+                for _ in range(5)
+            )
+        ),
+        timeout=0.5,
+    )
+    assert [reply.status_code for reply in replies] == [202] * 5
 
 
 async def test_campaign_inputs_coalesce_and_withdraw_in_the_marking_commit():

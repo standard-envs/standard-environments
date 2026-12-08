@@ -3,6 +3,7 @@ toward, the samples that match it, and the page a viewer reads, with no database
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from hashlib import sha256
 from types import SimpleNamespace
@@ -15,7 +16,6 @@ from custom_benchmarks_unit_support import EARLIER, OWNER, task
 from custom_benchmarks_unit_support import benchmark as owned_benchmark
 from selected_reads_support import Reads, bound
 
-from ge_api import leaderboard_admission
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
     CustomBenchmark,
@@ -102,13 +102,10 @@ def seams(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         offset: int,
         **options: object,
     ) -> Any:
-        """A saved comparison's page, noting what was asked and whether the viewer's
-        admission slot was held while it was computed."""
-        slot = leaderboard_admission.PRINCIPAL_SLOTS.get(viewer.user_id)
+        """A saved comparison's page, noting what was asked."""
         state.compared.append(
             {
                 "group_id": group.group_id,
-                "slot_held": slot is not None and slot.locked(),
                 "partition_id": partition_id,
                 "limit": limit,
                 "offset": offset,
@@ -751,7 +748,6 @@ async def test_a_group_page_comes_from_the_saved_group_asked_for(
         assert seams.compared == [
             {
                 "group_id": group.group_id,
-                "slot_held": False,
                 "partition_id": "frontier-a",
                 "limit": 7,
                 "offset": 3,
@@ -789,11 +785,11 @@ async def test_a_group_the_benchmark_never_saved_is_refused(
 
 
 @pytest.mark.parametrize("stored", [True, False])
-async def test_a_stored_page_answers_first_and_only_a_live_read_takes_a_slot(
+async def test_a_stored_page_answers_first_and_a_miss_reads_live(
     seams: SimpleNamespace, stored: bool
 ) -> None:
     """A viewer gets the stored page when there is one, and nothing is computed;
-    otherwise the page is computed while the viewer's admission slot is held."""
+    otherwise the live page is computed directly."""
     held, first = board(), task("first")
     group = LeaderboardComparisonGroup(
         group_id=uuid4(), name="Frontier", task_ids=[first.task_id]
@@ -826,9 +822,59 @@ async def test_a_stored_page_answers_first_and_only_a_live_read_takes_a_slot(
             asked
             | {
                 "group_id": group.group_id,
-                "slot_held": True,
                 "include_usage": False,
                 "evidence": None,
             }
         ]
     )
+
+
+async def test_concurrent_leaderboard_reads_do_not_queue_behind_slots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Five concurrent live reads for one viewer enter together without waiting on a
+    per-principal or process-wide slot."""
+    held, first = board(), task("first")
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Frontier", task_ids=[first.task_id]
+    )
+    barrier = asyncio.Barrier(5)
+
+    async def no_stored(*_args: object, **_kwargs: object) -> None:
+        """Force the live read path."""
+        return None
+
+    async def read_evidence(*_args: object, **_kwargs: object) -> str:
+        """Hold until all five concurrent calls enter."""
+        await barrier.wait()
+        return "evidence"
+
+    async def live_page(*_args: object, **_kwargs: object) -> BenchmarkLeaderboardPage:
+        """Return a minimal page once evidence arrives."""
+        return answered(held, "live")
+
+    monkeypatch.setattr(lb, "stored_leaderboard_page", no_stored)
+    monkeypatch.setattr(lb, "benchmark_read_evidence", read_evidence)
+    monkeypatch.setattr(lb, "benchmark_leaderboard", live_page)
+
+    pages = await asyncio.wait_for(
+        asyncio.gather(
+            *(
+                lb.read_leaderboard(
+                    Reads({}, scalars=[[saved(group, [first])]]),
+                    held,
+                    OWNER,
+                    revision=None,
+                    limit=7,
+                    offset=0,
+                    group_id=group.group_id,
+                    partition_id="frontier-a",
+                    include_usage=False,
+                    sort=SORT,
+                )
+                for _ in range(5)
+            )
+        ),
+        timeout=0.5,
+    )
+    assert [page.revision for page in pages] == ["live"] * 5

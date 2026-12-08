@@ -915,6 +915,9 @@ def _another_reader(
     )
 
 
+# Review (#3447, a change committing between this check and the fold read can offer a
+# covered task) shown invalid: it is only not seen yet. One `REPEATABLE READ` snapshot
+# would not see it either, and could be staler than these reads (STA-363, 2026-12-04).
 async def _fold_answers(
     session: AsyncSession,
     stored: BenchmarkLeaderboardPage | None,
