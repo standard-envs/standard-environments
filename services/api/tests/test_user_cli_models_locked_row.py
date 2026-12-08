@@ -3,6 +3,7 @@ it, against a fake table that answers each statement as PostgreSQL would."""
 
 from __future__ import annotations
 
+import copy
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -53,7 +54,8 @@ def _stored(
     user_id: str = USER, harness: str = HARNESS, **values: Any
 ) -> dict[str, Any]:
     """A committed row as the table holds it, defaults filling what *values* omit."""
-    return {**DEFAULTS, "user_id": user_id, "harness": harness, **values}
+    row = {**DEFAULTS, "user_id": user_id, "harness": harness, **values}
+    return copy.deepcopy(row)
 
 
 def _lock_mode(lock: ForUpdateArg) -> str:
@@ -115,12 +117,12 @@ class CliRows:
                     str(statement), values, Exception("duplicate key value")
                 )
             return
-        self.stored[key] = {**DEFAULTS, **values}
+        self.stored[key] = copy.deepcopy({**DEFAULTS, **values})
         self.inserted.append(key)
 
     async def scalar(self, statement: Any) -> UserCliModels | None:
-        """The first row the WHERE keeps, each kept row locked as asked; an object
-        already loaded is reread only under `populate_existing`."""
+        """The first row the WHERE keeps, each kept row locked as asked, read as fresh
+        copies; an object already loaded is reread only under `populate_existing`."""
         assert isinstance(statement, sa.Select), statement
         assert [c["entity"] for c in statement.column_descriptions] == [UserCliModels]
         found = [
@@ -134,10 +136,11 @@ class CliRows:
         if not found:
             return None
         key = found[0]
+        read = copy.deepcopy(self.stored[key])
         if key not in self.loaded:
-            self.loaded[key] = UserCliModels(**self.stored[key])
+            self.loaded[key] = UserCliModels(**read)
         elif statement.get_execution_options().get("populate_existing"):
-            for column, value in self.stored[key].items():
+            for column, value in read.items():
                 set_committed_value(self.loaded[key], column, value)
         return self.loaded[key]
 
