@@ -211,6 +211,41 @@ def test_optional_stream_limits_preserve_agy_atif_and_shared_known_usage(
 ) -> None:
     """Oversized auxiliary events leave both native ATIFs intact and count their
     shared terminal usage once; without terminal counters usage stays unknown."""
+    import sys
+    from types import ModuleType
+
+    class NativeAgent:
+        """Read the staged native transcript, with no usage when events were omitted."""
+
+        def __init__(self, *, logs_dir, model_name):
+            """Retain the supplied log directory and check model selection."""
+            assert model_name == "gemini-4-argon"
+            self.logs = logs_dir
+
+        def populate_context_post_run(self, context):
+            """Convert the staged planner response into a minimal trajectory."""
+            assert not (self.logs / "antigravity-stream.jsonl").exists()
+            step = json.loads(
+                (self.logs / "antigravity-cli.trajectory.jsonl").read_text()
+            )
+            assert step["type"] == "PLANNER_RESPONSE"
+            (self.logs / "trajectory.json").write_text(
+                json.dumps({"steps": [{"message": step["content"]}]})
+            )
+            assert context.n_input_tokens is None
+
+    class Factory:
+        """Select the native agent for this fixture's registered agent name."""
+
+        @staticmethod
+        def get_agent_class(name):
+            """Return only the supported agent class."""
+            assert name.value == "antigravity-cli"
+            return NativeAgent
+
+    factory = ModuleType("harbor.agents.factory")
+    factory.AgentFactory = Factory
+    monkeypatch.setitem(sys.modules, factory.__name__, factory)
     row = pinned_cli("antigravity-cli")
     assert row is not None and row.run is not None
     home, logs = tmp_path / "home", tmp_path / "logs"

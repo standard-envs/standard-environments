@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import builtins
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -72,9 +74,91 @@ def test_collect_report_stays_free_of_ge_core() -> None:
     assert "ge_core" not in source
 
 
+@pytest.fixture
+def isolated_script_imports(monkeypatch):
+    """Load real scripts with unused data/service imports isolated from startup."""
+    # These names are used only when a command actually stages, generates or scores.
+    exports = {
+        "ge_api.db.session": "dispose_engine get_sessionmaker session_scope",
+        "ge_api.db.tables": (
+            "Analysis JobSubmission RunGroup User CanonicalDatasetPublication "
+            "CanonicalDatasetTask Task TaskMetadataDocument TaskTaxonomyAssignment"
+        ),
+        "ge_api.db.tables.task_metadata": "SEARCH_LINES SEARCH_TEXT",
+        "ge_api.schemas": "CustomBenchmarkWrite",
+        "ge_api.plugin_inputs": (
+            "RESPONSES_FILE StagingTarget run_reads stage_plugin_run staging_target"
+        ),
+        "ge_api.services.analyses": "AnalysisTargetSpec",
+        "ge_api.services.benchmark_builder_tools": (
+            "BuilderTools _task_row SHOWN UNTRUSTED"
+        ),
+        "ge_api.services.dataset_filters": "current_publication_ids taxonomy_match",
+        "ge_api.services.dataset_reads": "list_publications",
+        "ge_api.services.run_admission": "admitted_by_columns",
+        "ge_api.services.task_catalog_search": (
+            "LIMIT_COLUMNS CatalogFilters _members search_catalog"
+        ),
+        "ge_api.services.task_qa_tools": "PAGE_SIZE QaTools",
+        "ge_api.services.task_tree": (
+            "TaskFileNotFound TaskFileTooLarge TaskFileUnsupported TaskTreeUnavailable "
+            "read_manifest read_manifest_file"
+        ),
+        "ge_core.adapters.factory": "build_services build_object_storage",
+    }
+    stubs = {}
+    for module_name, names in exports.items():
+        module = ModuleType(module_name)
+        for name in names.split():
+            # A command reaching an unused imported service fails instead of doing I/O.
+            setattr(module, name, object())
+        stubs[module_name] = module
+
+    original_import = builtins.__import__
+    script_files = {str(REPO / relative) for relative in _CLI_SCRIPTS}
+
+    def script_import(name, globals=None, locals=None, fromlist=(), level=0):
+        """Substitute only the named script's unused data dependencies."""
+        if (
+            globals
+            and globals.get("__file__") in script_files
+            and level == 0
+            and name in stubs
+            and fromlist
+        ):
+            assert all(hasattr(stubs[name], symbol) for symbol in fromlist)
+            return stubs[name]
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", script_import)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    plugin_modules = {
+        _module_name((REPO / relative).resolve())
+        for relative in (
+            *_CLI_SCRIPTS,
+            "packages/plugins/code-review/generator/snapshot.py",
+        )
+    }
+    for name in plugin_modules:
+        # load() replaces a non-module entry; monkeypatch restores even an absent key.
+        monkeypatch.setitem(sys.modules, name, None)
+
+
 @pytest.mark.parametrize("relative", _CLI_SCRIPTS)
-def test_each_script_still_runs_as_a_cli(relative: str) -> None:
+def test_each_script_still_runs_as_a_cli(
+    relative: str, monkeypatch, capsys, isolated_script_imports
+) -> None:
     """Each host script still answers --help when started as its own program."""
+    if relative != "packages/plugins/run-analysis/evals/generator/collect_report.py":
+        monkeypatch.chdir(REPO)
+        monkeypatch.setattr(sys, "argv", [str(REPO / relative), "--help"])
+        monkeypatch.setenv("GE_API_TEST_DATABASE_URL", _DATABASE_URL)
+        with pytest.raises(SystemExit) as exited:
+            runpy.run_path(str(REPO / relative), run_name="__main__")
+        assert exited.value.code == 0
+        assert "usage:" in capsys.readouterr().out
+        return
+
     env = os.environ.copy()
     src = str(REPO / "packages/ge-core/src")
     previous = env.get("PYTHONPATH")
@@ -89,9 +173,10 @@ def test_each_script_still_runs_as_a_cli(relative: str) -> None:
         cwd=REPO,
     )
     assert completed.returncode == 0, completed.stderr
+    assert "usage:" in completed.stdout
 
 
-def test_one_process_holds_each_plugins_snapshot() -> None:
+def test_one_process_holds_each_plugins_snapshot(isolated_script_imports) -> None:
     """One process holds each plugin's snapshot, none under the bare name."""
     review = load(REPO / "packages/plugins/code-review/generator/generate.py")
     score = load(REPO / "packages/plugins/run-analysis/evals/generator/score.py")

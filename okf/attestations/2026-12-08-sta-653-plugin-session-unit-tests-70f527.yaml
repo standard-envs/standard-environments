@@ -1,0 +1,14 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent4-sta-653"
+  at: "2026-12-08T13:22:16.690502Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for task-qa references, checkpoint/claim/rotation/deadline and Harbor; only the parent note's test-boundary description changed. Did not reread either dependent note."
+  details: "STA-653 changes unit-test boundaries only; no runtime or comparison/benchmark-builder behavior changed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent4-sta-653"
+  at: "2026-12-08T13:22:16.690502Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for task-qa references, checkpoint/claim/rotation/deadline and Harbor; only the parent note's test-boundary description changed. Did not reread either dependent note."
+  details: "STA-653 changes unit-test boundaries only; no runtime or comparison/benchmark-builder behavior changed."

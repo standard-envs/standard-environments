@@ -539,6 +539,27 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
     tmp_path, monkeypatch, failure, native, session, terminal
 ):
     """Rotations outside successful turns remain recoverable by worker cleanup."""
+    elapsed = 0.0
+    waits = []
+    original_time = runtime.time
+
+    async def expire_native_wait(delay):
+        """Advance past the native persistence deadline in one virtual wait."""
+        nonlocal elapsed
+        assert 0 < delay <= 0.1
+        waits.append(delay)
+        elapsed += 2
+
+    monkeypatch.setattr(
+        runtime,
+        "time",
+        SimpleNamespace(monotonic=lambda: original_time.monotonic() + elapsed),
+    )
+    monkeypatch.setattr(
+        runtime,
+        "asyncio",
+        SimpleNamespace(**{**vars(asyncio), "sleep": expire_native_wait}),
+    )
     state = {"asked": 0, "rotated": False}
     events, rotations = [], []
     credential = json.dumps(
@@ -566,6 +587,7 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
 
         async def post(self, path):
             """Issue the turn selected by the preceding command snapshot."""
+            assert path == "next"
             if state["asked"] < (2 if session == "warm" else 1):
                 state["asked"] += 1
                 return {
@@ -660,6 +682,7 @@ async def test_run_session_publishes_rotation_on_idle_and_failure(
         await run
         assert any(event[0] == terminal for event in events)
     assert rotations == [refreshed]
+    assert len(waits) == (1 if not native and not failure else 0)
     assert events[-1][0] == "idle"
 
 

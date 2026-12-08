@@ -1580,7 +1580,15 @@ not deploy the updated image or supply the worker's API URL.
 
 Focused API, worker, harness and UI tests cover duplicate events, ownership,
 revocation, stale approval, exact revisions, fixed judge settings, native interruption,
-checkpoint privacy and restoration of the panel. Local real-model acceptance uses
+checkpoint privacy and restoration of the panel.
+
+STA-653's session unit tests advance the native checkpoint and committed-claim
+deadlines without waiting on wall time; native file fingerprints and broker
+claim processing remain real. The optional-stream limit test stages the native
+files and checks usage fallback and deduplication against a mocked Harbor agent
+factory, not a live converter.
+
+Local real-model acceptance uses
 an isolated test database and a local broker adapter; it does not prove Cloud Run
 network reachability or a deployed production image. See the plugin's acceptance
 record for the executed cases and their limits.

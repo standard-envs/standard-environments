@@ -274,16 +274,13 @@ async def test_an_actionable_claim_finishes_after_the_idle_wait_deadline(
         """Commit a claim before delaying the actual HTTP response past idle expiry."""
         assert request.method == "POST" and request.url.path == "/next"
         state["claimed"] = True
-        release = asyncio.Event()
-        handle = asyncio.get_running_loop().call_at(
-            state["deadline"] + 0.01, release.set
+        assert state["deadline"] > runtime.time.monotonic()
+        state["offset"] = (
+            6601
+            if lifetime_expired
+            else state["deadline"] - original_time.monotonic() + 0.01
         )
-        try:
-            await release.wait()
-        finally:
-            handle.cancel()
-        if lifetime_expired:
-            state["offset"] = 6601
+        assert runtime.time.monotonic() > state["deadline"]
         return httpx.Response(
             200,
             json={
@@ -329,8 +326,17 @@ async def test_an_actionable_claim_finishes_after_the_idle_wait_deadline(
         async def close(self):
             """The fixture owns no child process or transport."""
 
-    async def run_turn(*_args, **_kwargs):
-        """Record that the response to an already committed claim was executed."""
+    async def run_turn(harness, broker, turn, **kwargs):
+        """Record execution of the specific claim delivered after its idle deadline."""
+        assert isinstance(harness, Harness) and isinstance(broker, Broker)
+        assert turn == {
+            "command": "turn",
+            "turn_id": "one",
+            "message": "question",
+            "context": {},
+        }
+        assert kwargs["timeout"] > 0
+        assert runtime.time.monotonic() > state["deadline"]
         state["executed"] = True
 
     async def checkpoint(*_args, **_kwargs):
