@@ -194,3 +194,10 @@
   status: pass
   method: "Read the refresh, concurrent missing-pick, shutdown and 422 passages against refresh_missing_picks, _shared_sync, both shutdown paths and focused tests; other passages were not checked."
   details: "Distinct missing harnesses refresh together after one commit; clarify the refused-pick behavior and cancel shared syncs on shutdown."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T01:21:01.146630Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-pick and refresh passage against selected_launch_picks, freeze_launch_versions, all five launch routes and the mocked regression test; other passages were not checked."
+  details: "Refresh only selected launch harnesses while retaining the refusal for any extra version pick."

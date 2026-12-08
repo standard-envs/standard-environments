@@ -69,6 +69,7 @@ from ge_api.services.harness_releases import (
     UncatalogedHarnessVersion,
     freeze_launch_versions,
     refresh_missing_picks,
+    selected_launch_picks,
 )
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -562,7 +563,7 @@ async def create_run_group(
     """Create one group and one Harbor child job per selected task."""
     await refresh_missing_picks(
         session,
-        [body.run.harness_versions],
+        [selected_launch_picks(body.run)],
         enabled=services.settings.harness_versions_enabled,
     )
     with http_refusals():
@@ -735,7 +736,7 @@ async def create_run_group_comparison(
     Every check that can refuse runs for every version before anything leaves it."""
     await refresh_missing_picks(
         session,
-        [run.harness_versions for run in body.runs],
+        [selected_launch_picks(run) for run in body.runs],
         enabled=services.settings.harness_versions_enabled,
     )
 

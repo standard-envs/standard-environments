@@ -67,6 +67,7 @@ from ge_api.services.credentials import (
 from ge_api.services.harness_releases import (
     freeze_launch_versions,
     refresh_missing_picks,
+    selected_launch_picks,
 )
 from ge_api.services.job_logs import (
     LOG_READS,
@@ -323,7 +324,7 @@ async def create_job(
     # already refresh a pick; launch refresh must finish before any locks or writes.
     await refresh_missing_picks(
         session,
-        [body.harness_versions],
+        [selected_launch_picks(body)],
         enabled=services.settings.harness_versions_enabled,
     )
 

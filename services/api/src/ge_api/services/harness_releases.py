@@ -8,7 +8,7 @@ import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import sqlalchemy as sa
@@ -25,6 +25,9 @@ from ge_core.harbor.harness_releases import (
     harness_release,
     release_digests_value,
 )
+
+if TYPE_CHECKING:
+    from ge_api.schemas import JobSubmitRequest, RunGroupLaunchRequest
 
 logger = logging.getLogger(__name__)
 
@@ -373,6 +376,23 @@ async def refresh_missing_picks(
         )
 
 
+def _launch_harnesses(targets: Sequence[str], agents: Sequence[str]) -> Sequence[str]:
+    """Use target harnesses when present, otherwise the requested agents."""
+    return targets or agents
+
+
+def selected_launch_picks(
+    run: JobSubmitRequest | RunGroupLaunchRequest,
+) -> dict[str, str]:
+    """Keep version picks only for harnesses the launch will run."""
+    selected = _launch_harnesses(
+        [target.harness for target in run.targets or ()], run.agents
+    )
+    return {
+        name: pick for name, pick in run.harness_versions.items() if name in selected
+    }
+
+
 async def last_synced_at(session: AsyncSession, harness: str) -> datetime | None:
     """When *harness* last synced successfully, or `None` if it never has."""
     return await session.scalar(
@@ -475,7 +495,7 @@ async def freeze_launch_versions(
     try:
         return await freeze_harness_versions(
             session,
-            harnesses=list(targets) or list(agents),
+            harnesses=_launch_harnesses(targets, agents),
             requested=requested,
             enabled=enabled,
         )

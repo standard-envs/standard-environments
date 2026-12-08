@@ -52,7 +52,10 @@ from ge_api.services.campaigns import (
     read_campaign,
     start_campaign,
 )
-from ge_api.services.harness_releases import refresh_missing_picks
+from ge_api.services.harness_releases import (
+    refresh_missing_picks,
+    selected_launch_picks,
+)
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.round_completion import (
     ROUNDS_CHANGED,
@@ -142,7 +145,7 @@ async def start_campaign_route(
     round to convert is read first, and a round no longer offered answers 409."""
     await refresh_missing_picks(
         session,
-        [body.run.harness_versions],
+        [selected_launch_picks(body.run)],
         enabled=services.settings.harness_versions_enabled,
     )
     admission = ModelAdmission()
@@ -293,7 +296,7 @@ async def join_campaign_route(
     while the campaign fills."""
     await refresh_missing_picks(
         session,
-        [body.run.harness_versions],
+        [selected_launch_picks(body.run)],
         enabled=services.settings.harness_versions_enabled,
     )
     admission = ModelAdmission()

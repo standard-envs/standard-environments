@@ -1,10 +1,57 @@
 """An uncataloged version refreshes only its own admitted harness."""
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
+from ge_api.routers import jobs
 from ge_api.services import harness_releases
+
+
+@pytest.mark.asyncio
+async def test_job_refreshes_only_selected_harness(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An extra version pick is refused without fetching that harness."""
+    refresh = AsyncMock()
+    monkeypatch.setattr(harness_releases, "is_cataloged", AsyncMock(return_value=False))
+    monkeypatch.setattr(harness_releases, "refresh_harness_on_miss", refresh)
+
+    def stop_after_refresh():
+        """Stop the route at admission so the test inspects only refresh."""
+        raise RuntimeError("admission reached")
+
+    monkeypatch.setattr(jobs, "ModelAdmission", stop_after_refresh)
+    body = SimpleNamespace(
+        organization_id=None,
+        targets=None,
+        agents=["codex"],
+        harness_versions={"codex": "0.999.0", "gemini-cli": "0.999.0"},
+    )
+    session = AsyncMock()
+    services = SimpleNamespace(settings=SimpleNamespace(harness_versions_enabled=True))
+    with pytest.raises(RuntimeError, match="admission reached"):
+        await jobs.create_job(
+            principal=SimpleNamespace(user_id="alice"),
+            session=session,
+            services=services,
+            settings=None,
+            catalogs=None,
+            harness_registry=None,
+            body=body,
+            image_publisher=None,
+            image_liveness=None,
+            by_api_key=False,
+        )
+    refresh.assert_awaited_once_with(session, "codex")
+    with pytest.raises(harness_releases.HarnessVersionRefused, match="does not run"):
+        await harness_releases.freeze_harness_versions(
+            session,
+            harnesses=body.agents,
+            requested=body.harness_versions,
+            enabled=True,
+        )
 
 
 @pytest.mark.asyncio
