@@ -1348,7 +1348,7 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is 30 s, the dispatcher's nudge period, and it starts the
   registry rows whose periods it crossed as `HousekeepingWorkflow` children without
-  awaiting them. The registry has one unconditional row and two settings-gated rows.
+  awaiting them. The registry has one unconditional row and one settings-gated row.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `workos_deletions` via
   `reconcile_workos_deletions`, `workos_revocations` via `reconcile_workos_revocations`

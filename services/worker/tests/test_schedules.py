@@ -574,7 +574,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 1 and gated == 2
+    assert len(unconditional) == 1 and gated == 1
     assert {
         "relay-lapses",
         "campaign-reconcile",
@@ -584,7 +584,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         "plugin-trigger-renew",
         "workos-identity",
     }.isdisjoint({row.schedule_id for row in _every_row()})
-    assert "one unconditional row and two settings-gated rows" in note
+    assert "one unconditional row and one settings-gated row" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (

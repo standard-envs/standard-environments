@@ -52,3 +52,17 @@
   status: pass
   method: "Read each note's passage on storing a renewal against plugin_events.py (store_renewal_state), plugin_sign_in.py (_finish), plugin_triggers.py (_run_plugin_renew) and alert-triage's sources.py (save_sources). The rest of each note was not read."
   details: "STA-579: a renewal that ends, worked or failed, after renew-at moved makes its plugin due now."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T19:41:29.541736Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto #3666, read each note's housekeeping registry passage against schedules.housekeeping, counting one unconditional and two settings-gated rows. The rest of each note was not read."
+  details: "STA-579: with plugin-trigger-renew and workos-identity both gone, two settings-gated rows are left."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T19:41:29.541736Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto #3666, read each note's housekeeping registry passage against schedules.housekeeping, counting one unconditional and two settings-gated rows. The rest of each note was not read."
+  details: "STA-579: with plugin-trigger-renew and workos-identity both gone, two settings-gated rows are left."
