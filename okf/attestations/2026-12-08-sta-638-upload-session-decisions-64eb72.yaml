@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-12-08T11:53:46.299332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload session, upload_sessions, upload_secrets, upload/credential scan, staged upload, stored verdict and the two new test names. Hits were prior attestations or the worker's unrelated image verdict; the rest of these notes was not re-read."
+  details: "Only mocked upload-session and scan-verdict coverage notes were added to run-submission; no runtime change."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent4"
+  at: "2026-12-08T11:53:46.299332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload session, upload_sessions, upload_secrets, upload/credential scan, staged upload, stored verdict and the two new test names. Hits were prior attestations or the worker's unrelated image verdict; the rest of these notes was not re-read."
+  details: "Only mocked upload-session and scan-verdict coverage notes were added to run-submission; no runtime change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-12-08T11:53:46.299332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload session, upload_sessions, upload_secrets, upload/credential scan, staged upload, stored verdict and the two new test names. Hits were prior attestations or the worker's unrelated image verdict; the rest of these notes was not re-read."
+  details: "Only mocked upload-session and scan-verdict coverage notes were added to run-submission; no runtime change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent4"
+  at: "2026-12-08T11:53:46.299332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload session, upload_sessions, upload_secrets, upload/credential scan, staged upload, stored verdict and the two new test names. Hits were prior attestations or the worker's unrelated image verdict; the rest of these notes was not re-read."
+  details: "Only mocked upload-session and scan-verdict coverage notes were added to run-submission; no runtime change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-12-08T11:53:46.299332Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload session, upload_sessions, upload_secrets, upload/credential scan, staged upload, stored verdict and the two new test names. Hits were prior attestations or the worker's unrelated image verdict; the rest of these notes was not re-read."
+  details: "Only mocked upload-session and scan-verdict coverage notes were added to run-submission; no runtime change."

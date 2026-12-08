@@ -2331,6 +2331,12 @@ file streams by itself, and a group's publishes run together, so a task of many 
 does not pay a serial round trip per file. Every refusal at finalize ends the session, a 409
 for the task's org or an open draft included: a session is one push.
 
+`test_upload_session_decisions.py` covers file-list decisions, session replacement and cleanup,
+activity refresh, stored-file selection, task finalization and repeated results using synthetic
+rows and content-addressed in-memory storage. Recorded lock arguments and transaction calls
+show intent, not PostgreSQL locking. `test_upload_scan_decisions.py` exercises stored verdict
+selection, recording and refusal handling with benign bytes or classified outcomes.
+
 `POST /uploads` also accepts `kind: "trace_group"` (with `folder` or
 `folder_id` and optional `label`, reusing the existing bundle caps and signed
 staging targets). All five `/uploads` routes authenticate with `CurrentUser`
