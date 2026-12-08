@@ -1,0 +1,25 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-601-public-listing-rebuild"
+  at: "2026-12-08T08:19:12.804849Z"
+  kind: reread
+  status: pass
+  method: "Read the public listing section's new test sentence against services/api/tests/test_public_listing_refresh.py (34 tests pass; refresh_listing 0 of 82 statements missing; 84 of 84 scratch mutants of refresh_listing die) and refresh_listing in public_benchmarks.py. The rest of the note was not re-read."
+  details: "The public listing section names test_public_listing_refresh.py, what its fakes answer by, and what mocks do not establish: the upsert's conflict handling, the status trigger's write, the row lock and SQL validity."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-601-public-listing-rebuild"
+  at: "2026-12-08T08:20:25.559785Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed. Searched it for refresh_listing, public_benchmarks, listing and test_public; read the passages at lines 860-866, 1213-1233, 1578-1583 and 1662-1668 (the listing's refresh, hold by run_going_on, one shared page_selection) against services/api/tests/test_public_listing_refresh.py. The rest of this 2732-line note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-601-public-listing-rebuild"
+  at: "2026-12-08T08:20:27.790154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed. Searched it for refresh_listing, public_benchmarks, public listing, public site and test_public: its one hit for 'listing' (line 109) is the dataset listing page, unrelated. Nothing else was read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-601-public-listing-rebuild"
+  at: "2026-12-08T08:20:29.933411Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/datasets/custom-benchmarks.md changed. Searched it for refresh_listing, public_benchmarks, public listing, public site and test_public and found no hit. Nothing else was read."
