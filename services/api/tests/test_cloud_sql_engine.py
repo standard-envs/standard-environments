@@ -48,8 +48,9 @@ class _TokenService:
         self.attempts = 0
         self.issued: list[tuple[tuple[str, ...], str]] = []
         self.holders: list[_GoogleCredentials] = []
-        #: The thread each call ran on; a call sets `started` and waits for `release`.
+        #: Each call's thread, and whether `release` let it go before its deadline.
         self.threads: list[int] = []
+        self.released: list[bool] = []
         self.started = threading.Event()
         self.release = threading.Event()
         self.release.set()
@@ -59,7 +60,7 @@ class _TokenService:
         self.attempts += 1
         self.threads.append(threading.get_ident())
         self.started.set()
-        self.release.wait(timeout=10)
+        self.released.append(self.release.wait(timeout=10))
         time.sleep(self.delay)
         if self.failure is not None:
             raise self.failure
@@ -242,8 +243,8 @@ def _creator(
 async def test_opening_a_connection_runs_no_token_call_on_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
 ) -> None:
-    """Every token call, the first open's and a refresh's, runs off the event loop's
-    thread, so no timer waits on Google (production stalled 8.5 s on 2026-11-17)."""
+    """Every token call runs off the event loop's thread, and the loop runs while Google
+    holds a refresh (production stalled 8.5 s on 2026-11-17)."""
     loop_thread = threading.get_ident()
     service = _TokenService()
     creator = _creator(monkeypatch, service)
@@ -251,12 +252,20 @@ async def test_opening_a_connection_runs_no_token_call_on_the_event_loop(
         with pytest.raises(ConnectionRefusedError):
             await creator()
         service.age(timedelta(hours=2))
+        service.started.clear()
+        service.release.clear()
+        refresh = asyncio.create_task(creator())
+        # Only the loop lets the held call go, so a loop stuck waiting on it times out.
+        assert await asyncio.to_thread(service.started.wait, 10)
+        service.release.set()
         with pytest.raises(ConnectionRefusedError):
-            await creator()
+            await refresh
     finally:
+        service.release.set()
         await creator.close()
     assert len(service.issued) == 4
     assert loop_thread not in service.threads
+    assert service.released == [True] * 4
 
 
 async def test_the_installed_connector_signs_in_with_the_tokens_fetched_off_the_loop(

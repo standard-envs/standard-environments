@@ -10,7 +10,7 @@ import queue
 import tarfile
 import threading
 import tracemalloc
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 import pytest
@@ -500,26 +500,20 @@ def _module_path(name: str) -> Path | None:
     return None
 
 
-def _runs_at_import(body: list[ast.stmt]) -> Iterator[ast.stmt]:
-    """Each statement of *body* that runs when its module is imported: every branch of
-    an `if`, `try` or `with` and a class body, never a function or `TYPE_CHECKING`."""
-    for node in body:
+def _runs_at_import(nodes: Iterable[ast.AST]) -> Iterator[ast.AST]:
+    """Each of *nodes* and every node inside it that runs when its module is imported:
+    all blocks but a function body and the `TYPE_CHECKING` branch of an `if`."""
+    for node in nodes:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
         yield node
-        if isinstance(node, ast.If):
-            checking = ast.unparse(node.test) in {
-                "TYPE_CHECKING",
-                "typing.TYPE_CHECKING",
-            }
-            yield from _runs_at_import(node.orelse if checking else node.body)
-            if not checking:
-                yield from _runs_at_import(node.orelse)
-        elif isinstance(node, ast.Try | ast.TryStar):
-            for block in (node.body, node.orelse, node.finalbody):
-                yield from _runs_at_import(block)
-            for handler in node.handlers:
-                yield from _runs_at_import(handler.body)
-        elif isinstance(node, ast.With | ast.ClassDef):
-            yield from _runs_at_import(node.body)
+        if isinstance(node, ast.If) and ast.unparse(node.test) in {
+            "TYPE_CHECKING",
+            "typing.TYPE_CHECKING",
+        }:
+            yield from _runs_at_import(node.orelse)
+        else:
+            yield from _runs_at_import(ast.iter_child_nodes(node))
 
 
 def _imported_by(name: str) -> set[str]:
