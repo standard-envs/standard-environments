@@ -38,6 +38,7 @@ sources:
   - "services/api/tests/test_leaderboard_usage_decisions.py"
   - "services/api/tests/test_leaderboard_settings_decisions.py"
   - "services/api/tests/test_leaderboard_group_decisions.py"
+  - "services/api/tests/test_leaderboard_group_config.py"
   - "services/api/tests/test_leaderboard_model_group_decisions.py"
   - "services/api/tests/test_public_benchmark_decisions.py"
   - "services/api/src/ge_api/services/round_completion.py"
@@ -2086,6 +2087,8 @@ The group selector reads the summary; create, edit and duplicate fetch full choi
 and a fresh save token on demand. Their query caches remain scoped to user and benchmark.
 Saving refreshes the group list and its concurrency token through their shared
 leaderboard query prefix, so a second edit uses the newly saved version.
+`test_leaderboard_group_config.py` covers saved-group reads, writes, choices and
+revision vectors with mocked sessions; it compiles exclusion SQL without executing it.
 The group editor's Hide group settings / Show group settings toggle keeps the
 whole draft mounted, including task and harness selections, version ranges,
 search and preview. Hiding neither saves nor discards edits; the leaderboard

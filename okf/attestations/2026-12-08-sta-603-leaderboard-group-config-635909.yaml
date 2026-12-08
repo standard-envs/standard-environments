@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-603-leaderboard-group-config"
+  at: "2026-12-08T08:17:25.974671Z"
+  kind: reread
+  status: pass
+  method: "Read the saved comparison settings and exclusion paragraphs against leaderboard_groups.py and the new mocked tests; the rest of the note was not re-read."
+  details: "Document the saved-group configuration tests and compiled-SQL limitation."
