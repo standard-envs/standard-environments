@@ -76,12 +76,10 @@ WEB_SOURCE_TEST_SUFFIXES = (
 WEB_SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 #: What a web module can import, so what `vitest related` can follow.
 WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts", ".json", ".css")
-# Review (STA-483), shown invalid: `web/tsconfig.json` extends nothing, no other
-# tsconfig is in `web/`, its lock file is `pnpm-lock.yaml`, and vitest never reads
-# shadcn's `components.json`, so no other `web/` JSON configures a test run.
-#: Names of JSON that configures a package or TypeScript; a `web/` file outside
-#: `web/src` with one of these names keeps the full suite.
-WEB_SETTINGS_JSON = ("package.json", "tsconfig.json")
+#: File-name patterns of JSON that configures a package, TypeScript or shadcn's
+#: generator, so a change to it can alter every test's inputs; a `web/` file outside
+#: `web/src` named by one keeps the full suite, as it did before STA-483.
+WEB_SETTINGS_JSON = ("package.json", "tsconfig*.json", "components.json")
 #: A test or module with one of these opens files that no import leads to.
 WEB_OPENS_FILES = re.compile(
     r"""["']node:(?:fs|fs/promises|child_process|module)["']"""
@@ -418,11 +416,11 @@ def related_web_sources(paths: list[str]) -> list[str]:
         doc = path.endswith(".md") and not path.startswith("web/src/")
         if test_kind(path) is not None or doc:
             continue
-        # A data JSON reaches tests by import or through a module that opens files.
-        # Review (STA-483), shown invalid: no web test loads one any other way (fetch
-        # stubs return inline JSON), and `web_readers` needs the `web/…` repo path,
-        # which web tests never write; `web/src` JSON has always gone this way.
-        data = path.endswith(".json") and Path(path).name not in WEB_SETTINGS_JSON
+        # A data JSON reaches tests by import or through a module that opens files;
+        # settings JSON keeps the full suite (STA-483).
+        data = path.endswith(".json") and not any(
+            fnmatchcase(Path(path).name, pattern) for pattern in WEB_SETTINGS_JSON
+        )
         if in_web and not path.startswith("web/src/") and not data:
             return []
         # Web imports `services/zero` and package data, so those go along.
