@@ -43,6 +43,8 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
 LOGGER = "ge_api.services.ingest"
+PRINCIPAL: Any = SimpleNamespace(user_id="user-1")
+DATASET_ID = UUID("00000000-0000-4000-8000-000000000620")
 
 
 def _sql(statement: Any) -> str:
@@ -83,6 +85,7 @@ class _Session:
         self.reads.append(text)
         if "FROM job_submissions" in text:
             wanted = re.findall(r"jobs\.harbor_job_id = '([^']*)'", text)
+            assert wanted, f"unfiltered read: {text}"
             return next(
                 (
                     row
@@ -93,6 +96,7 @@ class _Session:
             )
         if "FROM tasks" in text:
             wanted = re.findall(r"tasks\.digest = '([^']*)'", text)
+            assert wanted, f"unfiltered read: {text}"
             return next(
                 (
                     task_id
@@ -103,6 +107,7 @@ class _Session:
             )
         if "FROM datasets" in text:
             wanted = re.findall(r"datasets\.(\w+) = '([^']*)'", text)
+            assert wanted, f"unfiltered read: {text}"
             return next(
                 (
                     row
@@ -274,7 +279,7 @@ async def test_an_import_of_a_known_job_reuses_its_submission(tmp_path):
     earlier = JobSubmission(job_id=uuid4())
     session = _session(submissions={harbor_id: earlier})
     found = await _ensure_submission(
-        session, SimpleNamespace(user_id="user-1"), tmp_path, {"id": str(harbor_id)}
+        session, PRINCIPAL, tmp_path, {"id": str(harbor_id)}
     )
     assert found == (earlier, False)
     assert session.added == []
@@ -294,7 +299,7 @@ async def test_a_new_job_directory_becomes_a_finished_external_submission(tmp_pa
     }
     session = _session()
     submission, created = await _ensure_submission(
-        session, SimpleNamespace(user_id="user-1"), tmp_path, payload
+        session, PRINCIPAL, tmp_path, payload
     )
     assert created is True
     assert session.added == [submission]
@@ -315,7 +320,7 @@ async def test_a_job_with_no_finish_time_is_recorded_as_still_running(tmp_path):
     """A snapshot with no `finished_at` is running, and a bare directory is docker."""
     session = _session()
     submission, created = await _ensure_submission(
-        session, SimpleNamespace(user_id="user-1"), tmp_path, {"id": str(uuid4())}
+        session, PRINCIPAL, tmp_path, {"id": str(uuid4())}
     )
     assert created is True
     assert submission.status == RunStatus.RUNNING
@@ -512,7 +517,6 @@ async def test_settling_a_run_revalidates_repaired_tasks_after_its_commit_or_rol
 ROOT = Path("/dataset")
 CONTEXT = object()
 STORAGE: Any = object()
-PRINCIPAL: Any = SimpleNamespace(user_id="user-1")
 
 
 def _dataset_run(
@@ -541,7 +545,7 @@ def _dataset_run(
     store_context = AsyncMock(return_value=CONTEXT)
     build_context = AsyncMock(return_value=component)
     package_sources = AsyncMock()
-    row = SimpleNamespace(dataset_id=uuid4(), content_hash="sha256:suite")
+    row = SimpleNamespace(dataset_id=DATASET_ID, content_hash="sha256:suite")
     upsert = AsyncMock(return_value=row)
     resolved = ResolvedImage(
         reference="base:1", repository="base", tag="1", registry_host=None
@@ -602,7 +606,11 @@ async def test_digest_drift_is_announced_and_handed_to_every_task_only_when_allo
         record_images=False,
         allow_digest_drift=allow,
     )
-    warned = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    warned = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == LOGGER and r.levelno == logging.WARNING
+    ]
     assert any("digest drift allowed" in message for message in warned) is allow
     flags = [
         call.kwargs["allow_digest_drift"] for call in doubles.one_task.await_args_list
@@ -662,11 +670,13 @@ async def test_the_report_carries_the_resolved_images_and_the_attribution_count(
         session, doubles.manifest, doubles.entries, report
     )
     (cache,) = doubles.caches
+    # Review finding shown invalid: a report with `images = {}` or the cache's own
+    # dict fails these two checks (both planted in the survey), so they do not echo it.
     assert report.images == {"base:1": doubles.resolved}
     assert report.images is not cache.resolutions
-    cache.attribute_to_dataset.assert_awaited_once_with(doubles.row.dataset_id)
+    cache.attribute_to_dataset.assert_awaited_once_with(DATASET_ID)
     assert report.images_attributed == 4
-    assert report.dataset_id == doubles.row.dataset_id
+    assert report.dataset_id == DATASET_ID
     assert report.content_hash == "sha256:suite"
 
 
@@ -695,7 +705,7 @@ async def test_a_run_that_records_no_images_builds_no_cache(monkeypatch):
     doubles.build_context.assert_not_awaited()
     assert report.images == {}
     assert report.images_attributed == 0
-    assert report.dataset_id == doubles.row.dataset_id
+    assert report.dataset_id == DATASET_ID
     assert [c.kwargs["images"] for c in doubles.one_task.await_args_list] == [None] * 3
 
 
@@ -996,7 +1006,7 @@ async def test_a_quarantined_trial_is_a_failed_import_with_the_reason_named(
     job, _ = _job_dir(tmp_path, ("ta", "tb", "tc", "td"))
     (job / "td" / "result.json").write_text("{damaged")
     refused, kept = uuid4(), uuid4()
-    doubles = _job_run(
+    _job_run(
         monkeypatch,
         [
             _candidate("ta", trial_id=refused, rewards=2),
@@ -1019,7 +1029,7 @@ async def test_a_quarantined_trial_is_a_failed_import_with_the_reason_named(
     assert by_name["tc"].status == "incomplete"
     assert by_name["td"].status == "unreadable"
     assert by_name["td"].detail == "result.json present but unparseable"
-    assert report.rewards_written == doubles.summary.n_rewards
+    assert report.rewards_written == 7
 
 
 async def test_the_import_logs_what_it_found_and_what_it_wrote(
@@ -1045,7 +1055,7 @@ async def test_the_import_logs_what_it_found_and_what_it_wrote(
     caplog.set_level(logging.INFO, logger=LOGGER)
     await ingest_job(session, STORAGE, PRINCIPAL, job)
     (submission,) = session.added
-    before, after = [r.getMessage() for r in caplog.records]
+    before, after = [r.getMessage() for r in caplog.records if r.name == LOGGER]
     assert before == (
         f"ingesting job {submission.job_id} (harbor {document['id']}): "
         "15 trial dirs, 11 with results"
@@ -1064,4 +1074,5 @@ async def test_the_import_log_counts_the_directories_a_limit_selects(
     _job_run(monkeypatch, [])
     caplog.set_level(logging.INFO, logger=LOGGER)
     await ingest_job(_session(), STORAGE, PRINCIPAL, job, limit=2)
-    assert "2 trial dirs, 0 with results" in caplog.records[0].getMessage()
+    messages = [r.getMessage() for r in caplog.records if r.name == LOGGER]
+    assert "2 trial dirs, 0 with results" in messages[0]
