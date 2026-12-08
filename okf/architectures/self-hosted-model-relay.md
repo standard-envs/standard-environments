@@ -66,6 +66,7 @@ supersedes: []
 covers:
   - "services/api/src/ge_api/routers/endpoints.py"
   - "services/api/src/ge_api/services/endpoints.py"
+  - "services/api/tests/test_endpoint_refresh_decisions.py"
   - "services/api/src/ge_api/services/relay*.py"
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
 ---
@@ -1036,3 +1037,7 @@ Harbor Analyze preserves a retained legacy `sh-...` model alias through an expli
 
 A changed analyzer harness uses its own proven gateway protocol on the new route, leaving the source route intact.
 Self-hosted admission rechecks the unchanged frozen snapshot against that protocol; incompatible carried sampling remains an inline refusal on every lane.
+
+## Refresh decision unit tests
+
+`test_endpoint_refresh_decisions.py` exercises model fact merging, certificate and build state, changed-row registration, alias retention and retirement, disappeared models, and gateway refusal handling using typed synthetic probe results. It records the endpoint lock request, probe arguments, writes, registrations and detach calls in order. The mocked tests do not establish PostgreSQL lock acquisition or gateway behavior and never connect to a real endpoint, gateway, database or secret store.
