@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "deepseek/sta-605-model-group-settings"
+  at: "2026-12-08T08:16:05.622840Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard section's database-free test paragraph and the note's sources against services/api/tests/test_leaderboard_model_group_settings.py and leaderboard_model_groups.py after this PR; the rest of the note was not re-read."
+  details: "Added the new settings test file to the sources and named the model-setup behaviors it covers: owner context and edit authority, saved families and version token, editor task versions and model identities, save insert/reuse/delete, and the stored page rule."
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/sta-605-model-group-settings"
+  at: "2026-12-08T08:17:08.529101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the custom-benchmarks.md diff (one sources row and one test-coverage sentence in the Overall leaderboard section) for any statement that changes what analyze-board or the benchmark builder does; read neither note's body, since this PR adds tests and no production behavior."
+  details: "Only a test file and its coverage sentence were added; no service, route, schema or page changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek/sta-605-model-group-settings"
+  at: "2026-12-08T08:17:08.529101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the custom-benchmarks.md diff (one sources row and one test-coverage sentence in the Overall leaderboard section) for any statement that changes what analyze-board or the benchmark builder does; read neither note's body, since this PR adds tests and no production behavior."
+  details: "Only a test file and its coverage sentence were added; no service, route, schema or page changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "deepseek/sta-605-model-group-settings"
+  at: "2026-12-08T08:17:08.529101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the custom-benchmarks.md diff (one sources row and one test-coverage sentence in the Overall leaderboard section) for any statement that changes what analyze-board or the benchmark builder does; read neither note's body, since this PR adds tests and no production behavior."
+  details: "Only a test file and its coverage sentence were added; no service, route, schema or page changed."
