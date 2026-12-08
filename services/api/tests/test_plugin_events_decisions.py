@@ -13,6 +13,7 @@ from sqlalchemy.dialects import postgresql
 from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
 from ge_api.services import plugin_events
 from ge_api.services.plugin_events import (
+    checked_renewal,
     event_launcher,
     launch_event,
     load_issue_records,
@@ -20,11 +21,49 @@ from ge_api.services.plugin_events import (
     store_trigger_state,
 )
 from ge_api.services.plugin_runs import PluginRunRefused
-from ge_core.plugin_trigger import IssueRecord, StateEntry, TriggerEvent
+from ge_api.services.worker_wakes import QUEUE_CHANNEL
+from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    RENEW_NOW,
+    IssueRecord,
+    RenewResult,
+    StateEntry,
+    TriggerEvent,
+)
 from ge_core.ports.identity import Principal, Role
 
 ADMIN = Principal(user_id="admin", role=Role.ADMIN)
 SAVED_AT = datetime(2026, 12, 1, 9, 30, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "renew_at",
+    [None, "", "soon", "2026-12-01T09:30:00+00:00", "2026-12-01T09:29:59"],
+    ids=["missing", "empty", "invalid", "now", "past-with-no-zone"],
+)
+@pytest.mark.parametrize("refused", [None, RuntimeError("watch refused")])
+def test_a_renewal_with_no_future_renew_at_failed(
+    renew_at: str | None, refused: Exception | None
+) -> None:
+    """It fails without that `renew-at`, keeping its other state and its own error."""
+    state = {"told-at": "x"} | ({} if renew_at is None else {RENEW_AT_KEY: renew_at})
+
+    result = checked_renewal(RenewResult(state, refused), SAVED_AT)
+
+    assert result.state == {"told-at": "x"}
+    if refused is not None:
+        assert result.error is refused
+    else:
+        assert "no future renew-at" in str(result.error)
+
+
+@pytest.mark.parametrize("refused", [None, RuntimeError("watch refused")])
+def test_a_renewal_with_a_future_renew_at_stands(refused: Exception | None) -> None:
+    """Its state, deadline and error, if any, are what the plugin returned."""
+    due = {RENEW_AT_KEY: "2026-12-01T09:30:01+00:00", "told-at": "x"}
+    assert checked_renewal(RenewResult(due, refused), SAVED_AT) == RenewResult(
+        due, refused
+    )
 
 
 async def test_an_event_starts_as_the_admin_who_saved_the_card(monkeypatch):
@@ -100,8 +139,66 @@ async def test_stored_state_is_one_write_per_value() -> None:
         for call in session.execute.await_args_list
     ]
     assert [(item["plugin"], item["key"], item["value"]) for item in params] == [
-        ("review", "last_seen", "1"),
         ("review", "cursor", "2"),
+        ("review", "last_seen", "1"),
+    ]
+
+
+async def test_stored_state_is_written_in_one_order_with_renew_at_last() -> None:
+    """A save and a renewal that overlap lock their shared rows in the same order,
+    however their mappings were built."""
+    orders = []
+    for keys in (
+        (RENEW_AT_KEY, "renew-slack-alerted-at", "cursor"),
+        ("cursor", "renew-slack-alerted-at", RENEW_AT_KEY),
+    ):
+        session = AsyncMock()
+        await store_trigger_state(session, "alerts", dict.fromkeys(keys, "1"))
+        orders.append(
+            [
+                call.args[0].compile(dialect=postgresql.dialect()).params["key"]
+                for call in session.execute.await_args_list[:3]
+            ]
+        )
+
+    assert orders == [["cursor", "renew-slack-alerted-at", RENEW_AT_KEY]] * 2
+
+
+async def test_storing_renew_at_wakes_that_plugins_renewal() -> None:
+    """Writing `renew-at` sends the plugin's own subject on `QUEUE_CHANNEL`."""
+    session = AsyncMock()
+
+    await store_trigger_state(
+        session, "alerts", {RENEW_AT_KEY: "2026-12-08T00:00:00+00:00"}
+    )
+
+    assert session.execute.await_count == 2
+    notify = (
+        session.execute.await_args_list[1]
+        .args[0]
+        .compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})
+    )
+    assert f"pg_notify('{QUEUE_CHANNEL}', 'queue:plugin-trigger-renew:alerts')" in str(
+        notify
+    )
+
+
+async def test_a_plugin_due_now_is_stored_on_the_databases_clock(monkeypatch) -> None:
+    """The worker compares `renew-at` with that clock; another key's value stays."""
+    monkeypatch.setattr(plugin_events, "database_now", AsyncMock(return_value=SAVED_AT))
+    session = AsyncMock()
+
+    await store_trigger_state(
+        session, "alerts", {RENEW_AT_KEY: RENEW_NOW, "cursor": RENEW_NOW}
+    )
+
+    written = [
+        made.args[0].compile(dialect=postgresql.dialect()).params
+        for made in session.execute.await_args_list[:2]
+    ]
+    assert [(row["key"], row["value"], row["param_1"]) for row in written] == [
+        ("cursor", RENEW_NOW, RENEW_NOW),
+        (RENEW_AT_KEY, SAVED_AT.isoformat(), SAVED_AT.isoformat()),
     ]
 
 

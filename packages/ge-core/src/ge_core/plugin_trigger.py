@@ -178,9 +178,23 @@ SourcesSave = Callable[[TriggerContext, Sequence[Mapping[str, Any]]], SourcesSav
 #: `suggest(context)`: sources seen in the provider and not saved yet.
 SourcesSuggest = Callable[[TriggerContext], Sequence[SourceSuggestion]]
 
-#: A plain function the worker's daily sweep runs in a thread to keep its source's
-#: watch alive; it raises when the renewal failed.
-Renew = Callable[[TriggerContext], object]
+#: State key a plugin writes to say when its trigger next needs renewing (UTC ISO).
+RENEW_AT_KEY = "renew-at"
+#: The `renew-at` of a plugin due now, stored as the database's time.
+RENEW_NOW = "now"
+
+
+@dataclass(frozen=True, slots=True)
+class RenewResult:
+    """What one `renew` call returned: state to store, and the error if it failed."""
+
+    state: Mapping[str, str] = field(default_factory=dict)
+    error: Exception | None = None
+
+
+#: A plain function that keeps a trigger's watch alive; it returns state to keep
+#: and any error, instead of raising, so state is stored either way.
+Renew = Callable[[TriggerContext], RenewResult]
 
 
 def subscription_path(project: str, base: str, deployment: str) -> str:

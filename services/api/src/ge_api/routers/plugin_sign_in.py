@@ -15,11 +15,20 @@ import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import PluginTriggerState
 from ge_api.deps import Admin, CoreServices, DbSession
-from ge_api.services.plugin_events import plugin_context, store_trigger_state
+from ge_api.services.plugin_events import (
+    checked_renewal,
+    plugin_context,
+    renew_at_value,
+    store_renewal_state,
+    store_trigger_state,
+)
 from ge_api.services.plugin_sources import observe_sources
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    RENEW_NOW,
     load_renew,
     load_sign_in,
     load_sources,
@@ -154,7 +163,17 @@ async def _finish(
         await asyncio.to_thread(sign[1], context, code)
         renew = load_renew(found) if spec.renews else None
         if renew is not None:
-            await asyncio.to_thread(renew, context)
+            seen = renew_at_value(context.state)
+            result = await asyncio.to_thread(renew, context)
+            result = checked_renewal(result, await database_now(session))
+            kept = dict(result.state)
+            if result.error is not None:
+                # The worker retries on the new sign-in now, not at the old deadline.
+                kept[RENEW_AT_KEY] = RENEW_NOW
+            await store_renewal_state(session, name, kept, seen)
+            await session.commit()
+            if result.error is not None:
+                raise result.error
     except Exception as error:  # noqa: BLE001 -- the admin reads why on the page
         why = escape(scrub(f"{type(error).__name__}: {error}"))
         return HTMLResponse(

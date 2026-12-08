@@ -257,10 +257,11 @@ class GmailClient:
         """Return the mailbox's own address."""
         return str(self._checked("GET", "/profile")["emailAddress"])
 
-    def watch(self, topic: str, label_ids: list[str]) -> int:
-        """Start or renew the push watch on these labels and return the history id it starts at."""
+    def watch(self, topic: str, label_ids: list[str]) -> tuple[int, datetime]:
+        """Start or renew the push watch on these labels and return history id and expiry."""
         request = {"topicName": topic, "labelIds": label_ids, "labelFilterBehavior": "include"}
-        return int(self._checked("POST", "/watch", json=request)["historyId"])
+        body = self._checked("POST", "/watch", json=request)
+        return int(body["historyId"]), datetime.fromtimestamp(int(body["expiration"]) / 1000, UTC)
 
     def history_id(self) -> int:
         """Return the mailbox's current history id."""

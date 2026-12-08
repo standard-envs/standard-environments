@@ -14,7 +14,7 @@ import httpx
 import pytest
 from at_support import PLUGIN
 
-from ge_core.plugin_trigger import SourceError, StateEntry, TriggerContext
+from ge_core.plugin_trigger import RENEW_AT_KEY, RENEW_NOW, SourceError, StateEntry, TriggerContext
 
 DATA = Path(__file__).parent / "data" / "gmail"
 GCP_LABEL = "Label_4938176943291652122"
@@ -141,10 +141,10 @@ class FakeMailbox:
         self.deleted.append(filter_id)
         self.sender_filters = [f for f in self.sender_filters if f.id != filter_id]
 
-    def watch(self, topic: str, label_ids: list[str]) -> int:
-        """Record the labels the watch covers."""
+    def watch(self, topic: str, label_ids: list[str]) -> tuple[int, datetime]:
+        """Record the labels the watch covers and return a 7-day expiry."""
         self.watched.append(label_ids)
-        return 1
+        return 1, datetime(2026, 11, 17, tzinfo=UTC)
 
     def search_first(self, query: str) -> str | None:
         """The newest mail whose sender the query does not exclude."""
@@ -220,6 +220,7 @@ def test_saving_a_new_source_makes_its_label_filter_and_watch(intake: Any, monke
         "alerting-noreply@google.com",
         "sc-noreply@google.com",
     ]
+    assert saved.state[RENEW_AT_KEY] == RENEW_NOW
     assert mailbox.deleted == []
 
 
@@ -476,3 +477,19 @@ def test_a_site_that_is_not_a_host_is_refused(intake: Any, monkeypatch: pytest.M
         with pytest.raises(SourceError) as raised:
             sources.save_sources(_context(), [{**SEARCH_CONSOLE, "sites": [site]}])
         assert raised.value.field == "sites"
+
+
+def test_saving_sources_leaves_plugin_due_now_and_clears_slack_alert(
+    intake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving stores `renew-at` as now (not the 4-day watch lead) and clears Slack notice state."""
+    sources = _wired(intake, monkeypatch, FakeMailbox(intake), set())
+    context = TriggerContext(
+        "alert-triage",
+        "p",
+        {sources.SLACK_ALERTED_AT_KEY: StateEntry("2026-12-06T00:00:00+00:00", datetime(2026, 12, 6, tzinfo=UTC))},
+        lambda: "t",
+    )
+    saved = sources.save_sources(context, [*sources.stored_rows({}), SEARCH_CONSOLE])
+    assert saved.state[RENEW_AT_KEY] == RENEW_NOW
+    assert saved.state[sources.SLACK_ALERTED_AT_KEY] == ""

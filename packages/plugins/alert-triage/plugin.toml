@@ -51,7 +51,7 @@ serves = "triage"
 [trigger]
 subscription = "alert-triage-gmail"
 intake = "src/intake:ingest"
-# Gmail's watch lasts 7 days; the worker's daily sweep renews it.
+# Gmail's watch lasts 7 days; the worker renews it before its stored deadline.
 renew = "src/intake:renew"
 
 # "Run again" and "Close as no action" on a Needs-you message; only these Slack users may press.

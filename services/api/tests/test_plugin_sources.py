@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
 import pytest
@@ -23,13 +23,17 @@ from ge_api import deps
 from ge_api.db.tables import PluginSourceDisplay
 from ge_api.routers import plugin_sign_in as sign_in_router
 from ge_api.routers import plugin_sources as router
-from ge_api.services import plugin_sources
+from ge_api.services import plugin_events, plugin_sources
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    RENEW_NOW,
+    RenewResult,
     SourceCheck,
     SourceRow,
     SourcesFunctions,
     SourcesSaved,
     SourcesView,
+    StateEntry,
     TriggerContext,
 )
 from ge_core.ports.identity import Principal, Role
@@ -458,7 +462,11 @@ async def test_consent_refresh_requires_verified_provider_success(
     session.delete = AsyncMock()
     session.commit = AsyncMock()
     monkeypatch.setattr(sign_in_router, "_found", lambda name, which: _FOUND)
-    monkeypatch.setattr(sign_in_router, "plugin_context", AsyncMock())
+    monkeypatch.setattr(
+        sign_in_router,
+        "plugin_context",
+        AsyncMock(return_value=TriggerContext(_FOUND.name, "p", {}, lambda: "t")),
+    )
     finish = MagicMock(
         side_effect=RuntimeError("synthetic failure") if case == "failed" else None
     )
@@ -504,6 +512,81 @@ async def test_consent_refresh_requires_verified_provider_success(
     if case == "success":
         assert observe.await_args.args[2:] == (_FOUND, functions)
     assert "credential-canary" not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("renew_state", "error", "why"),
+    [
+        ({RENEW_AT_KEY: "2026-12-11T12:00:00+00:00"}, None, None),
+        (
+            {"renew-slack-alerted-at": "2026-12-07T12:00:00+00:00"},
+            RuntimeError("watch refused"),
+            b"watch refused",
+        ),
+        ({}, RuntimeError("watch refused"), b"watch refused"),
+        ({RENEW_AT_KEY: "2026-12-07T11:59:59+00:00"}, None, b"no future renew-at"),
+        ({}, None, b"no future renew-at"),
+    ],
+    ids=["worked", "failed", "failed-with-no-state", "past", "no-deadline"],
+)
+async def test_sign_in_stores_every_renewal_and_shows_error_on_failure(
+    monkeypatch,
+    renew_state: dict[str, str],
+    error: Exception | None,
+    why: bytes | None,
+) -> None:
+    """Sign-in stores how every renewal ended, against the `renew-at` it started from,
+    and commits it; a failed one is due now and renders 502."""
+    now = datetime.now(UTC)
+    clock = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    seen = "2026-12-06T00:00:00+00:00"
+    session = MagicMock()
+    session.get = AsyncMock(return_value=SimpleNamespace(updated_at=now, value="admin"))
+    session.delete = AsyncMock()
+    session.commit = AsyncMock()
+    store = AsyncMock()
+    steps = MagicMock()
+    steps.attach_mock(store, "store")
+    steps.attach_mock(session.commit, "commit")
+
+    monkeypatch.setattr(sign_in_router, "_found", lambda name, which: _FOUND)
+    monkeypatch.setattr(
+        sign_in_router,
+        "plugin_context",
+        AsyncMock(
+            return_value=TriggerContext(
+                _FOUND.name, "p", {RENEW_AT_KEY: StateEntry(seen, now)}, lambda: "t"
+            )
+        ),
+    )
+    monkeypatch.setattr(sign_in_router, "store_renewal_state", store)
+    monkeypatch.setattr(sign_in_router, "database_now", AsyncMock(return_value=clock))
+    monkeypatch.setattr(
+        sign_in_router, "load_sign_in", lambda found, which: (MagicMock(), MagicMock())
+    )
+    renew_fn = MagicMock(return_value=RenewResult(state=renew_state, error=error))
+    monkeypatch.setattr(sign_in_router, "load_renew", lambda found: renew_fn)
+    monkeypatch.setattr(sign_in_router, "load_sources", lambda found: None)
+
+    result = await sign_in_router._finish(
+        _FOUND.name,
+        "gmail",
+        SimpleNamespace(user_id="admin"),
+        session,
+        MagicMock(),
+        "code",
+        "state",
+    )
+
+    stored = {**renew_state, RENEW_AT_KEY: RENEW_NOW} if why else renew_state
+    assert steps.mock_calls[-2:] == [
+        call.store(session, _FOUND.name, stored, seen),
+        call.commit(),
+    ]
+    assert result.status_code == (502 if why else 200)
+    if why:
+        assert why in result.body
 
 
 def test_source_display_migration_has_one_head_and_matches_the_orm(monkeypatch) -> None:
@@ -565,3 +648,106 @@ async def test_legacy_get_preserves_provider_display_details(source_runtime) -> 
         ("sign-in", "Provider consent detail"),
         ("custom", "Provider display detail"),
     ]
+
+
+def _sql(statement) -> str:  # noqa: ANN001
+    """A statement as Postgres gets it."""
+    return str(
+        statement.compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+_SEEN = "2026-12-07T00:00:00+00:00"
+_DUE = "2026-12-11T12:00:00+00:00"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("values", "seen", "matches", "kinds"),
+    [
+        ({RENEW_AT_KEY: _DUE}, _SEEN, [True], ["keep"]),
+        ({RENEW_AT_KEY: _DUE}, None, [True], ["keep"]),
+        ({RENEW_AT_KEY: _DUE}, _SEEN, [False, True], ["keep", "due"]),
+        ({RENEW_AT_KEY: _DUE}, None, [False, True], ["keep", "due"]),
+        ({RENEW_AT_KEY: RENEW_NOW}, _SEEN, [True], ["keep"]),
+        ({}, _SEEN, [True], ["due"]),
+        ({}, None, [True], ["due"]),
+        ({}, _SEEN, [False], ["due"]),
+    ],
+    ids=[
+        "unmoved",
+        "unmoved-missing",
+        "moved",
+        "moved-from-missing",
+        "sign-in-failed",
+        "failed-and-moved",
+        "failed-and-moved-from-missing",
+        "failed-and-unmoved",
+    ],
+)
+async def test_store_renewal_state_makes_a_moved_renew_at_due_now(
+    monkeypatch,
+    values: dict[str, str],
+    seen: str | None,
+    matches: list[bool],
+    kinds: list[str],
+) -> None:
+    """`renew-at` is stored over the value seen; any other becomes the database's now.
+    A write wakes the loop, and a failure that finds it unmoved writes nothing."""
+    clock = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    monkeypatch.setattr(plugin_events, "database_now", AsyncMock(return_value=clock))
+    kept = _DUE if values.get(RENEW_AT_KEY) == _DUE else clock.isoformat()
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(
+        side_effect=[RENEW_AT_KEY if match else None for match in matches]
+    )
+
+    await plugin_events.store_renewal_state(session, _FOUND.name, values, seen)
+
+    statements = [made.args[0] for made in session.scalar.await_args_list]
+    assert len(statements) == len(kinds)
+    for kind, statement in zip(kinds, statements, strict=True):
+        sql = _sql(statement)
+        held = "NULL" if seen is None else f"'{seen}'"
+        if kind == "keep":
+            assert f"'{kept}'" in sql and f"'{RENEW_NOW}'" not in sql
+            assert (
+                "ON CONFLICT (plugin, key) DO NOTHING"
+                if seen is None
+                else f"WHERE plugin_trigger_state.value = {held}"
+            ) in sql
+        else:
+            assert sql.startswith("UPDATE plugin_trigger_state")
+            assert f"plugin_trigger_state.plugin = '{_FOUND.name}'" in sql
+            assert f"plugin_trigger_state.key = '{RENEW_AT_KEY}'" in sql
+            assert f"plugin_trigger_state.value IS DISTINCT FROM {held}" in sql
+            written = statement.compile(dialect=postgresql.dialect()).params["value"]
+            assert written == clock.isoformat()
+        assert "RETURNING plugin_trigger_state.key" in sql
+    notices = [_sql(made.args[0]) for made in session.execute.await_args_list]
+    assert len(notices) == int(matches[-1])
+    for notice in notices:
+        assert f"'queue:plugin-trigger-renew:{_FOUND.name}'" in notice
+
+
+@pytest.mark.anyio
+async def test_store_renewal_state_keeps_a_failures_other_keys(monkeypatch) -> None:
+    """A failure's own keys are stored whether or not `renew-at` moved."""
+    monkeypatch.setattr(
+        plugin_events, "database_now", AsyncMock(return_value=datetime.now(UTC))
+    )
+    session = MagicMock()
+    session.execute = AsyncMock()
+    session.scalar = AsyncMock(return_value=None)
+
+    await plugin_events.store_renewal_state(
+        session, _FOUND.name, {"renew-slack-alerted-at": _SEEN}, _SEEN
+    )
+
+    assert session.execute.await_count == 1
+    assert f"'renew-slack-alerted-at', '{_SEEN}'" in _sql(
+        session.execute.await_args.args[0]
+    )

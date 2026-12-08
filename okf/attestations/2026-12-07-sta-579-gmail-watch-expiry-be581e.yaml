@@ -1,0 +1,91 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-579-gmail-watch-expiry"
+  at: "2026-12-07T17:26:06.957616Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugin trigger subscriptions passage (line 357) against renewal.py and plugin_triggers.py; the rest of the note was not re-read."
+  details: "STA-579: updated alert-triage-slack-bot-token note from daily renewal to renewal before expiry posting failures at most once a day."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T18:46:25.056385Z"
+  kind: reread
+  status: pass
+  method: "Read each note's passage on the trigger renewal against plugin_triggers.py (trigger_renewals, _renew_loop, _renew_step) and plugin_events.py (trigger_renew_subject, store_trigger_state, store_renewal_state). The rest of each note was not read."
+  details: "STA-579: each triggered plugin renews in its own loop, on its own notify subject, with its own failure backoff."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T20:28:29.601930Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal and sign-in bullets against plugin_sign_in.py (_finish), plugin_events.py (store_trigger_state, store_renewal_state) and plugin_triggers.py (_renew_loop). The rest of each note was not read."
+  details: "STA-579: a renewal that fails at sign-in is stored as due now, so the worker retries it."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T20:28:29.601930Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal and sign-in bullets against plugin_sign_in.py (_finish), plugin_events.py (store_trigger_state, store_renewal_state) and plugin_triggers.py (_renew_loop). The rest of each note was not read."
+  details: "STA-579: a renewal that fails at sign-in is stored as due now, so the worker retries it."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T20:51:16.170881Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal and sign-in bullets against plugin_events.py (checked_renewal, store_renewal_state), plugin_sign_in.py (_finish), plugin_triggers.py (_run_plugin_renew, _renew_step, renew_triggers) and renewal.py (_tell_slack). The rest of each note was not read."
+  details: "STA-579: a renewal with no deadline after the database's clock is a failure in every caller."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T20:51:16.170881Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal and sign-in bullets against plugin_events.py (checked_renewal, store_renewal_state), plugin_sign_in.py (_finish), plugin_triggers.py (_run_plugin_renew, _renew_step, renew_triggers) and renewal.py (_tell_slack). The rest of each note was not read."
+  details: "STA-579: a renewal with no deadline after the database's clock is a failure in every caller."
+- note: "okf/architectures/alert-triage.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T21:38:55.856217Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal bullet against plugin_events.py (store_trigger_state, store_renewal_state), plugin_sign_in.py (_finish), sources.py (save_sources, watch_state) and plugin_triggers.py (_renew_step). The rest of each note was not read."
+  details: "STA-579: a renewal due now is stored as the database's time."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent1/sta-579"
+  at: "2026-12-07T21:38:55.856217Z"
+  kind: reread
+  status: pass
+  method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal bullet against plugin_events.py (store_trigger_state, store_renewal_state), plugin_sign_in.py (_finish), sources.py (save_sources, watch_state) and plugin_triggers.py (_renew_step). The rest of each note was not read."
+  details: "STA-579: a renewal due now is stored as the database's time."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-579"
+  at: "2026-12-08T04:21:55.825349Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto #3669, read each note's housekeeping registry passage against schedules.housekeeping, counting one unconditional and one settings-gated row. The rest of each note was not read."
+  details: "STA-579: with harness-release-sync and plugin-trigger-renew both gone, secret-gc is the one settings-gated row left."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-579"
+  at: "2026-12-08T04:21:55.825349Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto #3669, read each note's housekeeping registry passage against schedules.housekeeping, counting one unconditional and one settings-gated row. The rest of each note was not read."
+  details: "STA-579: with harness-release-sync and plugin-trigger-renew both gone, secret-gc is the one settings-gated row left."

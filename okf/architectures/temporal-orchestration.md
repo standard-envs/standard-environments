@@ -630,12 +630,10 @@ local-recovery step (revoked, local-exit, deleted-workflow and held-head recover
 runs. Since 2026-10-30 the remote-lane reconcile also
 wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when a job's state moved and its latest status event (its creation when it has none) is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription. The remaining periodic rows are the vault orphan sweep (`secret-gc`, every
+a stack reading that subscription. The remaining periodic row is the vault orphan sweep (`secret-gc`, every
 `secret_gc_interval_seconds`, a week by default; not scheduled at 0), which runs
-`collect_orphaned_secrets` at most 500 deletes a pass, the trigger renewal
-(`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
-`renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
-7 days). Note that `workos-identity` is retired (STA-577) into control-worker startup
+`collect_orphaned_secrets` at most 500 deletes a pass. The trigger renewal (`plugin-trigger-renew`) is retired into `ge_worker.plugin_triggers.trigger_renewals` on `QUEUE_CHANNEL` (one loop per plugin at its `RENEW_AT_KEY` deadline, with `JobService.renew_plugin_triggers` kept callable for open `HousekeepingWorkflow` runs). Note that
+`workos-identity` is retired (STA-577) into control-worker startup
 (`sync_workos_identities`) plus `remote-lane-reconcile`'s `workos_deletions` and
 `workos_revocations` steps (with `invitation_expiries` deleting expired `people_invitations` at
 their stored `expires_at` and webhooks refreshing profiles and invitations on change),

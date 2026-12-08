@@ -15,7 +15,9 @@ import pytest
 
 from ge_api.testing import write_triggered_plugin
 from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
     IssueRecord,
+    RenewResult,
     StateEntry,
     TriggerBatch,
     TriggerContext,
@@ -725,10 +727,12 @@ def renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  #
             """Record that the client was closed."""
             mailbox.closed = True
 
-        def post(self, text: str) -> str:
-            """Record the post, or fail as an unreachable Slack does."""
+        def post(self, text: str) -> str | None:
+            """Record the post, or fail as an unreachable or refusing Slack does."""
             if getattr(mailbox, "slack_down", False):
                 raise httpx.ConnectError("slack.com is unreachable")
+            if getattr(mailbox, "slack_refuses", False):
+                return None
             mailbox.posted.append((self.channel, text))
             return "1.0"
 
@@ -756,7 +760,7 @@ def renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  #
 
 
 def test_renew_watches_every_senders_label_on_the_plugins_topic(renew, mailbox) -> None:
-    """The watch covers both pinned senders' labels and answers with Gmail's history id."""
+    """The watch covers both pinned senders' labels and stores renew-at 3 days before expiry."""
     original = mailbox.handle
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -767,7 +771,20 @@ def test_renew_watches_every_senders_label_on_the_plugins_topic(renew, mailbox) 
         return original(request)
 
     mailbox.handle = handle  # type: ignore[method-assign]
-    assert renew(_context()) == 3902719
+    now = datetime.now(UTC)
+    prior = _context()
+    state_with_alert = {
+        **prior.state,
+        "renew-slack-alerted-at": StateEntry("2026-11-10T00:00:00+00:00", now),
+    }
+    result = renew(TriggerContext(prior.plugin, prior.project, state_with_alert, prior.token))
+    assert isinstance(result, RenewResult)
+    assert result.error is None
+    expected_renew_at = datetime.fromtimestamp(1794930079.871, UTC) - timedelta(days=3)
+    assert result.state == {
+        RENEW_AT_KEY: expected_renew_at.isoformat(),
+        "renew-slack-alerted-at": "",
+    }
     [watch] = [r for r in mailbox.requests if r.url.path.endswith("/watch")]
     body = json.loads(watch.content)
     assert body["topicName"] == "projects/proj/topics/alert-triage-gmail"
@@ -775,25 +792,90 @@ def test_renew_watches_every_senders_label_on_the_plugins_topic(renew, mailbox) 
     assert mailbox.posted == []
 
 
-def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_fails(renew, mailbox) -> None:
-    """Google refusing the stored token is the one failure only a sign-in fixes, so the
-    message carries the link; the sweep still fails so the run shows it."""
+def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_returns_error(renew, mailbox) -> None:
+    """Google refusing the token posts to Slack once a day, records when, and returns error."""
     mailbox.down = True
-    with pytest.raises(Exception, match="invalid_grant"):
-        renew(_context())
+    result = renew(_context())
+    assert result.error is not None and "invalid_grant" in str(result.error)
+    assert "renew-slack-alerted-at" in result.state and RENEW_AT_KEY not in result.state
     [(channel, text)] = mailbox.posted
     assert channel == "C0CFMNLB1PF"
     assert "could not be renewed" in text and "invalid_grant" in text
     assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in" in text
     assert mailbox.closed is True
 
+    # Repeat failure within 1 day does not re-post to Slack.
+    now = datetime.now(UTC)
+    base = _context()
+    repeat = renew(
+        TriggerContext(
+            base.plugin,
+            base.project,
+            {**base.state, "renew-slack-alerted-at": StateEntry(result.state["renew-slack-alerted-at"], now)},
+            base.token,
+        )
+    )
+    assert repeat.error is not None and repeat.state == {}
+    assert len(mailbox.posted) == 1
 
-def test_a_notice_slack_cannot_take_leaves_gmails_refusal_as_the_error(renew, mailbox, caplog) -> None:
-    """The sweep's run names why the watch lapsed, not why the notice about it was lost."""
+    # Failure after 1 day posts a daily reminder and updates the timestamp.
+    stale = (now - timedelta(days=1, minutes=1)).isoformat()
+    daily = renew(
+        TriggerContext(
+            base.plugin,
+            base.project,
+            {**base.state, "renew-slack-alerted-at": StateEntry(stale, now)},
+            base.token,
+        )
+    )
+    assert daily.error is not None and "renew-slack-alerted-at" in daily.state
+    assert len(mailbox.posted) == 2
+
+
+def test_the_day_between_notices_starts_when_slack_took_the_last_one(renew, mailbox, monkeypatch) -> None:
+    """A minute spent on Gmail's refusal does not bring the next notice forward."""
+    clock = [datetime(2026, 12, 7, tzinfo=UTC)]
+    refuse = renew.__globals__["gmail_client"]
+
+    class Clock(datetime):
+        """The renewal's clock, which only this test moves."""
+
+        @classmethod
+        def now(cls, tz=None) -> datetime:  # noqa: ANN001
+            """The time this test set."""
+            return clock[0]
+
+    def slow(secrets):  # noqa: ANN001, ANN202
+        """Gmail refuses after a minute."""
+        clock[0] += timedelta(minutes=1)
+        return refuse(secrets)
+
+    monkeypatch.setitem(renew.__globals__, "datetime", Clock)
+    monkeypatch.setitem(renew.__globals__, "gmail_client", slow)
+    mailbox.down = True
+    told = renew(_context()).state["renew-slack-alerted-at"]
+    clock[0] += timedelta(days=1, seconds=-1)
+    base = _context()
+    state = {**base.state, "renew-slack-alerted-at": StateEntry(told, clock[0])}
+    renew(TriggerContext(base.plugin, base.project, state, base.token))
+    assert len(mailbox.posted) == 1
+
+
+def test_a_notice_slack_cannot_take_leaves_gmails_refusal_and_records_no_alert(renew, mailbox, caplog) -> None:
+    """A failed Slack post does not record renew-slack-alerted-at and keeps Gmail's error."""
     mailbox.down, mailbox.slack_down = True, True
-    with pytest.raises(Exception, match="invalid_grant"):
-        renew(_context())
+    result = renew(_context())
+    assert result.error is not None and "invalid_grant" in str(result.error)
+    assert result.state == {}
     assert "renewal notice to slack failed" in caplog.text
+
+
+def test_a_notice_slack_refuses_records_no_alert(renew, mailbox) -> None:
+    """Nobody saw a post Slack refused, so the next failure posts again."""
+    mailbox.down, mailbox.slack_refuses = True, True
+    result = renew(_context())
+    assert result.error is not None and "invalid_grant" in str(result.error)
+    assert result.state == {}
 
 
 @pytest.fixture

@@ -327,7 +327,7 @@ class TriggerSpec(_Strict):
     #: `<package folder in the plugin>:<function>`, for example `src/intake:ingest`.
     intake: str = Field(pattern=ENTRY_PATTERN)
     #: A source whose watch expires (Gmail's lasts 7 days) names the keepalive the
-    #: worker's daily sweep calls; a push source that never expires names none.
+    #: worker calls before `renew-at`; a push source that never expires names none.
     renew: str | None = Field(default=None, pattern=ENTRY_PATTERN)
 
     @property
