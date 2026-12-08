@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +12,7 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
+    DraftRevisionRun,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
@@ -147,6 +149,12 @@ async def lock_task_benchmark_grants(
         ),
         edit,
     )
+
+
+def ran_a_draft(job_id: sa.ColumnExpressionArgument[UUID | None]) -> sa.Exists:
+    """Whether the job ran a draft revision, which stays its submitter's even in a
+    public member's slot."""
+    return sa.exists().where(DraftRevisionRun.job_id == job_id)
 
 
 def private_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:

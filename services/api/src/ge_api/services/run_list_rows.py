@@ -93,7 +93,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 8
+CALCULATION_VERSION = 9
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -459,6 +459,14 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "selected_candidate_ids",
             "shown_task_ids",
         ),
+    ),
+    (
+        "task_keys",
+        # Only a shared organization's run copies its task's keys (`member_key_kinds`).
+        """SELECT s.job_id FROM job_submissions s
+        JOIN organizations o ON o.organization_id = s.organization_id
+        WHERE s.task_id = {r}.task_id AND o.kind = 'shared'""",
+        (),
     ),
 )
 

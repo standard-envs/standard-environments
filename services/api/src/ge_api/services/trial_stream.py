@@ -35,6 +35,7 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
 )
+from ge_api.services.organization_access import organization_run
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
@@ -292,6 +293,11 @@ async def _may_read_job_stream(
                     # before a launch, and live frames are scrubbed of credentials.
                     sa.or_(
                         shared_job(
+                            principal,
+                            JobSubmission.job_id,
+                            candidate_job_ids=(job.job_id,),
+                        ),
+                        organization_run(
                             principal,
                             JobSubmission.job_id,
                             candidate_job_ids=(job.job_id,),

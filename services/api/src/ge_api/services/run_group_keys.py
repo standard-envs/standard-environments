@@ -15,7 +15,12 @@ from ge_api.db.base import uuid_array
 from ge_api.db.tables import RunGroup, RunGroupKey
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
 from ge_api.services.benchmark_access import private_group, unapproved_group
-from ge_api.services.run_visibility import EVIDENCE_KEY, OPEN_BENCHMARK_KEY
+from ge_api.services.organization_access import member_group
+from ge_api.services.run_visibility import (
+    EVIDENCE_KEY,
+    MEMBER_KEY,
+    OPEN_BENCHMARK_KEY,
+)
 from ge_api.services.task_access import public_benchmark
 
 #: Advisory lock class: one writer of stored groups' keys at a time, taken last.
@@ -41,7 +46,6 @@ def group_keys() -> sa.CompoundSelect[Any]:
         """Each group meeting *clauses*, with *key*."""
         return sa.select(RunGroup.group_id, key.label("key")).where(*clauses)
 
-    # A dataset group gets no shared key: only its submitter and operators list it.
     return sa.union_all(
         keyed(sa.literal("user:") + RunGroup.submitted_by),
         keyed(sa.literal(EVIDENCE_KEY), RunGroup.owner_only.is_(False)),
@@ -58,6 +62,11 @@ def group_keys() -> sa.CompoundSelect[Any]:
         ),
         # Every active account that is not an operator holds this key.
         keyed(sa.literal(OPEN_BENCHMARK_KEY), *shared, ~unapproved_group(), published),
+        # A dataset group's only shared key, held by its organization's members.
+        keyed(
+            sa.literal(MEMBER_KEY) + sa.cast(RunGroup.organization_id, sa.Text),
+            member_group(),
+        ),
     )
 
 

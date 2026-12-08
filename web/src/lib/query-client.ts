@@ -7,25 +7,43 @@ export function refusedAccess(error: unknown): boolean {
   return (error as { status?: unknown } | null)?.status === 403;
 }
 
-/** A read the server refuses with 403 drops its query's cached rows, so a viewer who lost access
- *  sees the failure view; a 401, a 5xx or a network failure keeps them until the next read. */
+/** The first part of every key a run, its trials or its group is cached under. */
+export const RUN_ROOTS: readonly unknown[] = [
+  "job", "job-logs", "runs", "trial", "prepared-display", "human-review-trial", "indexed-observability", "observability-traces",
+  "run-group", "run-groups", "run-group-cohort", "run-group-lineage", "run-group-retry-state", "analyze-candidates",
+];
+
+/** Whether the server refused a read of a run, which it does with 404, as for a run that is gone. */
+function refusedRun(error: unknown): boolean {
+  return refusedAccess(error) || (error as { status?: unknown } | null)?.status === 404;
+}
+
+/** A read the server refuses with 403, or a run's with 404, drops its query's cached rows, so a viewer who lost
+ *  access sees the failure view; a 401, a 5xx or a network failure keeps them until the next read. */
 function dropRefusedRows(error: Error, query: Query<unknown, unknown, unknown>): void {
-  if (refusedAccess(error) && query.state.data !== undefined) {
+  const refused = RUN_ROOTS.includes(query.queryKey[0]) ? refusedRun : refusedAccess;
+  if (refused(error) && query.state.data !== undefined) {
     query.setState({ data: undefined, dataUpdatedAt: 0 });
   }
 }
 
+/** One retry, but none of a *refused* read, so its rows go at once. */
+function retryUnless(refused: (error: unknown) => boolean) {
+  return /** Whether to send the read again. */ (failureCount: number, error: Error) => failureCount < 1 && !refused(error);
+}
+
 /** The tab's one query client: every page's reads share its cache and these defaults. */
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     queryCache: new QueryCache({ onError: dropRefusedRows }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,
         refetchOnWindowFocus: false,
-        retry: /** One retry, but none after a 403, so a refused read's rows go at once. */ (failureCount, error) =>
-          failureCount < 1 && !refusedAccess(error),
+        retry: retryUnless(refusedAccess),
       },
     },
   });
+  for (const root of RUN_ROOTS) client.setQueryDefaults([root], { retry: retryUnless(refusedRun) });
+  return client;
 }
