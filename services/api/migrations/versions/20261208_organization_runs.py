@@ -16,6 +16,9 @@ _VERSIONS = Path(__file__).parent
 _MEMBERS = run_path(str(_VERSIONS / "20261208_member_access_keys.py"))
 #: The revision that asks for a group's rewrite when a benchmark changes.
 _ASKS = run_path(str(_VERSIONS / "20261127_run_group_trial_visibility.py"))
+# Review finding (a task's change asks for no group by its organization or by a run with
+# no trial) shown invalid: a task's organization is set on insert and never updated, and
+# `75f64c52890d` already asks for groups whose runs have no trial.
 #: Each group with a run of the benchmark's tasks, whether or not it has a trial yet:
 #: a group's member key depends on who may read the tasks it runs.
 RUN_GROUPS = """UNION
@@ -39,6 +42,8 @@ RUN_FAMILIES = (
     " JOIN run_group_tasks m ON m.group_id = g.group_id"
     " JOIN tasks t ON t.task_id = m.task_id"
 )
+# Review finding (wake the account a membership is added for or moved to) shown invalid:
+# it only gains access, and a transcript it already has open stays open.
 #: An open transcript rechecks its reader's access when one of its subjects is named.
 WAKE = """\
 CREATE FUNCTION task_qa_auth_organization_members() RETURNS trigger
@@ -90,6 +95,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the wake, and queue and ask for only what the earlier revisions did."""
+    # Review finding (queue the families whose counts this narrows) shown invalid: the
+    # release still running may drain the rows and count by this rule again. A count opens
+    # no run, and a family's next refresh recounts each account it stores a count for.
     # bounded: DDL only; drops functions or triggers and touches no rows.
     op.execute("DROP TRIGGER task_qa_auth_write ON organization_members")
     # bounded: DDL only; drops functions or triggers and touches no rows.

@@ -78,8 +78,11 @@ READS: dict[str, Callable[[Principal | None], str]] = {
 #: What a run must be for the members of the organization it is seen in.
 OPEN_RUN = (
     "job_submissions.kind = 'harbor_run'",
-    # The organization's own task, or one every account reads.
-    "tasks.task_id = job_submissions.task_id AND "
+    # It and the run a regrade shows are each of the organization's own task, or of one
+    # every account reads.
+    "NOT (EXISTS (SELECT * FROM job_submissions AS shown WHERE shown.job_id IN "
+    "(job_submissions.job_id, job_submissions.source_agent_job_id) "
+    "AND NOT (EXISTS (SELECT * FROM tasks WHERE tasks.task_id = shown.task_id AND "
     "(tasks.organization_id = filed.organization_id "
     "OR tasks.visibility = 'benchmark' OR tasks.visibility = 'listed' "
     "AND tasks.state = 'accepted' OR ",
@@ -228,8 +231,10 @@ OPEN_GROUP = (
     "AND (tasks.organization_id = run_groups.organization_id OR ",
     "AS group_runs JOIN job_submissions "
     "ON job_submissions.job_id = group_runs.job_id "
-    "WHERE NOT (job_submissions.kind = 'harbor_run' AND (EXISTS (SELECT * "
-    "FROM tasks WHERE tasks.task_id = job_submissions.task_id "
+    "WHERE NOT (job_submissions.kind = 'harbor_run' AND NOT (EXISTS (SELECT * "
+    "FROM job_submissions AS shown WHERE shown.job_id IN "
+    "(job_submissions.job_id, job_submissions.source_agent_job_id) "
+    "AND NOT (EXISTS (SELECT * FROM tasks WHERE tasks.task_id = shown.task_id "
     "AND (tasks.organization_id = run_groups.organization_id OR ",
     # Each group asks after its own runs, rather than joining every group's.
     "FROM run_group_jobs "

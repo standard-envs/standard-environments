@@ -250,6 +250,9 @@ async def resolve_target(
         return round_row
     if spec.kind is AnalysisTarget.RUN_GROUP:
         group = await session.get(RunGroup, spec.group_id)
+        # Review finding (a member opens a teammate's group but cannot list its reports)
+        # shown invalid: private reports stay closed to members (STA-598), and a page
+        # whose list is refused draws no report and no Analyze button.
         if group is None or not (
             can_read_run_group(group, principal)
             or (shared_read and await may_read_shared_group(session, group, principal))

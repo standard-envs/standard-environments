@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read What stays closed in Runs members see against read_human_review after its counts changed. Other sections were not re-read."
   details: "Drops the sentence saying a review counts launches the member cannot open."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:19:33.386612Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run row of Runs members see against _open_run, and ran the old and new rule on real rows in a local database: a regrade whose agent ran a closed task opened to a teammate before, and does not now. Other sections were not re-read."
+  details: "A regrade opens to members only if the task of the run it grades is open to them too."

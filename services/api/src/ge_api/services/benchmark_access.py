@@ -254,11 +254,21 @@ def _open_task(task_id: Any, organization_id: Any) -> sa.ColumnElement[bool]:
 
 
 def _open_run(organization_id: Any) -> sa.ColumnElement[bool]:
-    """Whether the members of *organization_id* may read the selected run: it is of a
-    task open to them, and neither a draft nor a regrade of one."""
+    """Whether the members of *organization_id* may read the selected run: its task is
+    open to them, it ran no draft, and both hold for the run a regrade grades."""
+    # A regrade shows its agent's work, which may be on another version of the task.
+    shown = aliased(JobSubmission, name="shown")
+    shows_closed_task = (
+        sa.exists()
+        .where(
+            shown.job_id.in_((JobSubmission.job_id, JobSubmission.source_agent_job_id)),
+            ~_open_task(shown.task_id, organization_id),
+        )
+        .correlate_except(shown)
+    )
     return sa.and_(
         JobSubmission.kind == HARBOR_RUN_KIND,
-        _open_task(JobSubmission.task_id, organization_id),
+        ~shows_closed_task,
         ~ran_a_draft(JobSubmission.job_id),
         ~ran_a_draft(JobSubmission.source_agent_job_id),
     )

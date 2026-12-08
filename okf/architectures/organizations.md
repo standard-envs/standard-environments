@@ -255,7 +255,7 @@ Members of a `shared` organization read each other's runs there. The rule is in
 
 | Row | Opens to members while |
 | --- | --- |
-| Run: its page, logs, trials, trial files and live transcript | It goes by their organization. Its task is that organization's or public, and is not a generated task awaiting security review. It is not owner-only, a draft's run or a regrade of one |
+| Run: its page, logs, trials, trial files and live transcript | It goes by their organization. Its task is that organization's or public, and is not a generated task awaiting security review. It is not owner-only or a draft's run. A regrade shows the work of the run it grades, so that run's task must be open too, and it must not be a draft's run |
 | Run group | It is filed under their organization. It is not owner-only and runs no draft. Every task and run in it passes the row above. Its benchmark, if it has one, is public, or is the organization's and neither archived nor being deleted |
 
 **Which organization a run goes by.** A group's run goes by the group's organization, and so

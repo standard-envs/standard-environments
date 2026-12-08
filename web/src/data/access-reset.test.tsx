@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "@/lib/query-client";
 
 import { AccessReset } from "./access-reset";
+import { groupVerdictsQuery } from "./comparison-verdicts";
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import { queryKeys } from "./hooks";
 
@@ -46,6 +47,7 @@ const READS = [
   ["benchmark list", customBenchmarkKeys.organization("me", "acme")],
   ["run", queryKeys.trialTask("trial", "me")],
   ["run's group", ["run-group", "me", "group"]],
+  ["run group's verdicts", groupVerdictsQuery("me", "group").queryKey],
   ["run's log", ["job-logs", "me", "job", false]],
 ] as const;
 

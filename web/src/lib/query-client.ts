@@ -11,10 +11,13 @@ export function refusedAccess(error: unknown): boolean {
 export const RUN_ROOTS: readonly unknown[] = [
   "job", "job-logs", "runs", "trial", "prepared-display", "human-review-trial", "indexed-observability", "observability-traces",
   "run-group", "run-groups", "run-group-cohort", "run-group-lineage", "run-group-retry-state", "analyze-candidates",
+  "comparison-verdicts",
 ];
 
 /** Whether the server refused a read of a run, which it does with 404, as for a run that is gone. */
 function refusedRun(error: unknown): boolean {
+  // Review finding (a trial not ingested yet answers 404, which would wipe its page) shown invalid: a read that has not
+  // answered yet has no rows to drop, and one that answered and then answers 404 is of a run deleted or closed.
   return refusedAccess(error) || (error as { status?: unknown } | null)?.status === 404;
 }
 

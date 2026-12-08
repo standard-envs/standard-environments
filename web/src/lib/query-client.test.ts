@@ -2,6 +2,7 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
+import { groupVerdictsQuery } from "@/data/comparison-verdicts";
 import { DatasetRequestError } from "@/data/dataset-client";
 
 import { queryView } from "./page-reads";
@@ -42,6 +43,7 @@ describe("createQueryClient", () => {
 
   it.each([
     ["trial", undefined],
+    [groupVerdictsQuery("me", "group").queryKey[0], undefined],
     ["task", ["row"]],
   ])("takes a 404 as a refusal of a run's read and of no other (%s)", async (root, data) => {
     const state = await rereadFailing(createQueryClient(), [root, "a"], new ApiRequestError("no such", 404));
