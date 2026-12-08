@@ -1,6 +1,8 @@
 """Model-group settings, owner context and stored pages, without persisted rows."""
 
+import importlib
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import NamedTuple
 from unittest.mock import AsyncMock, Mock
@@ -35,6 +37,7 @@ from ge_api.services.leaderboard_scoring import (
 )
 
 DIGEST = "sha256:" + "b" * 64
+STAMP = datetime(2026, 1, 1, tzinfo=UTC)
 FIRST = UUID("00000000-0000-0000-0000-000000000001")
 SECOND = UUID("00000000-0000-0000-0000-000000000002")
 GROUP = UUID("00000000-0000-0000-0000-000000000004")
@@ -106,12 +109,16 @@ class Session:
     added: list[object] = field(default_factory=list)
     deleted: list[object] = field(default_factory=list)
     flushes: int = 0
-    asked: list[str] = field(default_factory=list)
+    asked: list[str | None] = field(default_factory=list)
 
     def _visible(self, sql: str | None, tables: set[str]) -> bool:
         """Whether the statement asks about the owner this session answers for; a
         statement whose owner bind cannot be read fails instead of answering nothing."""
-        if self.owner_id is None or "leaderboard_model_settings" not in tables:
+        if "leaderboard_model_settings" not in tables:
+            return True
+        if self.owner_id is None:
+            if self.saved:
+                raise AssertionError("a saved-settings read needs this fake's owner_id")
             return True
         if sql is None:
             raise AssertionError("the fake cannot read this statement's owner bind")
@@ -406,7 +413,7 @@ async def test_dataset_context_scopes_the_tasks_by_audience(
     assert [call[0] for call in called] == [expected]
     assert context.members is None
     assert [task.task_id for task in context.tasks] == [FIRST, SECOND]
-    assert "canonical_dataset_tasks" in session.asked[0]
+    assert "canonical_dataset_tasks" in (session.asked[0] or "")
     assert visibility.called is (kind == "custom")
 
 
@@ -649,8 +656,6 @@ WRITES = {
 
 def _patch_write(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
     """Patch the writes a save makes beside its own rows, returning the recorders."""
-    import importlib
-
     recorded: dict[str, object] = {}
     for name, module_name in WRITES.items():
         recorder = Mock() if name == "request_rebuilds" else AsyncMock()
@@ -702,7 +707,8 @@ async def test_write_creates_the_row_and_unstores_a_new_creator_setup(
     recorded["notify_comparison_definition"].assert_awaited_once()
     recorded["mark_setups"].assert_awaited_once()
     recorded["request_rebuilds"].assert_called_once()
-    assert saved.row is row and saved.groups == body.groups
+    assert saved.row is row
+    assert [group.name for group in saved.groups] == ["Model A"]
 
 
 async def test_write_moves_updates_and_deletes_the_stored_groups(
@@ -825,10 +831,10 @@ async def test_stored_page_answers_from_the_store_beside_its_flags(
 ) -> None:
     """The stored page is asked with this read's owner, flags, sort and window."""
     stored = SimpleNamespace(page={})
-    answer = SimpleNamespace(items=[])
+    page = SimpleNamespace(items=[])
     monkeypatch.setattr(subject, "scores_state", AsyncMock(return_value=(True, False)))
     monkeypatch.setattr(subject, "reads_stored_setup", AsyncMock(return_value=True))
-    from_store = AsyncMock(return_value=answer)
+    from_store = AsyncMock(return_value=page)
     monkeypatch.setattr(subject, "answer_from_store", from_store)
     session = Session(stored=[stored])
     got = await subject._stored_model_page(
@@ -839,7 +845,7 @@ async def test_stored_page_answers_from_the_store_beside_its_flags(
         offset=2,
         sort=("rank",),
     )
-    assert got is answer
+    assert got is page
     args, kwargs = from_store.await_args.args, from_store.await_args.kwargs
     assert args[1] is stored and args[2] is True
     assert args[3] is LeaderboardModelPage
@@ -976,8 +982,6 @@ def _patch_build(
     monkeypatch: pytest.MonkeyPatch, **answers: object
 ) -> dict[str, object]:
     """Patch the reads and writes a build makes beside its own rows."""
-    import importlib
-
     recorded: dict[str, object] = {}
     for name, module_name in BUILDS.items():
         recorder = AsyncMock(return_value=answers.get(name))
@@ -1147,7 +1151,7 @@ async def test_build_marks_a_benchmark_available_through_its_owner(
     )
     await build(session)
     assert recorded["build_model_setup"].await_args.args[3] is None
-    assert [sql for sql in session.asked if "get " in sql] == [
+    assert [sql for sql in session.asked if sql and sql.startswith("get ")] == [
         f"get CustomBenchmark {BENCHMARK}"
     ]
 
@@ -1168,6 +1172,7 @@ async def test_store_builds_and_stores_the_page_on_one_session(
     )
     session = Session()
     assert await subject.store_model_group_settings(session, _settings_row()) is True
+    assert subject.build_model_group_settings.await_args.args[1].id == SETTINGS
     assert stored == [session]
 
 
@@ -1211,7 +1216,7 @@ async def test_page_rows_come_from_the_folded_evidence_of_a_custom_creator(
         context.groups,
         None,
     )
-    context.row.computed_at = SETTINGS
+    context.row.computed_at = STAMP
     session = Session(built={"analyze_dataset_model_stats": True})
     page = await subject.model_group_page(session, context)
     evidence.assert_awaited_once_with(session, FIRST, USER, context.owner.principal)
