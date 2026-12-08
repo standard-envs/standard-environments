@@ -478,6 +478,7 @@ CLI reports and queues every model-list group with a live sign-in and no try at 
 version (an entry there, or a kept list whose `checked_version` names it).
 For public-catalog providers (OpenRouter), the pass also requests already-tried
 keys unless a request is pending or a try has completed since this startup.
+The start pass takes one database clock timestamp and reuses it across retries.
 A claim uses a fresh direct gateway instance for the key's account list,
 not the shared public list.
 A group refusal counts as a try only if it covers every live sign-in, so startup

@@ -160,7 +160,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    on grok-build, its models carrying no key) and that field is in no
    `tried_catalog_fields` it recorded, so one attempt covers every field. For
    public-catalog providers it also requests every already-listed live key
-   unless its request is pending or it was tried since this start pass began;
+   unless its request is pending or it was tried since this start pass began
+   (stamped once by the database clock and kept across retries);
    the last good account list remains selectable. It runs
    beside the drains, so none waits on it, and retries from one second, doubling with
    no ceiling, until it passes once; a baked CLI that reports no version fails it

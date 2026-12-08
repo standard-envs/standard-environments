@@ -724,7 +724,7 @@ reconnect, and calls the existing `list_cli_models` writer for one request at a 
 (`request_stale_cli_lists`, 2026-11-17) queues each model-list group the baked CLI
 has not yet tried, retrying until it passes once; no drain waits on it (2026-11-18).
 It also queues each public-provider key unless already pending or tried since the
-same start pass began (STA-230).
+same start pass began, using one database timestamp across retries (STA-230).
 SQL insert, delete and `requested` changes notify at commit; this covers credential
 registration and replacement, Refresh models, lease claims and completed results.
 The consumer waits without holding a database session. An empty queue has no timer;

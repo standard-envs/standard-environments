@@ -17,7 +17,7 @@ import signal
 import sys
 import time
 from collections.abc import Awaitable, Callable, Container, Iterable, Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from functools import partial
 from pathlib import Path
 from types import FrameType
@@ -845,10 +845,7 @@ async def serve(settings: WorkerSettings) -> None:
                         sessionmaker,
                         service.list_cli_models,
                         stop,
-                        start=partial(
-                            service.request_stale_cli_lists,
-                            started_at=datetime.now(UTC),
-                        ),
+                        start=service.request_stale_cli_lists,
                         lanes=settings.cli_model_listing_concurrency,
                     )
                 )

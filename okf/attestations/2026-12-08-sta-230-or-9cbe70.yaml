@@ -75,3 +75,31 @@
   status: pass
   method: "Read ADR-0012 listing-path passage against worker _read_sign_in and _list, credential_health and DirectOpenRouterGateway.list_models; the mock expired-key regression exercises the existing gateway refusal."
   details: "Pass derived credential health into the claim-local gateway, rather than assuming valid; reload the row when the secret ref changed."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:54:08.979298Z"
+  kind: reread
+  status: pass
+  method: "Read the startup passages against _start_pass, database_now and request_unlisted_groups; the mocked consumer test proves every retry receives the same DB timestamp. Source clock matches listing writes."
+  details: "Use one database-clock startup timestamp across retries instead of the process clock."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:54:08.979298Z"
+  kind: reread
+  status: pass
+  method: "Read the startup passages against _start_pass, database_now and request_unlisted_groups; the mocked consumer test proves every retry receives the same DB timestamp. Source clock matches listing writes."
+  details: "Use one database-clock startup timestamp across retries instead of the process clock."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:54:08.979298Z"
+  kind: reread
+  status: pass
+  method: "Read the startup passages against _start_pass, database_now and request_unlisted_groups; the mocked consumer test proves every retry receives the same DB timestamp. Source clock matches listing writes."
+  details: "Use one database-clock startup timestamp across retries instead of the process clock."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:54:09.963642Z"
+  kind: reread
+  status: pass
+  method: "Read the picker price freshness statement against AgentSelector.listingExpiresAt, model-search.ts full-list-only options, the 201-model regression and jobs.admit_own_key_price. No stale marking for stored prices."
+  details: "Clarify why the current review request to mark a stored listing stale is invalid: it removes models beyond the roster page; admission checks a live price."

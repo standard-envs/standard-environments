@@ -16,6 +16,7 @@ import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
     REFRESHABLE,
@@ -161,7 +162,7 @@ async def run_listing_consumer(
     sessions: async_sessionmaker[AsyncSession],
     list_pending: Callable[[], Awaitable[int]],
     stop: asyncio.Event,
-    start: Callable[[], Awaitable[int]] | None = None,
+    start: Callable[[datetime], Awaitable[int]] | None = None,
     lanes: int = 1,
 ) -> None:
     """Drain requests in `lanes` independent lanes on startup and reconnect, retaining
@@ -173,7 +174,7 @@ async def run_listing_consumer(
     tasks = (
         drains
         if start is None
-        else [*drains, asyncio.create_task(_start_pass(start, stop))]
+        else [*drains, asyncio.create_task(_start_pass(sessions, start, stop))]
     )
     try:
         await asyncio.gather(*drains)
@@ -236,13 +237,21 @@ async def _drain_lane(
             await _wait_for_listing_change(changed, stop, delay)
 
 
-async def _start_pass(start: Callable[[], Awaitable[int]], stop: asyncio.Event) -> None:
+async def _start_pass(
+    sessions: async_sessionmaker[AsyncSession],
+    start: Callable[[datetime], Awaitable[int]],
+    stop: asyncio.Event,
+) -> None:
     """Run `start` until it passes once, waiting 1, 2, 4 ... s after each failure with
     no ceiling (Code rule 12); no drain waits on it, so a failing CLI delays none."""
     backoff = 1.0
+    started_at: datetime | None = None
     while not stop.is_set():
         try:
-            await start()
+            if started_at is None:
+                async with sessions() as session:
+                    started_at = await database_now(session)
+            await start(started_at)
             return
         except Exception:  # noqa: BLE001 -- retry a failed start pass
             logger.exception("cli listing start pass failed; retrying")

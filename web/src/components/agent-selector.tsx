@@ -586,8 +586,8 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   if (deadlines.length === 0) return undefined;
   // Stored lists (including legacy responses with a past deadline) wait for a
   // listing or roster event rather than aging out on a timer.
-  // Review (PR 2552), shown invalid: it stays `fresh` as the API reports it; its
-  // prices are the last sync's, and admission lists live.
+  // Review (PR 2552, PR 3702), shown invalid: marking a stored list stale drops
+  // models beyond the roster page. Its prices are the last sync's; admission lists live.
   const earliest = Math.min(...deadlines);
   return earliest <= loadedAt ? undefined : earliest;
 }

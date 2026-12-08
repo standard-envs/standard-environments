@@ -8883,7 +8883,7 @@ class JobService:
                 limit=1,
             )
 
-    async def request_stale_cli_lists(self, *, started_at: datetime) -> int:
+    async def request_stale_cli_lists(self, started_at: datetime) -> int:
         """Queue missing lists and public-provider keys for this worker startup."""
         settings = self._services.settings
         if not self.cli_model_listing_enabled:
