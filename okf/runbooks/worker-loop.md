@@ -822,14 +822,15 @@ happen while still globally paced is recorded as
 `_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
 
 A paused GCP Batch agent that has confirmed release of its unused reservation frees its
-shared VM slot. The runner stores the parked state in its handle. It stays out of the
+shared VM slot. The runner stores the parked state in its handle, and that commit wakes the
+dispatcher, so a job waiting for the slot is admitted. It stays out of the
 held-head placement queue and has no due time. The Pause and Resume commits signal
 the dispatcher. Its full pass compares the stored Batch handle with the group's
 pause state in job-ID pages. Each page's read closes before signaling, and a
 failed signal leaves later pages eligible for that pass. The worker records the
 pause timestamp it acted on, and a successful
-Resume clears the park. The deployment reconcile's existing dispatcher wake recovers
-a missed signal. Resume reacquires a slot through the normal preparation path.
+Resume clears the park. The deployment reconcile's dispatcher wake (every 300 s by
+default) recovers a missed notice. Resume reacquires a slot through the normal preparation path.
 
 When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
 creates an unbound Batch job to wait SCHEDULED (ticket 183, removing
@@ -1434,9 +1435,8 @@ An unarmed successor inherits any later delivery deadline; an armed one keeps it
 own delivery deadline. A preparation failure, successful pin or identity change commits an owed
 handoff; the dispatcher's start or wake pass drains it and arms an unarmed head
 before due delivery. A busy group or locked head keeps its asks while other groups
-proceed; a successful release wakes the dispatcher after commit. Its existing reconcile wake
-recovers a lost signal; under default settings it runs every 30 s (three 10 s ticks).
-Its interval follows the reconcile tick: with a 60 s shortest row, it runs every 60 s.
+proceed; a successful release notifies the dispatcher in its own commit. The reconcile's wake
+recovers a lost notice, once per reconcile period (300 s by default, never under 60 s).
 An ordinary cancellation transfers the timer without an extra probe.
 After a crash the committed ask arms an unarmed successor on a dispatcher pass; a departure
 without an ask relies on startup recovery.

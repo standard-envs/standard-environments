@@ -54,7 +54,7 @@ class JobDispatcherWorkflow:
             workflow.deprecate_patch(patch)
         while True:
             self._woken = False
-            # The reconcile's `dispatcher-wake` row replaces the 30 s fallback pass.
+            # A commit's notice, or the reconcile's `wake`, replaced the 30 s pass.
             wake_only = workflow.patched("reconcile-wake-v1")
             if not wake_only and not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)

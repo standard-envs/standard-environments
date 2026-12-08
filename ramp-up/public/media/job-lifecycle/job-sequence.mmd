@@ -7,7 +7,7 @@ sequenceDiagram
     participant S as JobService (activities)
     participant R as JobRunner (docker or gcpbatch)
     API->>DB: INSERT status=pending, workflow_run_id NULL
-    API-->>D: signal wake (after_commit listener)
+    API-->>D: signal wake (NOTIFY on commit)
     D->>S: dispatch_start_workflows
     S->>J: start_workflow id=job-ID, USE_EXISTING
     J->>S: job_bind

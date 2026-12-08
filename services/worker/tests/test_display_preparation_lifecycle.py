@@ -153,6 +153,7 @@ async def lifecycle(monkeypatch, tmp_path):
     state.listener_factory = Mock(return_value=state.listener)
     monkeypatch.setattr(main, "TaskShareAuthorizationListener", state.listener_factory)
     state.consumer = AsyncMock(side_effect=prepare)
+    state.wake_dispatcher = AsyncMock()
 
     state.trace_refresh = AsyncMock(return_value={})
     state.project_queued = AsyncMock(return_value=0)
@@ -180,7 +181,6 @@ async def lifecycle(monkeypatch, tmp_path):
         "connect_temporal",
         AsyncMock(return_value=SimpleNamespace(start_workflow=AsyncMock())),
     )
-    monkeypatch.setattr(main, "set_dispatcher_waker", Mock())
     for name in (
         "JobActivities",
         "RepoImportActivities",
@@ -191,7 +191,10 @@ async def lifecycle(monkeypatch, tmp_path):
             main,
             name,
             lambda *_args, **_kwargs: SimpleNamespace(
-                all=lambda: [], wake=Mock(), wake_task_qa=Mock()
+                all=lambda: [],
+                wake=Mock(),
+                wake_dispatcher=state.wake_dispatcher,
+                wake_task_qa=Mock(),
             ),
         )
     monkeypatch.setattr(main, "github_app_config", lambda *_: None)
@@ -1057,6 +1060,34 @@ async def test_deadline_and_follow_consumers_are_served_by_the_control_worker(
         await asyncio.gather(running, return_exceptions=True)
 
 
+@pytest.mark.parametrize(("scope", "wakes"), [("control", True), ("shared", False)])
+async def test_only_the_control_worker_wakes_the_dispatcher(lifecycle, scope, wakes):
+    """A control worker wakes its dispatcher at start and on its deployment's notice."""
+    lifecycle.settings.serves = [scope]
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        for notices in range(2):
+            for _ in range(20):
+                await asyncio.sleep(0)
+            assert lifecycle.wake_dispatcher.await_count == (notices + 1) * wakes
+            main.worker_wakes.receive(
+                None,
+                0,
+                main.QUEUE_CHANNEL,
+                f"queue:dispatcher:{main.get_settings().deployment}",
+            )
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
 @pytest.mark.parametrize(("scope", "starts"), [("control", True), ("shared", False)])
 async def test_comparison_asks_are_served_by_the_control_worker(
     lifecycle, monkeypatch, scope, starts
@@ -1424,7 +1455,12 @@ async def test_only_a_control_worker_runs_expiring_sessions_start_pass(
     )
     start_pass = Mock()
     monkeypatch.setattr(main, "wake_expiring_sessions_beside", start_pass)
-    jobs = SimpleNamespace(all=lambda: [], wake=Mock(), wake_task_qa=Mock())
+    jobs = SimpleNamespace(
+        all=lambda: [],
+        wake=Mock(),
+        wake_dispatcher=AsyncMock(),
+        wake_task_qa=Mock(),
+    )
     monkeypatch.setattr(main, "JobActivities", lambda *_args, **_kwargs: jobs)
     running = asyncio.create_task(main.run())
     try:

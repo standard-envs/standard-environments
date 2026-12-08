@@ -49,7 +49,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.session import wake_dispatcher, wake_dispatcher_on_commit
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
     GatewayLoginModel,
@@ -1089,9 +1089,9 @@ def _credential_analysis_cancellation(
     )
 
 
-async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) -> bool:
+async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) -> None:
     """After a committed revocation, mark and cancel its queued runs that no other
-    transaction holds; True when this commit asked for a dispatcher pass."""
+    transaction holds."""
     try:
         async with AsyncSession(engine) as session, session.begin():
             await session.execute(sa.text("SET LOCAL lock_timeout = '2s'"))
@@ -1108,18 +1108,19 @@ async def _cut_runs(engine: AsyncEngine, credential_id: UUID, moment: datetime) 
                 .with_for_update(skip_locked=True, key_share=True)
             )
             match = Analysis.analysis_id.in_(free.all())
-            marked = await mark_access_looks(session, runs=match)
+            await mark_access_looks(session, runs=match)
             await session.execute(
                 _credential_analysis_cancellation(credential_id, moment).where(match)
             )
-        return marked
     except Exception as exc:  # noqa: BLE001 -- the revocation is committed: never raise
+        # Review finding shown invalid: a wake here finds no work. A pass takes
+        # unstarted runs, whose insert woke it, and rows with a `look_at`, which this
+        # rolled back; the reconcile's `mark_revoked_runs` stops the rest.
         logger.warning(
             "runs on revoked credential %s not cancelled: %s",
             credential_id,
             type(exc).__name__,
         )
-        return False
 
 
 async def _persist_revocation(
@@ -1184,8 +1185,7 @@ async def _persist_revocation(
     # waiting for a submission. A run queued after `_cut_runs` reads starts nothing:
     # its launch reads this committed revocation and refuses, as
     # `test_a_queued_run_a_revoke_skipped_is_refused_at_launch` shows.
-    if not await _cut_runs(bind, credential_id, moment):
-        wake_dispatcher()
+    await _cut_runs(bind, credential_id, moment)
     start_gateway_cleanup()
     return True, persisted
 

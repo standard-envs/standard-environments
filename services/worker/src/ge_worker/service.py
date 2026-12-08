@@ -933,6 +933,13 @@ def _deadline_now() -> datetime:
     return _LOOK_BEGAN.get() or datetime.now(UTC)
 
 
+def _wake_if_no_vm(session: AsyncSession, handle: RunHandle) -> None:
+    """Wake the dispatcher for a run that moved to holding no VM: the VM limit counts
+    its handle, which no trigger reads."""
+    if handle.placement_held or handle.parked_for_pause:
+        wake_dispatcher_on_commit(session.sync_session)
+
+
 def _preparation_due(job: JobSubmission) -> datetime | None:
     """When a running row's runner-image wait expires, or an earlier time it already
     waits for; None for a VM slot wait or a deadline spent when the look began."""
@@ -3127,6 +3134,7 @@ class JobService:
             external_ref=handle.external_ref,
             output_dir=str(handle.output_dir) if handle.output_dir else None,
         )
+        _wake_if_no_vm(session, handle)
         await self._record_provider_metadata(job)
         # A request can commit while runner.submit is in flight. Persist the
         # handle first, then observe that intent and let this owning worker
@@ -4567,8 +4575,8 @@ class JobService:
             .values(token_id=None, judge_token_id=None)
         )
         # Review finding shown invalid: a resume landing before this hand-back commits
-        # only waits for the dispatcher's batched 30 s pass (Code rule 10); it is never
-        # stranded, because readiness re-reads the cleared pause on that pass.
+        # is never stranded: this commit wakes the dispatcher, whose pass re-reads the
+        # cleared pause.
         await store.defer_unstarted_launch(session, job, error=None, retry_in_seconds=0)
         return True
 
@@ -4688,6 +4696,7 @@ class JobService:
             external_ref=durable.external_ref,
             output_dir=str(durable.output_dir) if durable.output_dir else None,
         )
+        _wake_if_no_vm(session, durable)
         await self.poll(session, job, finish=False)
         return True
 
@@ -6538,6 +6547,9 @@ class JobService:
                 f"job {job.job_id} changed before preparation checkpoint"
             )
         current.external_ref = external_ref
+        if preparing and external_ref != previous_ref:
+            # A run waiting for its image leaves the VM limit; its look finds no move.
+            wake_dispatcher_on_commit(session.sync_session)
         if preparing and current.runner_image_started_at is None:
             current.runner_image_started_at = datetime.now(UTC)
         await session.flush()
@@ -6689,6 +6701,7 @@ class JobService:
         if current.external_ref and current.external_ref != job.external_ref:
             job.external_ref = current.external_ref
             await self._record_provider_metadata(job)
+            _wake_if_no_vm(session, current)
             if current.parked_for_pause:
                 await queue_parked_batch_trial(session, job.job_id)
         if current.status in (RunStatus.PENDING, RunStatus.RUNNING):
@@ -7120,6 +7133,9 @@ class JobService:
                 )
                 .values(due_at=due)
             )
+            if look.until_available:
+                # It may have passed since the caller read it, and a past one is silent.
+                wake_dispatcher_on_commit(session.sync_session)
             await session.commit()
 
     async def prepare(self, job_id: UUID, run_id: str) -> float | None:
@@ -7680,7 +7696,7 @@ class JobService:
             if not await self._lock_held_preparation_group(
                 session, group, try_only=True
             ):
-                # Rollback or crash relies on the 30 s reconcile wake.
+                # Rollback or crash relies on the reconcile's wake.
                 return 0, True
             asks = list(
                 await session.scalars(
@@ -7706,7 +7722,7 @@ class JobService:
                 if head is None:
                     if await self._held_group_head(session, group) != head_id:
                         continue
-                    # A rollback or crash relies on the 30 s reconcile wake.
+                    # A rollback or crash relies on the reconcile's wake.
                     return 0, True
                 if await self._held_group_head(session, group) != head_id:
                     continue
@@ -7929,7 +7945,7 @@ class JobService:
                 return
             row.due_at = handle.next_look_at or _preparation_due(row)
             # Review note: not `due_at <= now`, a busy loop while a Batch cancel pends.
-            # A due time passing after this check waits for the 30 s `dispatcher-wake`.
+            # One passing after this check still notifies: its trigger reads `now()`.
             if row.due_at and _deadline_now() <= row.due_at <= datetime.now(UTC):
                 wake_dispatcher_on_commit(session.sync_session)
             released = row.placement_held_at is not None and not handle.placement_held

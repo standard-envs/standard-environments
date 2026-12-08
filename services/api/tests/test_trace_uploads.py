@@ -22,10 +22,8 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.schema import CreateTable
 
-from ge_api.db.session import dispatch_wakes
 from ge_api.db.tables import (
     TraceFolder,
-    TraceGroup,
     TraceSource,
     UploadSession,
     UploadSessionFile,
@@ -281,13 +279,6 @@ async def test_lab_role_refused_403_on_every_task_upload_operation() -> None:
         await finalize(session, storage, LAB_USER, SESSION_ID, key_prefix="ge-sk-")
     with pytest.raises(UploadForbidden):
         await close_session(session, storage, LAB_USER, SESSION_ID)
-
-
-def test_dispatch_wakes_registers_trace_group_status() -> None:
-    """Step 5 conversion wakes through `dispatch_wakes()` on `TraceGroup.status`."""
-    wakes = dispatch_wakes()
-    assert TraceGroup in wakes
-    assert wakes[TraceGroup] == frozenset({"status"})
 
 
 def test_upload_session_create_validates_kind_and_folder_exclusivity() -> None:

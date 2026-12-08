@@ -29,11 +29,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from ge_api.db.background import stop_beside
-from ge_api.db.session import (
-    dispose_engine,
-    get_sessionmaker,
-    set_dispatcher_waker,
-)
+from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
 from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
@@ -86,6 +82,7 @@ from ge_worker.control_lease import (
     ControlLeaseLost,
     acquire_control_lease,
 )
+from ge_worker.dispatcher_wakes import dispatcher_wakes
 from ge_worker.gateway_cleanup import GatewayCleanupActivities
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.local_supervisors import start_local_supervisors
@@ -540,10 +537,6 @@ async def serve(settings: WorkerSettings) -> None:
         service = JobService(sessionmaker, services, settings, control_lease=lease)
         await service.publish_runner_policy()
         client = await connect_temporal(temporal)
-        # Rows this process adds or changes (retries, releases) wake the dispatcher.
-        set_dispatcher_waker(
-            TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher
-        )
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(temporal, client=client).start_analyze_rebuild
         )
@@ -734,6 +727,15 @@ async def serve(settings: WorkerSettings) -> None:
                         stop,
                         service._lane_output_storage,
                         evidence,
+                    )
+                )
+                if "control" in queues
+                else None
+            )
+            dispatcher = (
+                asyncio.create_task(
+                    dispatcher_wakes(
+                        activities.wake_dispatcher, get_settings().deployment, stop
                     )
                 )
                 if "control" in queues
@@ -1008,6 +1010,7 @@ async def serve(settings: WorkerSettings) -> None:
                 name: task
                 for name, task in (
                     ("display preparation", preparation),
+                    ("dispatcher wake", dispatcher),
                     ("cli listing", listings),
                     ("run group summary", summaries),
                     ("campaign follow", follows),

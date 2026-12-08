@@ -2342,7 +2342,7 @@ at finalize (D4 masks traces at conversion) and returns `TraceGroupRead` after
 inserting an `uploaded` `trace_groups` row; `kind: "task"` continues to run
 `member_scan` and `check_upload_secrets` and returns `BundleIngestResponse`.
 See `okf/architectures/trace-data.md` for trace layout validation and
-`dispatch_wakes()` wake details.
+the notice that wakes the dispatcher.
 
 The API runs `se push`'s credential check (`ge_core.secret_scan`, shared with the CLI) on
 what it stored, before anything indexes it (`services/upload_secrets.py`). `POST /bundles`

@@ -36,7 +36,6 @@ from ge_api.db.background import run_beside, stop_beside
 from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
-    set_dispatcher_waker,
 )
 from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
@@ -398,9 +397,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         site_counts.start()
         await catalog_search.start()
 
-        set_dispatcher_waker(
-            TemporalDatasetWorkflowClient(core_settings.job_temporal).wake_dispatcher
-        )
         set_rebuild_starter(
             TemporalDatasetWorkflowClient(
                 core_settings.job_temporal
@@ -444,7 +440,6 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         cpu_line.set()
         await studio_control_router.stop_loads(app)
-        set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)
         set_gateway_cleanup_starter(None)

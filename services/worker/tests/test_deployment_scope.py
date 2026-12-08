@@ -3,43 +3,23 @@ their own job rows: dispatcher, sweeps and host-lane admission alike."""
 
 from __future__ import annotations
 
-from temporalio.service import RPCError, RPCStatusCode
+from types import SimpleNamespace
 
-from ge_core.config import TemporalSettings
 from ge_worker.activities import JobActivities
 
-HOST_QUEUE = "ge-runs-local-test"
 LOCAL = "local-djb"
 
 
 class RecordingClient:
-    """Records starts and signals; every workflow it is asked about is gone."""
+    """Records each signal-with-start, as the workflow and the signal it carried."""
 
     def __init__(self) -> None:
-        self.started: list[str] = []
-        self.signalled: list[str] = []
+        """Start with nothing recorded."""
+        self.started: list[tuple[str, object]] = []
 
     async def start_workflow(self, _workflow: str, _arg: object, **kwargs: object):
-        self.started.append(str(kwargs["id"]))
-
-    def get_workflow_handle(self, workflow_id: str) -> _Handle:
-        return _Handle(self, workflow_id)
-
-
-class _Handle:
-    def __init__(self, client: RecordingClient, workflow_id: str) -> None:
-        self._client = client
-        self._id = workflow_id
-
-    async def signal(self, _name: str) -> None:
-        self._client.signalled.append(self._id)
-
-    async def describe(self) -> None:
-        raise RPCError("workflow not found", RPCStatusCode.NOT_FOUND, b"")
-
-
-def _activities(service, client: RecordingClient) -> JobActivities:
-    return JobActivities(service, client, TemporalSettings(), host_queue=HOST_QUEUE)  # type: ignore[arg-type]
+        """Record the workflow id and its start signal."""
+        self.started.append((str(kwargs["id"]), kwargs["start_signal"]))
 
 
 def test_each_deployment_gets_its_own_queues_and_dispatcher() -> None:
@@ -58,13 +38,18 @@ def test_each_deployment_gets_its_own_queues_and_dispatcher() -> None:
     assert mine.control_task_queue == f"ge-runs-control.{LOCAL}"
 
 
-async def test_a_row_change_wakes_only_this_deployments_dispatcher() -> None:
-    from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+async def test_a_wake_reaches_only_this_deployments_dispatcher() -> None:
+    """The wake signals this deployment's dispatcher, and starts it when none runs."""
     from ge_core.config import Settings
 
     client = RecordingClient()
-    temporal = Settings(deployment_name=LOCAL).job_temporal
+    activities = JobActivities(
+        SimpleNamespace(heartbeat_seconds=120.0),  # type: ignore[arg-type]
+        client,  # type: ignore[arg-type]
+        Settings(deployment_name=LOCAL).job_temporal,
+        host_queue=None,
+    )
 
-    await TemporalDatasetWorkflowClient(temporal, client=client).wake_dispatcher()  # type: ignore[arg-type]
+    await activities.wake_dispatcher()
 
-    assert client.signalled == [f"job-dispatcher.{LOCAL}"]
+    assert client.started == [(f"job-dispatcher.{LOCAL}", "wake")]

@@ -23,9 +23,9 @@ _RETIRED_ACTIONS = ("HousekeepingWorkflow", _WORKFLOW)
 #: Workflow types no worker registers any longer: startup ends the executions a release
 #: left open on its queue (`AnalyzeBoardFollowWorkflow`, 2026-11-12).
 _RETIRED_WORKFLOWS = ("AnalyzeBoardFollowWorkflow",)
-#: How often a tick signals the dispatcher, which holds no timer: a lost wake costs at
-#: most this long.
-DISPATCHER_NUDGE = timedelta(seconds=30)
+#: The row whose period also signals the dispatcher, which holds no timer: a lost wake
+#: costs at most that long.
+_RECONCILE = "remote-lane-reconcile"
 #: The existing retry interval for a runner-image hold or its failed wake.
 HELD_PREPARATION_RETRY = timedelta(seconds=30)
 
@@ -75,7 +75,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         # Single bounded reconcile per deployment (Code rule 10); at interval 0 it keeps
         # running every 300 s for local and control recovery while skipping remote scans
         Sweep(
-            "remote-lane-reconcile",
+            _RECONCILE,
             reconcile,
             "reconcile_remote_lanes",
             Kind.OWN_EVENT | Kind.OUTSIDE_SYSTEM,
@@ -106,10 +106,8 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
 
 
 def tick(rows: tuple[Sweep, ...]) -> timedelta:
-    """The finest row or dispatcher nudge, never under Temporal's one second."""
-    return max(
-        min(min(row.every for row in rows), DISPATCHER_NUDGE), timedelta(seconds=1)
-    )
+    """The finest row, never under Temporal's one second."""
+    return max(min(row.every for row in rows), timedelta(seconds=1))
 
 
 def reconcile_input(
@@ -120,18 +118,18 @@ def reconcile_input(
 ) -> ReconcileInput:
     """Each row as a tick count, rounded down so it never runs less often than asked."""
     seconds = tick(rows).total_seconds()
+    ticks = {
+        row.schedule_id: max(1, int(row.every.total_seconds() // seconds))
+        for row in rows
+    }
     return ReconcileInput(
         tick_seconds=seconds,
         deployment=deployment,
         heartbeat_seconds=heartbeat_seconds,
         dispatcher_id=dispatcher_id,
-        wake_every_ticks=max(1, int(DISPATCHER_NUDGE.total_seconds() // seconds)),
+        wake_every_ticks=ticks[_RECONCILE],
         rows=[
-            ReconcileRow(
-                row.schedule_id,
-                max(1, int(row.every.total_seconds() // seconds)),
-                row.method,
-            )
+            ReconcileRow(row.schedule_id, ticks[row.schedule_id], row.method)
             for row in rows
         ],
     )

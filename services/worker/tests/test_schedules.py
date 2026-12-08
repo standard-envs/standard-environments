@@ -168,7 +168,7 @@ async def test_startup_deletes_the_per_row_schedules_and_runs_one_reconcile_loop
     assert second.status == WorkflowExecutionStatus.RUNNING
     assert second.workflow_type == "ReconcileWorkflow"
     started = (await _configs(temporal.client, "reconcile.prod"))[0]
-    assert started["tick_seconds"] == 30 and started["dispatcher_id"] == DISPATCHER
+    assert started["tick_seconds"] == 300 and started["dispatcher_id"] == DISPATCHER
 
 
 async def test_the_tick_schedule_of_the_previous_design_is_deleted_too(
@@ -241,7 +241,7 @@ async def test_poll_interval_does_not_change_the_reconcile_tick(
         )
 
     configs = await _configs(temporal.client, "reconcile.prod")
-    assert [c["tick_seconds"] for c in configs] == [30, 30, 30]
+    assert [c["tick_seconds"] for c in configs] == [300, 300, 300]
     handle = temporal.client.get_workflow_handle("reconcile.prod")
     assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
@@ -601,7 +601,10 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         "transaction holds"
     ) in note
     assert "Neither cancel is limited to the writer's deployment" in note
-    assert "that deployment's next dispatcher pass (nudged every 30 s) wakes it" in note
+    assert (
+        "the same commit notifies that deployment's dispatcher, whose pass wakes it"
+        in note
+    )
     assert (
         "now `remote-lane-reconcile` runs local recovery (marking and waking its own "
         "revoked plugin runs and Task QA chats) as an isolated step before live "

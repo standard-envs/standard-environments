@@ -766,7 +766,7 @@ class JobActivities:
     # -- scheduled housekeeping -------------------------------------------------
 
     async def wake_dispatcher(self) -> None:
-        """Nudge the dispatcher, starting it if gone: the recovery for a lost wake."""
+        """Wake the dispatcher, starting it if gone."""
         await start_dispatcher(
             self._client, self._temporal, self._service.heartbeat_seconds, wake=True
         )

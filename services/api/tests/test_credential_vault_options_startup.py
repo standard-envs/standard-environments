@@ -67,7 +67,6 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     monkeypatch.setattr(main_module, "cancel_live_report", AsyncMock())
     monkeypatch.setattr(main_module, "dispose_engine", AsyncMock())
     for setter in (
-        "set_dispatcher_waker",
         "set_rebuild_starter",
         "set_score_drain_starter",
         "set_gateway_cleanup_starter",

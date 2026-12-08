@@ -1186,9 +1186,10 @@ next look fails the preparation. A look that has waited on a runner build, or on
 read after one, judges by the clock instead, so a spent deadline fails the preparation in
 that look. A look that begins after the deadline writes none, and a row waiting for a VM slot gets none. A due time
 that passes during a look, before `_arm_poll` checks it, asks for a dispatcher pass, so the
-next look follows at once. One that passes after that check, or was already past when the
-look began (a spent budget while a Batch cancel is pending), asks for no pass; the next pass
-picks it up, at latest on the 30 s `dispatcher-wake` row.
+next look follows at once. One that passes after that check notifies the dispatcher through
+the row's trigger, which compares it with the start of the transaction. One already past when
+the look began (a spent budget while a Batch cancel is pending) asks for no pass; the next pass
+picks it up, at latest on the reconcile's wake (300 s by default).
 `RunHandle.placement_held` marks a phase holding no live Batch job, waiting for capacity or
 a runner image, including a zone hop that still carries its ended job's name until the next
 job exists; no event can wake such a phase, so each `remote-lane-reconcile` pass's
