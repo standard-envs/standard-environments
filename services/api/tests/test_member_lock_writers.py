@@ -276,7 +276,10 @@ def _scanned() -> list[str]:
     return sorted(
         marked
         | {
-            next((m for m in modules if name.startswith(f"{m}.")), name)
+            next(
+                (m for m in modules if name.startswith(f"{m}.")),
+                name.rpartition(".")[0],
+            )
             for name in COVERED
         }
     )
@@ -550,7 +553,8 @@ def _unlocked(
 def test_every_trigger_source_writer_names_its_lock(module: str) -> None:
     """Each service write to a member-trigger source table is registered, and a call the
     registry names comes before it in its transaction."""
-    text = SERVICES.joinpath(*module.split(".")).with_suffix(".py").read_text()
+    path = SERVICES.joinpath(*module.split(".")).with_suffix(".py")
+    text = path.read_text() if path.exists() else ""
     marked = _MARKED.search(text)
     writes, functions = _scan(ast.parse(text), module) if marked else ({}, {})
     assert set(writes) == {name for name in COVERED if name.startswith(f"{module}.")}
@@ -561,6 +565,18 @@ def test_every_trigger_source_writer_names_its_lock(module: str) -> None:
         and (lines := _unlocked(functions[name], cover, writes[name]))
     }
     assert late == {}
+
+
+def test_a_registered_writer_whose_file_is_gone_fails_its_modules_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `COVERED` writer whose module file is gone still gets that module's case, which
+    fails naming the writer, as the registry-wide compare did."""
+    monkeypatch.setitem(globals(), "SERVICES", tmp_path)
+    monkeypatch.setitem(globals(), "COVERED", {"gone.writer": "lock_task_writes"})
+    assert _scanned() == ["gone"]
+    with pytest.raises(AssertionError, match="gone.writer"):
+        test_every_trigger_source_writer_names_its_lock("gone")
 
 
 def _calls(spellings: Collection[str], node: ast.AST) -> bool:

@@ -18,7 +18,7 @@ def plain():
 """
 
 
-def test_marked_lines_are_numbered_as_ast_numbers_them():
+def test_marked_lines_are_numbered_as_ast_numbers_them() -> None:
     """Each line holding the token carries the number `ast` gives the name on it."""
     tree = ast.parse(SOURCE)
     named = [
@@ -27,7 +27,7 @@ def test_marked_lines_are_numbered_as_ast_numbers_them():
     assert marked_lines(SOURCE, "lock") == sorted(named) == [3, 9]
 
 
-def test_a_node_spans_a_mark_on_its_decorator_or_last_line():
+def test_a_node_spans_a_mark_on_its_decorator_or_last_line() -> None:
     """A def is visited for a mark on its decorator or its last line and not for one
     outside it; the module, which has no position, always is."""
     tree = ast.parse(SOURCE)
