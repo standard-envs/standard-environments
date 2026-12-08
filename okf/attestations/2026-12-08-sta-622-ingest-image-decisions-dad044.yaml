@@ -1,0 +1,7 @@
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "agent5/sta-622"
+  at: "2026-12-08T10:21:51.457252Z"
+  kind: reread
+  status: pass
+  method: "Read the legacy import compatibility paragraph against _ingest_one_task, _declared_images and _link_images and the new mocked image tests; other sections were not reverified."
+  details: "Added tests for image role discovery, unresolved and existing links, and cache behavior; database execution and real image resolution were not exercised."
