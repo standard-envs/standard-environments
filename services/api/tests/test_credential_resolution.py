@@ -572,6 +572,7 @@ async def test_a_gateway_key_is_read_locked_and_stamped(
         (OPENAI, OAUTH, {}, None, "^gateway credential is not runnable$"),
         (OPENAI, API_KEY, {"revoked_at": NOW}, None, "is not runnable$"),
     ],
+    ids=["replaced-key", "no-own-key-route", "sign-in", "revoked-key"],
 )
 async def test_a_gateway_refuses_a_key_it_cannot_route(
     store: LocalFileSecretStore,
