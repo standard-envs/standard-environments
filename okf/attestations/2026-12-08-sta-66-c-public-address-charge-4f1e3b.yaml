@@ -19,3 +19,10 @@
   status: pass
   method: "Scoped to the one-line change in gcp_batch_runner.py (_launch_record copies request.external_ip onto the LaunchRecord). Read item 1 of the lifecycle (line 140, which describes GcpBatchSettings.external_ip and the VM's public address) and the RunnerLaunchMetering paragraph (lines 1015 to 1017) against that change and against GcpBatchSettings.external_ip; both stay accurate, and one sentence was added to line 140. Searched the whole note for external_ip, public address, LaunchRecord and _launch_record: the other matches concern a task's egress policy. The rest of the note was not read."
   details: "One sentence added: the compute usage books price the VM's public address as one more part of the estimate."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-66-c-public-address-charge"
+  at: "2026-12-08T22:40:25.186625Z"
+  kind: reread
+  status: pass
+  method: "Scoped to the last sentence of lifecycle item 1 (the VM's public address). Read it against pricing._parts and _rate_with_ids, where the address is an optional part that is skipped when no price row matches. The rest of the note was not re-read."
+  details: "Says the address is in the estimate only once its price is stored."
