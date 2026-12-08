@@ -180,3 +180,10 @@
   status: pass
   method: "Read the purge-check sentences of the shared-row paragraph against _purged_for_members and its two callers in run_group_visibility.py. The rest was not re-read."
   details: "The purge check is now its own read, and asks the members' rule only of a group that holds a purged run."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T17:47:20.512153Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentence on a round's samples against _open_coverage and _open_slots in human_review_access.py and _moving_fields in human_review_preparation.py. The rest was not re-read."
+  details: "A sample whose slot now holds a run closed to the reader counts as eligible."
