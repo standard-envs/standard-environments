@@ -197,8 +197,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   response; `web/src/data/live-refused-reads.test.tsx` checks that each read it lists puts the
   refusal status on its error and is not asked again on a heartbeat. On every page, a 403 on any read also drops the rows that query had
   cached, and the read is not retried (`createQueryClient` in `web/src/lib/query-client.ts`).
-  A 404 does the same for a read of a run, its trials or its group (`RUN_ROOTS`, 2026-12-08),
-  because that is how the API refuses one.
+  A 404 does the same for a re-read of a run, its trials or its group (`RUN_ROOTS`, 2026-12-08),
+  because that is how the API refuses one. A first read that answers 404 is retried once.
   A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
   key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
   cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept

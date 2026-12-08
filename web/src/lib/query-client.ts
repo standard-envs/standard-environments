@@ -7,6 +7,8 @@ export function refusedAccess(error: unknown): boolean {
   return (error as { status?: unknown } | null)?.status === 403;
 }
 
+// Review finding (add the review reader and its documents) shown invalid: they open only to benchmark Edit or the
+// group's submitter, who need no organization to read them, and dropping an open review's rows loses its typed notes.
 /** The first part of every key a run, its trials or its group is cached under. */
 export const RUN_ROOTS: readonly unknown[] = [
   "job", "job-logs", "runs", "trial", "prepared-display", "human-review-trial", "indexed-observability", "observability-traces",
@@ -47,6 +49,10 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
-  for (const root of RUN_ROOTS) client.setQueryDefaults([root], { retry: retryUnless(refusedRun) });
+  for (const root of RUN_ROOTS) {
+    /** Whether a read that had rows is running: its 404 drops them at once, while a first read's is sent again. */
+    const rereading = () => client.isFetching({ queryKey: [root], predicate: (query) => query.state.data !== undefined }) > 0;
+    client.setQueryDefaults([root], { retry: retryUnless((error) => refusedAccess(error) || (refusedRun(error) && rereading())) });
+  }
   return client;
 }

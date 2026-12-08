@@ -53,12 +53,25 @@ describe("createQueryClient", () => {
   it.each([
     ["a 403", 1, "runs", new ApiRequestError("forbidden", 403)],
     ["a 502", 2, "runs", new ApiRequestError("down", 502)],
-    ["a run's 404", 1, "trial", new ApiRequestError("no trial", 404)],
+    ["a run's first 404", 2, "trial", new ApiRequestError("no trial", 404)],
     ["another 404", 2, "task", new ApiRequestError("no task", 404)],
   ])("sends a read that fails with %s %i time(s) under the client's retry rule", async (_, sent, root, error) => {
     const queryFn = vi.fn(() => Promise.reject(error));
     await expect(createQueryClient().fetchQuery({ queryKey: [root, "c"], queryFn, retryDelay: 0 })).rejects.toBe(error);
     expect(queryFn, "RED-WITNESS a refused read is not sent again").toHaveBeenCalledTimes(sent);
+  });
+
+  it("drops a run's rows at its re-read's first 404, also when the read waits on another that has no rows", async () => {
+    const client = createQueryClient();
+    const error = new ApiRequestError("no trial", 404);
+    const detail = vi.fn(() => Promise.reject(error));
+    const links = vi.fn(() => client.fetchQuery({ queryKey: ["trial", "a", "detail"], queryFn: detail, retryDelay: 0 }));
+    client.setQueryData(["trial", "a", "task"], ["row"]);
+    await expect(client.fetchQuery({ queryKey: ["trial", "a", "task"], queryFn: links, retryDelay: 0, staleTime: 0 }))
+      .rejects.toBe(error);
+    expect(links).toHaveBeenCalledTimes(1);
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(["trial", "a", "task"])).toBeUndefined();
   });
 
   it("shows the failure view for a 403 on a first read, with no rows yet, and rejects with that 403", async () => {
