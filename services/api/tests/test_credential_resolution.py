@@ -17,6 +17,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
     TaskSecretMissing,
+    list_credentials,
     reresolve_for_retry,
     resolve_for_run,
     resolve_gateway_api_key,
@@ -211,6 +212,27 @@ async def test_a_judge_only_call_selects_no_agent_key(
     )
 
     assert (ids(named), unnamed) == ({JUDGE: judge.credential_id}, {})
+
+
+@pytest.mark.anyio
+async def test_the_keys_selection_reads_are_the_owners_live_ones_newest_first() -> None:
+    """The read behind every selection skips revoked keys and orders by `created_at`,
+    whatever order the rows were stored in."""
+    old, new, middle, revoked = (
+        stored_key(secret_ref=unissued(), label=label, created_at=created, **values)
+        for label, created, values in (
+            ("old", NOW - timedelta(days=2), {}),
+            ("new", NOW, {}),
+            ("middle", NOW - timedelta(days=1), {}),
+            ("revoked", NOW - timedelta(hours=1), {"revoked_at": NOW}),
+        )
+    )
+
+    listed = await list_credentials(
+        Vault(old, new, middle, revoked).session, user_id="owner"
+    )
+
+    assert [row.label for row in listed] == ["new", "middle", "old"]
 
 
 @pytest.mark.anyio

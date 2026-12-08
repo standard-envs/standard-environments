@@ -132,11 +132,11 @@ class Vault:
             if keeps(UserCredential(**values))
         ]
         for clause in reversed(getattr(statement, "_order_by_clauses", ())):
+            # A bare column sorts ascending; `.asc()` and `.desc()` wrap it.
+            column = getattr(clause, "element", clause).key
             found.sort(
-                key=lambda credential_id: self.stored[credential_id][
-                    clause.element.key
-                ],
-                reverse=clause.modifier is operators.desc_op,
+                key=lambda credential_id: self.stored[credential_id][column],
+                reverse=getattr(clause, "modifier", None) is operators.desc_op,
             )
         return found
 
