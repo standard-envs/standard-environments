@@ -1081,6 +1081,14 @@ session row and signals it.
 
 The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu ("Benchmark actions"; Edit and Archive… only while it is not archived), and each card under My benchmarks on `/tasks` has its own `⋯` holding Delete…, both through `components/benchmark-delete.tsx`, for anyone who can write when the benchmark is private, and for an admin whatever its visibility (`canDeleteBenchmark`, the server's `can_delete` rule for its owner); a card delete that leaves the benchmark archived keeps its note under My benchmarks with a link to the benchmark's page, since the list holds unarchived benchmarks only. The preview names how many runs go now, how many more past the 200 cap a later delete takes, how many are still running and how many are held back; Delete confirms. A refused confirm clears its spent preview, so the next Delete… previews again.
 
+The mocked `test_benchmark_deletion_decisions.py` covers activity, deletion eligibility,
+reference refusals, preview counts, purge admission, publication closure and archive,
+kept or deleted outcomes. `test_benchmark_access_decisions.py` records the ordered
+benchmark ID and lock-mode requests and the exact membership and grant scope, plus
+read and private-save decisions. These tests verify the service's inputs, outcomes and
+operation order, not PostgreSQL lock acquisition, cascade execution or concurrent
+transactions.
+
 ## Run scores
 
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
