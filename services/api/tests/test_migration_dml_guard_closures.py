@@ -269,6 +269,17 @@ _CLAUSE_ESCAPE_CASES = [
         "    op.execute(s)\n",
         2,
     ),
+    *(
+        (
+            f"chained_{name}_target",
+            "def upgrade():\n"
+            f'    s = {target} = sa.text("SELECT 1")\n'
+            f'    {target}.text = "DELETE FROM t"\n'
+            "    op.execute(s)\n",
+            1,
+        )
+        for name, target in (("name", "t"), ("attr", "holder.c"), ("item", "box[0]"))
+    ),
     (
         "global_clause_returned_by_helper",
         'CLAUSE = sa.text("SELECT 1")\n'

@@ -916,6 +916,8 @@ def sink_only_names(tree: ast.AST) -> frozenset[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
             other.add(node.target.id)
+        elif isinstance(node, ast.Assign) and len(node.targets) > 1:
+            other.update(n for t in node.targets for n in _sql.target_names(t))
         elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
             (ok if id(node) in sink_args else other).add(node.id)
     return frozenset(ok - other)
