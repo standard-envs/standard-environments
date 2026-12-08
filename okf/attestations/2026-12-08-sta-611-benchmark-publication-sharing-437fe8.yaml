@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-611-benchmark-publication-sharing"
+  at: "2026-12-08T08:59:51.998448Z"
+  kind: reread
+  status: pass
+  method: "Read the sharing, publishing and public listing sections against benchmark_sharing.py, benchmark_publishing.py and the new mocked tests; the rest of the note was not re-read."
+  details: "Document database-free publication and sharing tests and their lock limitation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-611-benchmark-publication-sharing"
+  at: "2026-12-08T08:59:54.127774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for test_benchmark_publication_sharing.py and mocked sessions and lock calls; neither phrase occurs. Other content was not reread."
+  details: "The dependency adds a test source and a scoped test-coverage sentence; application behavior did not change."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-611-benchmark-publication-sharing"
+  at: "2026-12-08T08:59:54.127774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for test_benchmark_publication_sharing.py and mocked sessions and lock calls; neither phrase occurs. Other content was not reread."
+  details: "The dependency adds a test source and a scoped test-coverage sentence; application behavior did not change."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-611-benchmark-publication-sharing"
+  at: "2026-12-08T08:59:54.127774Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for test_benchmark_publication_sharing.py and mocked sessions and lock calls; neither phrase occurs. Other content was not reread."
+  details: "The dependency adds a test source and a scoped test-coverage sentence; application behavior did not change."

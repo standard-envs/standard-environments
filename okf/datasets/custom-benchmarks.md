@@ -24,6 +24,7 @@ sources:
   - "services/api/src/ge_api/services/task_capabilities.py"
   - "services/api/src/ge_api/services/benchmark_sharing.py"
   - "services/api/src/ge_api/services/benchmark_publishing.py"
+  - "services/api/tests/test_benchmark_publication_sharing.py"
   - "services/api/migrations/versions/20261105_custom_benchmark_publication.py"
   - "web/src/app/(app)/benchmarks/custom/community-index.tsx"
   - "web/src/components/benchmark-sections.tsx"
@@ -300,6 +301,9 @@ about who can read the benchmark yet (`okf/architectures/organizations.md`, Task
 benchmarks).
 
 ## Sharing
+
+`test_benchmark_publication_sharing.py` checks sharing and publication decisions with
+mocked sessions and lock calls; it does not execute SQL or prove PostgreSQL locking.
 
 An open benchmark detail updates when the owner removes its viewer's share or reduces
 it to View. The page hides the benchmark content and actions if access ends. A viewer
