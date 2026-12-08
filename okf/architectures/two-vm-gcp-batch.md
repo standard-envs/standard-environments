@@ -844,6 +844,12 @@ launch.
 A queued job's digest was `:main` at launch, so only ten rebuilds within its placement
 budget could age it out; the KEEP rule's note in `main.tf` records why that cannot happen.
 
+The 18 scoped provenance and sidecar decision tests in `test_gcp_batch_runner.py`
+use fixed synthetic runner-contract ingredients and digest, with registry answers
+keyed by reference. They retain the submit/phase and refusal assertions, including
+the git probe's thread dispatch. The real checkout recipe scan remains exercised
+by `test_runner_contract.py::test_the_digest_is_the_harbor_pin_the_lock_and_the_bootstrap`.
+
 ## Live publication from the agent VM (414)
 
 `test_gcp_batch_runner_live.py` now uses a receipt-driven fake Harbor runner and event-backed filesystem observers rather than launching a subprocess. The tests retain the real phase and live publication logic, checking the scrubbed named objects and unsealed phase tree, grader silence, worker join and final relay/cleanup order on errors and cancellation. The mocked tests do not establish subprocess or native watcher behavior.

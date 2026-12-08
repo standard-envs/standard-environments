@@ -5767,6 +5767,87 @@ async def test_an_explicit_cancel_during_budget_cancellation_wins(
     assert handle.failure_reason is None
 
 
+@pytest.fixture
+def provenance_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Freeze only the unrelated checkout scan for the CORE-1 launch tests."""
+    labels = {
+        "ge.harbor.commit": "2" * 40,
+        "ge.requirements": "a" * 16,
+        "ge.bootstrap": "b" * 16,
+        "ge.recipe": "c" * 16,
+    }
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.testing.current_labels", lambda: dict(labels)
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "b7f4423fa649428e",
+    )
+    monkeypatch.setattr(
+        "ge_core.runner_images.worker_runner_contract_digest",
+        lambda: "b7f4423fa649428e",
+    )
+    monkeypatch.setenv("GE_SOURCE_COMMIT", "abc1234")
+
+
+class ProvenanceImages(FakeImages):
+    """Resolve only the fixture's requested images, with metadata by digest."""
+
+    def __init__(self, settings: GcpBatchSettings, digest: str, **kwargs) -> None:
+        """Keep the configured runner and sidecar identities independently."""
+        super().__init__(digest, **kwargs)
+        assert settings.runner_image
+        self.runner_reference = settings.runner_image
+        repository = (
+            self.runner_reference.split("@", 1)[0]
+            if "@" in self.runner_reference
+            else self.runner_reference.rsplit(":", 1)[0]
+        )
+        self.publication_tag = f"{repository}:toolchain-b7f4423fa649428e-gcpbatch"
+        self.references = {
+            ref
+            for ref in (
+                settings.runner_image,
+                settings.egress_sidecar_image,
+                self.publication_tag,
+            )
+            if ref
+        }
+        self.metadata_reads: list[str] = []
+
+    def resolved(self, reference: str) -> str:
+        """Resolve one configured reference without consulting the runner."""
+        assert reference in self.references, reference
+        return (
+            reference
+            if "@sha256:" in reference
+            else (f"{reference.rsplit(':', 1)[0]}@{self.digest}")
+        )
+
+    async def digest_for(self, reference: str) -> str:
+        """Only known fixture tags have a digest."""
+        resolved = self.resolved(reference)
+        self.asked.append(reference)
+        return resolved
+
+    async def confirm(self, reference: str) -> None:
+        """Confirm only the configured exact pins."""
+        assert reference in {self.resolved(ref) for ref in self.references}
+        self.asked.append(reference)
+
+    async def labels_for(self, reference: str) -> dict[str, str]:
+        """The runner's OCI labels belong to the resolved runner image only."""
+        assert reference == self.resolved(self.runner_reference), reference
+        self.metadata_reads.append(reference)
+        return dict(self.labels)
+
+    async def entrypoint_for(self, reference: str) -> list[str] | None:
+        """The entrypoint belongs to that same resolved runner image."""
+        assert reference == self.resolved(self.runner_reference), reference
+        return self.entrypoint
+
+
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     tmp_path: Path,
 ) -> None:
@@ -5774,7 +5855,7 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     asked of the registry at every launch and the VM runs what it answered."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
     handle = await h.launch(h.spec())
 
     assert handle.status is RunStatus.RUNNING
@@ -5784,8 +5865,10 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     assert request.plain_env["GE_RUNNER_IMAGE"] == expected
     # 187: submit preflights the tag once more before the phase resolves it.
     assert h.images.asked and set(h.images.asked) == {tag}
+    assert h.images.metadata_reads and set(h.images.metadata_reads) == {expected}
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_an_image_that_still_bakes_code_refuses_the_submit(
     tmp_path: Path,
 ) -> None:
@@ -5793,7 +5876,7 @@ async def test_an_image_that_still_bakes_code_refuses_the_submit(
     ignore the shipped wheels and run the code baked into it."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
     h.images.labels = {"ge.manifest_schema": "2d1b4e740f99fb6f"}
     spec = h.spec()
 
@@ -5805,12 +5888,15 @@ async def test_an_image_that_still_bakes_code_refuses_the_submit(
         assert not await h.named.exists(manifest_object(spec.job_id, phase))
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_stale_toolchain_refuses_the_submit(tmp_path: Path) -> None:
     """An image built for another Harbor pin or lock is refused before a
     manifest or Batch job exists."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16}
+    )
     spec = h.spec()
 
     with pytest.raises(
@@ -5826,12 +5912,13 @@ async def test_a_stale_toolchain_refuses_the_submit(tmp_path: Path) -> None:
         assert not await h.named.exists(manifest_object(spec.job_id, phase))
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_stale_toolchain_fails_the_grader_phase(tmp_path: Path) -> None:
     """The tag can move between phases; a stale image is refused at every
     phase's image resolution, not only at submit."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
     spec = h.spec()
     handle = await h.launch(spec)
     assert handle.status is RunStatus.RUNNING
@@ -5858,6 +5945,7 @@ async def test_a_stale_toolchain_fails_the_grader_phase(tmp_path: Path) -> None:
     assert again.failure_retryable is False
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_runner_image_provenance_labels_are_surfaced(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -5870,7 +5958,8 @@ async def test_runner_image_provenance_labels_are_surfaced(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages(
+    h.images = ProvenanceImages(
+        h.settings,
         "sha256:" + "e" * 64,
         labels={
             SOURCE_COMMIT_LABEL: "abc1234",
@@ -5895,6 +5984,13 @@ async def test_runner_image_provenance_labels_are_surfaced(
     )
 
 
+def _fixture_non_ancestor(candidate: str, descendant: str, *, cwd=None) -> bool:
+    """Answer the specific non-ancestor pair named by the fixtures."""
+    assert (candidate, descendant) == ("bbbbbbb", "aaaaaaa")
+    return False
+
+
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -5905,11 +6001,13 @@ async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
     )
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.is_ancestor",
-        lambda *a, **k: False,
+        _fixture_non_ancestor,
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"})
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"}
+    )
 
     with caplog.at_level("WARNING"):
         handle = await h.launch(h.spec())
@@ -5919,13 +6017,14 @@ async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
     assert any("bbbbbbb" in m and "aaaaaaa" in m for m in warnings)
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_missing_source_commit_label_is_tolerated_silently(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """233a: a pre-233a image (no label) launches clean, no warning at all."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={})
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64, labels={})
 
     with caplog.at_level("WARNING"):
         handle = await h.launch(h.spec())
@@ -5938,6 +6037,7 @@ async def test_missing_source_commit_label_is_tolerated_silently(
     )
 
 
+@pytest.mark.usefixtures("provenance_contract")
 @pytest.mark.parametrize(
     "malformed_commit",
     [12345670, ["abc1234"], "abc123\x00"],
@@ -5954,8 +6054,8 @@ async def test_a_malformed_source_commit_label_never_raises(
     launch continues."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages(
-        "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: malformed_commit}
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: malformed_commit}
     )
 
     with caplog.at_level("WARNING"):
@@ -5969,20 +6069,26 @@ async def test_a_malformed_source_commit_label_never_raises(
     )
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_the_provenance_info_line_is_logged_once_per_digest(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """233a: the INFO line does not repeat on every phase's own resolution."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"}
+    )
     spec = h.spec()
 
     with caplog.at_level("INFO"):
-        await h.launch(spec)
+        handle = await h.launch(spec)
         agent = h.job_name(spec.job_id, BatchPhase.AGENT)
         h.batch.set_state(agent, SUCCEEDED)
         await h.ship_done(spec.job_id, BatchPhase.AGENT)
+        grader = await h.runner.status(handle)
+        assert grader.status is RunStatus.RUNNING
+        assert len(h.batch.requests) == 2
 
     info_lines = [
         r.message
@@ -5992,6 +6098,7 @@ async def test_the_provenance_info_line_is_logged_once_per_digest(
     assert len(info_lines) == 1
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_new_digest_launch_does_not_reuse_stale_provenance(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
@@ -5999,23 +6106,24 @@ async def test_a_new_digest_launch_does_not_reuse_stale_provenance(
     """A failed B config read cannot emit A's provenance as evidence for B."""
     from ge_core.gcp_batch.registry import ImageResolveError
 
-    class MutableImages(FakeImages):
-        """The runner caches its `GcpBatchClients` (and this images object)
-        for its own lifetime, so the digest/failure mode must flip in
-        place -- swapping in a whole new `h.images` would go unseen."""
+    class MutableImages(ProvenanceImages):
+        """The runner retains its clients, so change the image state in place."""
 
-        def __init__(self, digest: str) -> None:
-            super().__init__(digest)
+        def __init__(self, settings: GcpBatchSettings, digest: str) -> None:
+            """Keep mutable image state for the two sequential launches."""
+            super().__init__(settings, digest)
             self.fail_labels = False
 
         async def labels_for(self, reference: str) -> dict[str, str]:
+            """Return the selected metadata or the modeled read failure."""
+            labels = await super().labels_for(reference)
             if self.fail_labels:
                 raise ImageResolveError("registry unreachable")
-            return self.labels
+            return labels
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = MutableImages("sha256:" + "a" * 64)
+    h.images = MutableImages(h.settings, "sha256:" + "a" * 64)
     h.images.labels = {**h.images.labels, SOURCE_COMMIT_LABEL: "abc1234"}
 
     digest_a = tag.rsplit(":", 1)[0] + "@sha256:" + "a" * 64
@@ -6069,6 +6177,7 @@ async def test_a_label_read_failure_launches_the_resolved_digest(
     assert h.batch.requests[-1].image == digest
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_deleted_digest_pin_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -6076,16 +6185,26 @@ async def test_a_deleted_digest_pin_is_refused(
     cleanup policy, so a 404 on that HEAD refuses the launch."""
     from ge_core.gcp_batch.registry import ImageNotFound
 
-    class GoneImages(FakeImages):
+    class GoneImages(ProvenanceImages):
         async def confirm(self, reference: str) -> None:
+            """The exact pinned image is absent."""
+            await super().confirm(reference)
+            raise ImageNotFound(f"{reference}: registry answered 404")
+
+        async def digest_for(self, reference: str) -> str:
+            """There is also no published replacement for the missing pin."""
+            assert reference == self.publication_tag
+            self.asked.append(reference)
             raise ImageNotFound(f"{reference}: registry answered 404")
 
     pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
     h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
-    h.images = GoneImages("sha256:" + "e" * 64)
+    h.images = GoneImages(h.settings, "sha256:" + "e" * 64)
 
     with pytest.raises(GcpBatchRefused, match="GE_GCPBATCH__RUNNER_IMAGE"):
         await h.runner.submit(h.spec())
+    assert h.images.asked == [pinned, h.images.publication_tag]
+    assert not h.batch.requests
 
 
 async def test_a_registry_fault_never_refuses_a_digest_pin(tmp_path: Path) -> None:
@@ -6109,6 +6228,7 @@ async def test_a_registry_fault_never_refuses_a_digest_pin(tmp_path: Path) -> No
     assert h.batch.requests[-1].image == pinned
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -6120,18 +6240,25 @@ async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     )
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.is_ancestor",
-        lambda *a, **k: False,
+        _fixture_non_ancestor,
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"})
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"}
+    )
     spec = h.spec()
 
     with caplog.at_level("WARNING"):
-        await h.launch(spec)  # 1st _runner_image() call: submit preflight + create
+        handle = await h.launch(
+            spec
+        )  # 1st _runner_image() call: submit preflight + create
         agent = h.job_name(spec.job_id, BatchPhase.AGENT)
         h.batch.set_state(agent, SUCCEEDED)
-        await h.ship_done(spec.job_id, BatchPhase.AGENT)  # 2nd: grader's own resolve
+        await h.ship_done(spec.job_id, BatchPhase.AGENT)
+        grader = await h.runner.status(handle)
+        assert grader.status is RunStatus.RUNNING
+        assert len(h.batch.requests) == 2  # 2nd: grader's own resolve
 
     warnings = [
         r.message
@@ -6141,6 +6268,7 @@ async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     assert len(warnings) == 1
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_provenance_probes_run_off_the_event_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6150,32 +6278,57 @@ async def test_provenance_probes_run_off_the_event_loop(
     import threading
 
     from ge_core import build_info
-    from ge_core.runner_contract import worker_runner_contract_digest
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
-    # As the worker does at startup (`warm_runner_code`), before any launch.
-    worker_runner_contract_digest()
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"}
+    )
     main_thread = threading.get_ident()
-    off_loop_calls: list[int] = []
+    off_loop_calls: list[tuple[str, ...]] = []
 
-    def guarded_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
-        if threading.get_ident() == main_thread:
-            raise AssertionError("subprocess.run called on the event loop thread")
-        off_loop_calls.append(threading.get_ident())
-        return subprocess.CompletedProcess(args, 1, "", "")
+    def guarded_run(
+        argv: list[str],
+        *,
+        capture_output: bool = False,
+        text: bool = False,
+        timeout: float | None = None,
+        check: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        """Model only the requested git probes, with subprocess error semantics."""
+        assert threading.get_ident() != main_thread, "git ran on the event loop"
+        assert argv[:2] == ["git", "-C"] and capture_output and text
+        assert Path(argv[2]).is_dir() and timeout is not None
+        command = tuple(argv[3:])
+        outcomes = {
+            ("rev-parse", "--git-dir"): (0, ".git\n"),
+            ("rev-parse", "HEAD"): (0, "bbbbbbb\n"),
+            ("merge-base", "--is-ancestor", "abc1234", "bbbbbbb"): (1, ""),
+        }
+        code, stdout = outcomes[command]
+        off_loop_calls.append(command)
+        result = subprocess.CompletedProcess(argv, code, stdout, "")
+        if check:
+            result.check_returncode()
+        return result
 
     monkeypatch.setattr("ge_core.build_info.subprocess.run", guarded_run)
     monkeypatch.delenv("GE_SOURCE_COMMIT", raising=False)
     build_info.clear_caches()
+    try:
+        handle = await h.launch(h.spec())
+        assert handle.status is RunStatus.RUNNING
+        assert off_loop_calls == [
+            ("rev-parse", "--git-dir"),
+            ("rev-parse", "HEAD"),
+            ("rev-parse", "--git-dir"),
+            ("merge-base", "--is-ancestor", "abc1234", "bbbbbbb"),
+        ]
+    finally:
+        build_info.clear_caches()
 
-    handle = await h.launch(h.spec())
 
-    assert handle.status is RunStatus.RUNNING
-    assert off_loop_calls  # the probe ran, just never on the loop thread
-
-
+@pytest.mark.usefixtures("provenance_contract")
 async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:
     """A no-network verifier makes Harbor look for its content-addressed sidecar
     image; the VM stages our registry build under that exact name first."""
@@ -6183,7 +6336,7 @@ async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
     h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
-    h.images = FakeImages("sha256:" + "e" * 64)
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
     task_image = "us-east1-docker.pkg.dev/proj/ge/task-env@sha256:" + "a" * 64
     spec = h.spec(images={"task-env:1": task_image})
     await h.launch(spec)
@@ -6199,6 +6352,7 @@ async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -
     assert sidecar in h.images.asked
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_sandbox_images_may_not_override_the_platform_sidecar(
     tmp_path: Path,
 ) -> None:
@@ -6208,15 +6362,17 @@ async def test_sandbox_images_may_not_override_the_platform_sidecar(
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
     h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
-    h.images = FakeImages("sha256:" + "e" * 64)
-    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
-    spec = h.spec(images={sidecar_local_name(): evil})
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
+    other_image = "us-east1-docker.pkg.dev/proj/ge/other-image@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): other_image})
 
-    with pytest.raises(GcpBatchRefused, match="platform image"):
+    with pytest.raises(GcpBatchRefused, match="platform image") as excinfo:
         await h.launch(spec)
     assert h.batch.requests == []
+    assert sidecar_local_name() in str(excinfo.value)
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_sandbox_images_may_not_alias_the_platform_sidecar(
     tmp_path: Path,
 ) -> None:
@@ -6226,16 +6382,18 @@ async def test_sandbox_images_may_not_alias_the_platform_sidecar(
 
     sidecar = "us-east1-docker.pkg.dev/proj/ge/harbor-egress-sidecar:main"
     h = Harness(tmp_path, settings=batch_settings(egress_sidecar_image=sidecar))
-    h.images = FakeImages("sha256:" + "e" * 64)
-    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
+    other_image = "us-east1-docker.pkg.dev/proj/ge/other-image@sha256:" + "b" * 64
     alias = "library/" + sidecar_local_name()
-    spec = h.spec(images={alias: evil})
+    spec = h.spec(images={alias: other_image})
 
-    with pytest.raises(GcpBatchRefused, match="platform image"):
+    with pytest.raises(GcpBatchRefused, match="platform image") as excinfo:
         await h.launch(spec)
     assert h.batch.requests == []
+    assert alias in str(excinfo.value)
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
     tmp_path: Path,
 ) -> None:
@@ -6244,13 +6402,14 @@ async def test_sandbox_images_may_not_claim_the_sidecar_name_when_unstaged(
     from ge_core.gcp_batch.egress import sidecar_local_name
 
     h = Harness(tmp_path, settings=batch_settings())
-    h.images = FakeImages("sha256:" + "e" * 64)
-    evil = "us-east1-docker.pkg.dev/proj/ge/evil@sha256:" + "b" * 64
-    spec = h.spec(images={sidecar_local_name(): evil})
+    h.images = ProvenanceImages(h.settings, "sha256:" + "e" * 64)
+    other_image = "us-east1-docker.pkg.dev/proj/ge/other-image@sha256:" + "b" * 64
+    spec = h.spec(images={sidecar_local_name(): other_image})
 
-    with pytest.raises(GcpBatchRefused, match="platform image"):
+    with pytest.raises(GcpBatchRefused, match="platform image") as excinfo:
         await h.launch(spec)
     assert h.batch.requests == []
+    assert sidecar_local_name() in str(excinfo.value)
 
 
 @pytest.mark.parametrize("missing", [False, True])
@@ -6377,13 +6536,16 @@ async def test_an_unresolved_tag_skips_the_contract_check_and_launches_the_tag(
     assert request.image == tag
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_digest_pinned_runner_image_hint_describes_automatic_preparation(
     tmp_path: Path,
 ) -> None:
     """A pinned reference can prepare a replacement without an environment edit."""
     pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
     h = Harness(tmp_path, settings=batch_settings(runner_image=pinned))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16})
+    h.images = ProvenanceImages(
+        h.settings, "sha256:" + "e" * 64, labels={REQUIREMENTS_LABEL: "0" * 16}
+    )
 
     with pytest.raises(
         GcpBatchRefused, match="runner_image_behind_contract"
