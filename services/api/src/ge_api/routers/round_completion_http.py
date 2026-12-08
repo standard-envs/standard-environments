@@ -1,5 +1,5 @@
-"""The HTTP shape every round-completion route shares: admission, deadline, the
-chosen judge, and how a refusal or outage is answered."""
+"""The HTTP shape every round-completion route shares: deadline, the chosen judge,
+and how a refusal or outage is answered."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from pydantic import ValidationError
 
-from ge_api import leaderboard_admission
 from ge_api.schemas import (
     JobEnvSelectors,
     RoundAgentCredentialRead,
@@ -26,14 +25,13 @@ from ge_api.services.round_completion import (
     RoundCompletion,
     RoundCompletionRefused,
 )
-from ge_core.ports.identity import Principal
 
 #: Round completion replays a round on the caller's credentials, so it keeps the 30 s
 #: deadline it had before the leaderboard deadline was removed.
 ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 
 
-#: What `admitted_round_read` answers besides success, for each completion route's docs.
+#: What `round_read` answers besides success, for each completion route's docs.
 ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
     409: {
         "description": "The round is complete, moved or refused (object for a judge"
@@ -43,18 +41,14 @@ ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
 }
 
 
-async def admitted_round_read[ResultT](
-    principal: Principal, read: Callable[[], Awaitable[ResultT]]
+async def round_read[ResultT](
+    read: Callable[[], Awaitable[ResultT]],
 ) -> ResultT:
-    """Run `read` under the caller's leaderboard slot and the completion deadline,
-    answering a refusal with 409 and a timeout or unreadable bundle with 503."""
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
+    """Run `read` under the completion deadline, answering a refusal with 409 and a
+    timeout or unreadable bundle with 503."""
     try:
         async with asyncio.timeout(ROUND_COMPLETION_DEADLINE_SECONDS):
-            async with leaderboard_admission.admission(slot):
-                return await read()
+            return await read()
     except CampaignHoldsRound as exc:
         # The panel links to the campaign that already fills this round.
         raise HTTPException(

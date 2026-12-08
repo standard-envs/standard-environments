@@ -16,7 +16,6 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api import leaderboard_admission
 from ge_api.db.tables import CustomBenchmark, StoredBenchmarkRounds
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
@@ -38,9 +37,9 @@ from ge_api.routers.follow_origin_http import (
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
     completion_read,
     judge_override,
+    round_read,
 )
 from ge_api.schemas import (
     AnalyzeBoardQuery,
@@ -922,7 +921,7 @@ async def read_private_round_gap(
         return found.progress
 
     try:
-        return await admitted_round_read(principal, gap)
+        return await round_read(gap)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -979,7 +978,7 @@ async def read_private_round_completion(
         )
 
     try:
-        return completion_read(await admitted_round_read(principal, plan))
+        return completion_read(await round_read(plan))
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -1098,20 +1097,16 @@ async def read_leaderboard_settings(
     source_group_id: UUID | None = None,
 ) -> Response:
     """Read the saved task selection and current selectable membership."""
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
     try:
-        async with leaderboard_admission.admission(slot):
-            # Review finding (2026-11-16, a read torn without FOR SHARE) does not hold:
-            # `version` digests exactly what this response shows, and a save recomputes
-            # it under FOR UPDATE, so a save from a mixed view gets a conflict.
-            benchmark = await load_owned(session, principal, benchmark_id, edit=False)
-            return leaderboard_response(
-                await read_settings(
-                    session, benchmark, principal, source_group_id=source_group_id
-                )
+        # Review finding (2026-11-16, a read torn without FOR SHARE) does not hold:
+        # `version` digests exactly what this response shows, and a save recomputes
+        # it under FOR UPDATE, so a save from a mixed view gets a conflict.
+        benchmark = await load_owned(session, principal, benchmark_id, edit=False)
+        return leaderboard_response(
+            await read_settings(
+                session, benchmark, principal, source_group_id=source_group_id
             )
+        )
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -1130,19 +1125,14 @@ async def update_leaderboard_settings(
     session: DbSession,
 ) -> Response:
     """Save a live benchmark's selection without launching or deleting any runs."""
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
     try:
-        async with leaderboard_admission.admission(slot):
-            benchmark = await load_owned(
-                session, principal, benchmark_id, for_update=True, edit=True
-            )
-            require_live(benchmark)
-            result = await write_settings(session, benchmark, body, principal)
-            response = leaderboard_response(result)
-        # After leaving the admission slot, as a group save does: the settings pick what
-        # an untouched benchmark's board counts.
+        benchmark = await load_owned(
+            session, principal, benchmark_id, for_update=True, edit=True
+        )
+        require_live(benchmark)
+        result = await write_settings(session, benchmark, body, principal)
+        response = leaderboard_response(result)
+        # Settings pick what an untouched benchmark's board counts.
         await mark_member_boards(session, benchmark)
         await session.commit()
         return response
@@ -1164,15 +1154,13 @@ async def read_leaderboard_groups_summary(
     benchmark_id: UUID, principal: CurrentUser, session: DbSession
 ) -> Response:
     """Read visible comparison metadata without computing editor choices; the stored
-    entries answer a viewer who sees everything they cover, with no admission slot."""
+    entries answer a viewer who sees everything they cover."""
     try:
         benchmark = await load_owned(session, principal, benchmark_id, edit=False)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
     if stored := await stored_groups_summary(session, benchmark, principal):
         return leaderboard_response(stored)
-    # Roll back before queueing, so the wait holds no lock or connection.
-    await session.rollback()
     return await comparison_group_operation(
         benchmark_id, principal, session, summary_only=True
     )
@@ -1222,7 +1210,7 @@ async def comparison_group_operation(
     preview: LeaderboardComparisonGroup | None = None,
     summary_only: bool = False,
 ) -> Response:
-    """Share bounded admission, ownership and optimistic write handling."""
+    """Share ownership and optimistic write handling."""
     from ge_api.services.group_owners import benchmark_owner
     from ge_api.services.leaderboard_groups import (
         comparison_leaderboard,
@@ -1232,72 +1220,65 @@ async def comparison_group_operation(
         write_groups,
     )
 
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
     try:
-        async with leaderboard_admission.admission(slot):
-            # Reads take no lock: `version` digests what a read shows and a save checks
-            # it under FOR UPDATE, as for settings; a preview saves nothing.
-            benchmark = await load_owned(
-                session,
-                principal,
-                benchmark_id,
-                for_update=body is not None,
-                edit=body is not None,
-            )
-            result: BaseModel
-            if body is not None:
-                require_live(benchmark)
-                owner = benchmark_owner(benchmark)
-                before = {
-                    g.group_id: g
-                    for g in saved_groups(await owner.definitions(session))
-                }
-                result = await write_groups(session, benchmark, principal, body)
-                changed = {
-                    g.group_id
-                    for g in saved_groups(await owner.definitions(session))
-                    if before.get(g.group_id) != g
-                }
-            elif preview is not None:
-                validate_groups(
-                    await read_groups(session, benchmark, principal), [preview]
+        # Reads take no lock: `version` digests what a read shows and a save checks
+        # it under FOR UPDATE, as for settings; a preview saves nothing.
+        benchmark = await load_owned(
+            session,
+            principal,
+            benchmark_id,
+            for_update=body is not None,
+            edit=body is not None,
+        )
+        result: BaseModel
+        if body is not None:
+            require_live(benchmark)
+            owner = benchmark_owner(benchmark)
+            before = {
+                g.group_id: g for g in saved_groups(await owner.definitions(session))
+            }
+            result = await write_groups(session, benchmark, principal, body)
+            changed = {
+                g.group_id
+                for g in saved_groups(await owner.definitions(session))
+                if before.get(g.group_id) != g
+            }
+        elif preview is not None:
+            validate_groups(await read_groups(session, benchmark, principal), [preview])
+            evidence = await benchmark_read_evidence(session, benchmark, principal)
+            if preview.legacy:
+                result = await benchmark_leaderboard(
+                    session,
+                    benchmark,
+                    principal,
+                    revision=None,
+                    limit=50,
+                    offset=0,
+                    evidence=evidence,
                 )
-                evidence = await benchmark_read_evidence(session, benchmark, principal)
-                if preview.legacy:
-                    result = await benchmark_leaderboard(
-                        session,
-                        benchmark,
-                        principal,
-                        revision=None,
-                        limit=50,
-                        offset=0,
-                        evidence=evidence,
-                    )
-                else:
-                    result = await comparison_leaderboard(
-                        session,
-                        benchmark,
-                        principal,
-                        preview,
-                        None,
-                        50,
-                        0,
-                        evidence=evidence,
-                    )
             else:
-                if summary_only:
-                    result = await read_groups(
-                        session, benchmark, principal, summary_only=True
-                    )
-                else:
-                    result = await read_groups(session, benchmark, principal)
-            response = leaderboard_response(result)
-            if body is None:
-                return response
-        # A saved group changes what its board compares; after leaving the admission
-        # slot, and only the changed groups, since the benchmark stays write-locked.
+                result = await comparison_leaderboard(
+                    session,
+                    benchmark,
+                    principal,
+                    preview,
+                    None,
+                    50,
+                    0,
+                    evidence=evidence,
+                )
+        else:
+            if summary_only:
+                result = await read_groups(
+                    session, benchmark, principal, summary_only=True
+                )
+            else:
+                result = await read_groups(session, benchmark, principal)
+        response = leaderboard_response(result)
+        if body is None:
+            return response
+        # A saved group changes what its board compares; only the changed groups, since
+        # the benchmark stays write-locked.
         # Review finding (PR 1174, skip when nothing changed) does not hold: a save that
         # only removes a group leaves `changed` empty, and this call still deletes that
         # group's board and re-pairs the judge.

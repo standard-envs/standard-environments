@@ -1118,8 +1118,6 @@ Community leaderboards materialize retry ancestry, root ordering and attempt
 counts once per query. These intermediate results live only for the statement;
 they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
-The one-per-principal and four-per-process admission limits still apply; their
-wait time is now recorded separately from SQL execution.
 
 **Stored dataset rounds (2026-11-23).** `build_dataset_rounds`
 (`services/stored_dataset_rounds.py`) scores a dataset's rounds in one statement and writes

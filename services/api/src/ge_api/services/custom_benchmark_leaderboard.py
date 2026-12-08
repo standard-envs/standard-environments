@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections import defaultdict
 from collections.abc import Sequence
@@ -13,7 +12,6 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api import leaderboard_admission
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     BenchmarkMembershipSnapshot,
@@ -382,11 +380,7 @@ async def read_leaderboard(
     include_usage: bool = True,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """A page for a viewer: the stored page takes no admission slot, and only the live
-    computation waits for one."""
-    # Review finding (PR 1260, admit stored reads too) does not hold: a stored read is
-    # one indexed row (largest 356 KB of JSON on a production copy, read warm in
-    # 11-13 ms); admission bounds the live computation, which re-scans history.
+    """A page for a viewer: the stored page answers first, else the live computation."""
     if stored := await stored_leaderboard_page(
         session,
         benchmark,
@@ -399,25 +393,22 @@ async def read_leaderboard(
         limit=limit,
     ):
         return stored
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
+    # Review finding (nothing bounds concurrent live reads) stands as decided: Code
+    # rule 12 takes no cap without an incident, and production queued none of 38
+    # leaderboard reads, 2026-12-04 to 12-08.
+    return await benchmark_leaderboard(
+        session,
+        benchmark,
+        principal,
+        revision=revision,
+        group_id=group_id,
+        partition_id=partition_id,
+        limit=limit,
+        offset=offset,
+        include_usage=include_usage,
+        sort=sort,
+        evidence=await benchmark_read_evidence(session, benchmark, principal),
     )
-    # The owner's folded totals score it, else a live read; releasing the session here
-    # would expire the loaded benchmark under async.
-    async with leaderboard_admission.admission(slot):
-        return await benchmark_leaderboard(
-            session,
-            benchmark,
-            principal,
-            revision=revision,
-            group_id=group_id,
-            partition_id=partition_id,
-            limit=limit,
-            offset=offset,
-            include_usage=include_usage,
-            sort=sort,
-            evidence=await benchmark_read_evidence(session, benchmark, principal),
-        )
 
 
 async def benchmark_leaderboard(

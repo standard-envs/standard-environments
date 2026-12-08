@@ -111,7 +111,6 @@ class RequestTimings:
     db_queries: int = 0
     db_connect_ms: float = 0.0
     auth_ms: float = 0.0
-    queue_ms: float = 0.0
     user_id: str | None = None
     statements: dict[str, _StatementTally] = field(default_factory=dict)
     ledger_closed: bool = False
@@ -137,8 +136,8 @@ def record_user(user_id: str) -> None:
 
 
 @contextmanager
-def measure_stage(name: Literal["auth_ms", "queue_ms"]) -> Iterator[None]:
-    """Measure authentication or admission wait within the current request."""
+def measure_stage(name: Literal["auth_ms"]) -> Iterator[None]:
+    """Measure authentication within the current request."""
     timings = _timings.get()
     started = perf_counter()
     try:
@@ -563,7 +562,7 @@ class RequestTimingMiddleware:
                 timing = (
                     f"api;dur={headers_ms:.2f}, db;dur={timings.db_ms:.2f}, "
                     f"db_connect;dur={timings.db_connect_ms:.2f}, "
-                    f"auth;dur={timings.auth_ms:.2f}, queue;dur={timings.queue_ms:.2f}"
+                    f"auth;dur={timings.auth_ms:.2f}"
                 )
                 message = {
                     **message,
@@ -591,7 +590,6 @@ class RequestTimingMiddleware:
                 "db_queries": timings.db_queries,
                 "db_connect_ms": round(timings.db_connect_ms, 2),
                 "auth_ms": round(timings.auth_ms, 2),
-                "queue_ms": round(timings.queue_ms, 2),
                 "loop_cpu_ms": round((thread_time() - loop_cpu_started) * 1000, 2),
                 "user": timings.user_id,
                 "page": _label(scope, b"x-ge-page", PAGE_SHAPE),

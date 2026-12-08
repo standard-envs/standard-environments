@@ -1521,7 +1521,7 @@ Agent, Grading and Execution group the existing inline launch inputs for single-
 
 ## Slow run-group pages (2026-10-11)
 
-The API now reports SQL and leaderboard admission timings separately through
+The API reports header, SQL, connection and auth timings through
 [`Server-Timing`](../architectures/gcp-control-plane.md#measuring-api-read-latency-2026-10-11).
 Use those measurements to distinguish page-query latency from worker dispatch
 latency before changing the worker count.

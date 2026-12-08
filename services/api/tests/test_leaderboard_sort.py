@@ -359,8 +359,8 @@ async def test_dataset_group_route_passes_its_parsed_sort_to_the_page(
     """The dataset group route hands its parsed sort keys to the page read."""
     seen: dict[str, object] = {}
 
-    async def run_in_place(principal, session, dataset_id, call) -> object:
-        """Run the group operation without its admission slot."""
+    async def run_in_place(session, dataset_id, call) -> object:
+        """Run the group operation directly for the test."""
         return await call()
 
     async def page(session, dataset_id, group_id, principal, **kwargs) -> str:

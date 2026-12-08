@@ -205,8 +205,7 @@ per-task means or the outside-trial count unless the evidence is shared with eve
 signed-in reader. This applies to Community campaigns in every status and on every lane.
 
 `GET /campaigns/{id}/comparison` returns the row or 202 Building, and still refuses
-unreadable campaigns. The GET keeps its existing admission slots. Zero publishes the
-same payload through the campaign's stored key.
+unreadable campaigns. Zero publishes the same payload through the campaign's stored key.
 Standings show Building until the first result arrives, then rank the live tiles with
 `campaignStanding`. An empty comparison in a connected Zero view updates when the snapshot
 replicates. When Zero disconnects during Building, REST reads the stored snapshot.

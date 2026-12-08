@@ -3,7 +3,6 @@ Every signed-in user may read a campaign; a write goes through the ordinary laun
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
@@ -11,7 +10,6 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import JSONResponse
 
-from ge_api import leaderboard_admission
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -24,7 +22,7 @@ from ge_api.deps import (
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
+    round_read,
 )
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
@@ -155,8 +153,7 @@ async def start_campaign_route(
         if (round_ref := body.round) is None:
             return None
         source = TaskSource(body.dataset_id, body.custom_benchmark_id)
-        return await admitted_round_read(
-            principal,
+        return await round_read(
             lambda: convertible_round(
                 session, principal, source, round_ref, page_size=settings.max_page_size
             ),
@@ -260,12 +257,8 @@ async def read_campaign_comparison_route(
     principal: CurrentUser, session: DbSession, campaign_id: UUID
 ) -> CampaignComparisonRead | JSONResponse:
     """Return the shared snapshot, or Building while the first one is owed."""
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
     with http_refusals():
-        async with leaderboard_admission.admission(slot):
-            comparison = await read_campaign_comparison(session, campaign_id)
+        comparison = await read_campaign_comparison(session, campaign_id)
     if comparison is None:
         return JSONResponse(
             CampaignComparisonBuilding().model_dump(),

@@ -13,7 +13,6 @@ there is no partial write here that a route could usefully expose.
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
@@ -21,14 +20,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from ge_api import leaderboard_admission
 from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
     completion_read,
     judge_override,
+    round_read,
 )
 from ge_api.schemas import (
     AnalyzeBoardQuery,
@@ -296,7 +294,6 @@ async def get_dataset_leaderboard(
     key reads that round at its current place while still incomplete."""
     held_round = _round_key(config_digest, round_pool, round_number)
     return await _read_dataset_leaderboard(
-        principal,
         session,
         dataset_id,
         limit=min(limit, settings.max_page_size),
@@ -310,7 +307,6 @@ async def get_dataset_leaderboard(
 
 
 async def _read_dataset_leaderboard(
-    principal: OptionalUser,
     session: DbSession,
     dataset_id: UUID,
     *,
@@ -322,33 +318,25 @@ async def _read_dataset_leaderboard(
     section: Literal["all", "completed", "progress"] = "all",
     held_round: DatasetRoundKey | None = None,
 ) -> DatasetLeaderboardPage:
-    """Share admission and existence checks across leaderboard routes."""
+    """Share existence checks across leaderboard routes."""
     # Keep the service's typed keywords; each route clamps its own limits.
     # Another options model would duplicate the contract without adding validation.
-    # Visitors share one slot: they are one anonymous caller to this limiter.
-    principal_slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id if principal is not None else "", asyncio.Semaphore(1)
-    )
-    # Queue before the first read so waiting requests hold no DB connection. The review
-    # (PR 1260, restore a deadline and bound the queue) stands as decided: the deadline
-    # was removed on every route, and no cap is added without a recorded incident.
-    async with leaderboard_admission.admission(principal_slot):
-        if not await publication_exists(session, dataset_id):
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"no dataset {dataset_id}",
-            )
-        leaderboard = await stored_dataset_leaderboard(
-            session,
-            dataset_id,
-            limit=limit,
-            offset=offset,
-            incomplete_offset=incomplete_offset,
-            missing_limit=missing_limit,
-            missing_offset=missing_offset,
-            section=section,
-            held_round=held_round,
+    if not await publication_exists(session, dataset_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"no dataset {dataset_id}",
         )
+    leaderboard = await stored_dataset_leaderboard(
+        session,
+        dataset_id,
+        limit=limit,
+        offset=offset,
+        incomplete_offset=incomplete_offset,
+        missing_limit=missing_limit,
+        missing_offset=missing_offset,
+        section=section,
+        held_round=held_round,
+    )
     return DatasetLeaderboardPage(
         generated_at=(
             leaderboard.stored_at
@@ -383,7 +371,6 @@ async def get_dataset_leaderboard_snapshot(
 ) -> DatasetLeaderboardPage:
     """Read up to 1,000 completed rounds in one statement, without progress scans."""
     return await _read_dataset_leaderboard(
-        principal,
         session,
         dataset_id,
         limit=1000,
@@ -539,7 +526,7 @@ async def get_round_completion(
             round_key=round_key,
         )
 
-    return completion_read(await admitted_round_read(principal, plan))
+    return completion_read(await round_read(plan))
 
 
 @router.post(
@@ -641,25 +628,20 @@ async def list_dataset_tasks(
 
 
 async def _group_call[T](
-    principal: CurrentUser,
     session: DbSession,
     dataset_id: UUID,
     call: Callable[[], Awaitable[T]],
     *,
     write: UUID | None = None,
 ) -> T:
-    """Run one group operation on a published dataset under the leaderboard's slot,
-    mapping its errors; a write's named board recalculates before commit."""
-    slot = leaderboard_admission.PRINCIPAL_SLOTS.setdefault(
-        principal.user_id, asyncio.Semaphore(1)
-    )
+    """Run one group operation on a published dataset, mapping its errors; a write's
+    named board recalculates before commit."""
     try:
-        async with leaderboard_admission.admission(slot):
-            if not await publication_exists(session, dataset_id):
-                raise HTTPException(
-                    status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
-                )
-            result = await call()
+        if not await publication_exists(session, dataset_id):
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, detail=f"no dataset {dataset_id}"
+            )
+        result = await call()
     except DatasetGroupForbidden as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except (CustomBenchmarkNotFound, BenchmarkRevisionNotFound) as exc:
@@ -685,7 +667,6 @@ async def read_dataset_leaderboard_groups(
 ) -> DatasetLeaderboardGroupsRead:
     """The dataset's public groups and this viewer's own custom groups, with choices."""
     return await _group_call(
-        principal,
         session,
         dataset_id,
         lambda: read_dataset_groups(session, dataset_id, principal),
@@ -705,7 +686,6 @@ async def create_leaderboard_group(
 ) -> DatasetLeaderboardGroup:
     """Save a public group (admins only) or the caller's own custom group."""
     return await _group_call(
-        principal,
         session,
         dataset_id,
         lambda: create_dataset_group(session, dataset_id, principal, body),
@@ -725,7 +705,6 @@ async def preview_dataset_leaderboard_group(
 ) -> BenchmarkLeaderboardPage:
     """Score an unsaved group over its kind's pool without saving it."""
     return await _group_call(
-        principal,
         session,
         dataset_id,
         lambda: preview_dataset_group(session, dataset_id, principal, body),
@@ -745,7 +724,6 @@ async def update_leaderboard_group(
 ) -> DatasetLeaderboardGroup:
     """Replace one group read at the sent version; its kind cannot change."""
     return await _group_call(
-        principal,
         session,
         dataset_id,
         lambda: update_dataset_group(session, dataset_id, group_id, principal, body),
@@ -762,7 +740,6 @@ async def delete_leaderboard_group(
 ) -> Response:
     """Remove one group: a public one only by an admin, a custom one by its creator."""
     await _group_call(
-        principal,
         session,
         dataset_id,
         lambda: delete_dataset_group(session, dataset_id, group_id, principal),
@@ -797,7 +774,6 @@ async def read_leaderboard_group_page(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
         ) from exc
     return await _group_call(
-        principal,
         session,
         dataset_id,
         lambda: dataset_group_page(
