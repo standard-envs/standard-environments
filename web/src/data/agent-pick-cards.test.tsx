@@ -63,6 +63,8 @@ function mountPicker(first: unknown, picks: Parameters<typeof usePickerRoster>[1
     shown: () => picker.result.current.rows.get(key!)?.modelCatalog.models?.[0]?.providerModelId,
     /** The picked card's row. */
     row: () => picker.result.current.rows.get(key!),
+    /** Read a row as the selector does when a pick is added. */
+    load: (name: string, credentialId: string) => picker.result.current.loadAgentModels(name, credentialId),
     /** Change what Zero answers. */
     answer: (next: unknown) => { current = next; picker.rerender(); },
     /** Unmount and drop the cache. */
@@ -192,6 +194,22 @@ it("shows the later of a card and a GET", async () => {
     expect(page.shown()).toBe("get-model");
     page.answer(clean(card("newer-card"), Date.now() + 60_000));
     await waitFor(() => expect(page.shown()).toBe("newer-card"));
+  } finally { page.close(); }
+});
+
+it("keeps a card over a GET that was running when it arrived, and gives it to whoever awaits that GET", async () => {
+  const { get, land } = await holdGet();
+  const page = mountPicker(undefined);
+  try {
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const added = page.load("codex", PICKED);
+    page.answer(clean(card("card-model")));
+    await waitFor(() => expect(page.shown()).toBe("card-model"));
+    await land();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(page.shown()).toBe("card-model");
+    expect((await added).modelCatalog.models?.[0]?.providerModelId).toBe("card-model");
+    expect(get).toHaveBeenCalledTimes(1);
   } finally { page.close(); }
 });
 

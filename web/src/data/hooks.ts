@@ -1253,6 +1253,8 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     if (!storedCards || revoked) return;
     for (const { queryKey, card } of reads) {
       if (!card || (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) >= storedCards.arrivedAt) continue;
+      // A GET still running may hold an older answer, and nothing would re-read over it; whoever awaits it gets the card.
+      void queryClient.cancelQueries({ queryKey, exact: true });
       const row = withListingWait(card, queryClient.getQueryData(queryKey), Date.now());
       queryClient.setQueryData(queryKey, row, { updatedAt: storedCards.arrivedAt });
     }

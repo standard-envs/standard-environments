@@ -94,3 +94,10 @@
   status: pass
   method: "Rewrote the sentences of 'Stored plugin-pick cards' on a card mark that lands during a verdict rebuild, against rebuild_viewer in services/agent_verdict_rows.py and write_cards in services/agent_pick_cards.py. Nothing was run on a database. The other sections were not re-read."
   details: "A verdict rebuild writes the cards it built even when a card mark landed meanwhile; it no longer deletes the account's cards then."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T11:46:31.244195Z"
+  kind: reread
+  status: pass
+  method: "Added the sentence on a card that arrives during its pick's GET to 'Stored plugin-pick cards', read against usePickerRoster in web/src/data/hooks.ts and its test. Not run in a browser. The other sections were not re-read."
+  details: "A stored card that arrives while its pick's GET is running cancels that GET instead of being overwritten by it."

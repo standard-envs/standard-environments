@@ -589,7 +589,8 @@ send that GET. It sends the GET when:
 - Zero is off or disconnected, its read was revoked, or it shows no clean marker by its deadline.
 
 A row already on the page stays until a card or a GET replaces it, and of the two the later
-arrival shows. A revoked Zero read removes the row before the GET. The run launcher reads no card.
+arrival shows. A card that arrives while its pick's GET is running cancels that GET, whose answer
+may be older. A revoked Zero read removes the row before the GET. The run launcher reads no card.
 
 ## Credential Choices (2026-09-14)
 
