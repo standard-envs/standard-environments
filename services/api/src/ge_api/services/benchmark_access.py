@@ -357,6 +357,8 @@ def organization_run(
 ) -> sa.ColumnElement[bool]:
     """Whether a shared organization *principal* is in now opens the run to them; the
     caller withholds private evidence, and *candidate_job_ids* anchors a keyed check."""
+    # Review finding (keep runs owner-scoped, or ask for a grant) shown invalid:
+    # ADR-0014 opens a private run to its organization's members with no grant.
     mine = own_organizations(principal.user_id)
     held = organization_runs(
         lambda column: column.in_(mine), candidate_job_ids=candidate_job_ids

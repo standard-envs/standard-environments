@@ -138,3 +138,10 @@
   status: pass
   method: "Re-read the run row of Runs members see against _open_run, and ran the old and new rule on real rows in a local database: a regrade whose agent ran a closed task opened to a teammate before, and does not now. Other sections were not re-read."
   details: "A regrade opens to members only if the task of the run it grades is open to them too."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T13:03:02.319988Z"
+  kind: reread
+  status: pass
+  method: "Read the Confidential row and the new sentence under the asset table against decision 1 of ADR-0014, the Organization invitations entry, and organization_run and open_group in benchmark_access.py. The rest was not re-read."
+  details: "The Confidential row no longer says access is only the owner's: a shared organization's members read its private tasks, benchmarks and runs."

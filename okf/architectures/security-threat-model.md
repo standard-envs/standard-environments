@@ -309,10 +309,12 @@ lower class. Classification describes impact, not database access policy.
 | Class | Assets | Required property |
 |---|---|---|
 | Restricted | API keys, OAuth and refresh tokens, gateway master keys, cloud credentials, relay connector tokens, runner-publication builder private keys, signing/HMAC keys, and any such values missed by telemetry redaction | Never committed or logged; never returned after creation; one-time delivery of an enrollment secret is permitted only to its authorized owner over the protected creation response; never exposed across tenants/phases; encrypted or held in a private local store; revocable |
-| Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records, and captured HTTP URLs, headers, bodies, user identifiers, and request metadata | Owner-scoped access; minimized provider disclosure; retention and deletion controls |
+| Confidential | Private benchmark/task content, hidden tests, gold answers, user endpoints, trajectories, agent files, prompts, model responses, billing and usage records, and captured HTTP URLs, headers, bodies, user identifiers, and request metadata | Owner-scoped access, except what ADR-0014 opens to a shared organization's members; minimized provider disclosure; retention and deletion controls |
 | Integrity-critical | Scores, reward details, run/trial state, manifests, digests, image references, provenance, attestations, audit events | Authenticated origin, immutable identity, replay resistance, internally consistent lineage |
 | Availability-critical | API, queue/Temporal state, workers, CAS, database, relay, provider routes, GCP quotas/reservations | Bounded work, recovery, truthful status, cancellation, no orphaned spend |
 | Public | Explicitly published benchmark metadata, public documentation, approved images/packages | Release gates; no Restricted or Confidential residue |
+
+A shared organization's members read its private tasks, benchmarks and runs; "Organization invitations" below lists what stays closed to them ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 
 A campaign is the exception for its own runs: a campaign job's trajectory, live stream included, is readable by every signed-in user while its board is (`campaign_job` in `services/visibility.py`), because its tasks are public and the join form says so before a launch. Run logs stay owner-scoped, and live frames are scrubbed of credentials on every lane.
 

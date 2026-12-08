@@ -576,6 +576,8 @@ async def _open_coverage(
 ) -> list[dict[str, Any]]:
     """Keep a round's coverage of its *samples*, which every reader of it can open, and
     of the run groups the caller can open."""
+    # Review finding (a purged run's slot still counts) shown invalid: an entry is a
+    # slot id, a state and a fixed reason word, so it shows nothing from the run.
     opened = {sample.slot_id for sample in samples}
     others = {UUID(item["slot_id"]) for item in coverage} - opened
     if others:

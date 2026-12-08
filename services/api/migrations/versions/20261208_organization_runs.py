@@ -85,6 +85,9 @@ def _ask(groups: str) -> None:
 def upgrade() -> None:
     """Queue the organization's families, wake the account's transcripts, and ask for
     the groups a benchmark's change opens or closes."""
+    # Review finding (queue what today's members gain) declined: before the deploy, the
+    # old release may drain those rows by its own rule. A family's next refresh, or
+    # anyone joining or leaving the organization, recounts it.
     _queue(_MEMBERS["BOARD_FAMILIES"] + RUN_FAMILIES)
     # bounded: DDL only; defines functions or triggers and touches no rows.
     op.execute(WAKE)
