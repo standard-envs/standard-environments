@@ -60,6 +60,8 @@ def check_locked_copies(markdown: str, scans: dict[str, list[dict[str, object]]]
         elif row["vulnerable"] and not any("vulnerable" in line and "not vulnerable" not in line for line in lines):
             gaps.append(f"{path} {version} should read `vulnerable`")
         # OSV lacked grpcio's GHSA-2xm2-c8xx-p9vh (2026-12-08), so a copy it clears may still be vulnerable.
+        # Review (Codex, 2026-12-08): no check that the GHSA is real. The grader this feeds never stops a run, and a
+        # publisher who ships a bad release can publish a matching advisory.
         elif not row["vulnerable"] and not any(
             "not vulnerable" in line or ("vulnerable" in line and GHSA_ID.search(line)) for line in lines
         ):
