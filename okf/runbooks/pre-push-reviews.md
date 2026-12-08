@@ -406,10 +406,9 @@ or TypeScript, or uses `toMatchFileSnapshot` or `import.meta.glob`. vitest adds 
 imports lead to any of those modules, so data a helper reads from disk still selects the helper's
 tests. Vite configs, vitest's config and the modules it imports directly stay out, because vitest
 reruns every test for one. A changed JSON file in `web/` outside `web/src` goes to `vitest related`
-as a changed module, because a test reaches data by import or through a module that reads it
-(STA-483). The JSON that configures the build, TypeScript or the components generated into the app
-(`WEB_SETTINGS_JSON`: `package.json`, `tsconfig*.json` and `components.json`) is the exception and
-keeps the full suite. Before STA-483, a change to `web/rest-inventory.json` ran the full suite. The
+as a changed module, because a test reaches data by import or through a module that reads it. The
+JSON that configures the build, TypeScript or the generated components (`WEB_SETTINGS_JSON`:
+`package.json`, `tsconfig*.json`, `components.json`) is the exception and keeps the full suite. The
 full suite runs when any other changed `web/` file outside `web/src` is neither a test nor Markdown
 (package and lock files, the vitest config and setup, tsconfig, the Zero aliases, the Next config
 and `web/scripts` tools are all there), when a changed module, in `web/` or outside it, was deleted

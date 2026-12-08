@@ -174,7 +174,8 @@ def _pushed_paths(
     tree: Path, source: str, operation: str, edits: dict[str, str]
 ) -> list[str]:
     """What the hook collects for a push that deletes or renames *source*."""
-    _write(tree, {source: "export const old = 1;\n" * 4})
+    body = "{}\n" if source.endswith(".json") else "export const old = 1;\n" * 4
+    _write(tree, {source: body})
     _git(tree, "add", "-A")
     _git(tree, "commit", "-qm", "base")
     base = _git(tree, "rev-parse", "HEAD")
@@ -209,6 +210,17 @@ def test_a_deleted_or_renamed_module_keeps_the_full_suite(
     """No import graph leads from a missing file, so the pushed paths run everything."""
     paths = _pushed_paths(tree, source, operation, {"web/src/a.ts": "const a = 2;\n"})
     monkeypatch.setattr(gate, "touched_surfaces", lambda *_a, **_k: ([], True, []))
+    assert _vitest_runs(monkeypatch, paths) == [FULL]
+
+
+@pytest.mark.parametrize("operation", ["delete", "rename"])
+def test_a_deleted_or_renamed_data_json_keeps_the_full_suite(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A data JSON that left the tree is still read at run time, so nothing narrows."""
+    paths = _pushed_paths(
+        tree, "web/old-inventory.json", operation, {"web/src/a.ts": "const a = 2;\n"}
+    )
     assert _vitest_runs(monkeypatch, paths) == [FULL]
 
 
