@@ -487,7 +487,8 @@ snapshot reads to check startup ordering, serialized wakes, reconnect, failures 
 close. It does not prove postgres.js socket reconnect or transactional delivery.
 The launcher consumes pure stop and replica-reset plans. Mocked lifecycle tests check
 the stop action order, two startup stop checks and marker-before-spawn ordering, while
-launcher wiring tests execute its lifecycle call expressions with fake boundaries.
+launcher wiring tests execute its lifecycle call expressions with fake boundaries and
+check the publication epoch is set before reconciliation and passed to both children.
 They do not prove whole-process launcher startup or operating-system child cleanup;
 `publication-fingerprint.test.ts` separately checks the replica reconciliation function.
 
