@@ -101,11 +101,8 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("include_unrunnable", [True, False])
-async def test_member_counts_with_no_task_ids_checks_the_benchmark_and_reads_nothing(
-    include_unrunnable: bool,
-) -> None:
-    """Naming no members still checks the viewer may read the benchmark, then stops."""
+async def test_empty_ids_without_unrunnable_scan_skip_member_reads() -> None:
+    """No requested ids and no unrunnable scan only verifies benchmark access."""
     benchmark_id, principal, session = uuid4(), _principal(), AsyncMock()
 
     with (
@@ -113,13 +110,67 @@ async def test_member_counts_with_no_task_ids_checks_the_benchmark_and_reads_not
         patch.object(service_mod, "run_readiness", AsyncMock()) as mock_ready,
     ):
         facts, _ = await service_mod.member_counts(
-            session, principal, benchmark_id, [], include_unrunnable=include_unrunnable
+            session, principal, benchmark_id, [], include_unrunnable=False
         )
 
     mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
     assert facts == {}
     session.execute.assert_not_awaited()
     mock_ready.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_member_counts_with_no_task_ids_returns_benchmark_unrunnable_ids() -> (
+    None
+):
+    """An empty page still returns all benchmark-wide unrunnable ids when requested."""
+    benchmark_id, principal = uuid4(), _principal()
+    runnable = _fake_task("alpha")
+    unrunnable = _fake_task("beta")
+    session = AsyncMock()
+    execute_result = MagicMock()
+    execute_result.all.return_value = [
+        (SimpleNamespace(ordinal=0), runnable, True),
+        (SimpleNamespace(ordinal=1), unrunnable, False),
+    ]
+
+    def execute(statement: Any) -> MagicMock:
+        """Apply an empty task-id filter to the fake benchmark rows."""
+        result = MagicMock()
+        result.all.return_value = (
+            [] if "ANY" in str(statement.compile()) else execute_result.all.return_value
+        )
+        return result
+
+    session.execute.side_effect = execute
+    readiness = {
+        runnable.task_id: RunReadinessRead(
+            runnable=True, admission=RunAdmission.ACCEPTED
+        ),
+        unrunnable.task_id: RunReadinessRead(
+            runnable=False,
+            admission=RunAdmission.NO_BUNDLE,
+            reason="the version has no stored bundle to run",
+        ),
+    }
+
+    with (
+        patch.object(service_mod, "load_owned", AsyncMock()) as mock_load,
+        patch.object(
+            service_mod, "run_readiness", AsyncMock(return_value=readiness)
+        ) as mock_ready,
+        patch.object(service_mod, "graded_counts", AsyncMock(return_value={})),
+    ):
+        facts, unrunnable_ids = await service_mod.member_counts(
+            session, principal, benchmark_id, [], include_unrunnable=True
+        )
+
+    mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
+    assert facts == {}
+    assert unrunnable_ids == [unrunnable.task_id]
+    assert list(mock_ready.call_args.args[1]) == [runnable, unrunnable]
+    statement = session.execute.call_args.args[0].compile()
+    assert "ANY" not in str(statement)
 
 
 @pytest.mark.asyncio

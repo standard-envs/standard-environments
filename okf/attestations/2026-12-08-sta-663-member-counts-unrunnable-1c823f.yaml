@@ -1,0 +1,28 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-663-member-counts-unrunnable"
+  at: "2026-12-08T12:17:46.381476Z"
+  kind: reread
+  status: pass
+  method: "Re-read Membership against member_counts, CustomBenchmarkTaskCountsRequest and test_member_counts_with_no_task_ids_returns_benchmark_unrunnable_ids. The rest of the note was not re-read."
+  details: "STA-663: documents the internal empty-id member_counts behavior; the request still requires at least one task_id."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-663-member-counts-unrunnable"
+  at: "2026-12-08T12:23:00.380947Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for member_counts, include_unrunnable, empty IDs, unrunnable and task counts. Analyze-board hits are taxonomy or Analyze board counts unrelated to custom member_counts; benchmark-builder and RandomBench had no hits. These notes were not read in full."
+  details: "STA-663: dependency-only review after custom-benchmarks.md documented its internal empty-ID member_counts behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-663-member-counts-unrunnable"
+  at: "2026-12-08T12:23:00.380947Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for member_counts, include_unrunnable, empty IDs, unrunnable and task counts. Analyze-board hits are taxonomy or Analyze board counts unrelated to custom member_counts; benchmark-builder and RandomBench had no hits. These notes were not read in full."
+  details: "STA-663: dependency-only review after custom-benchmarks.md documented its internal empty-ID member_counts behavior."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-663-member-counts-unrunnable"
+  at: "2026-12-08T12:23:00.380947Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for member_counts, include_unrunnable, empty IDs, unrunnable and task counts. Analyze-board hits are taxonomy or Analyze board counts unrelated to custom member_counts; benchmark-builder and RandomBench had no hits. These notes were not read in full."
+  details: "STA-663: dependency-only review after custom-benchmarks.md documented its internal empty-ID member_counts behavior."

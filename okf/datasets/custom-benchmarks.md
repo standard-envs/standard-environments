@@ -847,6 +847,8 @@ A repository benchmark (`repo_benchmarks`) is moved by its eval set's imports (e
 
 Fork and owned-version appends and full-list edits set no member-count cap. Duplicate owned-version references already present are not added again.
 
+The Tasks-counts request requires at least one `task_id` (`CustomBenchmarkTaskCountsRequest`), so empty ids are an internal service case: `member_counts` returns benchmark-wide unrunnable ids with empty page facts when `include_unrunnable` is true, and avoids reading members when it is false.
+
 `custom_benchmark_tasks` pins each member to an exact `(task_id, task_digest)`
 pair by foreign key, in `ordinal` order. Fork admission requires the benchmark owner and `forked_from_digest`. A separate
 owned-version append accepts exact task IDs and digests without requiring a fork.
