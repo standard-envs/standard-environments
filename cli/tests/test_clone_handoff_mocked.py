@@ -180,6 +180,54 @@ def test_group_executes_in_detached_snapshot_after_checkout_changes(
     assert Path.cwd() == checkout
 
 
+def test_clean_checkout_gate_runs_in_the_pushed_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean matching HEAD runs the gate in that checkout, with no temp dir."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    probe = checkout / "probe.py"
+    probe.write_text("VALUE = 2\n")
+    monkeypatch.chdir(checkout)
+    observed: list[Path] = []
+
+    def git_output(command: list[str]) -> bytes:
+        """Report a clean checkout whose HEAD is the pushed SHA."""
+        if command == ["git", "rev-parse", "HEAD"]:
+            return f"{SHA}\n".encode()
+        assert command == [
+            "git",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+        ]
+        return b""
+
+    def refuse_temp() -> Path:
+        """A clean matching checkout does not open a gate temp dir."""
+        pytest.fail("clean matching checkout created a gate temp dir")
+
+    def refuse_run(command: list[str], **_kwargs: object) -> None:
+        """A clean matching checkout does not add a detached worktree."""
+        pytest.fail(f"clean matching checkout ran {command}")
+
+    def execute(paths: list[str], **_kwargs: object) -> None:
+        """Record the directory the gate is given for the pushed SHA."""
+        assert paths == ["probe.py"]
+        observed.append(Path.cwd().resolve())
+
+    monkeypatch.setattr(gate, "_git_output", git_output)
+    monkeypatch.setattr(gate, "use_gate_temp_dir", refuse_temp)
+    monkeypatch.setattr(gate, "run", refuse_run)
+    monkeypatch.setattr(gate, "execute_gate", execute)
+
+    gate.execute_groups(["probe.py"], [gate.PushedGroup(SHA, ["probe.py"])], gate=True)
+
+    assert observed == [checkout.resolve()]
+    assert Path.cwd().resolve() == checkout.resolve()
+
+
 @pytest.mark.parametrize("outcome", [0, 1])
 def test_runner_releases_the_clone_before_slot_and_chunks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: int
