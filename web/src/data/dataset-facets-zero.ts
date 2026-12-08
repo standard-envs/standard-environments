@@ -183,13 +183,23 @@ function countAxisFacets(
   return items;
 }
 
-/** Compute Library `DatasetFacets` from stored Zero facet pairs, or undefined when REST must answer. */
+/** Compute Library `DatasetFacets` from stored Zero facet summaries, or undefined when REST must answer. */
 export function datasetFacetsFromZero(
   snapshot: ZeroDatasetFacetsSnapshot,
   filters: DatasetFilters = {},
 ): DatasetFacets | undefined {
-  if (snapshot.taxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version) return undefined;
-  if (!snapshot.viewerOnlyReady || snapshot.hasStaleMarks || snapshot.hasViewerOnlyStaleMarks || snapshot.viewerOnlyMemberCount > 0) {
+  if (
+    snapshot.taxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version ||
+    snapshot.summariesTaxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version
+  ) return undefined;
+  if (
+    !snapshot.viewerOnlyReady ||
+    snapshot.hasStaleMarks ||
+    snapshot.hasSummaryStaleMarks ||
+    snapshot.hasViewerOnlyStaleMarks ||
+    snapshot.hasMalformedSummaries ||
+    snapshot.viewerOnlyMemberCount > 0
+  ) {
     return undefined;
   }
   const words = splitSearchWords(filters.q ?? "");

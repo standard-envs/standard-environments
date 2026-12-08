@@ -15,6 +15,8 @@ from ge_api.db.tables import (
     BenchmarkFacetCount,
     BenchmarkFacetCountStale,
     BenchmarkFacetPair,
+    BenchmarkFacetSummary,
+    BenchmarkFacetSummaryStale,
     BenchmarkFacetViewerOnlyCount,
     BenchmarkFacetViewerOnlyStale,
     SiteCounts,
@@ -24,6 +26,7 @@ from ge_api.services.dataset_facets import (
     _members,
     _text_members,
     facet_counts,
+    facet_summaries,
     rebuild_benchmark_facets,
     viewer_only_facet_counts,
 )
@@ -70,9 +73,10 @@ class _FakeRebuildSession:
     def __init__(
         self,
         *,
-        stamps: tuple[str | None, str | None, bool] | None,
+        stamps: tuple[str | None, str | None, str | None, bool] | None,
         marked_pairs: list[UUID] | None = None,
         marked_counts: list[UUID] | None = None,
+        marked_summaries: list[UUID] | None = None,
         marked_viewer_only: list[UUID] | None = None,
         newer_registered: bool = False,
     ) -> None:
@@ -80,6 +84,7 @@ class _FakeRebuildSession:
         self._stamps = stamps
         self._marked_pairs = list(marked_pairs or [])
         self._marked_counts = list(marked_counts or [])
+        self._marked_summaries = list(marked_summaries or [])
         self._marked_viewer_only = list(marked_viewer_only or [])
         self._newer_registered = newer_registered
         self.executed: list[Any] = []
@@ -103,6 +108,8 @@ class _FakeRebuildSession:
         sql = str(statement)
         if BenchmarkFacetCountStale.__tablename__ in sql:
             return _FakeResult(self._marked_counts)
+        if BenchmarkFacetSummaryStale.__tablename__ in sql:
+            return _FakeResult(self._marked_summaries)
         if BenchmarkFacetViewerOnlyStale.__tablename__ in sql:
             return _FakeResult(self._marked_viewer_only)
         return _FakeResult(self._marked_pairs)
@@ -165,9 +172,9 @@ def test_facet_counts_unions_all_three_single_select_distinct_ordinals() -> None
 
 @pytest.mark.asyncio
 async def test_rebuild_benchmark_facets_rebuilds_when_count_stamp_missing() -> None:
-    """Missing `facet_counts_taxonomy_version` triggers a full rebuild of all three."""
+    """Missing `facet_counts_taxonomy_version` triggers a full rebuild of all four."""
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, None, False),
+        stamps=(TAXONOMY_REGISTRY.version, None, None, False),
     )
     await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
 
@@ -184,6 +191,13 @@ async def test_rebuild_benchmark_facets_rebuilds_when_count_stamp_missing() -> N
         f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
     )
     assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__}")
+        for stmt in sqls
+    )
+    assert any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
+    )
+    assert any(
         stmt.startswith(f"DELETE FROM {BenchmarkFacetViewerOnlyCount.__tablename__}")
         for stmt in sqls
     )
@@ -195,6 +209,7 @@ async def test_rebuild_benchmark_facets_rebuilds_when_count_stamp_missing() -> N
         f"UPDATE {SiteCounts.__tablename__}" in stmt
         and "facets_taxonomy_version" in stmt
         and "facet_counts_taxonomy_version" in stmt
+        and "facet_summaries_taxonomy_version" in stmt
         and "viewer_only_facet_counts_ready" in stmt
         for stmt in sqls
     )
@@ -205,9 +220,15 @@ async def test_rebuild_benchmark_facets_updates_only_marked_when_stamps_match() 
     """When all stamps match, only marked publications are rebuilt in all tables."""
     marked_id = uuid4()
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, True),
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            True,
+        ),
         marked_pairs=[marked_id],
         marked_counts=[marked_id],
+        marked_summaries=[marked_id],
         marked_viewer_only=[marked_id],
     )
     await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
@@ -223,6 +244,13 @@ async def test_rebuild_benchmark_facets_updates_only_marked_when_stamps_match() 
     )
     assert any(
         f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
+    )
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__} WHERE")
+        for stmt in sqls
+    )
+    assert any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
     )
     assert any(
         stmt.startswith(
@@ -242,7 +270,12 @@ async def test_rebuild_benchmark_facets_rebuilds_counts_after_pair_drain() -> No
     """Count-only stale marks still rebuild counts after an older API drains pairs."""
     marked_id = uuid4()
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, True),
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            True,
+        ),
         marked_pairs=[],
         marked_counts=[marked_id],
     )
@@ -263,15 +296,23 @@ async def test_rebuild_benchmark_facets_rebuilds_counts_after_pair_drain() -> No
     assert not any(
         f"INSERT INTO {BenchmarkFacetPair.__tablename__}" in stmt for stmt in sqls
     )
+    assert not any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
+    )
     assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
 
 
 @pytest.mark.asyncio
 async def test_rebuild_benchmark_facets_rebuilds_counts_for_pair_only_mark() -> None:
-    """A pair-only mark from an in-flight pre-migration write still rebuilds counts."""
+    """A pair-only mark from an in-flight pre-migration write still rebuilds all."""
     marked_id = uuid4()
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, True),
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            True,
+        ),
         marked_pairs=[marked_id],
         marked_counts=[],
     )
@@ -288,6 +329,13 @@ async def test_rebuild_benchmark_facets_rebuilds_counts_for_pair_only_mark() -> 
     )
     assert any(
         f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
+    )
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__} WHERE")
+        for stmt in sqls
+    )
+    assert any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
     )
     assert any(
         stmt.startswith(
@@ -315,9 +363,14 @@ def test_viewer_only_facet_counts_sql_filters_current_non_benchmark_members() ->
 
 @pytest.mark.asyncio
 async def test_rebuild_benchmark_facets_initializes_viewer_only_only() -> None:
-    """When only `viewer_only_facet_counts_ready` is False, pairs/counts stay put."""
+    """When only `viewer_only_facet_counts_ready` is False, other tables stay put."""
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, False),
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            False,
+        ),
     )
     await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
 
@@ -328,6 +381,10 @@ async def test_rebuild_benchmark_facets_initializes_viewer_only_only() -> None:
     )
     assert not any(
         stmt.startswith(f"DELETE FROM {BenchmarkFacetCount.__tablename__}")
+        for stmt in sqls
+    )
+    assert not any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__}")
         for stmt in sqls
     )
     assert any(
@@ -352,7 +409,12 @@ async def test_rebuild_benchmark_facets_rebuilds_viewer_only_for_viewer_only_mar
     """A viewer-only mark (e.g. from `task_keys`) updates only viewer-only counts."""
     marked_id = uuid4()
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, True),
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            True,
+        ),
         marked_viewer_only=[marked_id],
     )
     await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
@@ -379,6 +441,9 @@ async def test_rebuild_benchmark_facets_rebuilds_viewer_only_for_viewer_only_mar
     )
     assert not any(
         f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
+    )
+    assert not any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
     )
     assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
 
@@ -411,7 +476,12 @@ async def test_rebuild_benchmark_facets_skips_when_both_stamps_match_and_no_mark
 ):
     """Steady state with no stale marks performs no deletes or inserts."""
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, True),
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            True,
+        ),
     )
     await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
 
@@ -425,6 +495,10 @@ async def test_rebuild_benchmark_facets_skips_when_both_stamps_match_and_no_mark
         for stmt in sqls
     )
     assert not any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__}")
+        for stmt in sqls
+    )
+    assert not any(
         stmt.startswith(f"DELETE FROM {BenchmarkFacetViewerOnlyCount.__tablename__}")
         for stmt in sqls
     )
@@ -435,6 +509,9 @@ async def test_rebuild_benchmark_facets_skips_when_both_stamps_match_and_no_mark
         f"INSERT INTO {BenchmarkFacetPair.__tablename__}" in stmt for stmt in sqls
     )
     assert not any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
+    )
+    assert not any(
         f"INSERT INTO {BenchmarkFacetViewerOnlyCount.__tablename__}" in stmt
         for stmt in sqls
     )
@@ -442,11 +519,12 @@ async def test_rebuild_benchmark_facets_skips_when_both_stamps_match_and_no_mark
 
 @pytest.mark.asyncio
 async def test_rebuild_benchmark_facets_bails_when_newer_taxonomy_stamped() -> None:
-    """An older process never overwrites pairs or counts from a newer taxonomy."""
+    """An older process never overwrites pairs, counts, or summaries from newer tax."""
     session = _FakeRebuildSession(
-        stamps=("v99", "v99", True),
+        stamps=("v99", "v99", "v99", True),
         marked_pairs=[uuid4()],
         marked_counts=[uuid4()],
+        marked_summaries=[uuid4()],
         marked_viewer_only=[uuid4()],
         newer_registered=True,
     )
@@ -455,6 +533,7 @@ async def test_rebuild_benchmark_facets_bails_when_newer_taxonomy_stamped() -> N
     sqls = [str(stmt) for stmt in session.executed]
     assert not any(BenchmarkFacetCount.__tablename__ in stmt for stmt in sqls)
     assert not any(BenchmarkFacetPair.__tablename__ in stmt for stmt in sqls)
+    assert not any(BenchmarkFacetSummary.__tablename__ in stmt for stmt in sqls)
     assert not any(BenchmarkFacetViewerOnlyCount.__tablename__ in stmt for stmt in sqls)
     assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
 
@@ -463,9 +542,10 @@ async def test_rebuild_benchmark_facets_bails_when_newer_taxonomy_stamped() -> N
 async def test_rebuild_benchmark_facets_bails_when_only_count_stamp_is_newer() -> None:
     """A newer count stamp stops an older process even if the pair stamp matches."""
     session = _FakeRebuildSession(
-        stamps=(TAXONOMY_REGISTRY.version, "v99", True),
+        stamps=(TAXONOMY_REGISTRY.version, "v99", TAXONOMY_REGISTRY.version, True),
         marked_pairs=[uuid4()],
         marked_counts=[uuid4()],
+        marked_summaries=[uuid4()],
         marked_viewer_only=[uuid4()],
         newer_registered=True,
     )
@@ -474,5 +554,129 @@ async def test_rebuild_benchmark_facets_bails_when_only_count_stamp_is_newer() -
     sqls = [str(stmt) for stmt in session.executed]
     assert not any(BenchmarkFacetCount.__tablename__ in stmt for stmt in sqls)
     assert not any(BenchmarkFacetPair.__tablename__ in stmt for stmt in sqls)
+    assert not any(BenchmarkFacetSummary.__tablename__ in stmt for stmt in sqls)
     assert not any(BenchmarkFacetViewerOnlyCount.__tablename__ in stmt for stmt in sqls)
     assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
+
+
+def test_facet_summaries_sql_aggregates_pairs_per_dataset_deterministically() -> None:
+    """`facet_summaries` packs one ordered JSONB array per publication from pairs."""
+    sql = _compile_pg(facet_summaries())
+    assert "jsonb_agg(" in sql
+    assert "jsonb_build_array(" in sql
+    assert "NULLS LAST" in sql
+    assert "GROUP BY benchmark_facet_pairs.dataset_id" in sql
+
+    scoped_sql = _compile_pg(facet_summaries([uuid4()]))
+    assert "benchmark_facet_pairs.dataset_id = ANY" in scoped_sql
+
+
+@pytest.mark.asyncio
+async def test_rebuild_benchmark_facets_initializes_summaries_only() -> None:
+    """Missing `facet_summaries_taxonomy_version` builds summaries from stored pairs."""
+    session = _FakeRebuildSession(
+        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, None, True),
+    )
+    await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
+
+    sqls = [str(stmt) for stmt in session.executed]
+    assert not any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetPair.__tablename__}")
+        for stmt in sqls
+    )
+    assert not any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetCount.__tablename__}")
+        for stmt in sqls
+    )
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__}")
+        for stmt in sqls
+    )
+    assert any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
+    )
+    assert any(
+        f"UPDATE {SiteCounts.__tablename__}" in stmt
+        and "facet_summaries_taxonomy_version" in stmt
+        for stmt in sqls
+    )
+
+
+@pytest.mark.asyncio
+async def test_rebuild_benchmark_facets_rebuilds_summaries_after_pair_drain() -> None:
+    """Summary-only stale marks rebuild summaries after an older API drains pairs."""
+    marked_id = uuid4()
+    session = _FakeRebuildSession(
+        stamps=(
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            TAXONOMY_REGISTRY.version,
+            True,
+        ),
+        marked_summaries=[marked_id],
+    )
+    await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
+
+    sqls = [str(stmt) for stmt in session.executed]
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummaryStale.__tablename__} WHERE")
+        for stmt in sqls
+    )
+    assert any(
+        stmt.startswith(f"DELETE FROM {BenchmarkFacetSummary.__tablename__} WHERE")
+        for stmt in sqls
+    )
+    assert any(
+        f"INSERT INTO {BenchmarkFacetSummary.__tablename__}" in stmt for stmt in sqls
+    )
+    assert not any(
+        f"INSERT INTO {BenchmarkFacetPair.__tablename__}" in stmt for stmt in sqls
+    )
+    assert not any(
+        f"INSERT INTO {BenchmarkFacetCount.__tablename__}" in stmt for stmt in sqls
+    )
+    assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
+
+
+@pytest.mark.asyncio
+async def test_rebuild_benchmark_facets_bails_when_only_summary_stamp_is_newer() -> (
+    None
+):
+    """A newer summary stamp stops an older process from overwriting summaries."""
+    session = _FakeRebuildSession(
+        stamps=(TAXONOMY_REGISTRY.version, TAXONOMY_REGISTRY.version, "v99", True),
+        marked_summaries=[uuid4()],
+        newer_registered=True,
+    )
+    await rebuild_benchmark_facets(session)  # type: ignore[arg-type]
+
+    sqls = [str(stmt) for stmt in session.executed]
+    assert not any(BenchmarkFacetSummary.__tablename__ in stmt for stmt in sqls)
+    assert not any(f"UPDATE {SiteCounts.__tablename__}" in stmt for stmt in sqls)
+
+
+def test_summaries_migration_marks_all_four_stale_tables_and_downgrades() -> None:
+    """The summaries migration wires summary stale marks cleanly in upgrade and down."""
+    migration_path = (
+        Path(__file__).resolve().parents[1]
+        / "migrations/versions/20261208_benchmark_facet_summaries.py"
+    )
+    spec = importlib.util.spec_from_file_location("facet_summaries_mig", migration_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    mark_all: str = module._MARK_ALL_WITH_SUMMARY
+    assert "INSERT INTO benchmark_facet_stale (dataset_id)" in mark_all
+    assert "INSERT INTO benchmark_facet_count_stale (dataset_id)" in mark_all
+    assert "INSERT INTO benchmark_facet_summary_stale (dataset_id)" in mark_all
+    assert "INSERT INTO benchmark_facet_viewer_only_stale (dataset_id)" in mark_all
+    assert mark_all.count("FOR KEY SHARE SKIP LOCKED") == 4
+    assert "PERFORM pg_notify('site_counts', '');" in mark_all
+
+    mark_prev: str = module._MARK_WITHOUT_SUMMARY
+    assert "benchmark_facet_summary_stale" not in mark_prev
+    assert mark_prev.count("FOR KEY SHARE SKIP LOCKED") == 3
+
+    assert "benchmark_facet_summaries" in module._MEMBER_STALE_WITH_SUMMARY
+    assert "benchmark_facet_summaries" not in module._MEMBER_STALE_WITHOUT_SUMMARY

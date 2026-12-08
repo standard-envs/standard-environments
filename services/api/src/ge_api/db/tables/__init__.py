@@ -675,6 +675,8 @@ __all__ = [
     "BenchmarkFacetCountStale",
     "BenchmarkFacetPair",
     "BenchmarkFacetStale",
+    "BenchmarkFacetSummary",
+    "BenchmarkFacetSummaryStale",
     "BenchmarkFacetViewerOnlyCount",
     "BenchmarkFacetViewerOnlyStale",
     "CatalogSearchIndexVersion",
@@ -745,6 +747,8 @@ from ge_api.db.tables.benchmark_facets import (
     BenchmarkFacetCountStale,
     BenchmarkFacetPair,
     BenchmarkFacetStale,
+    BenchmarkFacetSummary,
+    BenchmarkFacetSummaryStale,
     BenchmarkFacetViewerOnlyCount,
     BenchmarkFacetViewerOnlyStale,
 )

@@ -31,6 +31,8 @@ class SiteCounts(Base):
     facets_taxonomy_version: Mapped[str | None] = mapped_column(sa.Text)
     #: The taxonomy version `benchmark_facet_counts` follows; Zero counts need a match.
     facet_counts_taxonomy_version: Mapped[str | None] = mapped_column(sa.Text)
+    #: The taxonomy version `benchmark_facet_summaries` follows; Zero needs a match.
+    facet_summaries_taxonomy_version: Mapped[str | None] = mapped_column(sa.Text)
     #: True once `benchmark_facet_viewer_only_counts` has been populated at least once.
     viewer_only_facet_counts_ready: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()

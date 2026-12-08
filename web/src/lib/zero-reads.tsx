@@ -33,11 +33,14 @@ import {
   type ZeroCustomMemberQuery,
 } from "./zero-custom-members";
 import {
+  openDatasetFacetCountsSnapshot,
   openDatasetFacetsSnapshot,
+  pickDatasetFacetCountsSnapshot,
   pickDatasetFacetsSnapshot,
   pickDatasetPublication,
   type ZeroBenchmarkFacetCount,
   type ZeroBenchmarkFacetPair,
+  type ZeroDatasetFacetCountsSnapshot,
   type ZeroDatasetFacetsSnapshot,
   type ZeroDatasetPublication,
   type ZeroFileView as FileView,
@@ -50,6 +53,7 @@ export type {
   ZeroCustomMemberList,
   ZeroCustomMemberPage,
   ZeroCustomMemberQuery,
+  ZeroDatasetFacetCountsSnapshot,
   ZeroDatasetFacetsSnapshot,
   ZeroDatasetPublication,
 };
@@ -372,7 +376,7 @@ export function useZeroDatasets(
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.list" });
 }
 
-/** Read stored Library facet inputs from Zero; returns `ZERO_PENDING`, snapshot, revocation, or `undefined` for REST. */
+/** Read stored Library facet summary inputs from Zero; returns `ZERO_PENDING`, snapshot, revocation, or `undefined` for REST. */
 export function useZeroDatasetFacets(
   enabled: boolean,
 ): ZeroDatasetFacetsSnapshot | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
@@ -382,6 +386,24 @@ export function useZeroDatasetFacets(
     pickDatasetFacetsSnapshot,
     enabled,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.facets" },
+  );
+  return Array.isArray(result) ? result[0] : result;
+}
+
+/** Read narrowed single-select taxonomy counts from Zero for one active `(domainKey, capabilityKey)` filter. */
+export function useZeroDatasetFacetCounts(
+  domainKey: string | null,
+  capabilityKey: string | null,
+  enabled: boolean,
+): ZeroDatasetFacetCountsSnapshot | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const hasFilter = domainKey !== null || capabilityKey !== null;
+  const filterId = hasFilter ? JSON.stringify([domainKey, capabilityKey]) : undefined;
+  const result = useZeroRows<ZeroDatasetFacetCountsSnapshot>(
+    filterId,
+    openDatasetFacetCountsSnapshot,
+    pickDatasetFacetCountsSnapshot,
+    enabled && hasFilter,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.facetCounts" },
   );
   return Array.isArray(result) ? result[0] : result;
 }

@@ -162,12 +162,14 @@ test('canonical datasets and publications publish approved Library and header co
   assert.deepEqual(columns('benchmark_facet_counts'), [
     'capability_key', 'count_id', 'dataset_id', 'domain_key', 'task_count',
   ]);
+  assert.deepEqual(columns('benchmark_facet_summaries'), ['dataset_id', 'pairs']);
   assert.deepEqual(columns('benchmark_facet_stale'), ['dataset_id', 'mark_id']);
   assert.deepEqual(columns('benchmark_facet_count_stale'), ['dataset_id', 'mark_id']);
+  assert.deepEqual(columns('benchmark_facet_summary_stale'), ['dataset_id', 'mark_id']);
   assert.deepEqual(columns('benchmark_facet_viewer_only_counts'), ['dataset_id', 'key', 'member_count']);
   assert.deepEqual(columns('benchmark_facet_viewer_only_stale'), ['dataset_id', 'mark_id']);
   assert.deepEqual(columns('site_counts'), [
-    'facet_counts_taxonomy_version', 'facets_taxonomy_version', 'id', 'viewer_only_facet_counts_ready',
+    'facet_counts_taxonomy_version', 'facet_summaries_taxonomy_version', 'facets_taxonomy_version', 'id', 'viewer_only_facet_counts_ready',
   ]);
 });
 

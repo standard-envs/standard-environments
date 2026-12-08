@@ -1,4 +1,4 @@
-import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
+import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 
 import type { DatasetCollection, DatasetDetail, DatasetSummary } from "./dataset-client";
 import { type DatasetFilterMode, metadataMatchesDataset } from "./dataset-facets-zero";
@@ -95,7 +95,7 @@ export function datasetCollectionFromZeroMetadata(
 
 /** Filter current publications by single-select taxonomy counts and optional metadata keywords, or undefined for REST fallback. */
 export function datasetCollectionFromZeroTaxonomy(
-  snapshot: ZeroDatasetFacetsSnapshot,
+  snapshot: ZeroDatasetFacetCountsSnapshot,
   mode: Extract<DatasetFilterMode, { kind: "single_taxonomy" }>,
 ): DatasetCollection | undefined {
   if (snapshot.countsTaxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version) return undefined;

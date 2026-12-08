@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base
@@ -124,6 +125,37 @@ class BenchmarkFacetViewerOnlyStale(Base):
     of pair/count marks and covers `task_keys` and publication `is_current` writes."""
 
     __tablename__ = "benchmark_facet_viewer_only_stale"
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+
+
+class BenchmarkFacetSummary(Base):
+    """One compact JSONB row per publication holding all distinct `(domain, capability)`
+    pairs for Zero Library facets (migration `e1a7c4b8f903`)."""
+
+    __tablename__ = "benchmark_facet_summaries"
+    __table_args__ = (
+        sa.CheckConstraint("jsonb_typeof(pairs) = 'array'", name="pairs_is_array"),
+    )
+
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    pairs: Mapped[list[list[str | None]]] = mapped_column(
+        postgresql.JSONB, nullable=False
+    )
+
+
+class BenchmarkFacetSummaryStale(Base):
+    """Summary-only stale mark written beside `benchmark_facet_stale` so an older
+    release draining pair marks cannot hide stale `benchmark_facet_summaries` rows."""
+
+    __tablename__ = "benchmark_facet_summary_stale"
 
     mark_id: Mapped[int] = mapped_column(
         sa.BigInteger, sa.Identity(always=True), primary_key=True

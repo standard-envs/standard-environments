@@ -217,6 +217,20 @@
       ]
     },
     {
+      "table": "benchmark_facet_summaries",
+      "columns": [
+        "dataset_id",
+        "pairs"
+      ]
+    },
+    {
+      "table": "benchmark_facet_summary_stale",
+      "columns": [
+        "dataset_id",
+        "mark_id"
+      ]
+    },
+    {
       "table": "benchmark_facet_viewer_only_counts",
       "columns": [
         "dataset_id",
@@ -909,6 +923,7 @@
       "table": "site_counts",
       "columns": [
         "facet_counts_taxonomy_version",
+        "facet_summaries_taxonomy_version",
         "facets_taxonomy_version",
         "id",
         "viewer_only_facet_counts_ready"
