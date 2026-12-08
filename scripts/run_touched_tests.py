@@ -1189,6 +1189,16 @@ def helper_readers(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _test_import_names(path: str) -> tuple[str, ...]:
+    """A test's bare, root-relative and repository-qualified module names."""
+    module = Path(path).with_suffix("")
+    relative = module.relative_to(python_test_root(path))
+    if module.name == "__init__":
+        module, relative = module.parent, relative.parent
+    names = (Path(path).stem, ".".join(relative.parts), ".".join(module.parts))
+    return tuple(dict.fromkeys(name for name in names if name))
+
+
 @functools.cache
 def _import_names(tree: str) -> dict[str, frozenset[str]]:
     """Each tracked Python file under the test roots and `scripts/` with the dotted
@@ -1197,11 +1207,19 @@ def _import_names(tree: str) -> dict[str, frozenset[str]]:
         names = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
         return {}
-    package = _package_map(tree)
-    return {
-        path: frozenset(_imports_for(_read(tree, path), _package(package, path)))
+    paths = [
+        path
         for path in map(os.fsdecode, filter(None, names.split(b"\0")))
         if path.startswith((*PYTHON_TEST_ROOTS, "scripts/"))
+    ]
+    package = {
+        path: _test_import_names(path)[-1]
+        for path in paths
+        if test_kind(path) == "python"
+    } | _package_map(tree)
+    return {
+        path: frozenset(_imports_for(_read(tree, path), _package(package, path)))
+        for path in paths
     }
 
 
@@ -1210,25 +1228,28 @@ def _importers(tree: str) -> dict[str, frozenset[str]]:
     """Build import and explicit pytest plugin edges, including parent packages."""
     imports = _import_names(tree)
     modules = _module_files(tree)
-    helpers = {
-        (python_test_root(path), Path(path).stem): path
-        for path in imports
-        if "/tests/" in path
-    }
+    helpers: dict[tuple[str, str], set[str]] = {}
+    for path in imports:
+        if test_kind(path) == "python":
+            *local, qualified = _test_import_names(path)
+            # A full path resolves from any suite; the other names only in their own.
+            helpers.setdefault(("", qualified), set()).add(path)
+            for name in local:
+                helpers.setdefault((python_test_root(path), name), set()).add(path)
     importers: dict[str, set[str]] = {}
     plugin_importers = _pytest_plugin_importers(tree)
     for target, paths in plugin_importers.items():
         importers.setdefault(target, set()).update(paths)
     for path, imported in imports.items():
+        root = python_test_root(path)
         for name in imported:
             parts = name.split(".")
-            targets = {
-                target
-                for end in range(1, len(parts) + 1)
-                for target in modules.get(".".join(parts[:end]), ())
-            }
-            if helper := helpers.get((python_test_root(path), parts[0])):
-                targets.add(helper)
+            targets: set[str] = set()
+            for end in range(1, len(parts) + 1):
+                prefix = ".".join(parts[:end])
+                targets.update(modules.get(prefix, ()))
+                targets.update(helpers.get((root, prefix), ()))
+                targets.update(helpers.get(("", prefix), ()))
             for target in targets - {path}:
                 importers.setdefault(target, set()).add(path)
     return {path: frozenset(found) for path, found in importers.items()}
@@ -1412,12 +1433,24 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
     """The files still importing a module *path* deleted, by the name it had; *stray*
     also reads the tracked Python outside the test roots and `scripts/`."""
     gone = _dotted_names(path, tree)
+    local: tuple[str, ...] = ()
+    root = None
+    if python_test_role(path) == "runnable":
+        *names, qualified = _test_import_names(path)
+        local, gone = tuple(names), [*gone, qualified]
+        root = python_test_root(path)
     imports = _import_names(tree) | (_stray_import_names(tree) if stray else {})
     return {
         file
         for file, imported in imports.items()
         for name in imported
-        if any(name == old or name.startswith(f"{old}.") for old in gone)
+        if any(
+            name == old or name.startswith(f"{old}.")
+            for old in (
+                *gone,
+                *(local if root and python_test_root(file) == root else ()),
+            )
+        )
     }
 
 
@@ -1471,6 +1504,17 @@ def import_readers(path: str) -> list[str]:
         elif Path(file).name == "conftest.py":
             found.extend(_conftest_readers(file))
     return list(dict.fromkeys(found))
+
+
+def runnable_test_readers(path: str) -> list[str]:
+    """The surviving runnable importers and pytest plugin readers of one test file."""
+    return list(
+        dict.fromkeys(
+            target
+            for target in [*import_readers(path), *_pytest_plugin_readers(path)]
+            if target != path and Path(target).exists()
+        )
+    )
 
 
 def _run_shared_contracts(completion: Path | None = None) -> None:
@@ -1705,6 +1749,8 @@ def _touched_surfaces(
         if test_kind(path) is not None or _is_okf_note(path):
             # A guard row may cover tests, as the seed-reader guard's covers web tests.
             python_roots.extend(_shared_guard_readers(path))
+            if python_test_role(path) == "runnable":
+                python_roots.extend(runnable_test_readers(path))
             continue
         if Path(path).name in PYTHON_LINT_CONFIGS:
             continue
@@ -2001,12 +2047,13 @@ def execute(
             for target in tests_reaching(path)
         )
     )
-    plugin_roots = [
-        target
-        for path in python_files
-        if python_test_role(path) == "runnable"
-        for target in _pytest_plugin_readers(path)
-    ]
+    with _import_cache():
+        importer_roots = [
+            target
+            for path in python_files
+            if python_test_role(path) == "runnable"
+            for target in runnable_test_readers(path)
+        ]
     runnable_paths = [
         path
         for path in python_paths
@@ -2014,7 +2061,7 @@ def execute(
         and not any(Path(path).is_relative_to(root) for root in support_roots)
     ]
     candidates = list(
-        dict.fromkeys([*python_roots, *support_roots, *plugin_roots, *runnable_paths])
+        dict.fromkeys([*python_roots, *support_roots, *importer_roots, *runnable_paths])
     )
     pytest_targets = [
         path
