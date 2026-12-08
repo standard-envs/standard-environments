@@ -238,6 +238,13 @@ class Task(Base):
         nullable=False,
         index=True,
     )
+    #: Organization the task was made in, filled by `trg_tasks_fill_organization`; NULL
+    #: means its contributor's own, or a catalog task.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     #: The `digest` of the version this one was forked from (SPEC 8.4g).
     #:
     #: A digest and not a `task_id` FK, for two reasons the spec is explicit

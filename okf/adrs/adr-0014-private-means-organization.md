@@ -12,6 +12,7 @@ timestamp: "2026-12-07T22:00:00Z"
 status: stable
 sources:
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
+  - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/src/ge_api/services/identity.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organizations.py"
@@ -28,8 +29,8 @@ depends_on:
 
 ## Status
 
-Accepted. It is built in four PRs (STA-598). The first, decisions 2 to 5, is in the code;
-nobody sees anything new until the third.
+Accepted. It is built in four PRs (STA-598). The first two, decisions 2 to 6, are in the
+code; nobody sees anything new until the third.
 
 | PR | What it builds |
 | --- | --- |
@@ -79,6 +80,16 @@ and a person has to know which without choosing it at every launch.
    still use it, so a rerun of a run from before joining stays personal.
 5. **A first sign-in joins only when one invitation waits.** With several it joins none, and
    the person accepts one in Settings → Organizations.
+6. **A task or benchmark belongs to the organization it was made in.** The database fills its
+   `organization_id` when the row is added, by the rule launches use. Joining, leaving and
+   editing never change it. A new version keeps its task's organization, and a fork gets its
+   maker's. An empty value means the row is its maker's own or a catalog task. Rows from
+   before the column existed are empty.
+   - A task counts as made when it is first saved. A draft begun before joining and first
+     saved after is the organization's, and so is a new task from a repository imported
+     before joining.
+   - `ge ingest` marks a task as catalog only after adding it, so a brand-new one gets its
+     admin's `internal`. Catalog tasks are public, so nobody sees a difference.
 
 ## Alternatives considered
 

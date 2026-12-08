@@ -16,6 +16,7 @@ covers:
   - "services/api/migrations/versions/20261207_last_launch_organization.py"
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
+  - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/src/ge_api/routers/organizations.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organizations.py"
@@ -24,6 +25,7 @@ covers:
   - "services/api/tests/test_organizations_automatic_filing.py"
   - "services/api/tests/test_organizations_identity.py"
   - "services/api/tests/test_organizations_launch_cols.py"
+  - "services/api/tests/test_task_organization.py"
   - "packages/ge-core/tests/test_organizations_metering_label.py"
   - "services/worker/tests/test_organizations_metering.py"
   - "services/zero/tests/billing-organizations.test.ts"
@@ -40,6 +42,8 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/jobs.py"
   - resource: "services/api/src/ge_api/db/tables/analyses.py"
   - resource: "services/api/src/ge_api/db/tables/compute_usage.py"
+  - resource: "services/api/src/ge_api/db/tables/tasks.py"
+  - resource: "services/api/src/ge_api/db/tables/custom_benchmarks.py"
   - resource: "services/api/src/ge_api/services/identity.py"
   - resource: "services/api/src/ge_api/services/workos_users.py"
 ---
@@ -157,6 +161,28 @@ can itemize by user name.
   inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).
   `campaigns` carries no `organization_id` because campaigns have no launcher
   column and their runs live in `job_submissions`.
+
+## Tasks and benchmarks (STA-598)
+
+`tasks` and `custom_benchmarks` each have a nullable `organization_id`, added by
+`20261208_task_organization.py` with a foreign key `ON DELETE RESTRICT`. It records the
+organization a row was made in ([ADR-0014](../adrs/adr-0014-private-means-organization.md),
+decision 6). No code reads it yet, and Zero does not replicate it.
+
+Two `BEFORE INSERT` triggers fill it, so no writer sets it:
+
+| Trigger | What a new row gets |
+| --- | --- |
+| `trg_custom_benchmarks_fill_organization` | `launch_organization(owner_id)` |
+| `trg_tasks_fill_organization`, first version of an `org/name` | `launch_organization(contributor_id)` |
+| `trg_tasks_fill_organization`, later version | What the version before it has, even if that is empty |
+| `trg_tasks_fill_organization`, catalog task (`benchmark_reference`, not a fork) | Nothing; the trigger does not run |
+
+`ge ingest` marks a task as catalog only after adding it, so the trigger does run there and a
+brand-new task gets its admin's `internal`. A dataset publish marks it as it adds it.
+
+A later version copies an empty value so that a private task from before its maker joined an
+organization does not move into it at the next push.
 
 ## Batch labels and metering accounts (step 2, PR C)
 

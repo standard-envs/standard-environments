@@ -292,6 +292,11 @@ builder does search a published one, as `<name> (Community)` (`okf/architectures
 The benchmark has no converter, licence or upstream source; individual member
 tasks retain their own provenance and licensing.
 
+A new benchmark records the billing organization its owner launches under
+(`organization_id`), and keeps it when the owner joins or leaves one. It changes nothing
+about who can read the benchmark yet (`okf/architectures/organizations.md`, Tasks and
+benchmarks).
+
 ## Sharing
 
 An open benchmark detail updates when the owner removes its viewer's share or reduces
