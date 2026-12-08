@@ -106,11 +106,13 @@ def test_directory_output_refuses_symlinks(tmp_path):
 @pytest.mark.parametrize("shipped", [False, True])
 @pytest.mark.parametrize("operation", ["list", "read"])
 async def test_output_directory_survives_unrelated_run_file_cap(
-    tmp_path, shipped, operation
+    tmp_path, monkeypatch, shipped, operation
 ):
-    """Declared outputs retain their own budget when agent files fill the run cap."""
+    """Declared outputs retain their own budget when agent files fill the run cap
+    (scaled to 20 files)."""
     from ge_api.services import trial_artifacts as artifacts
 
+    monkeypatch.setattr(artifacts, "MAX_RUN_FILES", 20)
     trial = tmp_path / "job/trial"
     output = trial / "artifacts/output"
     output.mkdir(parents=True)

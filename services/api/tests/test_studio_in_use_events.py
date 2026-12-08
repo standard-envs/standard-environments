@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_api import main
 from ge_api.services.worker_wakes import LIVE_CHANNEL
 
 
@@ -214,7 +215,6 @@ async def test_api_live_delivery_keeps_private_subject_private(monkeypatch):
     """API delivery reaches both hubs without exposing the private subject to SSE."""
     from unittest.mock import Mock
 
-    from ge_api import main
     from ge_api.services.live_changes import readable_subjects
 
     page = Mock()

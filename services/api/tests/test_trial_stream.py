@@ -20,6 +20,7 @@ from trial_stream_support import (
 )
 
 from ge_api.db.tables import JobSubmission, Trial
+from ge_api.routers.trials import _close_watch
 from ge_api.services import trial_stream
 from ge_api.services.authoring import AuthoringNotFound
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
@@ -65,8 +66,6 @@ _GOOSE_FIXTURE = (
 async def test_a_watch_error_at_close_does_not_replace_a_held_cancel() -> None:
     """1794: a watch that fails as it stops must not replace the cancel the closing
     stream held back from it."""
-    from ge_api.routers.trials import _close_watch
-
     stop = asyncio.Event()
 
     async def failing_watch():
@@ -91,8 +90,6 @@ async def test_a_watch_error_at_close_does_not_replace_a_held_cancel() -> None:
 async def test_every_cancel_while_a_watch_closes_is_held_until_it_ends() -> None:
     """1794: a closing response cancels the stream again on each loop pass; no later
     cancel may abandon the watch before it ends, and the close then raises one."""
-    from ge_api.routers.trials import _close_watch
-
     stop = asyncio.Event()
     ended = asyncio.Event()
 

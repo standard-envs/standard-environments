@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import ge_api.routers.trials as router
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import (
@@ -71,8 +72,6 @@ async def test_cancelled_projection_wait_releases_the_lane_bucket(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cancelled projection wait releases the lane bucket."""
-    import ge_api.routers.trials as router
-
     resolved, bucket = _resolved_with_bucket(tmp_path)
     resolved_ready = asyncio.Event()
 
@@ -121,8 +120,6 @@ async def test_cancelled_artifact_read_drains_worker_before_releasing_the_bucket
     tmp_path: Path,
 ) -> None:
     """Cancelled artifact read drains worker before releasing the bucket."""
-    import ge_api.routers.trials as router
-
     resolved, bucket = _resolved_with_bucket(tmp_path)
     started = threading.Event()
     release = threading.Event()

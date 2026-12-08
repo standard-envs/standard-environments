@@ -6,11 +6,11 @@ import asyncio
 import gc
 import logging
 import re
+import threading
 import time
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from time import perf_counter
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 
@@ -48,10 +48,19 @@ class _TokenService:
         self.attempts = 0
         self.issued: list[tuple[tuple[str, ...], str]] = []
         self.holders: list[_GoogleCredentials] = []
+        #: Each call's thread, and whether `release` let it go before its deadline.
+        self.threads: list[int] = []
+        self.released: list[bool] = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
 
     def issue(self, holder: _GoogleCredentials) -> None:
         """Block like the real call, then give *holder* a new token for its scopes."""
         self.attempts += 1
+        self.threads.append(threading.get_ident())
+        self.started.set()
+        self.released.append(self.release.wait(timeout=10))
         time.sleep(self.delay)
         if self.failure is not None:
             raise self.failure
@@ -229,35 +238,34 @@ def _creator(
     return cloud_sql.CloudSqlCreator(INSTANCE, RUNTIME_URL, RUNTIME_SA, "public")
 
 
-async def _lateness(seconds: float) -> float:
-    """How late a timer of *seconds* fires: the time the event loop could not run it."""
-    started = perf_counter()
-    await asyncio.sleep(seconds)
-    return perf_counter() - started - seconds
-
-
 # Review (CI, PR 2196): the incident date and PR labels in these docstrings stay; they
 # record why each test exists, as the repo's other tests do.
 async def test_opening_a_connection_runs_no_token_call_on_the_event_loop(
     monkeypatch: pytest.MonkeyPatch, admin_api: SimpleNamespace, real_connector: None
 ) -> None:
-    """A timer due during a refresh fires on time, since token calls run off the loop
-    (production stalled 8.5 s on 2026-11-17)."""
-    service = _TokenService(delay=0.5)
+    """Every token call runs off the event loop's thread, and the loop runs while Google
+    holds a refresh (production stalled 8.5 s on 2026-11-17)."""
+    loop_thread = threading.get_ident()
+    service = _TokenService()
     creator = _creator(monkeypatch, service)
     try:
-        # The first open also makes the key pair, so the test times the second.
         with pytest.raises(ConnectionRefusedError):
             await creator()
         service.age(timedelta(hours=2))
-        late = asyncio.create_task(_lateness(0.05))
-        await asyncio.sleep(0)
+        service.started.clear()
+        service.release.clear()
+        refresh = asyncio.create_task(creator())
+        # Only the loop lets the held call go, so a loop stuck waiting on it times out.
+        assert await asyncio.to_thread(service.started.wait, 10)
+        service.release.set()
         with pytest.raises(ConnectionRefusedError):
-            await creator()
-        assert await late < 0.2
+            await refresh
     finally:
+        service.release.set()
         await creator.close()
     assert len(service.issued) == 4
+    assert loop_thread not in service.threads
+    assert service.released == [True] * 4
 
 
 async def test_the_installed_connector_signs_in_with_the_tokens_fetched_off_the_loop(
@@ -395,21 +403,24 @@ async def test_a_cancelled_open_leaves_its_fetch_to_the_next_open(
 ) -> None:
     """An open cancelled during its fetch (its client went away) does not throw the
     fetch away, so the next open waits for it instead of asking Google again."""
-    service = _TokenService(delay=0.3)
+    service = _TokenService()
+    service.release.clear()
     creator = _creator(monkeypatch, service)
     try:
         first = asyncio.create_task(creator())
-        await asyncio.sleep(0.1)
+        assert await asyncio.to_thread(service.started.wait, 10)
         first.cancel()
         with pytest.raises(asyncio.CancelledError):
             await first
+        second = asyncio.create_task(creator())
+        service.release.set()
         with pytest.raises(ConnectionRefusedError):
-            await creator()
-        # The cancelled open's thread, if it was left behind, has finished by now.
-        await asyncio.sleep(0.6)
+            await second
     finally:
+        service.release.set()
         await creator.close()
-    assert len(service.issued) == 2
+    # A second fetch would have asked Google before the second open could finish.
+    assert (service.attempts, len(service.issued)) == (2, 2)
 
 
 async def test_each_fetch_refreshes_the_credentials_built_for_the_first(

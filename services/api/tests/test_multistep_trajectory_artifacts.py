@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_api.routers import trials
 from ge_api.services.run_outputs import StoredTree
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
@@ -646,7 +647,6 @@ async def test_trajectory_download_deadline_closes_blocked_response(
     import threading
     from unittest.mock import AsyncMock
 
-    from ge_api.routers import trials
     from ge_api.services import trial_artifacts
 
     _trial(tmp_path)
@@ -693,7 +693,6 @@ async def test_direct_trajectory_download_is_never_cut_by_the_deadline(
     import asyncio
     from unittest.mock import AsyncMock
 
-    from ge_api.routers import trials
     from ge_api.services import trial_artifacts
 
     _trial(tmp_path)
@@ -735,7 +734,6 @@ async def test_direct_download_closes_its_file_when_the_client_leaves(
     from contextlib import suppress
     from unittest.mock import AsyncMock
 
-    from ge_api.routers import trials
     from ge_api.services import trial_artifacts
 
     _trial(tmp_path)

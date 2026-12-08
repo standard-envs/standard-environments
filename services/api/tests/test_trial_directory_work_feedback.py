@@ -53,15 +53,18 @@ class CountedName(str):
 async def test_directory_manifest_expansion_work_is_bounded(
     tmp_path, monkeypatch, shipped, records, operation
 ):
-    """Both read APIs process 12,000 declarations within one file-depth budget."""
+    """Both read APIs process 12,000 declarations within one file-depth budget, over a
+    run folder at its file cap (scaled to 50: a tenth outputs, the rest fillers)."""
+    monkeypatch.setattr(artifacts, "MAX_RUN_FILES", 50)
+    outputs = artifacts.MAX_RUN_FILES // 10
     trial = tmp_path / "job/trial"
     output = trial / "artifacts/output/nested"
     output.mkdir(parents=True)
-    for index in range(500):
+    for index in range(outputs):
         (output / f"{index:04}.txt").write_text("safe output\n")
     fillers = trial / "other"
     fillers.mkdir()
-    for index in range(4498):
+    for index in range(artifacts.MAX_RUN_FILES - outputs - 2):
         (fillers / f"{index:04}.txt").touch()
     sibling = trial / "artifacts/output-other"
     sibling.mkdir()
@@ -115,12 +118,12 @@ async def test_directory_manifest_expansion_work_is_bounded(
     if operation == "list":
         rows = artifacts.list_artifacts(resolved)
         assert [row.name for row in rows] == [
-            f"artifacts/output/nested/{index:04}.txt" for index in range(500)
+            f"artifacts/output/nested/{index:04}.txt" for index in range(outputs)
         ]
     else:
         content = artifacts.read_artifact(resolved, "artifacts/output/nested/0000.txt")
         assert content is not None and content.text == "safe output\n"
-    assert scans == [500]
+    assert scans == [outputs]
     assert work[0] <= work[1]
     work[0] = 0
     assert (
