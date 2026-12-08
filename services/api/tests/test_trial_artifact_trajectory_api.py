@@ -14,14 +14,23 @@ from ge_api.services.trial_artifacts import (
 )
 
 
-def test_trajectory_json_stream_preserves_a_large_tool_free_document(tmp_path) -> None:
-    """A large tool-free trajectory stays intact through the structured scrub."""
+def test_trajectory_json_stream_preserves_a_large_tool_free_document(
+    tmp_path, monkeypatch
+) -> None:
+    """A large tool-free trajectory stays intact through the structured scrub, its
+    size, read and flush cut by 256 so it still spans nine reads."""
     from ge_core.scrubber import Scrubber
 
-    target_size = 8_469_464
+    scale = 256
+    reads = trial_artifacts._DOWNLOAD_READ_BYTES // scale
+    monkeypatch.setattr(trial_artifacts, "_DOWNLOAD_READ_BYTES", reads)
+    monkeypatch.setattr(
+        trial_artifacts, "_FLUSH_CHARS", trial_artifacts._FLUSH_CHARS // scale
+    )
+    target_size = 8_469_464 // scale
     steps = [
         {"step_id": index, "source": "agent", "message": "x" * 1_000}
-        for index in range(8_000)
+        for index in range(8_000 // scale)
     ]
     document = {"agent": {"tool_definitions": []}, "steps": steps}
     encoded = json.dumps(document, separators=(",", ":")).encode()

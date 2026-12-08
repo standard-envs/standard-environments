@@ -1688,18 +1688,26 @@ async def test_a_corrupt_log_object_is_refused_by_its_digest(tmp_path):
 
 @pytest.mark.anyio
 async def test_a_large_log_and_its_diagnostics_combine_as_the_whole_text_does(
-    tmp_path,
+    tmp_path, monkeypatch
 ):
-    """SN-U8 golden: a 20 MiB harbor.log plus two diagnostic files returns what
-    scrubbing the whole combined text and cutting its tail returns."""
+    """SN-U8 golden: a 20 MiB harbor.log (every size cut by 256) and two diagnostic
+    files return what scrubbing the whole combined text and cutting its tail returns."""
+    from ge_api.services import job_logs
     from ge_api.services.job_logs import combined_log
 
+    scale = 256
+    monkeypatch.setattr(job_logs, "MAX_LOG_BYTES", MAX_LOG_BYTES // scale)
+    monkeypatch.setattr(
+        job_logs, "MAX_SOURCE_BYTES", job_logs.MAX_SOURCE_BYTES // scale
+    )
     secret = "sk-ant-api03-" + "aB3dE5fG7h" * 10
     storage = LocalFileStorage(tmp_path / "cas")
     output = tmp_path / "output"
     output.mkdir()
     line = b"step ok " + b"z" * 120 + b"\n"
-    harbor = line * (20 * 1024 * 1024 // len(line)) + f"key={secret}\n".encode()
+    harbor = (
+        line * (20 * 1024 * 1024 // scale // len(line)) + f"key={secret}\n".encode()
+    )
     (output / "harbor.log").write_bytes(harbor)
     (output / "job.log").write_bytes(b"job log\n")
     (output / "exception.txt").write_bytes(f"Traceback: {secret}\n".encode())
