@@ -777,8 +777,8 @@ class LocalHarborRunner:
                 )
             setup_hosts.extend(hosts.setup)
             model_hosts.update(hosts.inference)
-            if agent["name"] != TEAM_AGENT_NAME:
-                # Team agents reach only the hub; only the hub reaches GE's gateway.
+            if not team_job:
+                # A team job's agents reach only the hub; only it reaches the gateway.
                 agent["extra_allowed_hosts"] = list(
                     dict.fromkeys(
                         [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]

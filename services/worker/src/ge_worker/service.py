@@ -1495,6 +1495,8 @@ class JobService:
         prefix = f"{provider.id}/"
         provider_model_id = row.model.removeprefix(prefix)
         try:
+            # Review finding (require a fresh catalog) shown invalid: without our last
+            # known price the hub has only the table bundled with the upstream package.
             catalog = await self._model_catalogs.catalog(provider.id)
         except (KeyError, Exception):  # noqa: BLE001 -- best-effort pricing overlay
             return None

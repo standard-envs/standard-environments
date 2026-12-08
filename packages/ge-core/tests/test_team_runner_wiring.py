@@ -25,6 +25,7 @@ from ge_core.harbor.team_environment import (
     TEAM_AGENT_NAME,
     TEAM_ENVIRONMENT_IMPORT_PATH,
 )
+from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import JobSpec
 
 BUILD_SCRIPT = (
@@ -174,7 +175,8 @@ def test_local_runner_rejects_unadmitted_team_agent_kwargs(tmp_path: Path) -> No
 
 
 def test_local_runner_keeps_mixed_job_on_default_environment(tmp_path: Path) -> None:
-    """A mixed team/single job is not refused and stays off `GeTeamEnvironment`."""
+    """A mixed job is not refused and stays off `GeTeamEnvironment`; with no hub in
+    it, each agent reaches the gateway itself."""
     runner = LocalHarborRunner(work_dir=tmp_path, n_concurrent_trials=4)
     spec = JobSpec(
         job_id=uuid4(),
@@ -186,10 +188,13 @@ def test_local_runner_keeps_mixed_job_on_default_environment(tmp_path: Path) -> 
             "tasks": [{"path": str(tmp_path / "hello-team")}],
         },
         environment="docker",
+        gateway_runtime=GatewayRuntime(key="k", base_url="https://gw.example.net/v1"),
     )
     rendered = runner._render_config(spec)
     assert rendered["environment"].get("import_path") != TEAM_ENVIRONMENT_IMPORT_PATH
     assert rendered["n_concurrent_trials"] == 4
+    for agent in rendered["agents"]:
+        assert "gw.example.net" in agent.get("extra_allowed_hosts", [])
 
 
 async def test_gcp_batch_runner_team_job_scales_waves_by_all_serial_trials(
