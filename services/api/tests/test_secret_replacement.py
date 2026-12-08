@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 
-from ge_api.services import credentials, job_logs
+from ge_api.services import credential_usage, credentials, job_logs
 from ge_core.ports.secrets import SecretNotFound
 
 #: No key shape matches this, so only a scrubber holding it masks it.
@@ -109,6 +109,32 @@ async def test_a_runs_replaced_sign_in_is_still_masked(monkeypatch) -> None:
     )
 
     assert CURRENT not in scrubber(f"the agent printed {CURRENT}")
+
+
+@pytest.mark.parametrize("refreshed_here", [True, False])
+async def test_a_usage_check_reads_a_sign_in_replaced_after_its_lock_was_freed(
+    monkeypatch, refreshed_here
+) -> None:
+    """The ref it committed, or found stored, was replaced before it read the vault."""
+    credential, session = _loaded("file:new")
+    session.commit = AsyncMock()
+    refreshed = AsyncMock(return_value=credential if refreshed_here else None)
+    monkeypatch.setattr(
+        credential_usage, "refresh_subscription_credential_if_due", refreshed
+    )
+    monkeypatch.setattr(
+        credential_usage, "read_credential", AsyncMock(return_value=credential)
+    )
+
+    read = await credential_usage._secret_for_read(
+        session,
+        Vault({"file:new": CURRENT}),
+        credential_id=credential.credential_id,
+        user_id="owner",
+        http=AsyncMock(),
+    )
+
+    assert read == CURRENT
 
 
 async def test_a_launch_claims_again_when_its_claimed_sign_in_was_deleted(

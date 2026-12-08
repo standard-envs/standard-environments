@@ -474,6 +474,8 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         more pass, so any number of commits cost one pass and none is missed."""
         # `discard` only stores: a worker from before it ignores it, and a run that
         # worker left open replays the same on this one. `ask` starts the pass.
+        # Review (a death between the two strands the refs) does not hold: the next ask
+        # takes them, and each API and worker start asks.
         if versions:
             await self._signal_gateway_cleanup("discard", list(versions))
         await self._signal_gateway_cleanup("ask")

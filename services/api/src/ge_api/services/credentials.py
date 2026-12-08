@@ -1016,6 +1016,8 @@ async def preflight_probe(
                 credential = await read_credential(
                     session, credential_id=credential_id, user_id=user_id
                 )
+                # Review (a refreshed sign-in skips its probe) does not hold: no kind in
+                # `REFRESHABLE` has a probe.
                 secret = await store.get(credential.secret_ref)
             except Exception:  # noqa: BLE001 -- the health check owns these refusals
                 continue

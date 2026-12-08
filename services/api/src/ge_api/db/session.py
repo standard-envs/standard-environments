@@ -310,6 +310,8 @@ def _forget_gateway_cleanup(session: Session) -> None:
     from ge_api.services.gateway_cleanup import CLEANUP_KEY, DISCARD_KEY
 
     # A rolled-back savepoint also fires after_rollback: the outer ask still stands.
+    # Review (a savepoint's refs outlive its rollback) does not hold: the cleanup keeps
+    # a ref that a row still names.
     if session.get_nested_transaction() is None:
         session.info.pop(CLEANUP_KEY, None)
         session.info.pop(DISCARD_KEY, None)

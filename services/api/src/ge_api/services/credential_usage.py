@@ -20,6 +20,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     list_credentials,
     read_credential,
+    read_current_secret,
     refresh_subscription_credential_if_due,
 )
 from ge_core.credentials.oauth_refresh import (
@@ -76,12 +77,11 @@ async def _secret_for_read(
     *,
     credential_id: UUID,
     user_id: str,
-    secret_ref: str,
     http: httpx.AsyncClient,
 ) -> str | UsageRead:
     """Refresh a sign-in that is expired now, then load the secret the read sends."""
     try:
-        refreshed = await refresh_subscription_credential_if_due(
+        credential = await refresh_subscription_credential_if_due(
             session,
             store,
             credential_id=credential_id,
@@ -99,17 +99,16 @@ async def _secret_for_read(
         # A vault failure while refreshing is this sign-in, not the click.
         await session.rollback()
         return _unavailable("The sign-in could not be refreshed.")
-    if refreshed is not None:
-        secret_ref = refreshed.secret_ref
-    else:
+    if credential is None:
         # Another request may have rotated it while this one waited.
-        secret_ref = (
-            await read_credential(session, credential_id=credential_id, user_id=user_id)
-        ).secret_ref
+        credential = await read_credential(
+            session, credential_id=credential_id, user_id=user_id
+        )
     # The lock is transaction-scoped, including when nothing was published.
     await session.commit()
     try:
-        return await store.get(secret_ref)
+        _, secret = await read_current_secret(session, store, credential)
+        return secret
     except SecretNotFound:
         return _unavailable("The stored credential could not be read.")
     except Exception:
@@ -232,7 +231,6 @@ async def check_credential_usage(
                             store,
                             credential_id=credential_id,
                             user_id=user_id,
-                            secret_ref=secret_ref,
                             http=http,
                         )
                     if isinstance(loaded, UsageRead):

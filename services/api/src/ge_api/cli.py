@@ -5435,6 +5435,8 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
         orphaned = await orphaned_secrets(
             session,
             refs,
+            # Review (services that fail to build hide the list) does not hold: a worker
+            # on these settings builds the same ones, so it would not start.
             build_services(settings).gateway_route_lifecycle,
             keep=settings_secret_refs(settings),
         )
