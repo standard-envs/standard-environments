@@ -753,6 +753,8 @@ export const queries = defineQueries({
         ...(ctx.role === undefined || isAdminRole(ctx.role) ? [cmp('kind', 'internal')] : [])))
       .related('members', /** The viewer's own row only. */ member => member.where('userId', ctx.userId))
       .orderBy('createdAt', 'asc').orderBy('organizationId', 'asc')),
+    // Review finding (a wrong browser clock shows or hides an invitation), left as is: the server applies its own clock before it
+    // sends a row, so a slow one shows nothing extra; a fast one hides it early, as it does a GitHub grant, and the API decides Accept.
     // One organization the viewer is in, with every member and open invitation; the internal one's rows are not kept current.
     detail: defineQuery(billingOrganizationArgs, /** The organization, for its members alone. */ ({args, ctx}) => zql.billingOrganizations
       .where('organizationId', args.organizationId).where('kind', '!=', 'internal')

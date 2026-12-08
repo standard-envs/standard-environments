@@ -344,6 +344,8 @@ async def revoke_invitation(
 ) -> None:
     """Withdraw a pending invitation; an owner's act."""
     await _require_owner(session, user_id, organization_id)
+    # Review finding (refuse an expired one), shown invalid: a page opened before it
+    # expired still offers Withdraw, and deleting the row is what the owner asked for.
     revoked = await session.scalar(
         sa.delete(OrganizationInvitation)
         .where(
