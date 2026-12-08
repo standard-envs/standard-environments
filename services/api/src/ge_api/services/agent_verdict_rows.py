@@ -498,6 +498,8 @@ async def rebuild_viewer(
         await _write_verdicts(session, user_id, built, now)
         built_marks |= {"dirty_version": None, "next_at": deadline}
     if cards_hold:
+        # Review (no page reads the cards), shown invalid: the page's read is STA-230's
+        # next change, released after this one so that the cards are already built.
         await write_cards(session, user_id, cards, now)
         built_marks |= {"cards_version": None}
     await session.execute(

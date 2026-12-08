@@ -153,6 +153,8 @@ SOURCES = {
         "agent_card_shared_changed()",
         ("{}.agent", "{}.credential_id"),
     ),
+    # Review (watch `last_seen_at` too), shown invalid: the sync time it feeds shows only
+    # in the launcher's version picker, and the launcher reads no plugin pick's card.
     "harness_releases": (
         "agent_card_release_changed()",
         ("{}.published_at", "{}.withdrawn_at"),
