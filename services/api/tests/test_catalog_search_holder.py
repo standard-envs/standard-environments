@@ -161,10 +161,6 @@ async def test_a_slow_first_load_cannot_replace_a_newer_version(parts) -> None:
     await arrived.wait()
     sessions.digest = "sha256:new"
     holder.receive_ready(None, 0, "", "")
-    for _ in range(200):
-        if holder.index is not None:
-            break
-        await asyncio.sleep(0.005)
     release.set()
     await starting
     await _settled(holder)

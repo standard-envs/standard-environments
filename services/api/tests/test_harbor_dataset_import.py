@@ -665,13 +665,16 @@ async def test_publisher_receives_one_typed_validated_dataset_import(
 async def test_limits_hit_inside_publish_still_refuse_as_resource_limit(
     tmp_path: Path, failure: str
 ) -> None:
+    """A limit raised inside publish is still the resource_limit refusal."""
     root = _copy_dataset(tmp_path)
+    seen: list[object] = []
 
     class LimitedPublisher:
         """Runs past the job budget, or finds the staging disk full."""
 
         async def publish(self, validated: object) -> object:
             """Hit the chosen limit instead of publishing."""
+            seen.append(validated)
             if failure == "disk_full":
                 raise OSError(errno.ENOSPC, "No space left on device")
             await asyncio.sleep(30)
@@ -682,7 +685,7 @@ async def test_limits_hit_inside_publish_still_refuse_as_resource_limit(
         principal=_admin(),
         reader=module.LocalManifestReader(),
         publisher=LimitedPublisher(),
-        limits=module.ImportLimits(job_timeout_seconds=1.0),
+        limits=module.ImportLimits(job_timeout_seconds=0.05),
     )
     report = await importer.import_harbor_dataset(
         module.ManifestLocation(root=root), MANIFEST_DIGEST
@@ -690,6 +693,8 @@ async def test_limits_hit_inside_publish_still_refuse_as_resource_limit(
 
     assert report.status == "refused"
     assert _diagnostic_codes(report) == ["resource_limit"]
+    assert len(seen) == 1
+    assert isinstance(seen[0], module.ValidatedDatasetImport)
 
 
 @pytest.mark.parametrize(
