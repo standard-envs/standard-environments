@@ -130,6 +130,15 @@ def _passes(row: Any, statement: Any) -> bool:
     )
 
 
+def _joined_on_import(statement: Any) -> None:
+    """Fail unless *statement* joins a folder to its import on import_id."""
+    froms = statement.get_final_froms()
+    onclause = getattr(froms[0], "onclause", None) if len(froms) == 1 else None
+    assert onclause is not None and onclause.compare(
+        RepoImport.import_id == RepoImportTask.import_id
+    )
+
+
 def _keeps(pair: tuple[RepoImportTask, RepoImport], statement: Any) -> bool:
     """Whether *pair* passes the join: each condition on the table that owns it."""
     for condition in _conditions(statement):
@@ -161,6 +170,7 @@ class Folders:
     async def scalars(self, statement: Any) -> Scalars:
         """Paths the statement keeps, in its path order, at its limit."""
         self.calls.append(statement)
+        _joined_on_import(statement)
         kept = [pair for pair in self.pairs if _keeps(pair, statement)]
         clauses = statement._order_by_clauses
         if len(clauses) == 1 and getattr(clauses[0], "key", None) == "path":
