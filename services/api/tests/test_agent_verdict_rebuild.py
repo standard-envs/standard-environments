@@ -206,7 +206,7 @@ def _registry_read(age: timedelta) -> ViewerRosterReads:
 
 
 def _pass_factory(
-    pending: list[tuple[str, Any]],
+    pending: list[tuple[str, Any, Any]],
     ran: list[str],
     next_at: datetime | None = None,
     seen: list[Any] | None = None,
@@ -250,14 +250,14 @@ async def test_a_registry_that_expires_during_the_pass_is_read_again(
         """The registry read by the pass, expired until it is read again."""
         return next(served)
 
-    async def rebuild(_session, deployment, _user_id, _version, *, now):
+    async def rebuild(_session, deployment, _user_id, _version, *, now, cards_version):
         """Note which read the viewer was built from."""
         built_from.append(deployment)
         return True
 
     monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
 
-    await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
+    await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4(), None)], []), reads)
 
     assert len(built_from) == 1 and built_from[0] is fresh
 
@@ -297,14 +297,14 @@ async def test_each_viewer_is_built_at_the_instant_its_registry_was_checked(
         """The same fresh registry on every read."""
         return deployment
 
-    async def rebuild(_session, read, _user_id, _version, *, now):
+    async def rebuild(_session, read, _user_id, _version, *, now, cards_version):
         """Note the instant the viewer was built at and its registry's expiry."""
         built.append((now, rows_service.registry_expiry(read.registry)))
         return True
 
     monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
 
-    await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
+    await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4(), None)], []), reads)
 
     assert [until is None or now < until for now, until in built] == [True]
 
@@ -353,7 +353,7 @@ async def test_a_failed_registry_build_is_retried_through_the_backoff(
         """A registry whose build failed."""
         return failed
 
-    async def rebuild(_session, _deployment, user_id, _version, *, now):
+    async def rebuild(_session, _deployment, user_id, _version, *, now, cards_version):
         """Note the viewer rebuilt."""
         rebuilt.append(user_id)
         return True
@@ -361,7 +361,9 @@ async def test_a_failed_registry_build_is_retried_through_the_backoff(
     monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
 
     with pytest.raises(RuntimeError, match="harness registry is unavailable"):
-        await rebuild_agent_verdicts(_pass_factory([("viewer", uuid4())], []), reads)
+        await rebuild_agent_verdicts(
+            _pass_factory([("viewer", uuid4(), None)], []), reads
+        )
 
     assert rebuilt == ["viewer"]
 
@@ -399,14 +401,14 @@ async def test_each_marked_version_is_built_from_a_registry_read_after_it(
     ran: list[str] = []
     built_from: list[ViewerRosterReads] = []
     first, second = _registry_read(timedelta(0)), _registry_read(timedelta(0))
-    factory = _pass_factory([("viewer", uuid4())], ran)
+    factory = _pass_factory([("viewer", uuid4(), None)], ran)
 
     async def reads():
         """The registry as saved before, then after, the select."""
         ran.append("reads")
         return first if ran.count("reads") == 1 else second
 
-    async def rebuild(_session, deployment, _user_id, _version, *, now):
+    async def rebuild(_session, deployment, _user_id, _version, *, now, cards_version):
         """Note which read the viewer was built from."""
         built_from.append(deployment)
         return True
@@ -417,6 +419,36 @@ async def test_each_marked_version_is_built_from_a_registry_read_after_it(
 
     assert ran == ["update", "reads", "select", "reads"]
     assert len(built_from) == 1 and built_from[0] is second
+
+
+async def test_a_pass_rebuilds_a_viewer_marked_only_for_cards(monkeypatch) -> None:
+    """The pass takes either mark and hands the rebuild the versions it read."""
+    _complete_discovery(monkeypatch)
+    fresh, cards_version = _registry_read(timedelta(0)), uuid4()
+    seen: list[Any] = []
+    built: list[tuple[Any, Any]] = []
+
+    async def reads():
+        """A fresh registry, so the pass settles."""
+        return fresh
+
+    async def rebuild(_session, _deployment, _user_id, version, *, now, cards_version):
+        """Note the marks the viewer was rebuilt for."""
+        built.append((version, cards_version))
+        return True
+
+    monkeypatch.setattr(rows_service, "rebuild_viewer", rebuild)
+
+    await rebuild_agent_verdicts(
+        _pass_factory([("viewer", None, cards_version)], [], seen=seen), reads
+    )
+
+    (pending,) = [_sql(statement) for statement in seen if not statement.is_dml]
+    assert (
+        "WHERE agent_verdict_viewers.dirty_version IS NOT NULL "
+        "OR agent_verdict_viewers.cards_version IS NOT NULL"
+    ) in pending
+    assert built == [(None, cards_version)]
 
 
 @pytest.mark.parametrize(
@@ -675,9 +707,10 @@ async def test_a_deleted_account_writes_nothing(monkeypatch) -> None:
 
 
 def _locks(session: Any, table: str, mode: str) -> list[int]:
-    """The positions of the session's reads that lock *table* in *mode*."""
-    reads = [_sql(call.args[0]) for call in session.scalar.await_args_list]
-    return [i for i, sql in enumerate(reads) if f"FROM {table}" in sql and mode in sql]
+    """The positions of the session's statements that lock *table* in *mode*."""
+    return [
+        i for i, sql in enumerate(session.ran) if f"FROM {table}" in sql and mode in sql
+    ]
 
 
 async def test_the_account_is_locked_before_its_marker(monkeypatch) -> None:
@@ -704,7 +737,7 @@ async def test_an_account_deleted_during_the_build_writes_nothing(monkeypatch) -
     assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW) is False
 
     assert _locks(session, "agent_verdict_viewers", "FOR UPDATE") == []
-    assert _statements(session) == []
+    assert [statement for statement in _statements(session) if statement.is_dml] == []
     session.rollback.assert_awaited_once()
     session.commit.assert_not_awaited()
 
@@ -850,7 +883,7 @@ async def test_a_build_back_after_an_unknown_one_marks_every_viewer() -> None:
 
 async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> None:
     """The pass rebuilds every marked viewer, then raises so the loop backs off."""
-    first, second = (("broken", uuid4()), ("fine", uuid4()))
+    first, second = (("broken", uuid4(), None), ("fine", uuid4(), None))
     pending = MagicMock()
     pending.all.return_value = [first, second]
     rebuilt: list[str] = []
@@ -864,7 +897,7 @@ async def test_one_failing_viewer_does_not_hold_back_the_others(monkeypatch) -> 
         session.commit = AsyncMock()
         yield session
 
-    async def rebuild(_session, _reads, user_id, _version, *, now):
+    async def rebuild(_session, _reads, user_id, _version, *, now, cards_version):
         """A rebuild that fails for one viewer."""
         rebuilt.append(user_id)
         if user_id == "broken":

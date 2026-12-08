@@ -1,0 +1,414 @@
+"""Stored plugin-pick cards (STA-230): what a card holds and when one is written."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from runpy import run_path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from agent_verdict_support import (
+    NOW,
+    _credential,
+    _native_definitions,
+    _params,
+    _reads,
+    _rebuild_session,
+    _statements,
+)
+from fastapi import BackgroundTasks
+
+from ge_api.routers import agents as agents_router
+from ge_api.services import agent_verdict_rows as rows_service
+from ge_api.services import agents as agents_service
+from ge_api.services import endpoints as endpoints_service
+from ge_api.services.agent_verdict_rows import VerdictRow, rebuild_viewer
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+MIGRATION = run_path(
+    str(Path(__file__).parents[1] / "migrations/versions/20261208_agent_pick_cards.py")
+)
+VERDICT = VerdictRow("trial", "aider", 0, {"state": "available"})
+
+
+def _sign_in(age: int, label: str, *, owner: str = "viewer") -> Any:
+    """One ChatGPT sign-in of *owner*'s, which codex runs on."""
+    sign_in = _credential(
+        CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, age
+    )
+    sign_in.label, sign_in.user_id = label, owner
+    return sign_in
+
+
+def _roster(monkeypatch, credentials: list[Any]) -> None:
+    """Serve *credentials* as the viewer's vault, one stored list per sign-in, and two
+    releases, to the real roster through either caller."""
+
+    async def listed(_session, provider, credential, *, version):
+        """The sign-in's stored list: one model named after its key."""
+        return ModelCatalog(
+            provider=provider.credential_provider,
+            credential_id=credential.credential_id,
+            endpoint=f"{provider.id} 2.0.0",
+            freshness=CatalogFreshness.FRESH,
+            models=(
+                CatalogModel(
+                    provider_model_id=f"model-{credential.label}",
+                    harbor_model_name=f"openai/model-{credential.label}",
+                    display_name=f"Model of {credential.label}",
+                ),
+            ),
+            observed_at=NOW,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=1,
+            listed_release="2.0.0",
+        )
+
+    async def vault(_session, *, user_id):
+        """The rows *user_id* owns."""
+        return [held for held in credentials if held.user_id == user_id]
+
+    monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(agents_router, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
+    monkeypatch.setattr(agents_service, "user_listed_catalog", listed)
+    monkeypatch.setattr(
+        agents_service,
+        "live_release_versions",
+        AsyncMock(return_value=["2.0.0", "1.0.0"]),
+    )
+    monkeypatch.setattr(agents_service, "last_synced_at", AsyncMock(return_value=NOW))
+    monkeypatch.setattr(agents_service, "list_credentials", vault)
+    monkeypatch.setattr(rows_service, "list_credentials", vault)
+    for service in (rows_service, endpoints_service):
+        monkeypatch.setattr(service, "list_endpoints", AsyncMock(return_value=[]))
+    verdicts = AsyncMock(return_value=[VERDICT])
+    monkeypatch.setattr(rows_service, "viewer_verdicts", verdicts)
+    monkeypatch.setattr(agents_router, "reprobe_after_response", AsyncMock())
+
+
+def _written(session: Any, kind: type) -> list[dict[str, Any]]:
+    """The bound values of each *kind* statement on the cards table."""
+    return [
+        _params(statement)
+        for statement in _statements(session)
+        if isinstance(statement, kind) and statement.table.name == "agent_pick_cards"
+    ]
+
+
+def _cards(session: Any) -> dict[str, dict[str, Any]]:
+    """Each card the session upserted, by harness."""
+    cards = {}
+    for values in _written(session, sa.Insert):
+        for key, harness in values.items():
+            if key.startswith("harness"):
+                cards[harness] = values[key.replace("harness", "card", 1)]
+    return cards
+
+
+async def _rest_body(reads: Any, harness: str, credential_ids: list[UUID]) -> Any:
+    """The body `GET /agents` sends the page for one saved pick."""
+    page = await agents_router.list_agents(
+        Principal(user_id="viewer", role=Role.CONTRIBUTOR),
+        _rebuild_session("contributor", None, []),
+        SimpleNamespace(
+            credential_model_catalogs=reads.model_catalogs, max_page_size=1000
+        ),
+        reads.catalogs,
+        reads.registry,
+        SimpleNamespace(
+            settings=reads.settings,
+            gateway_route_lifecycle=object(),
+            litellm_proxy=None,
+        ),
+        object(),
+        BackgroundTasks(),
+        agent=harness,
+        compact_models=True,
+        plugin_picks=True,
+        credential=credential_ids,
+    )
+    return page.model_dump(mode="json", exclude_unset=True)
+
+
+async def test_a_saved_picks_card_is_the_body_the_page_gets(monkeypatch) -> None:
+    """The rebuild stores what `GET /agents` answers for each pick: its releases, the
+    models of the key it names (not the one the roster prefers), a plugin's reason."""
+    preferred, picked = _sign_in(1, "preferred"), _sign_in(2, "picked")
+    preferred.is_default = True
+    _roster(monkeypatch, [preferred, picked])
+    reads, version = _reads(), uuid4()
+    session = _rebuild_session(
+        "contributor",
+        version,
+        [],
+        picks=[("codex", picked.credential_id), ("langgraph", None), (None, None)],
+    )
+
+    assert await rebuild_viewer(session, reads, "viewer", version, now=NOW) is True
+
+    codex = await _rest_body(reads, "codex", [picked.credential_id])
+    langgraph = await _rest_body(reads, "langgraph", [])
+    assert "model-picked" in str(codex["items"][0]["credential_choices"])
+    assert codex["items"][0]["harness_versions"]["newest_version"] == "2.0.0"
+    assert "langgraph runs plugins on an API key" in langgraph["items"][0]["reason"]
+    assert _cards(session) == {
+        harness: {
+            "row": body["items"][0],
+            "shared_models": body.get("shared_models", {}),
+            "credential_ids": keys,
+        }
+        for harness, body, keys in (
+            ("codex", codex, [str(picked.credential_id)]),
+            ("langgraph", langgraph, []),
+        )
+    }
+
+
+def _marker_update(session: Any) -> dict[str, Any]:
+    """What the rebuild set on the viewer's marker."""
+    (update,) = [s for s in _statements(session) if isinstance(s, sa.Update)]
+    return {key: value for key, value in _params(update).items() if key != "user_id_1"}
+
+
+def _written_tables(session: Any) -> set[str]:
+    """The tables the session wrote."""
+    return {s.table.name for s in _statements(session) if s.is_dml}
+
+
+async def test_a_cards_only_mark_leaves_the_verdicts_alone(monkeypatch) -> None:
+    """A saved pick rebuilds the card and clears its own mark: the published marker,
+    the deadline and the verdict rows stay as they are, and none is rebuilt."""
+    key = _sign_in(1, "picked")
+    _roster(monkeypatch, [key])
+    cards_version = uuid4()
+    session = _rebuild_session(
+        "contributor",
+        None,
+        [],
+        held_cards=cards_version,
+        picks=[("codex", key.credential_id)],
+    )
+
+    assert await rebuild_viewer(
+        session, _reads(), "viewer", None, now=NOW, cards_version=cards_version
+    )
+
+    assert _cards(session).keys() == {"codex"}
+    assert _marker_update(session) == {"cards_version": None}
+    assert _written_tables(session) == {"agent_pick_cards", "agent_verdict_viewers"}
+    rows_service.viewer_verdicts.assert_not_awaited()
+
+
+async def test_a_card_mark_during_a_rebuild_outlives_it(monkeypatch) -> None:
+    """The verdicts are still written; the cards and their mark wait for the next
+    pass, which reads what the mark was for."""
+    key = _sign_in(1, "picked")
+    _roster(monkeypatch, [key])
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor",
+        version,
+        [],
+        held_cards=uuid4(),
+        picks=[("codex", key.credential_id)],
+    )
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    assert _marker_update(session) == {"dirty_version": None, "next_at": None}
+    assert _written_tables(session) == {"agent_verdicts", "agent_verdict_viewers"}
+
+
+@pytest.mark.parametrize("landed", ["cards", "verdicts"])
+async def test_a_mark_during_a_cards_only_rebuild_writes_nothing(
+    monkeypatch, landed: str
+) -> None:
+    """Either mark may be for a key this build still held, so the next pass writes."""
+    key = _sign_in(1, "picked")
+    _roster(monkeypatch, [key])
+    cards_version = uuid4()
+    session = _rebuild_session(
+        "contributor",
+        uuid4() if landed == "verdicts" else None,
+        [],
+        held_cards=uuid4() if landed == "cards" else cards_version,
+        picks=[("codex", key.credential_id)],
+    )
+
+    wrote = await rebuild_viewer(
+        session, _reads(), "viewer", None, now=NOW, cards_version=cards_version
+    )
+
+    assert wrote is False
+    assert _written_tables(session) == set()
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_awaited()
+
+
+async def test_only_a_changed_card_is_written_and_an_unpicked_one_goes(
+    monkeypatch,
+) -> None:
+    """A rebuild leaves an unchanged card alone and deletes one no pick opens."""
+    key = _sign_in(1, "picked")
+    _roster(monkeypatch, [key])
+    version = uuid4()
+    picks = [("codex", key.credential_id)]
+    first = _rebuild_session("contributor", version, [], picks=picks)
+    await rebuild_viewer(first, _reads(), "viewer", version, now=NOW)
+    stored = [*_cards(first).items(), ("claude-code", {"row": {}})]
+    again = _rebuild_session("contributor", version, [], picks=picks, cards=stored)
+
+    await rebuild_viewer(again, _reads(), "viewer", version, now=NOW)
+
+    assert stored[0][0] == "codex" and _cards(again) == {}
+    (deleted,) = _written(again, sa.Delete)
+    assert deleted["harness_1"] == ["claude-code"]
+
+
+async def test_a_shared_pick_of_anothers_key_shows_none_of_it(monkeypatch) -> None:
+    """Two admins open one shared pick: each card holds its own viewer's keys."""
+    own, others = _sign_in(1, "own"), _sign_in(2, "others", owner="another admin")
+    _roster(monkeypatch, [own, others])
+    version = uuid4()
+    session = _rebuild_session(
+        "admin", version, [], picks=[("codex", others.credential_id)]
+    )
+
+    await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    card = _cards(session)["codex"]
+    assert card["credential_ids"] == []
+    assert "model-own" in str(card) and "others" not in str(card)
+    assert str(others.credential_id) not in str(card)
+
+
+@pytest.mark.parametrize(
+    ("role", "shared"), [("contributor", False), ("dev", True), ("admin", True)]
+)
+async def test_who_reads_the_shared_picks(monkeypatch, role: str, shared: bool) -> None:
+    """Only an admin or dev opens a shared pick's card, so only theirs is built."""
+    _roster(monkeypatch, [])
+    version = uuid4()
+    session = _rebuild_session(role, version, [])
+
+    await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    (picks,) = [sql for sql in session.ran if "FROM user_plugin_picks" in sql]
+    assert ("FROM plugin_settings" in picks) is shared
+    assert ("FROM plugin_role_settings" in picks) is shared
+
+
+@pytest.mark.parametrize(("expired", "built"), [(False, set()), (True, {"codex"})])
+async def test_a_live_listed_key_stores_no_card(
+    monkeypatch, expired: bool, built: set[str]
+) -> None:
+    """A build that would ask OpenRouter for the key's list stores no card and drops
+    the one held; an expired key is never asked."""
+    key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
+    key.expires_at = datetime.now(UTC) - timedelta(days=1) if expired else None
+    _roster(monkeypatch, [_sign_in(2, "picked"), key])
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor",
+        version,
+        [],
+        picks=[("codex", None)],
+        cards=[("codex", {"row": {}})],
+    )
+
+    await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    assert _cards(session).keys() == built
+    assert bool(_written(session, sa.Delete)) is not expired
+
+
+async def test_a_build_of_an_unlisted_sign_in_asks_for_no_listing(monkeypatch) -> None:
+    """A queued listing would mark the viewer whose rebuild queued it, forever."""
+    key = _sign_in(1, "picked")
+    read = agents_service.user_listed_catalog
+    _roster(monkeypatch, [key])
+    monkeypatch.setattr(agents_service, "user_listed_catalog", read)
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor", version, [], picks=[("codex", key.credential_id)]
+    )
+    session.scalars = AsyncMock(return_value=iter(()))
+
+    await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    assert _written_tables(session) == {
+        "agent_pick_cards",
+        "agent_verdicts",
+        "agent_verdict_viewers",
+    }
+    assert "codex" in _cards(session)
+    for write in (session.add, session.add_all, session.merge, session.flush):
+        write.assert_not_called()
+
+
+def _marks() -> dict[str, str]:
+    """Each migration function that marks viewers, on one line."""
+    return {
+        name: " ".join(sql.split())
+        for name, sql in MIGRATION["FUNCTIONS"].items()
+        if "agent_verdict_viewers" in sql
+    }
+
+
+def test_a_card_mark_updates_only_its_own_column() -> None:
+    """An inserted marker with no `dirty_version` reads as a built, empty roster, and
+    a set one empties an open picker: a card mark does neither."""
+    assert len(_marks()) == 3
+    for sql in _marks().values():
+        assert "INSERT" not in sql
+        assert sql.count("UPDATE agent_verdict_viewers SET ") == 1
+        assert "UPDATE agent_verdict_viewers SET cards_version = gen_random" in sql
+        assert "pg_notify('ge_worker_queues', 'queue:agent-verdicts')" in sql
+
+
+def test_every_card_mark_locks_markers_in_one_order() -> None:
+    """As the deployment-wide mark does, so no two marks deadlock: a listing sweep's
+    one transaction writes several accounts' lists, and marks them once."""
+    owners = _marks().pop("agent_card_owners_changed()")
+    assert "= ANY (owners::text[]) ORDER BY user_id FOR UPDATE )" in owners
+    assert owners.index("IF owners IS NULL") < owners.index("UPDATE agent_verdict")
+    for name in ("agent_card_shared_changed()", "agent_card_release_changed()"):
+        lock, mark = _marks()[name].split("UPDATE agent_verdict_viewers", 1)
+        assert "FROM agent_verdict_viewers ORDER BY user_id FOR UPDATE; " in lock
+        assert "user_plugin_picks" not in lock and "users" not in lock
+
+
+def test_every_pick_and_list_a_card_reads_marks_it() -> None:
+    """Each saved pick, stored list and release marks at commit, on a new or deleted
+    row and on a change to what a card reads; a sweep's lease on a listing does not."""
+    at_commit = {
+        (table, " ".join(sql.split()))
+        for _, table, sql in MIGRATION["_triggers"]()
+        if "CONSTRAINT TRIGGER" in sql
+    }
+    picks = "ROW(OLD.agent, OLD.credential_id) IS DISTINCT FROM ROW(NEW.agent, "
+    changes = {
+        "user_plugin_picks": picks,
+        "plugin_settings": picks,
+        "plugin_role_settings": picks,
+        "user_cli_models": "ROW(OLD.versions, agent_card_requests(OLD.requested))",
+        "harness_releases": "ROW(OLD.published_at, OLD.withdrawn_at)",
+    }
+
+    assert len(at_commit) == 10
+    for table, change in changes.items():
+        (created, updated) = sorted(sql for name, sql in at_commit if name == table)
+        assert f"AFTER INSERT OR DELETE ON {table} DEFERRABLE INITIALLY" in created
+        assert f"AFTER UPDATE ON {table} DEFERRABLE INITIALLY DEFERRED" in updated
+        assert change in updated
+    leased = MIGRATION["FUNCTIONS"]["agent_card_requests(jsonb)"]
+    assert "- ARRAY['claimed_until', 'attempts', 'last_failure']" in leased

@@ -41,6 +41,22 @@ class AgentVerdict(Base):
     updated_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
 
 
+class AgentPickCard(Base):
+    """What a saved plugin pick's card opens on, for one viewer and harness: their
+    `GET /agents` row in full (STA-230)."""
+
+    __tablename__ = "agent_pick_cards"
+
+    user_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    harness: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: `{row, shared_models, credential_ids}`: the compact read's item and model table,
+    #: and the viewer's own picked keys whose model lists it holds.
+    card: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+
+
 class AgentVerdictViewer(Base):
     """A viewer's rebuild marker, set by source triggers and cleared by its rebuild."""
 
@@ -50,6 +66,11 @@ class AgentVerdictViewer(Base):
             "ix_agent_verdict_viewers_dirty",
             "user_id",
             postgresql_where=sa.text("dirty_version IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_agent_verdict_viewers_cards",
+            "user_id",
+            postgresql_where=sa.text("cards_version IS NOT NULL"),
         ),
         sa.Index(
             "ix_agent_verdict_viewers_next_at",
@@ -64,6 +85,9 @@ class AgentVerdictViewer(Base):
     dirty_version: Mapped[UUID | None] = mapped_column(sa.Uuid)
     #: The earliest moment a verdict changes with no write: a probe or key expiring.
     next_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Set when only the viewer's cards changed: Zero publishes `dirty_version`, and an
+    #: open picker empties while that is set.
+    cards_version: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
 
 class AgentVerdictInputs(Base):
