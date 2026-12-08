@@ -116,7 +116,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    provider's models API. An isolated local `ge_test_dev_<user>` database runs its own
    consumer; local stacks using a shared database do not. Gateway-only keys get a mandatory provider check at save;
    paid admission checks separately. Page reads use the key's stored direct-provider
-   list without a page-time provider call. Credential-list responses identify a
+   list without a page-time provider call, including each OpenRouter key's
+   account list (STA-230). Its public catalog remains in `platform_catalogs`;
+   admission forces the caller's key live. The sweep uses the configured direct
+   gateway once per claim rather than its public catalog. Credential-list responses identify a
    configured live account read separately from a stored or unknown source; this
    describes read mode, not whether a retry is queued. A later-issued successful live roster clears an older held failure and asks for the full account list once; a fresh full list stays available while that refresh runs. Reopening run setup also retries a live list. A newer roster request cancels an older in-flight credential read, while an older roster response cannot clear a newer credential result. An account model keeps the bare or qualified ID the roster already offered.
    No laptop or `mise` task installs a vendor CLI.
@@ -153,7 +156,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    version this host's baked CLI reports, a group never listed included, and a
    group whose good list lacks a catalog field the provider binds (`context_windows`
    on grok-build, its models carrying no key) and that field is in no
-   `tried_catalog_fields` it recorded, so one attempt covers every field. It runs
+   `tried_catalog_fields` it recorded, so one attempt covers every field. For
+   public-catalog providers it also requests every already-listed live key
+   unless its request is pending or it was tried since this start pass began;
+   the last good account list remains selectable. It runs
    beside the drains, so none waits on it, and retries from one second, doubling with
    no ceiling, until it passes once; a baked CLI that reports no version fails it
    after the other CLIs' groups are queued (2026-11-18). It queues every group in

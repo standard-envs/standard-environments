@@ -171,6 +171,9 @@ native, platform-gateway, or self-hosted route selection. Since 488 it does not
 refuse a target whose credential row simply cannot list, since
 `credential_models_catalog` answers `listing_unsupported` for it, and it matches a
 listed model by provider id or Harbor name (a native target stores the provider's own id).
+A stored account list, including OpenRouter's own-key list, stays selectable at
+its recorded price age; only live listings have a picker-side price deadline.
+Submission independently checks a fresh own-key price.
 When the vault holds more than one usable credential for the agent's provider
 and kinds, the launch form's route select lists each one (the same
 `GET /settings/credentials` rows the judge picker reads) and the chosen `credential_id`

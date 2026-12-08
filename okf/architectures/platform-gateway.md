@@ -484,17 +484,19 @@ listing before retiring anything, as the CheaperInference sync does.
 `http_catalog_adapter` picks it for any `LITELLM_BYOK` row whose upstream names a
 `catalog_path` and has no adapter of its own; a row without one gets no listing
 adapter at all. A gateway-served API-key row (OpenRouter) lists a caller's
-own account through `GatewayCatalogSource.list_account_models`, which forces the caller's
-key over the shared anonymous catalog; the `openrouter` row names API keys as its catalog
+own account through `GatewayCatalogSource.list_account_models`: display reads
+its stored `user_cli_models` key entry, and admission forces the caller's key
+over the shared anonymous catalog. The `openrouter` row names API keys as its catalog
 kind so `provider_for_credential` finds it (488). A row that names no catalog kind for a
 credential answers `listing_unsupported`, not `provider_unavailable`, so the launcher can
 tell "cannot list" from "provider down".
 
-A credential's cached listing is keyed on its secret reference as well as its
+OpenRouter's live admission cache is keyed on its secret reference as well as its
 id in `direct_openrouter_gateway.py`; `provider_http_catalogs.py` holds no
 listing since 2026-11-21, so it lists on a replaced key at once. The
 settings Edit replaces a key under the same credential id, so a replaced key
-misses the old key's listing and any failure cached for it. A listing
+misses the old key's admission cache and any failure cached for it. The stored
+display list remains until the replacement's listing result. A listing
 already in flight when an edit lands is kept only if the key held still across
 the fetch (`credential_models_catalog`, `single_provider_catalog`); otherwise it
 lists again on the new key, up to three times. Because each edit

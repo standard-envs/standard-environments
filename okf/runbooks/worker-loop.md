@@ -476,6 +476,10 @@ Beside its drains it runs one
 start pass (`request_stale_listings`, 2026-11-17). The pass reads the version each baked
 CLI reports and queues every model-list group with a live sign-in and no try at that
 version (an entry there, or a kept list whose `checked_version` names it).
+For public-catalog providers (OpenRouter), the pass also requests already-tried
+keys unless a request is pending or a try has completed since this startup.
+A claim uses a fresh direct gateway instance for the key's account list,
+not the shared public list.
 A group refusal counts as a try only if it covers every live sign-in, so startup
 queues a group whose migrated refusal left a live sign-in untried.
 A failed start pass retries from one second, doubling with no ceiling,

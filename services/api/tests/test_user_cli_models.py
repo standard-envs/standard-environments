@@ -3,13 +3,17 @@ models per credential kind and the listings still requested (plan U4, KTD1/KTD2)
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, call
 from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import User, UserCliModels
+from ge_api.services import credentials
+from ge_api.services import user_cli_models as service
 from ge_api.services.user_cli_models import (
     ListingClaim,
     ListingGroup,
@@ -29,8 +33,10 @@ from ge_api.services.user_cli_models import (
     request_listing,
     unusable_sign_ins,
 )
+from ge_core.cli_listing import model_to_json
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
+from ge_core.ports.model_gateway import CatalogModel
 
 A = UUID("51d63db1-0000-4000-8000-00000000000a")
 B = UUID("692658b7-0000-4000-8000-00000000000b")
@@ -325,3 +331,124 @@ def test_legacy_requests_keep_only_the_untyped_sign_ins() -> None:
         ]
     )
     assert found == [A]
+
+
+@pytest.mark.asyncio
+async def test_start_pass_relists_public_keys_but_not_tried_direct_keys(monkeypatch):
+    """Each OpenRouter key is asked again at startup, except a pending request."""
+
+    models = [
+        model_to_json(CatalogModel("vendor/model", "openrouter/vendor/model", "Model"))
+    ]
+    entry = _stored(listed_at=_EARLY, models=models, listed_with=str(A))
+    held = SimpleNamespace(
+        versions={"*": {str(A): entry, str(B): {**entry, "listed_with": str(B)}}},
+        requested=[
+            {
+                "kind": KEY.value,
+                "sign_in": str(B),
+                "asked": [str(B)],
+                "version": "*",
+                "requested_at": _EARLY,
+                "claimed_until": None,
+                "attempts": 0,
+            }
+        ],
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=[("lister", A), ("lister", B)])
+    )
+    monkeypatch.setattr(service, "read_listing", AsyncMock(return_value=held))
+    request = AsyncMock()
+    monkeypatch.setattr(service, "request_listing", request)
+
+    assert (
+        await service.request_unlisted_groups(
+            session,
+            baked={"openai": "*", "openrouter": "*"},
+            started_at=datetime.fromisoformat(_LATER),
+        )
+        == 1
+    )
+    assert request.await_args_list == [
+        call(
+            session,
+            user_id="lister",
+            harness="openrouter",
+            kind=KEY,
+            version="*",
+            asked=A,
+            sign_in=A,
+        )
+    ]
+    # If a CLI probe failed, repeating the same startup event must not requeue a
+    # public key whose requested listing has already finished.
+    held.versions["*"][str(A)] = {**entry, "listed_at": _NEWEST}
+    request.reset_mock()
+    assert (
+        await service.request_unlisted_groups(
+            session,
+            baked={"openai": "*", "openrouter": "*"},
+            started_at=datetime.fromisoformat(_LATER),
+        )
+        == 0
+    )
+    request.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_openrouter_registration_refresh_replacement_and_revoke_are_per_key(
+    monkeypatch,
+):
+    """All key events use the same durable per-key queue and remove only that key."""
+
+    assert [row.id for row in listing_groups(CredentialProvider.OPENROUTER, KEY)] == [
+        "openrouter"
+    ]
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+    held = SimpleNamespace(
+        harness="openrouter", versions={}, requested=[], updated_at=now
+    )
+    session = SimpleNamespace(flush=AsyncMock(), scalars=AsyncMock(return_value=[held]))
+    monkeypatch.setattr(service, "_locked_row", AsyncMock(return_value=held))
+    monkeypatch.setattr(service, "read_listing", AsyncMock(return_value=held))
+    monkeypatch.setattr(service, "database_now", AsyncMock(return_value=now))
+    credential = SimpleNamespace(
+        user_id="lister",
+        credential_id=A,
+        provider=CredentialProvider.OPENROUTER,
+        kind=KEY,
+    )
+    args = dict(
+        user_id="lister",
+        credential_id=A,
+        provider=CredentialProvider.OPENROUTER,
+        kind=KEY,
+    )
+    await credentials._store_or_request_listings(
+        session, credential=credential, listed=None
+    )
+    assert [request["sign_in"] for request in held.requested] == [str(A)]
+    assert await service.request_sign_in_listings(session, **args) == [
+        ("openrouter", "*")
+    ]
+    assert len(held.requested) == 1
+    held.versions = {
+        "*": {
+            str(A): _stored(listed_at=_EARLY, models=_GOOD, listed_with=str(A)),
+            str(B): _stored(listed_at=_EARLY, models=_GOOD, listed_with=str(B)),
+        }
+    }
+    monkeypatch.setattr(
+        service, "_has_live_sign_in", AsyncMock(side_effect=[True, True, True, False])
+    )
+    await service.forget_sign_in(session, **args)
+    assert held.versions["*"][str(A)]["replacement_pending"] is True
+    assert "replacement_pending" not in held.versions["*"][str(B)]
+    await credentials._store_or_request_listings(
+        session, credential=credential, listed=None
+    )
+    assert any(request["sign_in"] == str(A) for request in held.requested)
+    await service.forget_sign_in(session, **args)
+    assert set(held.versions["*"]) == {str(B)}
+    assert held.requested == []

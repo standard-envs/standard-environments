@@ -235,8 +235,10 @@ launches only inside a Task QA chat, so Task QA's switch (Admins only until save
 own (Everyone until saved). Run setup and Plugins say harness availability updates while open as credentials change; Run setup also names server changes. The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Plugins guide's Alert triage paragraph says a ready report is kept only when the pull request is open, not a draft, its merge state is CLEAN, no review thread is unresolved, and no check is pending or failed. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. It distinguishes shared CLI-kind lists from each
-Anthropic, CheaperInference, DeepSeek, Google and OpenAI API key's stored provider list,
-which page reads do not fetch live. Its catalog refresh description says the public list serves all pickers,
+Anthropic, CheaperInference, DeepSeek, Google, OpenAI and OpenRouter API key's stored
+provider list, which page reads do not fetch live. It explains that OpenRouter's
+account list is separate from the public list, refreshes on service startup,
+and launch checks the actual current price. Its catalog refresh description says the public list serves all pickers,
 while each gateway list serves pickers using that gateway. Its `settings-credentials-expiry-stops-conversations` paragraph says a
 conversation on a key or sign-in that is never refreshed stops when its expiry passes, and a Codex or
 Grok sign-in sets no such stop (`task-qa.md`). The Self-hosted servers section says

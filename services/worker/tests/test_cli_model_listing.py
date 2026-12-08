@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,12 +23,22 @@ from ge_api.services.user_cli_models import (
     request_listing,
 )
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.cli_listing import ListingCause, listing_row
 from ge_core.credentials.oauth_refresh import jwt_expiry
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+)
 from ge_worker.cli_model_listing import (
     ListingDeps,
+    _list,
     _read_sign_in,
+    _Started,
 )
 
 FIXTURES = (
@@ -99,6 +110,7 @@ def _deps(isolated_engine, store, tmp_path, install, http) -> ListingDeps:
         store=store,
         home_root=tmp_path / "homes",
         http=http,
+        gateway_for=lambda: pytest.fail("unexpected gateway listing"),
         binary_for=install,
     )
 
@@ -217,3 +229,63 @@ def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
     assert "cli-model-listing" not in rows
     assert all(row.method != "list_cli_models" for row in rows.values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", [None, "credential_unusable", "provider_timeout", "echo", "empty"]
+)
+async def test_public_provider_worker_lists_the_claimed_key(failure):
+    """The worker uses a fresh gateway and stores only safe account results."""
+
+    key = uuid4()
+    secret = "fake-key-never-render"
+    reason = (
+        CatalogUnavailableReason(failure)
+        if failure in {"credential_unusable", "provider_timeout"}
+        else None
+    )
+    model = CatalogModel("vendor/model", "openrouter/vendor/model", "Model")
+    if failure == "echo":
+        model = replace(model, display_name=secret)
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=key,
+        endpoint="openrouter",
+        freshness=CatalogFreshness.UNAVAILABLE if reason else CatalogFreshness.FRESH,
+        models=() if reason or failure == "empty" else (model,),
+        observed_at=None,
+        fresh_until=None,
+        stale_until=None,
+        reason=reason,
+    )
+    gateway = SimpleNamespace(list_models=AsyncMock(return_value=catalog))
+    deps = SimpleNamespace(gateway_for=MagicMock(return_value=gateway))
+    row = listing_row("openrouter")
+    assert row is not None
+    result = await _list(
+        deps,
+        row,
+        None,
+        key,
+        CredentialKind.API_KEY,
+        _Started(secret, "vault:key"),
+        owner_id="lister",
+    )
+    deps.gateway_for.assert_called_once_with()
+    ref, freshness = gateway.list_models.await_args.args
+    assert (ref.credential_id, ref.owner_id, ref.secret_ref) == (
+        key,
+        "lister",
+        "vault:key",
+    )
+    assert freshness is FreshnessRequirement.ADMISSION_FRESH
+    if failure is None:
+        assert result.models == (model,) and result.reason is None
+    elif failure in {"echo", "empty"}:
+        assert result.models == ()
+        assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    else:
+        assert result.reason is reason and result.models == ()
+        if reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
+            assert result.cause is ListingCause.PROVIDER_REFUSED

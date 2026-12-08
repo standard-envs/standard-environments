@@ -8,7 +8,7 @@ import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -39,6 +39,7 @@ from ge_api.services.user_cli_models import (
     unusable_sign_ins,
 )
 from ge_api.services.worker_wakes import worker_wakes
+from ge_core.adapters.cheaperinference_catalog import contains_secret
 from ge_core.cli_listing import (
     ListingCause,
     ListingKind,
@@ -56,11 +57,18 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
 )
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    credential_source_for,
+)
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.pinned_clis import sweep_homes
 from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCredentialRef,
+    ModelGateway,
     retryable_catalog_failure,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
@@ -99,6 +107,7 @@ class ListingDeps:
     store: SecretStore
     home_root: Path
     http: httpx.AsyncClient
+    gateway_for: Callable[[], ModelGateway]
     binary_for: Callable[[ListingRow], Path | None] = baked_binary
 
 
@@ -248,10 +257,11 @@ async def request_stale_listings(
     sessions: async_sessionmaker[AsyncSession],
     *,
     home_root: Path,
+    started_at: datetime,
     binary_for: Callable[[ListingRow], Path | None] = baked_binary,
 ) -> int:
-    """The consumer's start pass: queue each group with a live sign-in and no try at
-    the version this host's CLI reports, then fail if a baked CLI reported none."""
+    """Queue untried groups and public-provider keys at startup; fail after the
+    asks commit if a baked CLI reported no version."""
     baked: dict[str, str] = {}
     unprobed: list[str] = []
     # Review (2026-11-18), shown invalid: no two `USER_LISTED` providers share a harness
@@ -274,7 +284,9 @@ async def request_stale_listings(
         else:
             baked[harness] = version
     async with sessions() as session, session.begin():
-        queued = await request_unlisted_groups(session, baked=baked)
+        queued = await request_unlisted_groups(
+            session, baked=baked, started_at=started_at
+        )
     logger.info("cli listing start pass queued %d groups", queued)
     if unprobed:
         # The consumer runs the pass again, which queues these CLIs' groups once each
@@ -499,7 +511,15 @@ async def _attempt(
                 ListingCause.SIGNIN_MISSING,
             )
             return _Attempt(credential_id, missing, fingerprint=login)
-        result = await _list(deps, row, binary, credential_id, claim.kind, started)
+        result = await _list(
+            deps,
+            row,
+            binary,
+            credential_id,
+            claim.kind,
+            started,
+            owner_id=claim.user_id,
+        )
         secret_ref = started.secret_ref
         if result.rotated_signin is not None:
             try:
@@ -520,10 +540,26 @@ async def _list(
     credential_id: UUID,
     kind: CredentialKind,
     started: _Started,
+    *,
+    owner_id: str,
 ) -> ListingResult:
     """Run `row`'s listing with the sign-in: the baked CLI, or the API."""
     provider = MODEL_PROVIDERS[row.provider_id]
     if row.kind is ListingKind.MODELS_API:
+        if provider.catalog_public:
+            return await _list_gateway_account(
+                deps.gateway_for(),
+                ModelCredentialRef(
+                    credential_id=credential_id,
+                    owner_id=owner_id,
+                    provider=provider.credential_provider,
+                    kind=kind,
+                    secret_ref=started.secret_ref,
+                    health=CredentialHealth.VALID,
+                    source=credential_source_for(kind),
+                ),
+                started.secret,
+            )
         return await list_models_api(
             provider,
             secret=started.secret,
@@ -540,6 +576,24 @@ async def _list(
         secret=started.secret,
         kind=kind,
         home_root=deps.home_root,
+    )
+
+
+async def _list_gateway_account(
+    gateway: ModelGateway, ref: ModelCredentialRef, secret: str
+) -> ListingResult:
+    """Fetch the key's list on a claim-local gateway, refusing secret echoes."""
+    catalog = await gateway.list_models(ref, FreshnessRequirement.ADMISSION_FRESH)
+    if any(contains_secret(model_to_json(model), secret) for model in catalog.models):
+        return _failed(CatalogUnavailableReason.INVALID_RESPONSE)
+    if catalog.reason is None and not catalog.models:
+        return _failed(CatalogUnavailableReason.INVALID_RESPONSE)
+    return ListingResult(
+        models=catalog.models,
+        reason=catalog.reason,
+        cause=ListingCause.PROVIDER_REFUSED
+        if catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        else None,
     )
 
 

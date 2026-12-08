@@ -254,7 +254,11 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
-from ge_core.adapters.factory import Services, gcp_worker_credentials
+from ge_core.adapters.factory import (
+    Services,
+    build_model_gateway,
+    gcp_worker_credentials,
+)
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
@@ -8869,6 +8873,9 @@ class JobService:
                     store=self._services.secrets,
                     home_root=settings.cli_home_root,
                     http=http,
+                    gateway_for=lambda: build_model_gateway(
+                        settings, self._services.secrets
+                    ),
                 ),
                 # Review (2026-11-18), shown invalid: no new cap. Main's sweep claimed
                 # `cli_model_listing_concurrency` requests at once and waited for all;
@@ -8876,14 +8883,13 @@ class JobService:
                 limit=1,
             )
 
-    async def request_stale_cli_lists(self) -> int:
-        """Queue each group this host's baked CLI has not listed, only where this
-        worker owns listing for its database."""
+    async def request_stale_cli_lists(self, *, started_at: datetime) -> int:
+        """Queue missing lists and public-provider keys for this worker startup."""
         settings = self._services.settings
         if not self.cli_model_listing_enabled:
             return 0
         return await request_stale_listings(
-            self._sessionmaker, home_root=settings.cli_home_root
+            self._sessionmaker, home_root=settings.cli_home_root, started_at=started_at
         )
 
     async def close_usage_attempts(self) -> int:

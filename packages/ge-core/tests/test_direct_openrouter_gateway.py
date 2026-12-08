@@ -18,13 +18,16 @@ from ge_core.adapters.direct_openrouter_gateway import (
     CatalogTransport,
     DirectOpenRouterGateway,
     HttpResponse,
+    openrouter_catalog_models,
 )
+from ge_core.cli_listing import model_from_json, model_to_json
 from ge_core.models.credential import (
     CredentialHealth,
     CredentialKind,
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -596,3 +599,61 @@ async def test_a_replaced_secret_misses_the_credentials_cached_catalog() -> None
 
     assert len(transport.calls) == 2
     assert store.gets == ["vault/ref", "vault/replaced"]
+
+
+async def test_account_display_reads_each_key_without_using_public_or_live() -> None:
+    """Two keys and the public snapshot are three distinct display lists."""
+
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    source, public = await _stored_source(transport)
+    first, second, missing = _credential(), _credential(), _credential()
+    by_key = {
+        first.credential_id: dataclasses.replace(
+            public, credential_id=first.credential_id, models=public.models[:1]
+        ),
+        second.credential_id: dataclasses.replace(
+            public, credential_id=second.credential_id, models=public.models[1:2]
+        ),
+    }
+
+    class Accounts:
+        """The separately stored account catalogs."""
+
+        async def read(self, provider, credential):
+            """Return only the selected key's own list."""
+            assert provider is MODEL_PROVIDERS["openrouter"]
+            return by_key.get(credential.credential_id)
+
+    source = source.reading(Accounts())
+    display = FreshnessRequirement.DISPLAY_ALLOW_STALE
+    assert source.has_stored_account
+    assert (
+        await source.list_account_models(first, display) == by_key[first.credential_id]
+    )
+    assert (
+        await source.list_account_models(second, display)
+        == by_key[second.credential_id]
+    )
+    assert await source.list_models(first, display) == public
+    absent = await source.list_account_models(missing, display)
+    assert absent.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert absent.credential_id == missing.credential_id
+    assert transport.calls == []
+    assert (
+        await source.list_account_models(first, FreshnessRequirement.ADMISSION_FRESH)
+    ).models == public.models
+    assert len(transport.calls) == 1
+
+
+def test_openrouter_parser_models_round_trip_through_stored_listing() -> None:
+    """The real parser's price and capability fields survive JSON storage."""
+
+    parsed = openrouter_catalog_models(_OPENROUTER_FIXTURE_0930.read_bytes())
+    assert parsed and any(model.price for model in parsed)
+    assert (
+        tuple(
+            model_from_json(json.loads(json.dumps(model_to_json(model))))
+            for model in parsed
+        )
+        == parsed
+    )

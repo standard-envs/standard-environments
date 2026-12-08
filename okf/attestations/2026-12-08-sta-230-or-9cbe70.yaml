@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T07:58:27.456449Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 1\u20133 and the worker-loop listing consumer, agent-roster own-key and credential-model read passages, platform-gateway own-account and replacement rules, harness-matrix roster rules, and docs-authoring Credentials guide passage against the changed registry, GatewayCatalogSource, request_unlisted_groups, worker _list, AgentSelector.listingExpiresAt and seeded guide."
+  details: "OpenRouter account lists stored per key; startup relists public-provider keys; stored picker lists do not expire on price age. Public and admission catalog paths unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T07:58:27.456449Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 1\u20133 and the worker-loop listing consumer, agent-roster own-key and credential-model read passages, platform-gateway own-account and replacement rules, harness-matrix roster rules, and docs-authoring Credentials guide passage against the changed registry, GatewayCatalogSource, request_unlisted_groups, worker _list, AgentSelector.listingExpiresAt and seeded guide."
+  details: "OpenRouter account lists stored per key; startup relists public-provider keys; stored picker lists do not expire on price age. Public and admission catalog paths unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T07:58:27.456449Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 1\u20133 and the worker-loop listing consumer, agent-roster own-key and credential-model read passages, platform-gateway own-account and replacement rules, harness-matrix roster rules, and docs-authoring Credentials guide passage against the changed registry, GatewayCatalogSource, request_unlisted_groups, worker _list, AgentSelector.listingExpiresAt and seeded guide."
+  details: "OpenRouter account lists stored per key; startup relists public-provider keys; stored picker lists do not expire on price age. Public and admission catalog paths unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T07:58:27.456449Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 1\u20133 and the worker-loop listing consumer, agent-roster own-key and credential-model read passages, platform-gateway own-account and replacement rules, harness-matrix roster rules, and docs-authoring Credentials guide passage against the changed registry, GatewayCatalogSource, request_unlisted_groups, worker _list, AgentSelector.listingExpiresAt and seeded guide."
+  details: "OpenRouter account lists stored per key; startup relists public-provider keys; stored picker lists do not expire on price age. Public and admission catalog paths unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T07:58:27.456449Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 1\u20133 and the worker-loop listing consumer, agent-roster own-key and credential-model read passages, platform-gateway own-account and replacement rules, harness-matrix roster rules, and docs-authoring Credentials guide passage against the changed registry, GatewayCatalogSource, request_unlisted_groups, worker _list, AgentSelector.listingExpiresAt and seeded guide."
+  details: "OpenRouter account lists stored per key; startup relists public-provider keys; stored picker lists do not expire on price age. Public and admission catalog paths unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T07:58:27.456449Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 decisions 1\u20133 and the worker-loop listing consumer, agent-roster own-key and credential-model read passages, platform-gateway own-account and replacement rules, harness-matrix roster rules, and docs-authoring Credentials guide passage against the changed registry, GatewayCatalogSource, request_unlisted_groups, worker _list, AgentSelector.listingExpiresAt and seeded guide."
+  details: "OpenRouter account lists stored per key; startup relists public-provider keys; stored picker lists do not expire on price age. Public and admission catalog paths unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:01:39.333277Z"
+  kind: reread
+  status: pass
+  method: "Read listing consumer and startup retry passages against request_unlisted_groups, request_stale_listings and main.py startup timestamp; no other temporal paths changed."
+  details: "A public-provider key tried since this startup is skipped on a retry of the same start pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:01:39.333277Z"
+  kind: reread
+  status: pass
+  method: "Read listing consumer and startup retry passages against request_unlisted_groups, request_stale_listings and main.py startup timestamp; no other temporal paths changed."
+  details: "A public-provider key tried since this startup is skipped on a retry of the same start pass."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:01:39.333277Z"
+  kind: reread
+  status: pass
+  method: "Read listing consumer and startup retry passages against request_unlisted_groups, request_stale_listings and main.py startup timestamp; no other temporal paths changed."
+  details: "A public-provider key tried since this startup is skipped on a retry of the same start pass."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:02:15.008610Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched capacity-model.md for listing, OpenRouter, model catalog and control worker. Startup listing now includes already-tried public-provider keys, but no capacity, worker concurrency or deployment resource rule is changed; rest of note not read."
+  details: "Dependency-only: temporal-orchestration listing start-pass text changed."
