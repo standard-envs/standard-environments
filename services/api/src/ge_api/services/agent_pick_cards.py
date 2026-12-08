@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any
@@ -9,6 +10,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -24,6 +26,8 @@ from ge_api.services.model_catalogs import credential_live_account_catalog
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.models.credential import RUNNABLE_HEALTH
 from ge_core.ports.identity import ADMIN_ROLES, Principal
+
+logger = logging.getLogger(__name__)
 
 
 async def _picked_keys(
@@ -55,6 +59,9 @@ def _lists_live(
 ) -> bool:
     """Whether a card of these keys would call a provider: an OpenRouter key's list is
     stored nowhere yet, so its viewer keeps the page's own read."""
+    # Review (check only the keys the picks name), shown invalid: every card build lists
+    # each provider's default own key, picked or not (`own_key_catalogs`), so one
+    # runnable OpenRouter key makes every build call OpenRouter.
     return reads.settings.cheaperinference_byok_enabled and any(
         credential_health(credential) in RUNNABLE_HEALTH
         and credential_live_account_catalog(session, reads.catalogs, credential)
@@ -68,27 +75,35 @@ async def viewer_cards(
     principal: Principal,
     credentials: Sequence[UserCredential],
 ) -> dict[str, dict[str, Any]]:
-    """Each picked harness's card as the page reads it, from the vault the caller read;
-    a key another account owns adds nothing."""
+    """Each picked harness's card as the page reads it, from the vault the caller read:
+    another account's key adds nothing, and a card that fails to build is left out."""
     if _lists_live(session, reads, credentials):
         return {}
     held = {credential.credential_id for credential in credentials}
     cards: dict[str, dict[str, Any]] = {}
     for harness, picked in (await _picked_keys(session, principal)).items():
         keys = held & picked
-        roster = await viewer_roster(
-            session,
-            reads,
-            principal,
-            only=harness,
-            plugin_picks=True,
-            credential_ids=frozenset(keys),
-            credentials=credentials,
-        )
-        rows, shared = dedupe_roster_models(roster)
+        try:
+            roster = await viewer_roster(
+                session,
+                reads,
+                principal,
+                only=harness,
+                plugin_picks=True,
+                credential_ids=frozenset(keys),
+                credentials=credentials,
+            )
+            rows, shared = dedupe_roster_models(roster)
+        except SQLAlchemyError:
+            raise  # The transaction is spent: both marks stay for the retry.
+        except Exception:  # noqa: BLE001 -- its page reads `GET /agents` instead
+            logger.exception("no %s pick card for %s", harness, principal.user_id)
+            continue
         for row in rows:
             cards[row.name] = {
                 "row": row.model_dump(mode="json", exclude_unset=True),
+                # Review (store shared lists once per viewer), shown invalid: the lists
+                # are short, 12 to 31 KB a card in a stand-in build (2026-12-08).
                 "shared_models": {
                     ref: [
                         model.model_dump(mode="json", exclude_unset=True)

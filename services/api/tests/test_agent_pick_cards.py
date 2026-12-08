@@ -24,6 +24,7 @@ from agent_verdict_support import (
 from fastapi import BackgroundTasks
 
 from ge_api.routers import agents as agents_router
+from ge_api.services import agent_pick_cards as cards_service
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
 from ge_api.services import endpoints as endpoints_service
@@ -412,3 +413,54 @@ def test_every_pick_and_list_a_card_reads_marks_it() -> None:
         assert change in updated
     leased = MIGRATION["FUNCTIONS"]["agent_card_requests(jsonb)"]
     assert "- ARRAY['claimed_until', 'attempts', 'last_failure']" in leased
+
+
+async def test_a_card_that_fails_to_build_holds_back_nothing_else(monkeypatch) -> None:
+    """The verdicts and the other card are written and the marks cleared; the failed
+    card's stored row goes, so its page reads `GET /agents`."""
+    key = _sign_in(1, "picked")
+    _roster(monkeypatch, [key])
+    built = cards_service.viewer_roster
+
+    async def roster(*args: Any, only: str, **kwargs: Any) -> Any:
+        """Codex's stored list no longer reads."""
+        if only == "codex":
+            raise KeyError("listed_at")
+        return await built(*args, only=only, **kwargs)
+
+    monkeypatch.setattr(cards_service, "viewer_roster", roster)
+    version = uuid4()
+    session = _rebuild_session(
+        "contributor",
+        version,
+        [],
+        picks=[("codex", key.credential_id), ("langgraph", None)],
+        cards=[("codex", {"row": {}})],
+    )
+
+    assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    assert _cards(session).keys() == {"langgraph"}
+    (deleted,) = _written(session, sa.Delete)
+    assert deleted["harness_1"] == ["codex"]
+    assert _marker_update(session) == {
+        "dirty_version": None,
+        "next_at": None,
+        "cards_version": None,
+    }
+    assert "agent_verdicts" in _written_tables(session)
+
+
+async def test_a_database_error_in_a_card_build_leaves_both_marks(monkeypatch) -> None:
+    """The transaction is spent, so nothing is written and the pass tries again."""
+    _roster(monkeypatch, [])
+    lost = AsyncMock(side_effect=sa.exc.OperationalError("SELECT", {}, OSError()))
+    monkeypatch.setattr(cards_service, "viewer_roster", lost)
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [], picks=[("codex", None)])
+
+    with pytest.raises(sa.exc.OperationalError):
+        await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
+
+    assert _written_tables(session) == set()
+    session.commit.assert_not_awaited()
