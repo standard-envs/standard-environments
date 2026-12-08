@@ -11,30 +11,28 @@ from migration_dml_guard_allowlist import (
 from migration_dml_guard_sql import strip_sql_non_top_level
 from migration_dml_guard_support import migration_dml_violations
 
+#: Each migration by its file name, the key the allowlist uses.
+_MIGRATIONS = {
+    path.name: path for path in (API_ROOT / "migrations" / "versions").glob("*.py")
+}
 
-def test_migration_dml_allowlist_is_dated() -> None:
+
+@pytest.mark.parametrize("filename", sorted(_DATED_MIGRATION_DML_ALLOWLIST))
+def test_migration_dml_allowlist_is_dated(filename: str) -> None:
     """Each dated allowlist entry must exist, stay on/before cutoff, and match count."""
-    versions = {
-        path.name: path for path in (API_ROOT / "migrations" / "versions").glob("*.py")
-    }
-    for filename, (
-        recorded_at,
-        expected_count,
-    ) in _DATED_MIGRATION_DML_ALLOWLIST.items():
-        assert filename in versions, f"stale allowlist entry: {filename}"
-        prefix_date = date.fromisoformat(
-            f"{filename[:4]}-{filename[4:6]}-{filename[6:8]}"
-        )
-        assert prefix_date <= ALLOWLIST_CUTOFF, (
-            f"{filename}: filename date may not exceed {ALLOWLIST_CUTOFF}"
-        )
-        assert date.fromisoformat(recorded_at) <= ALLOWLIST_CUTOFF, (
-            f"{filename}: allowlist entries may not be dated after {ALLOWLIST_CUTOFF}"
-        )
-        actual = len(migration_dml_violations(versions[filename].read_text(), filename))
-        assert actual == expected_count > 0, (
-            f"{filename}: expected {expected_count} violations, got {actual}"
-        )
+    recorded_at, expected_count = _DATED_MIGRATION_DML_ALLOWLIST[filename]
+    assert filename in _MIGRATIONS, f"stale allowlist entry: {filename}"
+    prefix_date = date.fromisoformat(f"{filename[:4]}-{filename[4:6]}-{filename[6:8]}")
+    assert prefix_date <= ALLOWLIST_CUTOFF, (
+        f"{filename}: filename date may not exceed {ALLOWLIST_CUTOFF}"
+    )
+    assert date.fromisoformat(recorded_at) <= ALLOWLIST_CUTOFF, (
+        f"{filename}: allowlist entries may not be dated after {ALLOWLIST_CUTOFF}"
+    )
+    actual = len(migration_dml_violations(_MIGRATIONS[filename].read_text(), filename))
+    assert actual == expected_count > 0, (
+        f"{filename}: expected {expected_count} violations, got {actual}"
+    )
 
 
 def test_migrations_require_bounded_dml() -> None:
