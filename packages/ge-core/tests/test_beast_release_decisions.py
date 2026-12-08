@@ -89,6 +89,8 @@ rm() {
   [[ "${1:-}" != -f ]] || shift
   for path in "$@"; do [[ ! -f "$path" ]] || : >"$path"; done
 }
+printf -v script_name '%q' "$TEST_SCRIPT"
+eval "function ${script_name}() { ( source \"\$TEST_SCRIPT\" \"\$@\" ); }"
 """
 
 
@@ -111,6 +113,7 @@ def release_box(tmp_path: Path):
         "XDG_RUNTIME_DIR": str(tmp_path),
         "TEST_LOG": str(log),
         "TEST_COUNT": str(tmp_path / "count"),
+        "TEST_SCRIPT": str(SCRIPT),
     }
 
     def run(workflow: str, *, apply: bool = False, **overrides: str):
@@ -138,6 +141,15 @@ def test_open_images_workflow_defers_before_checkout(release_box) -> None:
     assert "systemd-run" in calls
     assert "git <" not in calls
     assert "systemctl <--user restart" not in calls
+
+
+def test_open_publish_workflow_defers_before_checkout(release_box) -> None:
+    """A publication run prevents a dataset-worker restart."""
+    state, log, run = release_box
+    result = run("DatasetPublishWorkflow")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    assert "git <" not in log.read_text()
 
 
 def test_unprotected_workflow_releases_immediately(release_box) -> None:
@@ -171,6 +183,33 @@ def test_newest_commit_replaces_pending_without_a_second_unit(release_box) -> No
     assert result.returncode == 0, result.stderr
     assert (state / "release-pending").read_text().strip() == COMMIT
     assert "systemd-run" not in log.read_text()
+
+
+def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
+    """The apply unit waits for the run before deploying its pending commit."""
+    state, log, run = release_box
+    (state / "release-pending").write_text(COMMIT + "\n")
+    result = run("DatasetPublishWorkflow", apply=True)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert calls.index("<workflow> <result>") < calls.index(
+        f"checkout --quiet --detach {COMMIT}"
+    )
+    assert f"checkout --quiet --detach {COMMIT}" in calls
+    assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
+    assert not (state / "release-pending").read_text().strip()
+
+
+def test_apply_listing_failure_preserves_pending_for_systemd_retry(release_box) -> None:
+    """A failed apply listing exits for systemd to retry the unit."""
+    state, log, run = release_box
+    (state / "release-pending").write_text(COMMIT + "\n")
+    result = run("DatasetPublishWorkflow", apply=True, TEST_LIST_FAILS="1")
+    assert result.returncode == 1
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    calls = log.read_text()
+    assert calls.count("<workflow> <list>") == 1
+    assert "git <" not in calls
 
 
 @pytest.mark.parametrize(
