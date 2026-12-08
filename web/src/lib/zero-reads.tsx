@@ -861,9 +861,6 @@ export function useZeroPluginSources(plugin: string, enabled: boolean) {
 /** The exact timestamp and id before a plugin history page. */
 export interface PluginHistoryAfter { readonly createdAt: string; readonly id: string }
 
-/** Alias kept for existing conversation history callers. */
-export type PluginConversationAfter = PluginHistoryAfter;
-
 /** Safe plugin run summary; files and reports are read separately through authorized REST routes. */
 export interface ZeroPluginRun {
   readonly analysisId: string;

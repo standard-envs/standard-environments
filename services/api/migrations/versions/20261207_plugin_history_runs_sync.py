@@ -1,8 +1,6 @@
-"""Drop PR A's four exclusions from plugin_history_run_sync and backfill owner_id.
+"""Populate plugin_history_runs.owner_id and watch submitted_by on analyses.
 
-Also repairs any comparison row whose analyses.owner_only stayed false when a
-queued source flipped owner_only during staging (STAGE_WAIT race), before
-backfilling plugin_history_runs with the trigger's exact SELECT.
+Repairs private-source comparisons on analyses, then backfills the projection.
 """
 
 from alembic import op
@@ -46,7 +44,7 @@ _RUN_UPSERT = """
         EXCLUDED.model, EXCLUDED.owner_id)
 """
 
-_PR_A_RUN_SELECT = """
+_PREVIOUS_RUN_SELECT = """
     SELECT a.analysis_id, split_part(a.producer, '@', 1),
         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         a.target_kind, a.status, a.producer, a.model
@@ -57,7 +55,7 @@ _PR_A_RUN_SELECT = """
         AND a.producer ~ '^[a-z0-9][a-z0-9-]{0,62}@'
 """
 
-_PR_A_RUN_UPSERT = """
+_PREVIOUS_RUN_UPSERT = """
     ON CONFLICT (analysis_id) DO UPDATE SET
         plugin = EXCLUDED.plugin, created_at = EXCLUDED.created_at,
         target_kind = EXCLUDED.target_kind, status = EXCLUDED.status,
@@ -73,8 +71,8 @@ _PR_A_RUN_UPSERT = """
 
 def upgrade() -> None:
     """Install the 8-column trigger, repair comparison owner_only, and backfill."""
-    # SHARE ROW EXCLUSIVE on analyses lasts through repair + backfill; 20261203
-    # measured <= 270 ms for 10,000 rows (prod analyses holds ~290 rows).
+    # CREATE OR REPLACE TRIGGER takes SHARE ROW EXCLUSIVE on analyses through repair
+    # and backfill; 20261203_plugin_history_zero measured <= 270 ms at 10,000 rows.
     op.execute(f"""
         CREATE OR REPLACE FUNCTION plugin_history_run_sync() RETURNS trigger
         LANGUAGE plpgsql AS $$
@@ -99,15 +97,15 @@ def upgrade() -> None:
             RETURN NULL;
         END;
         $$;
-        DROP TRIGGER plugin_history_run_sync ON analyses;
-        CREATE TRIGGER plugin_history_run_sync
+        CREATE OR REPLACE TRIGGER plugin_history_run_sync
         AFTER INSERT OR DELETE OR UPDATE OF analysis_id, producer, agent, owner_only,
             target_kind, skill_overlay_id, submitted_by, created_at, status, model
             ON analyses
         FOR EACH ROW EXECUTE FUNCTION plugin_history_run_sync();
     """)
-    # bounded: analyses holds ~290 rows in prod (measured <= 270 ms at 10,000 rows);
-    # comparisons cannot nest (resolve_target rejects comparison sources).
+    # bounded: updates only comparison rows lacking owner_only over a private source;
+    # comparisons cannot nest (resolve_target rejects comparison sources), and
+    # 20261203_plugin_history_zero measured the analyses scan at <= 270 ms / 10k rows.
     op.execute("""
         UPDATE analyses a
         SET owner_only = TRUE
@@ -122,7 +120,7 @@ def upgrade() -> None:
                         OR s.skill_overlay_id IS NOT NULL)
             )
     """)
-    # bounded: analyses holds ~290 rows in prod (measured <= 270 ms at 10,000 rows).
+    # bounded: one row per launched analysis (20261203 measured <= 270 ms / 10k rows).
     op.execute(f"""
         INSERT INTO plugin_history_runs
             (analysis_id, plugin, created_at, target_kind, status,
@@ -133,7 +131,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Restore PR A's 4-exclusion trigger and remove non-shared history rows."""
+    """Restore the previous four-exclusion trigger and prune non-shared rows."""
     op.execute(f"""
         CREATE OR REPLACE FUNCTION plugin_history_run_sync() RETURNS trigger
         LANGUAGE plpgsql AS $$
@@ -147,25 +145,24 @@ def downgrade() -> None:
                 DELETE FROM plugin_history_runs WHERE analysis_id = OLD.analysis_id;
             END IF;
             INSERT INTO plugin_history_runs
-                {_PR_A_RUN_SELECT} AND a.analysis_id = NEW.analysis_id
-                {_PR_A_RUN_UPSERT};
+                {_PREVIOUS_RUN_SELECT} AND a.analysis_id = NEW.analysis_id
+                {_PREVIOUS_RUN_UPSERT};
             IF NOT FOUND THEN
                 DELETE FROM plugin_history_runs h WHERE h.analysis_id = NEW.analysis_id
-                    AND NOT EXISTS ({_PR_A_RUN_SELECT}
+                    AND NOT EXISTS ({_PREVIOUS_RUN_SELECT}
                         AND a.analysis_id = NEW.analysis_id);
             END IF;
             RETURN NULL;
         END;
         $$;
-        DROP TRIGGER plugin_history_run_sync ON analyses;
-        CREATE TRIGGER plugin_history_run_sync
+        CREATE OR REPLACE TRIGGER plugin_history_run_sync
         AFTER INSERT OR DELETE OR UPDATE OF analysis_id, producer, agent, owner_only,
             target_kind, skill_overlay_id, created_at, status, model ON analyses
         FOR EACH ROW EXECUTE FUNCTION plugin_history_run_sync();
     """)
-    # bounded: plugin_history_runs holds <= 1 row per launched analysis (~290 rows).
+    # bounded: plugin_history_runs holds at most one row per launched analysis.
     op.execute(f"""
         DELETE FROM plugin_history_runs h
         WHERE h.owner_id IS NOT NULL
-            OR NOT EXISTS ({_PR_A_RUN_SELECT} AND a.analysis_id = h.analysis_id)
+            OR NOT EXISTS ({_PREVIOUS_RUN_SELECT} AND a.analysis_id = h.analysis_id)
     """)

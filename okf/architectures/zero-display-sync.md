@@ -76,6 +76,7 @@ covers:
   - "web/src/data/dataset-pipeline-hooks.ts"
   - "web/src/data/plugin-cards-hooks.ts"
   - "web/src/data/plugin-cards-zero.ts"
+  - "web/src/data/plugin-history-hooks.ts"
   - "web/src/data/plugin-runs-hooks.ts"
   - "web/src/data/dataset-pipeline-client.ts"
   - "web/src/lib/zero-custom-members.ts"

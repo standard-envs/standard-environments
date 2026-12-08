@@ -1,5 +1,5 @@
-"""PR B's plugin_history_runs sync migration drops exclusions, populates owner_id,
-repairs private-source comparisons on analyses, and reverses cleanly on downgrade."""
+"""The plugin_history_runs sync migration drops the prior four exclusions, populates
+owner_id, repairs private-source comparisons on analyses, and reverses on downgrade."""
 
 from __future__ import annotations
 
@@ -32,10 +32,10 @@ def _statements(operations: MagicMock) -> list[str]:
     ]
 
 
-def test_pr_b_migration_updates_trigger_repairs_comparisons_and_backfills(
+def test_migration_updates_trigger_repairs_comparisons_and_backfills(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Upgrade installs the 8-column trigger (watching submitted_by), repairs
+    """Upgrade replaces the 8-column trigger in place (watching submitted_by), repairs
     private-source comparisons on analyses, then backfills via the trigger SELECT."""
     upgrade = _migration_operations(monkeypatch, "upgrade")
     up = _statements(upgrade)
@@ -47,6 +47,8 @@ def test_pr_b_migration_updates_trigger_repairs_comparisons_and_backfills(
         "CREATE OR REPLACE FUNCTION plugin_history_run_sync() RETURNS trigger"
         in trigger_sql
     )
+    assert "CREATE OR REPLACE TRIGGER plugin_history_run_sync" in trigger_sql
+    assert "DROP TRIGGER" not in trigger_sql
     assert (
         "AFTER INSERT OR DELETE OR UPDATE OF analysis_id, producer, agent, owner_only, "
         "target_kind, skill_overlay_id, submitted_by, created_at, status, model "
@@ -81,10 +83,11 @@ def test_pr_b_migration_updates_trigger_repairs_comparisons_and_backfills(
     assert "ON CONFLICT (analysis_id) DO UPDATE SET" in backfill_sql
 
 
-def test_pr_b_downgrade_restores_pr_a_trigger_and_prunes_private_rows(
+def test_downgrade_restores_previous_trigger_and_prunes_private_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Downgrade restores PR A's 4-exclusion trigger and drops non-shared rows."""
+    """Downgrade replaces the trigger with the previous four-exclusion version and
+    drops non-shared rows."""
     downgrade = _migration_operations(monkeypatch, "downgrade")
     down = _statements(downgrade)
 
@@ -95,6 +98,8 @@ def test_pr_b_downgrade_restores_pr_a_trigger_and_prunes_private_rows(
         "CREATE OR REPLACE FUNCTION plugin_history_run_sync() RETURNS trigger"
         in trigger_sql
     )
+    assert "CREATE OR REPLACE TRIGGER plugin_history_run_sync" in trigger_sql
+    assert "DROP TRIGGER" not in trigger_sql
     assert (
         "AFTER INSERT OR DELETE OR UPDATE OF analysis_id, producer, agent, owner_only, "
         "target_kind, skill_overlay_id, created_at, status, model ON analyses "
