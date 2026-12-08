@@ -53,7 +53,6 @@ def test_missing_release_distinguishes_outage_from_absence(
         jobs, "ModelAdmission", lambda: SimpleNamespace(prime=AsyncMock())
     )
     monkeypatch.setattr(jobs, "_submitted_subject", AsyncMock(return_value=object()))
-    monkeypatch.setattr(jobs, "chosen_organization", AsyncMock(return_value=None))
     monkeypatch.setattr(jobs, "require_stored_archive", lambda _subject: None)
     monkeypatch.setattr(jobs, "launch_overlay_record", AsyncMock(return_value=None))
     monkeypatch.setattr(
@@ -79,7 +78,6 @@ def test_missing_release_distinguishes_outage_from_absence(
     app.dependency_overrides[deps.get_current_user] = lambda: SimpleNamespace(
         user_id="alice", is_admin=False
     )
-    app.dependency_overrides[deps.uses_api_key] = lambda: False
     client = TestClient(app, raise_server_exceptions=False)
     if route == "roster":
         response = client.get(
