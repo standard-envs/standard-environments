@@ -25,8 +25,7 @@ from ge_api.schemas import (
     OpenRouterModelSearchRead,
 )
 from ge_api.services.agent_catalog import list_agent_catalog
-from ge_api.services.agents import list_agent_roster
-from ge_api.services.endpoints import endpoint_catalog
+from ge_api.services.agents import ViewerRosterReads, viewer_roster
 from ge_api.services.harness_releases import (
     UncatalogedHarnessVersion,
     freeze_harness_versions,
@@ -37,13 +36,10 @@ from ge_api.services.model_catalogs import (
     ListingVersionRefused,
     single_provider_catalog,
 )
-from ge_api.services.owner_key_spend import may_spend_owner_keys
-from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.model_catalogs import rank_and_filter_models
 from ge_core.agent_catalog import AgentCatalog
 from ge_core.harbor.harness_releases import harness_release
-from ge_core.ports.model_gateway import CatalogModel
 
 router = APIRouter(prefix="/agents", tags=["agents"])
 
@@ -152,43 +148,28 @@ async def list_agents(
                 f"{agent} has no release {version!r}",
             ) from exc
     await reprobe_after_response(principal, session, services, request, background)
-    owner_keys_routes = may_spend_owner_keys(principal, services.settings)
-    platform_gateway_models: list[CatalogModel] = []
-    # Only the owner's platform route lists these rows; a plugin pick never does.
-    if (
-        not defer_models
-        and owner_keys_routes
-        and not plugin_picks
-        and services.gateway_route_lifecycle is not None
-        and services.litellm_proxy is not None
-    ):
-        for provider_id in gateway_providers():
-            stored = await stored_gateway_models(
-                session, provider_id, gateway_id=services.litellm_proxy.base_url
-            )
-            platform_gateway_models.extend(stored or ())
+    reads = ViewerRosterReads(
+        catalogs,
+        registry,
+        services.settings,
+        settings.credential_model_catalogs,
+        services.gateway_route_lifecycle is not None,
+    )
     try:
-        roster = await list_agent_roster(
+        roster = await viewer_roster(
             session,
-            user_id=principal.user_id,
-            catalogs=catalogs,
-            model_catalogs=settings.credential_model_catalogs,
-            harness_registry=registry,
-            platform_gateway_available=services.gateway_route_lifecycle is not None,
-            platform_gateway_models=tuple(platform_gateway_models),
-            self_hosted_catalog=await endpoint_catalog(
-                session, user_id=principal.user_id
-            ),
-            cheaperinference_byok_enabled=(
-                services.settings.cheaperinference_byok_enabled
-            ),
-            harness_versions_enabled=versions_enabled,
-            owner_keys_routes=owner_keys_routes,
+            reads,
+            principal,
             only=agent,
             include_models=not defer_models,
             harness_version=version,
             plugin_picks=plugin_picks,
             credential_ids=frozenset(credential or ()),
+            gateway_id=(
+                services.litellm_proxy.base_url
+                if services.litellm_proxy is not None
+                else None
+            ),
         )
     except ListingVersionRefused as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc

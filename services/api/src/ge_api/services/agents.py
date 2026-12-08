@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -38,6 +39,7 @@ from ge_api.services.credentials import (
     preferred_credential,
     unusable_reason,
 )
+from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.harness_releases import last_synced_at, live_release_versions
 from ge_api.services.model_catalogs import (
     borrowed_catalog,
@@ -49,9 +51,12 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.own_key_catalogs import own_key_catalogs
+from ge_api.services.owner_key_spend import may_spend_owner_keys
+from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.config import Settings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.harbor.launch_options import (
@@ -85,13 +90,14 @@ from ge_core.models.model_providers import (
 )
 from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.ports.identity import Principal
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     ModelCatalog,
 )
 
-__all__ = ["list_agent_roster"]
+__all__ = ["ViewerRosterReads", "list_agent_roster", "viewer_roster"]
 
 
 _OPENROUTER = CredentialProvider.OPENROUTER.value
@@ -360,6 +366,70 @@ def _plugin_keys(
         and credential_health(credential) in RUNNABLE_HEALTH
         and all(own_key_gateway_pair(name, credential.provider))
     ]
+
+
+@dataclass(frozen=True)
+class ViewerRosterReads:
+    """Deployment reads shared by REST and the stored roster builder."""
+
+    catalogs: ModelCatalogService
+    registry: HarnessRegistryView
+    settings: Settings
+    model_catalogs: Sequence[CredentialModelCatalog]
+    gateway_available: bool
+
+
+async def viewer_roster(
+    session: AsyncSession,
+    reads: ViewerRosterReads,
+    principal: Principal,
+    *,
+    only: str | None = None,
+    include_models: bool = True,
+    plugin_picks: bool = False,
+    credential_ids: frozenset[UUID] = frozenset(),
+    harness_version: str | None = None,
+    credentials: Sequence[UserCredential] | None = None,
+    self_hosted_catalog: ModelCatalog | None = None,
+    gateway_id: str | None = None,
+) -> list[AgentRosterRead]:
+    """Build a viewer's roster, reusing the vault snapshot when supplied."""
+    owner_keys_routes = may_spend_owner_keys(principal, reads.settings)
+    platform_gateway_models: list[CatalogModel] = []
+    # Only the owner's full trial read lists the platform gateway's stored models.
+    if (
+        include_models
+        and owner_keys_routes
+        and not plugin_picks
+        and reads.gateway_available
+        and gateway_id is not None
+    ):
+        for provider_id in gateway_providers():
+            stored = await stored_gateway_models(
+                session, provider_id, gateway_id=gateway_id
+            )
+            platform_gateway_models.extend(stored or ())
+    if self_hosted_catalog is None:
+        self_hosted_catalog = await endpoint_catalog(session, user_id=principal.user_id)
+    return await list_agent_roster(
+        session,
+        user_id=principal.user_id,
+        catalogs=reads.catalogs,
+        model_catalogs=reads.model_catalogs,
+        harness_registry=reads.registry,
+        platform_gateway_available=reads.gateway_available,
+        platform_gateway_models=tuple(platform_gateway_models),
+        self_hosted_catalog=self_hosted_catalog,
+        cheaperinference_byok_enabled=reads.settings.cheaperinference_byok_enabled,
+        harness_versions_enabled=reads.settings.harness_versions_enabled,
+        owner_keys_routes=owner_keys_routes,
+        only=only,
+        include_models=include_models,
+        harness_version=harness_version,
+        plugin_picks=plugin_picks,
+        credential_ids=credential_ids,
+        credentials=credentials,
+    )
 
 
 async def list_agent_roster(

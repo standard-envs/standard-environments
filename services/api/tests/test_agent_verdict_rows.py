@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy as sa
@@ -23,6 +23,7 @@ from agent_verdict_support import (
 )
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
+from fastapi import BackgroundTasks
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 
@@ -34,6 +35,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     UserCredential,
 )
+from ge_api.routers import agents as agents_router
 from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
 from ge_api.services import endpoints as endpoints_service
@@ -59,7 +61,7 @@ from ge_core.harbor.harness_registry import (
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
-from ge_core.ports.identity import Role
+from ge_core.ports.identity import Principal, Role
 
 MIGRATION = Path(__file__).parents[1] / "migrations/versions/20261203_agent_verdicts.py"
 NO_REGISTRY = HarnessRegistryView.unavailable("not built in tests")
@@ -162,10 +164,63 @@ async def test_the_roster_builds_from_the_credentials_it_is_handed(monkeypatch) 
     assert offered == {"trial", "plugin"}
 
 
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_stored_verdicts_match_rest_rows(monkeypatch, role) -> None:
+    """Both real callers build identical deferred JSON for the same viewer."""
+    reads = _reads()
+    credentials = [
+        _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1),
+        _credential(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, 2),
+        _credential(CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION, 3),
+    ]
+    endpoints = [
+        _endpoint(
+            EndpointAccess.PUBLIC_URL, timedelta(minutes=5), at=datetime.now(UTC)
+        ),
+    ]
+    monkeypatch.setattr(agents_service, "native_agent_definitions", _native_definitions)
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", lambda _name: ())
+    monkeypatch.setattr(
+        agents_service, "list_credentials", AsyncMock(return_value=credentials)
+    )
+    monkeypatch.setattr(
+        endpoints_service, "list_endpoints", AsyncMock(return_value=endpoints)
+    )
+    monkeypatch.setattr(agents_router, "reprobe_after_response", AsyncMock())
+    session = _ReadsOnly()
+    built = await viewer_verdicts(
+        session, reads, "viewer", role, endpoints=endpoints, credentials=credentials
+    )
+    settings = SimpleNamespace(
+        credential_model_catalogs=reads.model_catalogs, max_page_size=1000
+    )
+    services = SimpleNamespace(
+        settings=reads.settings, gateway_route_lifecycle=object(), litellm_proxy=None
+    )
+    for context, plugin_picks in (("trial", False), ("plugin", True)):
+        page = await agents_router.list_agents(
+            Principal(user_id="viewer", role=role),
+            session,
+            settings,
+            reads.catalogs,
+            reads.registry,
+            services,
+            object(),
+            BackgroundTasks(),
+            defer_models=True,
+            plugin_picks=plugin_picks,
+        )
+        assert page.total == len(page.items) > 0
+        assert [row.verdict for row in built if row.context == context] == [
+            item.model_dump(mode="json", exclude_unset=True) for item in page.items
+        ]
+
+
 async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> None:
     """Trial then plugin, deferred, each row dumped as `GET /agents` sends it."""
     calls: list[dict[str, Any]] = []
     self_hosted = object()
+    catalog_calls = []
 
     async def roster(_session, **kwargs):
         """Two harnesses, each dumping the arguments it was serialised with."""
@@ -177,9 +232,10 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
 
     async def catalog(_session, *, user_id, endpoints):
         """The viewer's self-hosted models."""
+        catalog_calls.append(user_id)
         return self_hosted
 
-    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", roster)
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     reads = _reads()
 
@@ -198,6 +254,7 @@ async def test_both_contexts_read_the_roster_as_the_router_does(monkeypatch) -> 
     ]
     assert {call["include_models"] for call in calls} == {False}
     assert [call["owner_keys_routes"] for call in calls] == [False, False, True, True]
+    assert catalog_calls == ["viewer", "owner"]
     assert {id(call["self_hosted_catalog"]) for call in calls} == {id(self_hosted)}
     assert {call["platform_gateway_available"] for call in calls} == {True}
     assert built == [
@@ -295,9 +352,11 @@ async def test_only_self_hosted_trial_rows_ask_for_a_reprobe(monkeypatch) -> Non
 
     async def catalog(_session, *, user_id, endpoints):
         """No self-hosted models: the stale endpoint dropped out."""
-        return None
+        return await endpoints_service.endpoint_catalog(
+            _session, user_id=user_id, endpoints=[]
+        )
 
-    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", roster)
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     gateway_down = replace(_reads(), gateway_available=False)
     now = datetime.now(UTC)

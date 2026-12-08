@@ -19,7 +19,8 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services import agent_verdict_rows as rows_service
-from ge_api.services.agent_verdict_rows import VerdictReads, VerdictRow
+from ge_api.services.agent_verdict_rows import VerdictRow
+from ge_api.services.agents import ViewerRosterReads
 from ge_api.testing import InertOpenRouterGateway
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import IdentityBackend
@@ -42,9 +43,9 @@ def _settings(*, local: bool = False) -> Any:
     )
 
 
-def _reads() -> VerdictReads:
+def _reads() -> ViewerRosterReads:
     """Deployment reads with no network: an inert OpenRouter gateway, no registry."""
-    return VerdictReads(
+    return ViewerRosterReads(
         catalogs=build_model_catalog_service(InertOpenRouterGateway()),
         registry=HarnessRegistryView.unavailable("not built in tests"),
         settings=_settings(),

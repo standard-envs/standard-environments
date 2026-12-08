@@ -98,7 +98,7 @@ likewise read from a stored row. CheaperInference rows keep ids such as
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. **460:**
 `GET /agents` reads every `PLATFORM_GATEWAY_PROVIDERS` row whose
 `ModelProvider.catalog_public` is false (OpenRouter's public list is its own stored row)
-generically (`routers/agents.py`, `stored_gateway_models`) and never calls the gateway:
+generically (`services/agents.py:viewer_roster`, `stored_gateway_models`) on full owner trial reads with the gateway lifecycle and proxy available, and never calls the gateway:
 the worker's start pass and the admin refresh store each provider's
 `/model/info` listing in `gateway_platform_catalogs` under its gateway's management URL,
 and `LiteLlmProxyClient` holds none. A read
@@ -396,11 +396,13 @@ context: `trial` is the `defer_models=true` read, and `plugin` is the same read 
 (`model_dump(mode="json", exclude_unset=True)`) and its place in the roster. A deferred
 read replaces every catalog with an empty one (`include_models=False`), so a row holds no
 catalog or price time, and a refresh that moves only the OpenRouter list's `observed_at`
-changes no row. `services/agent_verdict_rows.py` builds the rows with `list_agent_roster`, using
-the caller's owner-key flag as `may_spend_owner_keys` computes it from `users.role`. A
-rebuild reads the viewer's credentials once and hands them to both contexts and to
-`next_at` (`list_agent_roster(credentials=...)`; `GET /agents` passes none, so the roster
-reads them itself). It reads the OpenRouter list from its stored `platform_catalogs` row.
+changes no row. Since 2026-12-08 (STA-230 A), `GET /agents` and
+`services/agent_verdict_rows.py` call `viewer_roster` in `services/agents.py` to assemble
+the same `list_agent_roster` arguments, including the viewer's owner-key flag as
+`may_spend_owner_keys` computes it from their role. A rebuild reads the viewer's
+credentials and endpoints once for both contexts and `next_at`, passing the credentials
+and one computed endpoint catalog to the builder; REST leaves both for the builder
+and roster to read. It reads the OpenRouter list from its stored `platform_catalogs` row.
 It reads the registry through `admitted_registry` (`services/harness_registry_rows.py`),
 the read `GET /agents` uses too, so a row past its 24 hours is rebuilt and saved before
 a verdict reads it, except in the two cases below. That read serves the stored row while it is current, or while a
