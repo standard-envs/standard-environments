@@ -3,12 +3,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
+import { RUN_ROOTS } from "@/lib/query-client";
 import { useZeroListChange } from "@/lib/zero-reads";
 
-/** The first part of every key a task or benchmark is cached under. */
-const ROOTS = ["tasks", "task", "task-preview-workspace", "launch-task", "custom-benchmarks"];
+/** The first part of every key a task, benchmark or run is cached under. */
+const ROOTS = ["tasks", "task", "task-preview-workspace", "launch-task", "custom-benchmarks", ...RUN_ROOTS];
 
-/** When the viewer's permission list moves, forget every task and benchmark read no page holds, and ask
+/** When the viewer's permission list moves, forget every task, benchmark and run read no page holds, and ask
  *  again, in place, for those one does: a page still readable keeps what was typed in it. */
 export function AccessReset() {
   const client = useQueryClient();

@@ -61,7 +61,7 @@ is titled `Settings`), and its detail guides are children by `parent_slug`. Sect
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
-The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it.
+The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
 The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harnesses` in `services/api/src/ge_api/docs_seed.json`, STA-475) covers catalogue columns, single-source file browsing and downloads, the `[[environment.mcp_servers]]` task TOML snippet, and the admin `se mcp push`/`pull` commands (STA-474), binding targets `mcp`, `mcp-library`, and `mcp-source`.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The CLI guide explains trace group discovery, local masking, named-folder upload,
@@ -120,7 +120,7 @@ Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains o
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
-lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to` and `can_read_run_group`;
+lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to`, `can_read_run_group` and, for a shared organization's members, `organization_run` and `organization_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section (STA-122) says access is by invitation and that signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
 SE analyze report opens; `analyze-se-analyze-diagnosis-p` and `analyze-se-analyze-issues-p` (run-analysis 0.21.0) give the own score, the 0.60 line, the

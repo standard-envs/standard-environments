@@ -206,6 +206,8 @@ An export carries every saved revision with its shown versions, the round's task
 and name, the frozen identities, the contract and each sample's version and raw reward
 dimensions with the selected dimension's value. A failed dimension
 keeps its error and attempts, the same fields the trial rewards route returns.
+On every lane, an export leaves out the contract, its digest and the task's digest
+(each is null) when the reader cannot open the task version they came from.
 
 ## Access
 
@@ -399,7 +401,12 @@ has no page text, Redline shows the frozen text redline instead and says so.
 Before a task has a round, the task read (which the run read returns) takes its state
 from the inventory: fewer than two finished successful runs while others still run
 report `collecting_runs`, and two finished successes (or every slot final) report
-`awaiting_preparation`. `intended_count` sums the in-scope groups' targets. A launch the
+`awaiting_preparation`. `intended_count` sums the in-scope groups' targets. On every
+lane, the read and the export count a slot only when the reader can open the run it holds
+now, purged or not, so a run closed to them is left out and the launch's other runs still
+count. A round's own samples always count, since nobody reads a round without access to
+each of them; one whose slot now holds a run closed to the reader counts as eligible, and
+that run's state is left out. A launch the
 inventory refuses (no captured contract, or repeat attempts) reads `unsupported`, while
 preparing and opening it still answer 409. A ready round counts its samples and a
 non-ready one counts eligible coverage entries.

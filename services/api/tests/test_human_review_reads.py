@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from human_review_session_support import (
@@ -26,6 +26,7 @@ from human_review_session_support import (
     _visible,
     unread_answers,
 )
+from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
     JobSubmission,
@@ -40,6 +41,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.harbor import TrialReward
 from ge_api.db.tables.human_reviews import HumanReviewDecision
 from ge_api.human_review_schemas import HumanReviewRead
+from ge_api.services import human_review_access as access
 from ge_api.services import human_review_reads as reads
 from ge_api.services.human_review_access import (
     HumanReviewConflict,
@@ -67,15 +69,60 @@ def _decision(revision=1, outcome="favorite"):
     )
 
 
-def _job_row(status, *, retries=0):
+def _group(submitted_by=REVIEWER.user_id, *, group_id=GROUP_ID, retries=0):
+    """Build a run group of two models, the reviewer's own unless told otherwise."""
+    return RunGroup(
+        group_id=group_id,
+        submitted_by=submitted_by,
+        target_count=2,
+        retry_max_retries=retries,
+    )
+
+
+def _slots(*entries):
+    """Answer that the reader can open the run in each coverage entry's slot."""
+    return [UUID(entry["slot_id"]) for entry in entries]
+
+
+def _sql(statement):
+    """The Postgres text of *statement* on one line, values inlined."""
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    return " ".join(str(compiled).split())
+
+
+def _opened_round(revealed):
+    """Build the round as the reviewer's own read of it returns it."""
+    return HumanReviewRead(
+        group_id=GROUP_ID,
+        task_id=TASK_ID,
+        state="ready",
+        intended_count=2,
+        eligible_count=2,
+        unavailable_count=0,
+        collection_id=COLLECTION_ID,
+        presentation_id=PRESENTATION_ID,
+        revealed=revealed,
+    )
+
+
+def _entry(state, reason=None, *, slot_id=None):
+    """Build the coverage a round stores for one slot."""
+    entry = {"slot_id": str(slot_id or uuid4()), "state": state}
+    return entry if reason is None else {**entry, "reason": reason}
+
+
+def _job_row(status, *, retries=0, group=None):
     """Build an inventory row joined as production joins it: every slot present."""
     slot_id, job_id = uuid4(), uuid4()
+    group = group or _group(retries=retries)
     fields: dict[str, Any] = dict(
-        group=RunGroup(group_id=GROUP_ID, target_count=2, retry_max_retries=retries),
-        task=RunGroupTask(group_id=GROUP_ID, task_id=TASK_ID),
+        group=group,
+        task=RunGroupTask(group_id=group.group_id, task_id=TASK_ID),
         slot=RunGroupAttemptSlot(
             slot_id=slot_id,
-            group_id=GROUP_ID,
+            group_id=group.group_id,
             task_id=TASK_ID,
             target_ordinal=0,
             sample_ordinal=0,
@@ -86,13 +133,13 @@ def _job_row(status, *, retries=0):
         execution=RunGroupAttemptExecution(
             slot_id=slot_id,
             attempt_number=1,
-            group_id=GROUP_ID,
+            group_id=group.group_id,
             task_id=TASK_ID,
             job_id=job_id,
             automatic_retry_decision=None,
         ),
         job=JobSubmission(job_id=job_id, task_id=TASK_ID, status=status),
-        target=RunGroupTarget(group_id=GROUP_ID, ordinal=0, harness="harbor"),
+        target=RunGroupTarget(group_id=group.group_id, ordinal=0, harness="harbor"),
         version=Task(
             task_id=TASK_ID,
             org="org",
@@ -182,7 +229,8 @@ async def test_round_less_launch_still_collecting_names_its_waiting_state(
 
     monkeypatch.setattr(reads, "_collection", _returning(None))
     monkeypatch.setattr(reads, "_inventory", inventory)
-    result = await reads.read_human_review(_session(), REVIEWER, GROUP_ID, TASK_ID)
+    session = _session(scalars=[[row.slot.slot_id for row in rows]])
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert (result.state, result.intended_count) == (state, 2)
 
 
@@ -193,8 +241,97 @@ async def test_a_failed_run_with_an_automatic_retry_pending_stays_collecting(
     rows = [_job_row(RunStatus.FAILED, retries=2) for _ in range(2)]
     monkeypatch.setattr(reads, "_collection", _returning(None))
     monkeypatch.setattr(reads, "_inventory", _returning((None, None, rows, None)))
-    result = await reads.read_human_review(_session(), REVIEWER, GROUP_ID, TASK_ID)
+    session = _session(scalars=[[row.slot.slot_id for row in rows]])
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert (result.state, result.intended_count) == ("collecting_runs", 2)
+
+
+async def test_before_a_round_only_the_runs_the_reader_can_open_are_counted(
+    monkeypatch, world
+):
+    """A run closed to the reader adds neither a count nor a finished run, though
+    another run of the same launch is open to them."""
+    shared = _group("teammate", group_id=uuid4())
+    mine = [_job_row(RunStatus.SUCCEEDED), _job_row(RunStatus.RUNNING)]
+    theirs = [_job_row(RunStatus.RUNNING, group=shared)]
+    closed = _job_row(RunStatus.SUCCEEDED, group=shared)
+    rows = [*mine, *theirs, closed]
+    monkeypatch.setattr(reads, "_collection", _returning(None))
+    monkeypatch.setattr(reads, "_inventory", _returning((None, None, rows, None)))
+    session = _session(scalars=[[row.slot.slot_id for row in (*mine, *theirs)]])
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    assert (result.state, result.intended_count) == ("collecting_runs", 3)
+
+
+async def test_a_slot_is_open_to_a_reader_who_can_open_its_current_run(monkeypatch):
+    """A slot is asked about by the run it holds now, never by its launch."""
+    monkeypatch.setattr(
+        access.run_visibility,
+        "job_visible_to",
+        lambda principal: JobSubmission.submitted_by == principal.user_id,
+    )
+    row = _job_row(RunStatus.SUCCEEDED, group=_group("teammate"))
+    session = _session(scalars=[[]])
+    assert await access._open_rows(session, REVIEWER, [row]) == []
+    [asked] = session.asked
+    assert _sql(asked) == (
+        "SELECT run_group_attempt_current_executions.slot_id "
+        "FROM run_group_attempt_current_executions JOIN job_submissions "
+        "ON job_submissions.job_id = run_group_attempt_current_executions.job_id "
+        "WHERE run_group_attempt_current_executions.slot_id "
+        f"IN ('{row.slot.slot_id}') "
+        f"AND job_submissions.submitted_by = '{REVIEWER.user_id}'"
+    )
+
+
+async def test_a_round_counts_only_the_runs_the_reader_can_open(monkeypatch, world):
+    """A round's counts leave out the slots whose run is closed to the reader."""
+    coverage = [
+        _entry("eligible"),
+        _entry("eligible"),
+        _entry("unavailable", "runner_crashed"),
+    ]
+    monkeypatch.setattr(
+        reads,
+        "_collection",
+        _returning(_collection(state="collecting_runs", coverage=coverage)),
+    )
+    session = _session(
+        scalars=[_visible(world), _slots(coverage[0])],
+        scalar=[None],
+    )
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    assert (
+        result.intended_count,
+        result.eligible_count,
+        result.unavailable_count,
+    ) == (1, 1, 0)
+    assert result.coverage == [{"state": "eligible", "reason": None, "count": 1}]
+
+
+@pytest.mark.parametrize(
+    "newer", [_entry("running"), _entry("unavailable", "runner_crashed")]
+)
+@pytest.mark.parametrize("opened", [True, False])
+async def test_a_samples_slot_shows_its_newer_run_only_to_who_can_open_it(
+    monkeypatch, world, opened, newer
+):
+    """A slot that took a newer run since the round froze shows a reader who cannot
+    open that run the sample they can."""
+    first, second = world.samples
+    replaced = {**newer, "slot_id": str(first.slot_id)}
+    coverage = [replaced, _entry("eligible", slot_id=second.slot_id)]
+    monkeypatch.setattr(
+        reads, "_collection", _returning(_collection(coverage=coverage))
+    )
+    session = _session(
+        scalars=[_visible(world), [first.slot_id] if opened else []],
+        scalar=[None],
+    )
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    assert (result.intended_count, result.eligible_count) == (3, 2)
+    states = {item["state"]: item["count"] for item in result.coverage}
+    assert states == ({newer["state"]: 1, "eligible": 1} if opened else {"eligible": 2})
 
 
 @pytest.mark.parametrize(
@@ -210,14 +347,14 @@ async def test_eligible_count_is_every_sample_once_ready_and_coverage_before(
     monkeypatch, world, state, eligible
 ):
     """Ready counts every sample; an unfinished round counts eligible coverage."""
-    coverage = [
-        {"state": "eligible", "reason": None},
-        {"state": "unavailable", "reason": "missing_artifacts"},
-    ]
+    coverage = [_entry("eligible"), _entry("unavailable", "missing_artifacts")]
     monkeypatch.setattr(
         reads, "_collection", _returning(_collection(state=state, coverage=coverage))
     )
-    session = _session(scalars=[_visible(world)], scalar=[None])
+    session = _session(
+        scalars=[_visible(world), _slots(*coverage)],
+        scalar=[None],
+    )
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert result.eligible_count == eligible
 
@@ -227,13 +364,16 @@ async def test_unavailable_count_leaves_out_only_the_waiting_reasons(
 ):
     """A failed run counts as unavailable; one awaiting artifacts does not."""
     coverage = [
-        {"state": "unavailable", "reason": "runner_crashed"},
-        {"state": "unavailable", "reason": "missing_artifacts"},
+        _entry("unavailable", "runner_crashed"),
+        _entry("unavailable", "missing_artifacts"),
     ]
     monkeypatch.setattr(
         reads, "_collection", _returning(_collection(coverage=coverage))
     )
-    session = _session(scalars=[_visible(world)], scalar=[None])
+    session = _session(
+        scalars=[_visible(world), _slots(*coverage)],
+        scalar=[None],
+    )
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert result.unavailable_count == 1
     assert {"state": "unavailable", "reason": "runner_crashed", "count": 1} in (
@@ -451,22 +591,7 @@ async def test_missing_review_document_is_not_found(world):
 
 async def test_export_before_a_decision_is_refused(monkeypatch, world):
     """A round's identities stay hidden until the reviewer records a decision."""
-
-    async def unrevealed(*_args, **_kwargs):
-        """Return the round as the reviewer sees it before any decision."""
-        return HumanReviewRead(
-            group_id=GROUP_ID,
-            task_id=TASK_ID,
-            state="ready",
-            intended_count=2,
-            eligible_count=2,
-            unavailable_count=0,
-            collection_id=COLLECTION_ID,
-            presentation_id=PRESENTATION_ID,
-            revealed=False,
-        )
-
-    monkeypatch.setattr(reads, "read_human_review", unrevealed)
+    monkeypatch.setattr(reads, "read_human_review", _returning(_opened_round(False)))
     with pytest.raises(HumanReviewConflict, match="record a decision before"):
         await reads.export_human_review(_session(), REVIEWER, GROUP_ID, TASK_ID)
 
@@ -475,20 +600,6 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
     """Each measure lists only its own trial's rewards and selected dimension."""
     first, second = world.samples
     summaries = {first.trial_id: ("accuracy", 0.5)}
-
-    async def revealed(*_args, **_kwargs):
-        """Return the round as the reviewer sees it after a decision."""
-        return HumanReviewRead(
-            group_id=GROUP_ID,
-            task_id=TASK_ID,
-            state="ready",
-            intended_count=2,
-            eligible_count=2,
-            unavailable_count=0,
-            collection_id=COLLECTION_ID,
-            presentation_id=PRESENTATION_ID,
-            revealed=True,
-        )
 
     async def trial_summaries(_session, _trial_ids):
         """Return each trial's selected dimension and reward."""
@@ -514,11 +625,14 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
             kind=None,
         ),
     ]
-    monkeypatch.setattr(reads, "read_human_review", revealed)
+    monkeypatch.setattr(reads, "read_human_review", _returning(_opened_round(True)))
     monkeypatch.setattr("ge_api.services.runs.trial_reward_summaries", trial_summaries)
+    mine = _entry("eligible", slot_id=first.slot_id)
+    theirs = _entry("unavailable", "not_visible")
     session = _session(
-        get=_collection(),
-        scalars=[rewards, [_decision(revision=1, outcome="none")]],
+        get=_collection(coverage=[mine, theirs]),
+        scalars=[rewards, [_decision(revision=1, outcome="none")], []],
+        scalar=[TASK_ID],
     )
     export = await reads.export_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     first_measure, second_measure = export["machine_measures"]
@@ -537,6 +651,41 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
         None,
     )
     assert [item["outcome"] for item in export["revisions"]] == ["none"]
+    # The run closed to this reader is left out; a sample's own slot stays.
+    assert export["coverage"] == [mine]
+
+
+@pytest.mark.parametrize("opened", [True, False])
+async def test_export_carries_the_contract_of_a_version_the_reader_can_open(
+    monkeypatch, world, opened
+):
+    """A contract taken from a version closed to the reader is left out, hashes too."""
+    monkeypatch.setattr(reads, "read_human_review", _returning(_opened_round(True)))
+    monkeypatch.setattr("ge_api.services.runs.trial_reward_summaries", _returning({}))
+    monkeypatch.setattr(
+        reads,
+        "visible_to",
+        lambda principal: Task.contributor_id == principal.user_id,
+        raising=False,
+    )
+    collection = _collection()
+    collection.task_id = VERSION_TWO
+    collection.contract_snapshot = {"method": "n_way_preference"}
+    session = _session(
+        get=collection,
+        scalars=[[], []],
+        scalar=[VERSION_TWO if opened else None],
+    )
+    export = await reads.export_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    names = ("contract_snapshot", "contract_digest", "task_digest")
+    assert [export[name] for name in names] == (
+        [getattr(collection, name) for name in names] if opened else [None] * 3
+    )
+    # The version the contract came from is asked about, not the one the reader named.
+    assert (
+        f"WHERE tasks.task_id = '{VERSION_TWO}' "
+        f"AND tasks.contributor_id = '{REVIEWER.user_id}'"
+    ) in _sql(session.asked[-1])
 
 
 async def test_run_outside_any_group_is_not_found(monkeypatch, world):

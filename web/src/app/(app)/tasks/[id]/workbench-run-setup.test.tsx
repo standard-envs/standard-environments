@@ -119,6 +119,7 @@ describe("workbench run actions", () => {
       id: jobId,
       taskId,
       submittedAt: "2026-09-02T14:34:45-04:00",
+      submittedBy: "dev-contributor",
       kind: "harbor_run",
       status: "pending",
       environment: "gcpbatch",
@@ -188,6 +189,39 @@ describe("workbench run actions", () => {
       expect(await lanes.findByRole("option", { name: /daemon stopped/ })).toBeInTheDocument();
       expect(readiness).toHaveBeenCalledTimes(reads + 1);
     }
+  });
+
+  it("offers a new run and no Cancel on a teammate's active run", /** Open a run someone else submitted. */ async () => {
+    installFakeEventSource();
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+    const task: Task = {
+      id: taskId, org: "acme", name: "team-task", version: "1",
+      digest: `sha256:${"a".repeat(64)}`, title: "Team task",
+      instruction: "Complete the task.", domain: "finance", state: "accepted",
+      harborVersion: "1.4", contributorId: "teammate",
+      updatedAt: "2026-09-02T12:00:00Z", apps: [], gate: [], gatePassed: false,
+      authorRunStatus: "not_applicable", provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+      task, criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchJob").mockResolvedValue({
+      id: jobId, taskId, submittedAt: "2026-09-02T14:34:45-04:00", submittedBy: "teammate",
+      kind: "harbor_run", status: "running", environment: "gcpbatch", cancelRequestedAt: null,
+      estimatedUsd: null, trialIds: [], liveTrialIds: [],
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    stubAgentRoster({ items: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<LiveQueryProvider client={client}><Workbench taskId={taskId} initialJobId={jobId} /></LiveQueryProvider>);
+    expect(await screen.findByText("running")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "New run" }));
+    expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${taskId}`);
   });
 
   it("disables both run actions until the judge catalog loads", async () => {

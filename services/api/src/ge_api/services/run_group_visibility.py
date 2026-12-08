@@ -12,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
 from ge_api.schemas import RunGroupRead
-from ge_api.services.benchmark_access import shared_group, shared_job
+from ge_api.services.benchmark_access import (
+    open_group,
+    organization_group,
+    shared_group,
+    shared_job,
+)
+from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.trial_policy import authoritative_trial, complete_grade
 from ge_api.services.visibility import trial_readable_to, trial_visible_to
@@ -44,7 +50,11 @@ def group_list_visibility(principal: Principal) -> list[sa.ColumnElement[bool]]:
     ]
     if not principal.is_admin:
         filters.append(
-            sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))
+            sa.or_(
+                RunGroup.submitted_by == principal.user_id,
+                shared_group(principal),
+                organization_group(principal),
+            )
         )
     return filters
 
@@ -58,6 +68,41 @@ def _group_list_audience(group: RunGroup) -> tuple[Principal | None, UUID | None
     # `public_benchmark()`, so this audience passes the same `shared_job` grant a
     # signed-in reader's check does for a private member task's trials.
     return None, group.custom_benchmark_id
+
+
+async def _purged_for_members(
+    session: AsyncSession, groups: Sequence[RunGroup]
+) -> set[UUID]:
+    """The dataset groups holding a purged run that their organization's members read:
+    they share the group's one stored row, and read no purged run."""
+    group_ids = [group.group_id for group in groups if group.dataset_id is not None]
+    if not group_ids:
+        return set()
+    # Asked first: every group's refresh comes here, few groups hold a purged run, and
+    # the members' rule made a refresh up to twice as slow (2026-12-08).
+    purged = list(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.group_id)
+            .join(
+                JobSubmission, JobSubmission.job_id == RunGroupAttemptExecution.job_id
+            )
+            .where(
+                RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids)),
+                JobSubmission.purged_at.is_not(None),
+            )
+            .distinct()
+        )
+    )
+    if not purged:
+        return set()
+    opened = await session.scalars(
+        sa.select(RunGroup.group_id).where(
+            RunGroup.group_id == sa.any_(uuid_array(purged)),
+            shared_organization(RunGroup.organization_id),
+            open_group(),
+        )
+    )
+    return set(opened)
 
 
 def _contributing_trials(
@@ -229,7 +274,6 @@ async def trial_data_visible_to_group_list(
     group: RunGroup,
     *,
     principal: Principal | None = None,
-    trial_ids: set[UUID] | None = None,
 ) -> bool:
     """Whether the viewer or the complete shared list audience can open all trials."""
     if principal is None and group.owner_only:
@@ -238,22 +282,21 @@ async def trial_data_visible_to_group_list(
         (principal, None) if principal is not None else _group_list_audience(group)
     )
     readable = trial_visible_to(audience, benchmark_id=benchmark_id)
-    if trial_ids is not None:
-        hidden = sa.exists().where(Trial.trial_id.in_(trial_ids), readable.is_not(True))
-    else:
-        contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
-        hidden = (
-            sa.select(1)
-            .select_from(contributing)
-            .join(Trial, Trial.trial_id == contributing.c.trial_id)
-            .where(readable.is_not(True))
-            .exists()
-        )
+    contributing = _contributing_trials(group_ids=[group.group_id]).subquery()
+    hidden = (
+        sa.select(1)
+        .select_from(contributing)
+        .join(Trial, Trial.trial_id == contributing.c.trial_id)
+        .where(readable.is_not(True))
+        .exists()
+    )
     hidden_job = _hidden_jobs(
         _trialless_jobs(group_ids=[group.group_id]),
         _job_visible(audience, benchmark_id=benchmark_id),
     ).exists()
-    return not bool(await session.scalar(sa.select(sa.or_(hidden, hidden_job))))
+    if await session.scalar(sa.select(sa.or_(hidden, hidden_job))):
+        return False
+    return principal is not None or not await _purged_for_members(session, (group,))
 
 
 def _group_inputs_readable(
@@ -473,4 +516,4 @@ async def _hidden_shared_group_ids(
         contributing, jobs, trial_access, job_access
     )
     hidden = await session.scalars(sa.union(hidden_trials, hidden_jobs))
-    return set(hidden)
+    return set(hidden) | await _purged_for_members(session, checked)

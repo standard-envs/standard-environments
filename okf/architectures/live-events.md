@@ -197,6 +197,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   response; `web/src/data/live-refused-reads.test.tsx` checks that each read it lists puts the
   refusal status on its error and is not asked again on a heartbeat. On every page, a 403 on any read also drops the rows that query had
   cached, and the read is not retried (`createQueryClient` in `web/src/lib/query-client.ts`).
+  A 404 on a read of a run, its trials or its group drops its rows too (`RUN_ROOTS`, 2026-12-08),
+  because that is how the API refuses one. It is first retried once, like any other 404, so those
+  rows stay a little longer: about 3.5 seconds on a trial page, where one read waits on another.
   A viewer who lost access (a run or benchmark made private, removal from an org, a revoked
   key) then sees the page's failure view instead of those rows. Copies a page keeps outside the
   cache are dropped on the same 403 (`refusedAccess`): `usePersonNames` drops the names it kept
@@ -796,7 +799,8 @@ retry lineage that can grant it, their run groups and benchmarks and tasks, or a
 task), so a status change on another job wakes nothing. It authorizes at connect, when a hint or a
 LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
 `custom_benchmarks.visibility` and `task_shares.can_edit` (migration `7b2e9c41a5d8`) so a publish
-or an editor demotion reaches an open stream. A source with no trigger (campaign exposure,
+or an editor demotion reaches an open stream. Leaving a billing organization, or being removed
+from it, names the account to its open streams too (migration `6d2f8b41c9e5`). A source with no trigger (campaign exposure,
 security approval) is caught by the check before the next delivery: an idle stream may outlive such
 a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream

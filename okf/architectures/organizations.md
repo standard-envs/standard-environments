@@ -18,6 +18,7 @@ covers:
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
+  - "services/api/migrations/versions/20261208_organization_runs.py"
   - "services/api/src/ge_api/routers/organizations.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organization_access.py"
@@ -26,6 +27,7 @@ covers:
   - "services/api/tests/test_member_access_keys_migration.py"
   - "services/api/tests/test_organization_access.py"
   - "services/api/tests/test_organization_members.py"
+  - "services/api/tests/test_organization_runs.py"
   - "services/api/tests/test_organizations_automatic_filing.py"
   - "services/api/tests/test_organizations_identity.py"
   - "services/api/tests/test_organizations_launch_cols.py"
@@ -212,10 +214,9 @@ edit or delete them. A `personal` or `internal` organization opens nothing.
   still gets a 409 over a task they cannot run. Completing a leaderboard round that lacks such
   a task gets a 409 that does not name it, unless the board counts any version and the
   benchmark holds a version they can open.
-- **No run opens.** Runs, scores, reports and human review still go by who launched a run and
-  who it was shared with, and a member's leaderboard counts only the runs they may open. A
-  member's own run on a teammate's benchmark is open to that benchmark's owner and the people
-  it is shared with, as any run on it is.
+- **Runs have their own rule**, in the next section. A member's own run on a teammate's
+  benchmark is also open to that benchmark's owner and the people it is shared with, as any
+  run on it is.
 - **Unsaved drafts stay hidden**, and only a task's author or an admin starts its gate or
   Harbor checks.
 
@@ -240,11 +241,55 @@ teammate has made something private. It reads `GET /custom-benchmarks?organizati
 `GET /tasks?organization=true`.
 
 **Open pages update.** When an account's keys change, its tabs run their Zero queries
-again. `AccessReset` (`web/src/data/access-reset.tsx`) asks REST again for each task and
-benchmark on screen, and drops its cached answers for the rest. Archiving a benchmark changes no
+again. `AccessReset` (`web/src/data/access-reset.tsx`) asks REST again for each task,
+benchmark and run on screen, and drops its cached answers for the rest. Archiving a benchmark changes no
 account's keys, so its card stays in a section already open until that list is next read.
 Nor does a teammate making a task or benchmark, so My organization shows the new one after a
 reload, as My tasks does with one made in another tab.
+
+## Runs members see (STA-598)
+
+Members of a `shared` organization read each other's runs there. The rule is in
+`services/api/src/ge_api/services/benchmark_access.py` (`organization_run`,
+`organization_group`) and is the same on every lane.
+
+| Row | Opens to members while |
+| --- | --- |
+| Run: its page, logs, trials, trial files and live transcript | It goes by their organization. Its task is that organization's or public, and is not a generated task awaiting security review. It is not owner-only or a draft's run. A regrade shows the work of the run it grades, so that run's task must be open too, and it must not be a draft's run |
+| Run group | It is filed under their organization. It is not owner-only and runs no draft. Every task and run in it passes the row above. Its benchmark, if it has one, is public, or is the organization's and neither archived nor being deleted |
+
+**Which organization a run goes by.** A group's run goes by the group's organization, and so
+does a regrade whose grade replaces one of the group's. Any other run, an added judge's
+included, goes by its own. This holds whoever starts the run and whoever pays:
+
+- Someone who has left retries a group they launched here. The retry is billed to their
+  personal organization, and members still see it with its scores.
+- Someone retries a group they launched before joining. The retry stays private, even if the
+  organization pays for it.
+
+**What stays closed.** A member cannot cancel, retry or delete a teammate's run, open its raw
+run folder or read a private analysis report. They can add a judge to a group, as anyone who
+can read it can. Human review is read-only to them, and a round opens only to someone who can
+open every run in it.
+
+**Leaderboards and counts.** A member's leaderboard counts the groups they can open, and their
+task run counts include the runs they can open.
+
+**Stored keys.** REST checks the tables on each request. Zero shows a run, its trials or a
+group that holds `org_member:<organization id>`, the key its members' accounts hold. A run
+with private evidence never holds it. A group's key depends on who may read its tasks, so a
+benchmark that is published, unpublished, archived or deleted asks for a rewrite of every
+group with a run of its tasks, whether or not the run has a trial yet.
+
+**Joining and leaving.** `20261208_organization_runs.py` widens the `organization_members`
+triggers. They queue the run counts of each task the organization ran, and wake the account's
+open transcripts, which check access again. A page open on a run loses it when the server
+answers 404 (`RUN_ROOTS`, `web/src/lib/query-client.ts`).
+
+**A purged run hides a dataset group's scores.** Every reader of the Run groups list gets one
+stored row, and members cannot read a purged run. Once a run in a dataset group open to them
+is purged, that row shows no scores to anyone, on every lane. The group's own page still shows
+its submitter every value.
 
 ## Batch labels and metering accounts (step 2, PR C)
 
@@ -446,9 +491,9 @@ run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
 
 ## Rollout boundary
 
-Launches are filed under the launcher's shared organization, and its members use its private
-tasks and benchmarks. They do not see each other's private runs yet:
-[ADR-0014](../adrs/adr-0014-private-means-organization.md) lists the PR that opens those.
+Launches are filed under the launcher's shared organization. Its members use its private tasks
+and benchmarks and see each other's runs
+([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 Settings → Compute usage groups attempts by the organization stored on them, for the platform owner only
 ([compute usage](compute-usage-metering.md)). Also still to come: organization owners' own
 usage, and per-user invoice line items.

@@ -407,8 +407,10 @@ the commit (see "Marks and the rebuild"). The writers:
   It also queues a family for that account's stored run count (`user:<id>` in
   `canonical_task_viewer_counts`) when a run was retried or regraded on such a version
   and the family is in a run group of a benchmark that is theirs, shared with them or
-  published. Other families queue nothing, and neither does a member's change of role
-  (`20261208_member_access_keys.py`).
+  published. It also queues each family the organization ran, by a run filed under it or a
+  slot of its run groups, because the account's counts gain or lose those runs
+  (`20261208_organization_runs.py`). Other families queue nothing, and neither does a
+  member's change of role (`20261208_member_access_keys.py`).
 - **A benchmark is published, unpublished, archived or deleted.** An update that changes
   whether a `custom_benchmarks` row is public and live queues the family of every member
   (all jobs). Public and live is `public_benchmark()`: `visibility` is `public`, with no

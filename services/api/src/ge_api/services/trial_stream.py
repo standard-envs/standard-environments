@@ -30,7 +30,11 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkTask
 from ge_api.services.authoring import AuthoringNotFound, get_draft
-from ge_api.services.benchmark_access import lineage_parent, shared_job
+from ge_api.services.benchmark_access import (
+    lineage_parent,
+    organization_run,
+    shared_job,
+)
 from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
@@ -292,6 +296,11 @@ async def _may_read_job_stream(
                     # before a launch, and live frames are scrubbed of credentials.
                     sa.or_(
                         shared_job(
+                            principal,
+                            JobSubmission.job_id,
+                            candidate_job_ids=(job.job_id,),
+                        ),
+                        organization_run(
                             principal,
                             JobSubmission.job_id,
                             candidate_job_ids=(job.job_id,),

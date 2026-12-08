@@ -16,7 +16,6 @@ from ge_api.db.tables import (
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
-    DraftRevisionRun,
     JobSubmission,
     RunGroup,
     ScoreRefreshQueue,
@@ -24,7 +23,8 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
-from ge_api.services.benchmark_access import shared_job
+from ge_api.services.benchmark_access import organization_run, shared_job
+from ge_api.services.benchmark_access import ran_a_draft as ran_a_draft
 from ge_api.services.task_access import (
     QueryViewer,
     public_benchmark,
@@ -145,6 +145,7 @@ def trial_readable_to(
         sa.or_(
             *_own_or_public(principal),
             shared,
+            organization_run(principal, Trial.job_id),
             grades_own_run(principal),
         ),
     )
@@ -252,12 +253,6 @@ def campaign_job(
             ),
         ),
     )
-
-
-def ran_a_draft(job_id: sa.ColumnExpressionArgument[UUID | None]) -> sa.Exists:
-    """Whether the job ran a draft revision, which stays its submitter's even in a
-    public member's slot."""
-    return sa.exists().where(DraftRevisionRun.job_id == job_id)
 
 
 def public_task_trial_clause() -> sa.ColumnElement[bool]:

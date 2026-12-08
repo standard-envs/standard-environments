@@ -40,7 +40,11 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkTask,
 )
 from ge_api.db.tables.identity import OrganizationMember
-from ge_api.services.benchmark_access import lineage_parent, same_task_step
+from ge_api.services.benchmark_access import (
+    lineage_parent,
+    organization_runs,
+    same_task_step,
+)
 from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
@@ -302,11 +306,24 @@ def _member_run_tasks(*columns: Any) -> sa.Select[Any]:
         .join(parent, lineage_parent(run, parent, source))
         .where(
             shared_organization(Task.organization_id),
-            # Review finding (same-task retries are left out) shown invalid: membership
-            # opens none of them. A benchmark's owner and sharees are candidates anyway,
-            # and the signed-in count covers a published one's readers.
             ~same_task_step(run, parent, source),
         )
+    )
+
+
+def _opened_run_tasks(*columns: Any, candidate_job_ids: Any = None) -> sa.Select[Any]:
+    """*columns* for each shared organization's members and the task of each run that
+    membership opens to them and the signed-in count leaves out."""
+    runs = organization_runs(
+        shared_organization, candidate_job_ids=candidate_job_ids
+    ).subquery("opened")
+    return (
+        sa.select(*columns)
+        .select_from(OrganizationMember)
+        .join(runs, runs.c.organization_id == OrganizationMember.organization_id)
+        .join(JobSubmission, JobSubmission.job_id == runs.c.job_id)
+        .join(Task, Task.task_id == JobSubmission.task_id)
+        .where(~AUDIENCES["signed_in"]())
     )
 
 
@@ -365,6 +382,12 @@ async def _candidate_user_ids(
     members = _member_run_tasks(OrganizationMember.user_id).where(
         Task.task_id.in_(family_tids)
     )
+    teammates = _opened_run_tasks(
+        OrganizationMember.user_id,
+        candidate_job_ids=sa.select(JobSubmission.job_id).where(
+            JobSubmission.task_id.in_(family_tids)
+        ),
+    )
     existing_overrides = sa.select(
         sa.func.substr(CanonicalTaskViewerCount.key, 6).label("user_id")
     ).where(
@@ -385,6 +408,7 @@ async def _candidate_user_ids(
             benchmark_owners,
             benchmark_sharees,
             members,
+            teammates,
             existing_overrides,
         )
     )
@@ -1153,6 +1177,9 @@ async def refresh_user_canonical_task_counts(
                 from_task_shares,
                 from_authored_tasks,
                 _member_run_tasks(Task.org, Task.name).where(
+                    OrganizationMember.user_id == user_id
+                ),
+                _opened_run_tasks(Task.org, Task.name).where(
                     OrganizationMember.user_id == user_id
                 ),
                 _benchmark_families_select(user_benchmarks),

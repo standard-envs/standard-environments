@@ -102,6 +102,15 @@ it("accepts a versioned saved export without manufacturing a numeric preference 
   expect(fetch.mock.calls[0][0]).toBe(`${PATH}/export?collection_id=${FIRST}`);
 });
 
+it("accepts an export whose contract the reader cannot open", async () => {
+  const payload = { version: 1, reviewer_id: "reviewer", collection_id: FIRST, renderer_policy_version: "html-revision-passive-v2", machine_measures: [],
+    task_org: "writing-article", task_name: "editorial-workflow",
+    task_digest: null, contract_snapshot: null, contract_digest: null, membership_digest: "members",
+    coverage: [], presentation: wire(), revisions: [] };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(reply(payload)));
+  expect(await fetchHumanReviewEvidence(GROUP, TASK, "export")).toEqual(payload);
+});
+
 it("keeps decision outcomes and fields aligned with the generated API contract", () => {
   const contract = JSON.parse(readFileSync("../services/api/openapi.json", "utf8"));
   const schema = contract.components.schemas.HumanReviewSave;

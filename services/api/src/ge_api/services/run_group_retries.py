@@ -57,7 +57,6 @@ from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.schemas import RunGroupLaunchRequest, TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.benchmark_access import (
     launch_access,
-    may_read_shared_group,
     slot_version_readable,
 )
 from ge_api.services.campaign_cells import LIVE_STATUSES
@@ -133,6 +132,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
+    can_see_run_group,
     canonical_run_group_digest,
     selection_runnable,
 )
@@ -1405,10 +1405,7 @@ async def read_run_group_attempt_execution_history(
     if slot is None:
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     group = await session.get(RunGroup, slot.group_id)
-    if group is None or not (
-        can_read_run_group(group, principal)
-        or await may_read_shared_group(session, group, principal)
-    ):
+    if group is None or not await can_see_run_group(session, group, principal):
         raise RunGroupNotFound(f"no run-group attempt slot {slot_id}")
     current = await session.get(RunGroupAttemptCurrentExecution, slot_id)
     if current is None:
@@ -1447,10 +1444,7 @@ async def list_run_group_attempt_execution_history(
 ) -> tuple[tuple[GroupAttemptExecutionRead, ...], int, LineageCursor | None]:
     """Page group ancestry for an authorized owner, operator or benchmark recipient."""
     group = await session.get(RunGroup, group_id)
-    if group is None or not (
-        can_read_run_group(group, principal)
-        or await may_read_shared_group(session, group, principal)
-    ):
+    if group is None or not await can_see_run_group(session, group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     if (
         group.submitted_by != principal.user_id

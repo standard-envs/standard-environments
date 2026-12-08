@@ -14,6 +14,8 @@ sources:
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
   - "services/api/migrations/versions/20261208_member_access_keys.py"
+  - "services/api/migrations/versions/20261208_organization_runs.py"
+  - "services/api/src/ge_api/services/benchmark_access.py"
   - "services/api/src/ge_api/services/identity.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organization_access.py"
@@ -31,8 +33,7 @@ depends_on:
 
 ## Status
 
-Accepted. It is built in four PRs (STA-598). The first three are in the code: decisions 2 to
-6, and decision 1 for tasks and benchmarks. The fourth opens runs.
+Accepted, and built in four PRs (STA-598).
 
 | PR | What it builds |
 | --- | --- |
@@ -62,6 +63,19 @@ and a person has to know which without choosing it at every launch.
    - Members see and run each other's private tasks and benchmarks, and may fork the tasks.
      Editing and deleting stay with whoever made one and anyone they gave edit access.
      Starting a task's gate or Harbor checks stays with its author and admins.
+   - Members open each other's runs and run groups there. A run opens when its task is the
+     organization's or public. A group opens when every task and run in it does, and its
+     benchmark, if it has one, is the organization's or public.
+   - Members cannot cancel, retry or delete a teammate's run, or open its raw run folder. They
+     can add a judge to a group, as anyone who can see it can.
+   - A run of a private task from outside the organization stays private, even when a teammate
+     can open that task because it was shared with them by name.
+   - A leaderboard counts, for each member, the groups they can open.
+   - **A retry stays with its group.** A group's runs, and the regrades that replace its
+     grades, go by the group's organization, whoever starts them and whoever pays. Someone who
+     has left and retries a group they launched there is billed for the retry, and the
+     organization still sees it. A retry of a group launched before joining stays private,
+     even when the organization pays for it.
    - Private means everything that is not public. A task shared with named people is private,
      and so is one listed but not yet accepted.
    - A fork belongs to whoever made it, and to their organization (decision 6). Someone

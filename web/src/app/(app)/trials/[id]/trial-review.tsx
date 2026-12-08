@@ -153,9 +153,11 @@ export function TrialReview({ trialId }: { trialId: string }) {
     enabled: apiTrial,
   });
 
-  // Only a task that will not load leaves nothing to render around. Every
-  // other failure is an absent panel, below.
-  const loadError = error ?? association.error;
+  // Only a task that will not load leaves nothing to render around. Every other failure
+  // is an absent panel, below, and a failed re-read keeps the page it already loaded.
+  // Review finding (a lost trial stays on the page) shown invalid: `dropRefusedRows` clears
+  // `association.data` on a 403 or 404, so that error shows here.
+  const loadError = error ?? (association.data ? null : association.error);
   if (loadError) {
     return (
       <p className="p-4 font-mono text-[12px] text-err">

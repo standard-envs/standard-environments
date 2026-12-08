@@ -93,7 +93,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 8
+CALCULATION_VERSION = 9
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -729,7 +729,7 @@ def _part_of(key: str) -> str:
 
 
 def _shares(job_id: UUID | None, keys: Mapping[UUID, set[str]], live: bool) -> set[str]:
-    """The keys that share *job_id* (`shared_job`): its benchmark keys, and its own
+    """The keys that share *job_id*: its benchmark and organization keys, and its own
     `live:` key when the share is answered per reader (`run_live_checks`)."""
     if job_id is None:
         return set()

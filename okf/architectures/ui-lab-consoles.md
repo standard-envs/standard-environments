@@ -92,7 +92,7 @@ Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are
 
 ### 1. Task Authoring Workbench (Ticket 131)
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
-- **Run discovery**: published-task and draft workbenches re-read the active job when one of the viewer's runs appears, finishes or goes (a `user_runs:` live event, `okf/architectures/live-events.md`), and the shown job when it changes (`job:`). Launching from the page refreshes discovery immediately; a run started elsewhere appears as soon as its job is written. An exact-run page skips discovery and stops listening to its job once terminal.
+- **Run discovery**: published-task and draft workbenches re-read the active job when one of the viewer's runs appears, finishes or goes (a `user_runs:` live event, `okf/architectures/live-events.md`), and the shown job when it changes (`job:`). Launching from the page refreshes discovery immediately; a run started elsewhere appears as soon as its job is written. An exact-run page skips discovery and stops listening to its job once terminal. On a run someone else started, an account that is not an admin gets New run and no Cancel (2026-12-08, STA-598).
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
 - The retained-run toolbar wraps its grading actions within the run pane, including Recheck readiness.
   The workbench places the shared grading control's judge picker in a scrollable panel
@@ -520,7 +520,7 @@ Shared theme tokens use lighter charcoal surfaces in dark mode and darker primar
 
 ## Trial orientation and annotation permissions
 
-Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
+Once the trial page has loaded, a failed re-read of which task the trial belongs to leaves the page as it is, unless the server answered 403 or 404: then the page shows "Failed to load trial" (2026-12-08, STA-598). Trial headers display the task name retained by the trial API, with a secondary copyable trial ID and a wrapping toolbar. Missing task context falls back to Trial. The trajectory download is labeled Download trajectory and retains its ATIF JSON content. Ground-truth annotation controls explain reviewer access where those controls appear; the header no longer implies that visible trial evidence is locked. These presentation rules apply to both Docker and GCP Batch trial pages.
 The trial page's transcript pane (`OutputLinkBoundary`, which takes an optional `docsTarget`), its grades pane and the
 SE analyze control in the header carry `data-docs-target` anchors (`trial-transcript`, `trial-grades` and
 `trial-analyze`) for the Read a trial guide. `AnalyzeControl` takes an optional `docsTarget` and puts the anchor on its own

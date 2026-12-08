@@ -318,6 +318,13 @@ _RUN_READERS = {
     "A benchmark's owner, sharees and, once it is published, every signed-in account": (
         "run groups and their runs",
     ),
+    "A member of its shared organization": (
+        "the organization's or public",
+        "run groups where every run is",
+        "not a draft's runs",
+        "owner-only",
+        "security review",
+    ),
     "Any signed-in account": (
         "benchmark tasks",
         "accepted listed tasks",

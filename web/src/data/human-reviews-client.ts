@@ -25,8 +25,9 @@ export const humanReviewWireSchema = z.object({
 const exportWireSchema = z.object({
   version: z.literal(1), reviewer_id: z.string(), collection_id: z.string().uuid(), renderer_policy_version: z.string(),
   task_org: z.string(), task_name: z.string(),
-  task_digest: z.string(), contract_snapshot: z.record(z.string(), z.unknown()),
-  contract_digest: z.string(), membership_digest: z.string(),
+  // Null when the contract came from a task version the reader cannot open.
+  task_digest: z.string().nullable(), contract_snapshot: z.record(z.string(), z.unknown()).nullable(),
+  contract_digest: z.string().nullable(), membership_digest: z.string(),
   coverage: z.array(z.record(z.string(), z.unknown())), presentation: humanReviewWireSchema,
   revisions: z.array(decisionWireSchema), machine_measures: z.array(z.record(z.string(), z.unknown())),
 });

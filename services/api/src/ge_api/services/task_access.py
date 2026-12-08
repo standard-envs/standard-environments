@@ -111,6 +111,19 @@ def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
     )
 
 
+def public_task() -> sa.ColumnElement[bool]:
+    """Whether every signed-in account reads the selected task."""
+    return sa.or_(
+        Task.visibility == TaskVisibility.BENCHMARK,
+        sa.and_(
+            Task.visibility == TaskVisibility.LISTED,
+            Task.state == ReviewState.ACCEPTED,
+        ),
+        public_member(),
+        returned_fork(),
+    )
+
+
 def member_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
     """Whether the task belongs to a shared organization *principal* is in now and is no
     unapproved generated task; members read and run it, and edit only by a share."""
@@ -208,14 +221,7 @@ def _task_access(
         if benchmark_id is None:
             return Task.visibility == TaskVisibility.BENCHMARK
         return sa.or_(
-            Task.visibility == TaskVisibility.BENCHMARK,
-            sa.and_(
-                Task.visibility == TaskVisibility.LISTED,
-                Task.state == ReviewState.ACCEPTED,
-            ),
-            public_member(),
-            _scoped_benchmark_member(benchmark_id, Task.task_id),
-            returned_fork(),
+            public_task(), _scoped_benchmark_member(benchmark_id, Task.task_id)
         )
     if principal.is_admin:
         # Stated once, here, rather than as a fourth branch at every call site.

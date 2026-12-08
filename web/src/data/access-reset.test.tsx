@@ -5,6 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { createQueryClient } from "@/lib/query-client";
 
 import { AccessReset } from "./access-reset";
+import { groupVerdictsQuery } from "./comparison-verdicts";
 import { customBenchmarkKeys } from "./custom-benchmark-keys";
 import { queryKeys } from "./hooks";
 
@@ -44,6 +45,10 @@ const READS = [
   ["benchmark", customBenchmarkKeys.detail("me", "benchmark")],
   ["benchmark's tasks", customBenchmarkKeys.members("me", "benchmark")],
   ["benchmark list", customBenchmarkKeys.organization("me", "acme")],
+  ["run", queryKeys.trialTask("trial", "me")],
+  ["run's group", ["run-group", "me", "group"]],
+  ["run group's verdicts", groupVerdictsQuery("me", "group").queryKey],
+  ["run's log", ["job-logs", "me", "job", false]],
 ] as const;
 
 it.each(READS)("re-reads an open page's %s in place, keeping what was typed, when the viewer's access changes", async (_name, queryKey) => {
@@ -61,7 +66,7 @@ it.each(READS)("forgets a %s no page has open", async (_name, queryKey) => {
   expect(client.getQueryData(queryKey)).toBeUndefined();
 });
 
-it("leaves a read that is not of a task or benchmark alone", async () => {
+it("leaves a read that is not of a task, benchmark or run alone", async () => {
   const { read, move } = await openPage(["credentials", "me"]);
   move();
   await waitFor(() => expect(screen.getByText("a teammate's work")).toBeInTheDocument());

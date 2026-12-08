@@ -87,6 +87,19 @@ it("mounts SE analyze on an API trial's page, beside Harbor's controls", async (
   expect(await screen.findByRole("button", { name: "SE analyze" })).toBeVisible();
 });
 
+it("stays open when a re-read of its trial fails for any reason but a refusal", async () => {
+  const { queries } = renderPage(TRIAL);
+  const button = await screen.findByRole("button", { name: "SE analyze" });
+  vi.mocked(api.fetchTrialLinks).mockRejectedValue(new api.ApiRequestError("down", 502));
+  await act(async () => {
+    await queries.invalidateQueries({ queryKey: hooks.queryKeys.trialTask(TRIAL, "dev-contributor") });
+    // One timer, queued after the observers' own notify timer, so the page has heard the failure.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(queries.getQueryState(hooks.queryKeys.trialTask(TRIAL, "dev-contributor"))?.status).toBe("error");
+  expect(button).toBeInTheDocument();
+});
+
 it("uses the page's authorized detail for the retained verifier", async () => {
   renderPage(TRIAL);
   await screen.findByRole("button", { name: "SE analyze" });

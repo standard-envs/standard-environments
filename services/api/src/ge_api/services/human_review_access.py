@@ -555,6 +555,58 @@ async def _inventory(
     return scope, contract, rows, identity
 
 
+async def _open_slots(
+    session: AsyncSession, principal: Principal, slots: Collection[UUID]
+) -> set[UUID]:
+    """Read which of *slots* hold a run the caller can open now."""
+    if not slots:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(RunGroupAttemptCurrentExecution.slot_id)
+            .join(
+                JobSubmission,
+                JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+            )
+            .where(
+                RunGroupAttemptCurrentExecution.slot_id.in_(slots),
+                run_visibility.job_visible_to(principal),
+            )
+        )
+    )
+
+
+async def _open_rows(
+    session: AsyncSession, principal: Principal, rows: list[_InventoryRow]
+) -> list[_InventoryRow]:
+    """Keep the slots whose run the caller can open."""
+    opened = await _open_slots(session, principal, {row.slot.slot_id for row in rows})
+    return [row for row in rows if row.slot.slot_id in opened]
+
+
+async def _open_coverage(
+    session: AsyncSession,
+    principal: Principal,
+    coverage: list[dict[str, Any]],
+    samples: list[HumanReviewSample],
+) -> list[dict[str, Any]]:
+    """Keep a round's coverage of the runs the caller can open; each of its *samples*,
+    which every reader can, stays eligible when its slot now holds a closed run."""
+    # Review finding (a purged run's slot still counts) shown invalid: an entry is a
+    # slot id, a state and a fixed reason word, so it shows none of the purged files.
+    slots = {UUID(item["slot_id"]): item for item in coverage}
+    frozen = {
+        sample.slot_id: {"slot_id": str(sample.slot_id), "state": "eligible"}
+        for sample in samples
+    }
+    asked = {slot for slot, item in slots.items() if item != frozen.get(slot)}
+    opened = await _open_slots(session, principal, asked)
+    shown = (
+        item if slot in opened else frozen.get(slot) for slot, item in slots.items()
+    )
+    return [item for item in shown if item is not None]
+
+
 def _blind_coverage(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Count availability without correlating labels with target positions."""
     counts: dict[tuple[str, str | None], int] = {}

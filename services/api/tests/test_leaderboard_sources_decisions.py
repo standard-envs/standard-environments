@@ -41,29 +41,32 @@ async def test_any_version_uses_the_first_task_per_family(
 @pytest.mark.parametrize(
     ("is_admin", "owner", "expected"),
     [
-        (True, SECOND, "evaluation"),
-        (False, FIRST, "evaluation"),
-        (False, SECOND, "shared"),
+        (True, SECOND, "private"),
+        (False, FIRST, "private"),
+        (False, SECOND, "shared OR theirs"),
     ],
     ids=["admin", "owner", "recipient"],
 )
 def test_only_an_owner_or_admin_reads_private_sources(
     monkeypatch: pytest.MonkeyPatch, is_admin: bool, owner: UUID, expected: str
 ) -> None:
-    """A recipient is limited to shared groups; the owner and an admin are not."""
+    """A recipient is limited to groups shared with them or their organization's; the
+    owner and an admin are not."""
     access = {
-        "evaluation": Mock(return_value=sa.literal_column("private")),
-        "shared": Mock(return_value=sa.literal_column("shared")),
+        "benchmark_evaluation_access": Mock(return_value=sa.literal_column("private")),
+        "shared_group": Mock(return_value=sa.literal_column("shared")),
+        "organization_group": Mock(return_value=sa.literal_column("theirs")),
     }
-    monkeypatch.setattr(subject, "benchmark_evaluation_access", access["evaluation"])
-    monkeypatch.setattr(subject, "shared_group", access["shared"])
+    for name, mock in access.items():
+        monkeypatch.setattr(subject, name, mock)
     principal = SimpleNamespace(is_admin=is_admin, user_id=FIRST)
 
     clause = subject.source_group_access(SimpleNamespace(owner_id=owner), principal)
 
-    assert [name for name, mock in access.items() if mock.called] == [expected]
-    access[expected].assert_called_once_with(principal)
-    assert clause is access[expected].return_value
+    assert str(clause) == expected
+    for mock in access.values():
+        if mock.called:
+            mock.assert_called_once_with(principal)
 
 
 class _Groups:

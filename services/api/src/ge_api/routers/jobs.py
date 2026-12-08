@@ -55,7 +55,7 @@ from ge_api.schemas import (
     JobSubmissionRead,
     JobSubmitRequest,
 )
-from ge_api.services.benchmark_access import shared_job
+from ge_api.services.benchmark_access import organization_run, shared_job
 from ge_api.services.continuation import read_task_continuation
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -127,10 +127,13 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 async def _readable_job(
     session: DbSession, principal: Principal, job_id: UUID, *, board: bool = False
 ) -> JobSubmission:
-    """Resolve a job readable through ownership or a privacy-safe benchmark grant;
+    """Resolve a job readable by ownership, a privacy-safe benchmark grant or team;
     *board* also admits a campaign's job, which never reaches its logs."""
     job = await session.get(JobSubmission, job_id)
-    granted = shared_job(principal, JobSubmission.job_id, candidate_job_ids=(job_id,))
+    granted = sa.or_(
+        shared_job(principal, JobSubmission.job_id, candidate_job_ids=(job_id,)),
+        organization_run(principal, JobSubmission.job_id, candidate_job_ids=(job_id,)),
+    )
     if job is None or not (
         viewer_owns(job, principal)
         or await session.scalar(

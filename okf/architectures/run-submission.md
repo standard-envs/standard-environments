@@ -1856,7 +1856,8 @@ each in its own savepoint so one refusal never undoes the others, and stores a
 repeated key with the same group, judge and credential returns that row's counts and job
 ids (`replayed`), and with another request it is refused (`idempotency key belongs to
 another request`). Anyone who can read the group adds a judge (`can_see_run_group`: its
-submitter, an admin or a benchmark share, the rule `read_run_group` applies); a caller who
+submitter, an admin, a benchmark share or a member of its shared organization, the rule
+`read_run_group` applies); a caller who
 cannot read it gets 404.
 
 On the Runs tab (`RunGroupsTable`, both the dataset and custom-benchmark pages) the viewer
@@ -3585,7 +3586,8 @@ until its removal, which needs the principal's yes.
 ## Retained job logs (2026-09-10)
 
 `GET /jobs/{job_id}/logs` and job status use one authorization check: the submitter,
-an authorized operator, or a benchmark recipient with readable shared evidence.
+an authorized operator, a benchmark recipient with readable shared evidence, or a member of
+the run's shared organization ([Billing organizations](organizations.md), Runs members see).
 Owner-only evidence stays submitter-only; other callers receive a non-disclosing 404.
 Logs do not require a Trial row. GCP reads use the phase output manifest and
 configured cloud estate (`phase_storage`, which reads every tree, a pre-U9 one included,
@@ -4063,7 +4065,14 @@ Every input of a key already asked for its group before this table: `owner_only`
 `deletion_started_at`, a task's `generated_origin`, and a draft revision row. A
 task's approval asks for a group whose job has no trial yet through the execution a
 launch writes for every group task
-(`test_approving_a_generated_task_rekeys_a_group_that_has_no_trial_yet`, deleted in STA-107). The
+(`test_approving_a_generated_task_rekeys_a_group_that_has_no_trial_yet`, deleted in STA-107).
+The `org_member:` key of a shared organization's group (2026-12-08, STA-598,
+[Billing organizations](organizations.md)) also reads who may read each task the group runs.
+A task's own change already asked for its groups, and a benchmark's asked for another
+benchmark's group only once its run had a trial, so revision `6d2f8b41c9e5` adds the runs with
+none. A replacing regrade counts toward the group of the run it grades, and neither change
+found that group until the regrade had a trial, so the same revision has both find it by the
+regrade's task, whether or not it has one. The
 migration creates the table empty. At worker start `ask_for_stale_rows` calls
 `store_group_keys` for every group, in the commit that asks for stale summaries: one
 statement that writes only the rows that differ and recalculates no summary (deriving
@@ -4133,7 +4142,10 @@ predicates evaluate that benchmark's visibility and read-share grants.
 Each context still excludes owner-only trial evidence and private skill-job evidence. In the
 two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a source trial
 whose job was purged is unreadable and withholds its benchmark group's whole shared row, on
-every lane. The dataset operator context is an admin and skips that purge check. A private
+every lane. The dataset operator context is an admin and skips that purge check, unless the
+group's shared organization opens it to members, who read no purged run
+(`_purged_for_members`, 2026-12-08). That is a read of its own, and it asks who can open a
+group only when the group holds a purged run. A private
 benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:
@@ -4393,6 +4405,8 @@ benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
 `custom_benchmarks` ask already names a benchmark's member-task runs.
 The organization's scope key (2026-12-08, STA-598) took no new version, because production had
 no shared organization: a run stored before that deploy gains the key when its row is next rewritten.
+Version 9 (2026-12-08) asks for every row once more, so each run a shared organization opens to
+its members gains `org_member:<organization id>`; run groups' own version goes to 9 with it.
 Version 5 (2026-11-30) asks for every row once more so each gains `trial_outcomes`; its
 migration adds the `trial_outcomes` ask (`ASK_TABLES`, seeded by the outcome's own `job_id`,
 with JIT off like every ask function), so a projection that changes an outcome rewrites its
