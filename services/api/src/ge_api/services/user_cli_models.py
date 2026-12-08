@@ -650,10 +650,10 @@ async def request_sign_in_listings(
 
 
 async def request_unlisted_groups(
-    session: AsyncSession, *, baked: Mapping[str, str]
+    session: AsyncSession, *, baked: Mapping[str, str], started_at: datetime
 ) -> int:
-    """Queue each group with a live sign-in and no waiting request or try at `baked`'s
-    version, and a group whose list lacks a bound catalog field; a count."""
+    """Queue live groups lacking a try or bound field, and public providers' keys,
+    at startup unless already requested; return the count."""
     queued = 0
     for harness, version in sorted(baked.items()):
         listed = listing_row(harness)
@@ -694,7 +694,19 @@ async def request_unlisted_groups(
                     ):
                         continue
                     if (
+                        row.catalog_public
+                        and held is not None
+                        and any(
+                            last_attempt(entry) >= started_at
+                            for entry in group_entries(
+                                held.versions, group.key
+                            ).values()
+                        )
+                    ):
+                        continue  # a retry of this start pass must not ask twice
+                    if (
                         held is not None
+                        and not row.catalog_public
                         and _tried(held.versions, group.key, version, members)
                         and not _catalog_fields_pending(row, held, group.key, version)
                         and not (

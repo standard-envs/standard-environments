@@ -3,13 +3,31 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
+from ge_api.services.jobs import admit_own_key_price
+from ge_api.services.model_catalogs import (
+    StoredAccountCatalogs,
+    credential_live_account_catalog,
+    credential_models_catalog,
+)
 from ge_api.services.own_key_catalogs import own_key_catalogs
+from ge_api.services.user_cli_models import _entry
+from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
+from ge_core.cli_listing import model_to_json
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import litellm_byok_provider
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+from ge_core.models.model_providers import MODEL_PROVIDERS, litellm_byok_provider
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelPrice,
+)
 
 OBSERVED = datetime(2026, 11, 14, 18, tzinfo=UTC)
 LISTED = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
@@ -96,3 +114,121 @@ async def test_a_key_revoked_during_the_read_is_not_offered_unlisted() -> None:
         (LISTED, True)
     ]
     assert session.rechecks == 1
+
+
+async def test_openrouter_key_without_list_stays_on_roster_as_pending() -> None:
+    """A pending account key stays offered without a live or public fetch."""
+
+    key = _key(LISTED, default=True)
+    key.provider = CredentialProvider.OPENROUTER
+    row = MODEL_PROVIDERS["openrouter"]
+    gateway = SimpleNamespace(
+        list_models=AsyncMock(side_effect=AssertionError("display fetched live"))
+    )
+    service = ModelCatalogService({"openrouter": GatewayCatalogSource(row, gateway)})
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=key),
+        scalar=AsyncMock(return_value=None),
+        refresh=AsyncMock(),
+    )
+
+    offered = await own_key_catalogs(session, service, [key], frozenset({LISTED}))
+    assert len(offered) == 1
+    credential, catalog = offered[0]
+    assert credential is key
+    assert catalog is not None
+    assert catalog.credential_id == LISTED
+    assert catalog.reason is CatalogUnavailableReason.LISTING
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert await credential_models_catalog(session, service, key) == catalog
+    assert not credential_live_account_catalog(session, service, key)
+    gateway.list_models.assert_not_awaited()
+
+
+async def test_pending_openrouter_display_does_not_gate_saved_pick_admission() -> None:
+    """Launch checks the key's live price, even before its first stored list."""
+
+    key = _key(LISTED, default=True)
+    key.provider = CredentialProvider.OPENROUTER
+    row = MODEL_PROVIDERS["openrouter"]
+    now = datetime.now(UTC)
+    model = CatalogModel(
+        "vendor/model",
+        "openrouter/vendor/model",
+        "Model",
+        price=ModelPrice(Decimal("0.000001"), Decimal("0.000002"), now),
+    )
+    catalog = ModelCatalog(
+        provider=key.provider,
+        credential_id=LISTED,
+        endpoint="openrouter",
+        freshness=CatalogFreshness.FRESH,
+        models=(model,),
+        observed_at=now,
+        fresh_until=now + timedelta(minutes=5),
+        stale_until=now + timedelta(minutes=30),
+        provider_total=1,
+    )
+    gateway = SimpleNamespace(list_models=AsyncMock(return_value=catalog))
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=key),
+        scalar=AsyncMock(return_value=None),
+        refresh=AsyncMock(),
+    )
+    service = ModelCatalogService(
+        {"openrouter": GatewayCatalogSource(row, gateway)}
+    ).reading(StoredAccountCatalogs(session))
+
+    pending = await credential_models_catalog(session, service, key)
+    assert pending.reason is CatalogUnavailableReason.LISTING
+    gateway.list_models.assert_not_awaited()
+    price = await admit_own_key_price(
+        session, service, row, key, model_id=model.provider_model_id
+    )
+    assert price.model == model
+    assert price.credential_secret_ref == key.secret_ref
+    ref, freshness = gateway.list_models.await_args.args
+    assert ref.credential_id == LISTED
+    assert freshness is FreshnessRequirement.ADMISSION_FRESH
+
+
+async def test_old_openrouter_stored_prices_leave_model_selectable_on_both_reads() -> (
+    None
+):
+    """Display preserves last account prices and model availability at any age."""
+
+    key = _key(LISTED, default=True)
+    key.provider = CredentialProvider.OPENROUTER
+    row = MODEL_PROVIDERS["openrouter"]
+    old = datetime.now(UTC) - timedelta(hours=25)
+    model = CatalogModel(
+        "vendor/model",
+        "openrouter/vendor/model",
+        "Model",
+        price=ModelPrice(Decimal("0.000001"), Decimal("0.000002"), old),
+    )
+    entry = _entry(
+        models=[model_to_json(model)],
+        reason=None,
+        reported_version=None,
+        listed_at=old,
+        listed_with=str(LISTED),
+    )
+    held = SimpleNamespace(versions={"*": {str(LISTED): entry}}, requested=[])
+    gateway = SimpleNamespace(
+        list_models=AsyncMock(side_effect=AssertionError("display fetched live"))
+    )
+    service = ModelCatalogService({"openrouter": GatewayCatalogSource(row, gateway)})
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=key),
+        scalar=AsyncMock(return_value=held),
+        refresh=AsyncMock(),
+    )
+
+    offered = await own_key_catalogs(session, service, [key], frozenset({LISTED}))
+    assert len(offered) == 1
+    _, listing = offered[0]
+    assert listing is not None and listing.freshness is CatalogFreshness.FRESH
+    assert listing.models == (model,) and listing.models[0].available
+    assert await credential_models_catalog(session, service, key) == listing
+    gateway.list_models.assert_not_awaited()

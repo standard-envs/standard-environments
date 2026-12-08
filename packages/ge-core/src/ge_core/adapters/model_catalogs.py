@@ -175,6 +175,18 @@ class GatewayCatalogSource:
         self._provider = provider
         self._gateway = gateway
         self._stored = stored
+        self._stored_account: StoredAccountCatalog | None = None
+
+    @property
+    def has_stored_account(self) -> bool:
+        """Whether this source reads a key's account list from storage."""
+        return self._stored_account is not None
+
+    def reading(self, stored_account: StoredAccountCatalog) -> GatewayCatalogSource:
+        """Bind a request-local account reader, leaving the public source unchanged."""
+        view = copy.copy(self)
+        view._stored_account = stored_account
+        return view
 
     @property
     def has_platform_key(self) -> bool:
@@ -225,7 +237,22 @@ class GatewayCatalogSource:
         credential: ModelCredentialRef,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        # 488: the account listing forces the caller's key, public catalog or not.
+        """Use the account row for display; admission still forces the caller's key."""
+        if (
+            self._stored_account is not None
+            and freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+        ):
+            catalog = await self._stored_account.read(self._provider, credential)
+            if catalog is not None:
+                return catalog
+            return replace(
+                unavailable_catalog(
+                    self._provider,
+                    self._provider.harbor_model_prefix,
+                    CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                ),
+                credential_id=credential.credential_id,
+            )
         return await self._gateway.list_models(credential, freshness)
 
 

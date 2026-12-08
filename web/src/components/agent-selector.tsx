@@ -576,7 +576,7 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   const { listing, loadedAt } = record;
   const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
   if (!listing) return window;
-  if (listing.freshness !== "fresh") return undefined;
+  if (listing.freshness !== "fresh" || listing.liveAccountCatalog === false) return undefined;
   const deadlines = [
     listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN,
     ...listing.items.map((model) =>
@@ -584,10 +584,10 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
     ),
   ].filter((value) => !Number.isNaN(value));
   if (deadlines.length === 0) return undefined;
-  // A deadline already past at load is a stored list read at any age: asking again
-  // returns the same row, so it waits for a listing or roster event, not a timer.
-  // Review (PR 2552), shown invalid: it stays `fresh` as the API reports it; its
-  // prices are the last sync's, and admission lists live.
+  // Stored lists (including legacy responses with a past deadline) wait for a
+  // listing or roster event rather than aging out on a timer.
+  // Review (PR 2552, PR 3702), shown invalid: marking a stored list stale drops
+  // models beyond the roster page. Its prices are the last sync's; admission lists live.
   const earliest = Math.min(...deadlines);
   return earliest <= loadedAt ? undefined : earliest;
 }

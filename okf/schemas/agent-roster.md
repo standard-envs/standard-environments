@@ -165,13 +165,15 @@ keys too, in one more round. Every other key's route is still offered, with empt
 and no `freshness`, and costs no listing. Those keys are rechecked in one query once the
 listings return, so a key revoked during the read is dropped, as a listed one is. `own_key_catalogs` in
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
-`list_agent_roster` builds the routes from what it returns. Each selected Anthropic, CheaperInference, DeepSeek, Google or OpenAI API key reads its
+`list_agent_roster` builds the routes from what it returns. Each selected Anthropic, CheaperInference, DeepSeek, Google, OpenAI or OpenRouter API key reads its
 own stored entry in `user_cli_models` with no page-time provider call. A missing or
 failed key with no stored list remains a disabled route with its reason and no
 selectable models. A transient failure leaves stored models selectable and shows
 its reason. Failed non-default keys remain visible with their own reason; when every
 plugin key fails, the harness shows those reasons. A successful empty list is omitted.
-A refusal belongs only to that key. OpenRouter uses its separate catalog path.
+A refusal belongs only to that key. OpenRouter's own-key list is separate from
+its native and platform routes' shared public catalog; before its first stored
+listing the key stays named with reason `listing`, not a borrowed public list.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
@@ -220,7 +222,9 @@ the resolved targets. The per-key listing those routes read
 with `own_key_catalog`, the catalog the roster and admission use; before, an Anthropic key took
 claude-code's CLI-listed row and read `listing` forever, hiding the route. Since
 2026-11-21 that read takes the stored list wherever its source binds one and lists live
-where it does not (the OpenRouter gateway source keeps its own cache).
+where it does not. OpenRouter account display now reads the stored key entry;
+launch admission still uses a live key price. Stored credential lists do not age
+out in an open picker; they change on a listing event or a newer roster read.
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.

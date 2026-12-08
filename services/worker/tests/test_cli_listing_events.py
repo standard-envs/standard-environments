@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import time
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import test_cli_model_listing as listing_doubles
@@ -85,10 +86,15 @@ async def test_the_start_pass_retries_beside_the_drains_until_it_passes_once(
     stop = asyncio.Event()
     calls: list[str] = []
     retried: list[float] = []
+    stamps: list[datetime | None] = []
+    db_stamp = datetime(2026, 12, 7, tzinfo=UTC)
+    read_clock = AsyncMock(return_value=db_stamp)
+    monkeypatch.setattr(listing, "database_now", read_clock, raising=False)
 
-    async def start() -> int:
+    async def start(started_at: datetime | None = None) -> int:
         """Fail twice, as a CLI whose version probe times out would, then pass."""
         calls.append("start")
+        stamps.append(started_at)
         if calls.count("start") < 3:
             raise RuntimeError("codex --version timed out")
         return 0
@@ -121,3 +127,5 @@ async def test_the_start_pass_retries_beside_the_drains_until_it_passes_once(
     )
     assert calls == ["drain", "start", "drain", "start", "drain", "start"]
     assert retried == [1.0, 2.0]
+    assert stamps == [db_stamp] * 3
+    read_clock.assert_awaited_once_with(None)

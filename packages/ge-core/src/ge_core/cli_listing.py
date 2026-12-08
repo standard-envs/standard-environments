@@ -246,8 +246,7 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 per_version=False,
                 **pinned_signin(pinned_cli("cursor")),
             ),
-            # Direct API-key groups derive from non-public LIVE_ENUMERATED rows;
-            # openrouter is catalog_public and uses the shared platform_catalogs row.
+            # Direct API-key groups are separate from the public platform catalog.
             *(
                 ListingRow(
                     harness=provider.id,
@@ -259,7 +258,6 @@ LISTING_ROWS: Mapping[str, ListingRow] = MappingProxyType(
                 for provider in MODEL_PROVIDERS.values()
                 if provider.catalog_source is CatalogSource.LIVE_ENUMERATED
                 and provider.catalog_credential_kinds
-                and not provider.catalog_public
             ),
         )
     }

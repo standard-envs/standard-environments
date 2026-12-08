@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import json
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,13 +22,28 @@ from ge_api.services.credentials import register_credential
 from ge_api.services.user_cli_models import (
     request_listing,
 )
+from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.cli_listing import ListingCause, listing_row
 from ge_core.credentials.oauth_refresh import jwt_expiry
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialHealth,
+    CredentialKind,
+    CredentialProvider,
+)
 from ge_core.models.user import Role
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+)
 from ge_worker.cli_model_listing import (
     ListingDeps,
+    _list,
     _read_sign_in,
+    _Started,
 )
 
 FIXTURES = (
@@ -99,6 +115,7 @@ def _deps(isolated_engine, store, tmp_path, install, http) -> ListingDeps:
         store=store,
         home_root=tmp_path / "homes",
         http=http,
+        gateway_for=lambda: pytest.fail("unexpected gateway listing"),
         binary_for=install,
     )
 
@@ -184,10 +201,22 @@ async def test_a_listing_reads_what_replaced_the_sign_in_it_loaded(store) -> Non
     the ref a rotated sign-in is published over is the one read."""
     ref = await store.put("new")
     session = MagicMock()
+
+    async def refresh(credential):
+        """The replacement's expiry is read with its current secret."""
+        credential.secret_ref = ref
+        credential.expires_at = datetime.now(UTC) - timedelta(days=1)
+
+    session.refresh = AsyncMock(side_effect=refresh)
     session.scalar = AsyncMock(
         side_effect=[
             SimpleNamespace(
-                credential_id=uuid4(), secret_ref="file:" + "0" * 32, revoked_at=None
+                credential_id=uuid4(),
+                secret_ref="file:" + "0" * 32,
+                revoked_at=None,
+                provider=CredentialProvider.OPENROUTER,
+                kind=CredentialKind.API_KEY,
+                expires_at=None,
             ),
             ref,
         ]
@@ -207,6 +236,7 @@ async def test_a_listing_reads_what_replaced_the_sign_in_it_loaded(store) -> Non
 
     assert started is not None
     assert (started.secret, started.secret_ref) == ("new", ref)
+    assert started.health is CredentialHealth.EXPIRED
 
 
 def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
@@ -217,3 +247,108 @@ def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
     assert "cli-model-listing" not in rows
     assert all(row.method != "list_cli_models" for row in rows.values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure", [None, "credential_unusable", "provider_timeout", "echo", "empty"]
+)
+async def test_public_provider_worker_lists_the_claimed_key(failure):
+    """The worker uses a fresh gateway and stores only safe account results."""
+
+    key = uuid4()
+    secret = "fake-key-never-render"
+    reason = (
+        CatalogUnavailableReason(failure)
+        if failure in {"credential_unusable", "provider_timeout"}
+        else None
+    )
+    model = CatalogModel("vendor/model", "openrouter/vendor/model", "Model")
+    if failure == "echo":
+        model = replace(model, display_name=secret)
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=key,
+        endpoint="openrouter",
+        freshness=CatalogFreshness.UNAVAILABLE if reason else CatalogFreshness.FRESH,
+        models=() if reason or failure == "empty" else (model,),
+        observed_at=None,
+        fresh_until=None,
+        stale_until=None,
+        reason=reason,
+    )
+    gateway = SimpleNamespace(list_models=AsyncMock(return_value=catalog))
+    deps = SimpleNamespace(gateway_for=MagicMock(return_value=gateway))
+    row = listing_row("openrouter")
+    assert row is not None
+    result = await _list(
+        deps,
+        row,
+        None,
+        key,
+        CredentialKind.API_KEY,
+        _Started(secret, "vault:key", CredentialHealth.UNKNOWN),
+        owner_id="lister",
+    )
+    deps.gateway_for.assert_called_once_with()
+    ref, freshness = gateway.list_models.await_args.args
+    assert (ref.credential_id, ref.owner_id, ref.secret_ref) == (
+        key,
+        "lister",
+        "vault:key",
+    )
+    assert freshness is FreshnessRequirement.ADMISSION_FRESH
+    if failure is None:
+        assert result.models == (model,) and result.reason is None
+    elif failure in {"echo", "empty"}:
+        assert result.models == ()
+        assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    else:
+        assert result.reason is reason and result.models == ()
+        if reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE:
+            assert result.cause is ListingCause.PROVIDER_REFUSED
+
+
+async def test_expired_openrouter_listing_does_not_reach_the_provider() -> None:
+    """Carry the key's health from its row into the gateway's existing refusal."""
+    key = uuid4()
+    credential = SimpleNamespace(
+        credential_id=key,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        expires_at=datetime.now(UTC) - timedelta(days=1),
+        revoked_at=None,
+        secret_ref="vault:key",
+    )
+    store = SimpleNamespace(get=AsyncMock(return_value="fake-key-never-render"))
+    session = SimpleNamespace(scalar=AsyncMock(return_value=credential))
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session."""
+        yield session
+
+    started = await _read_sign_in(
+        sessions, store, SimpleNamespace(user_id="lister"), key
+    )
+    assert started is not None
+    transport = SimpleNamespace(
+        get=AsyncMock(side_effect=AssertionError("provider fetch"))
+    )
+    resolver = SimpleNamespace(resolve=AsyncMock(return_value=("93.184.216.34",)))
+    gateway = DirectOpenRouterGateway(
+        secret_store=store,
+        base_url="https://openrouter.example",
+        transport=transport,
+        resolver=resolver,
+    )
+    deps = SimpleNamespace(gateway_for=lambda: gateway)
+    row = listing_row("openrouter")
+    assert row is not None
+    result = await _list(
+        deps, row, None, key, CredentialKind.API_KEY, started, owner_id="lister"
+    )
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.cause is None
+    resolver.resolve.assert_not_awaited()
+    transport.get.assert_not_awaited()

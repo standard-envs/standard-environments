@@ -8,6 +8,7 @@ import type { CredentialModelListing } from "@/data/client";
 import { nextPickerReadSequence } from "@/data/client";
 import { verdictOf } from "@/data/roster.test-support";
 import { catalogUnavailableText, rosterWithListings } from "@/lib/harness-routing";
+import { byokModelOptionsWithListings } from "@/lib/model-search";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { AgentSelector } from "./agent-selector";
@@ -429,4 +430,33 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
       [CREDENTIAL_ID, OTHER_CREDENTIAL_ID].sort(),
     );
   });
+});
+
+it.each([23 * 60 + 59, 25 * 60])("keeps every stored account model selectable after price age %s minutes", async (ageMinutes) => {
+  vi.useFakeTimers();
+  const items = Array.from({ length: 201 }, (_, index) => {
+    const item = model(`vendor/model-${index}`);
+    return { ...item, price: { ...item.price, observedAt: new Date(Date.now() - ageMinutes * 60_000).toISOString() } };
+  });
+  const routed = routedAt();
+  const route = routed.modelRoutes![0]!;
+  const row: AgentRosterEntry = {
+    ...routed,
+    modelRoutes: [{
+      ...route, provider: "openrouter",
+      catalog: { ...route.catalog, choices: items.slice(0, 200).map((item) => item.providerModelId) },
+    }],
+  };
+  const target = { ...OWN_KEY_TARGET, providerModelId: items[0]!.providerModelId };
+  const load = vi.fn().mockResolvedValue({ items, total: items.length, freshness: "fresh", liveAccountCatalog: false });
+  const onListings = vi.fn();
+  render(<AgentSelector {...selectorRoster([row])} targets={[target]} onTargetsChange={vi.fn()} loadCredentialModels={load} onCredentialListingsChange={onListings} />);
+  await act(async () => {});
+  expect(load).toHaveBeenCalledTimes(1);
+  const read = () => onListings.mock.lastCall![0] as ReadonlyMap<string, CredentialModelListing>;
+  expect(byokModelOptionsWithListings(row, read()).some((option) => option.providerModelId === items[200]!.harborModelName && option.available)).toBe(true);
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(read().get(OTHER_CREDENTIAL_ID)?.freshness).toBe("fresh");
+  expect(byokModelOptionsWithListings(row, read()).some((option) => option.providerModelId === items[200]!.harborModelName && option.available)).toBe(true);
+  expect(load).toHaveBeenCalledTimes(1);
 });

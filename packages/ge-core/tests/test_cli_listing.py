@@ -456,12 +456,19 @@ def test_each_row_names_its_provider_row_and_a_listable_release() -> None:
         release = harness_release(harness)
         if row.per_version and release is not None:
             assert release.artifact is not None
-    for api_id in ("openai", "anthropic", "google", "deepseek", "cheaperinference"):
+    for api_id in (
+        "openai",
+        "anthropic",
+        "google",
+        "deepseek",
+        "cheaperinference",
+        "openrouter",
+    ):
         api_row = listing_row(api_id)
         assert api_row is not None
         assert api_row.kind is ListingKind.MODELS_API
         assert api_row.per_version is False
-    assert listing_row("openrouter") is None
+        assert api_row.per_credential is True
 
 
 def test_a_stored_model_round_trips_price_modalities_and_today_shape() -> None:
