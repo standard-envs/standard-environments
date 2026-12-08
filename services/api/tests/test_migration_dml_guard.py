@@ -514,6 +514,33 @@ _SAFE_ALIAS_AND_SCOPE_CASES: list[tuple[str, str]] = [
         "        tuple(stmts)\n"
         "        op.execute(sql)\n",
     ),
+    (
+        "comp_iter_read_only_container_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    print([s for s in stmts])\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "lambda_comp_shadow_container_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    noop = lambda: [0 for stmts in range(1)]\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "lambda_nested_lambda_shadow_container_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    noop = lambda: (lambda stmts: stmts)\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
 ]
 
 
@@ -676,17 +703,10 @@ _SAFE_SA_PROVENANCE_CASES: list[tuple[str, str]] = [
         '    op.execute(sa.text(text="CREATE INDEX i ON t (x)"))\n',
     ),
     (
-        "print_globals_get_sa_text_safe",
+        "print_sa_dict_keys_sa_text_safe",
         "import sqlalchemy as sa\nfrom alembic import op\n"
         "def upgrade():\n"
-        '    print(globals().get("__name__"))\n'
-        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
-    ),
-    (
-        "print_sa_dict_get_sa_text_safe",
-        "import sqlalchemy as sa\nfrom alembic import op\n"
-        "def upgrade():\n"
-        '    print(sa.__dict__.get("__name__"))\n'
+        "    print(sa.__dict__.keys())\n"
         '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
     ),
 ]

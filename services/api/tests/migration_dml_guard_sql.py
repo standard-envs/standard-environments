@@ -79,6 +79,27 @@ class DictKeys(tuple[str, ...]):
     """Flattened dict keys preserving hashable key-only semantics across `tuple(d)`."""
 
 
+class ClauseSql(str):
+    """SQL of a mutable `TextClause`, which any code holding the clause can change."""
+
+
+class ClauseAlts(LoopAlts):
+    """Loop alternatives of a mutable `TextClause` built from a loop target."""
+
+
+SINK_ONLY_NAMES: ContextVar[frozenset[str]] = ContextVar(
+    "SINK_ONLY_NAMES", default=frozenset()
+)
+
+
+def name_sql(env: SqlEnv, name: str) -> SqlVal | None:
+    """Return `name`'s SQL, dropping a clause that non-sink code can reach."""
+    val = env.get(name)
+    if isinstance(val, (ClauseSql, ClauseAlts)) and name not in SINK_ONLY_NAMES.get():
+        return None
+    return val
+
+
 _FN_CALL_PAT = (
     r"(?:"
     r"\."
@@ -412,7 +433,7 @@ def eval_sql_expr(
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Name):
-        return env.get(node.id)
+        return name_sql(env, node.id)
     if isinstance(node, ast.JoinedStr):
         return _map_sql_alts(
             [eval_sql_expr(part, env, sa_refs) for part in node.values],
@@ -435,6 +456,8 @@ def eval_sql_expr(
         if any(isinstance(elt, (ast.List, ast.Dict, ast.Set)) for elt in node.elts):
             return None
         elt_vals = [eval_sql_expr(elt, env, sa_refs) for elt in node.elts]
+        if any(isinstance(v, (ClauseSql, ClauseAlts)) for v in elt_vals):
+            return None
         flat = flatten_sql_vals(elt_vals)
         if (
             flat is not None
@@ -447,12 +470,13 @@ def eval_sql_expr(
             return LoopRows(flat, rows) if len({len(r) for r in rows}) == 1 else flat
         return flat
     if isinstance(node, ast.Dict):
-        keys_flat = flatten_sql_vals(
-            [
-                None if key is None else eval_sql_expr(key, env, sa_refs)
-                for key in node.keys
-            ]
-        )
+        key_vals = [
+            None if key is None else eval_sql_expr(key, env, sa_refs)
+            for key in node.keys
+        ]
+        if any(isinstance(v, (ClauseSql, ClauseAlts)) for v in key_vals):
+            return None
+        keys_flat = flatten_sql_vals(key_vals)
         return DictKeys(keys_flat) if keys_flat is not None else None
     if isinstance(node, ast.Call):
         overrides = _CALL_OVERRIDES.get()
@@ -526,7 +550,10 @@ def eval_sql_call(
             if node.args
             else next((kw.value for kw in node.keywords if kw.arg == "text"), None)
         )
-        return None if arg is None else _eval_text_arg(arg, env, sa_refs)
+        val = None if arg is None else _eval_text_arg(arg, env, sa_refs)
+        if isinstance(val, LoopAlts):
+            return ClauseAlts(val, val.loop_id)
+        return ClauseSql(val) if isinstance(val, str) else val
     if isinstance(func, ast.Attribute):
         if func.attr in {"strip", "lstrip", "rstrip"}:
             return _eval_strip_call(node, func.attr, env, sa_refs)

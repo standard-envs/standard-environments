@@ -800,3 +800,156 @@ def test_stmt_sa_patch_cands_does_not_retain_stmt_in_cache() -> None:
     del stmt
     gc.collect()
     assert stmt_ref() is None
+
+
+def test_dml_guard_allows_readonly_closure_before_container() -> None:
+    """Read-only closure before container binding keeps static safe resolution."""
+    src = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        "    def inspect_all():\n"
+        "        print([s for s in stmts])\n"
+        '    stmts = ["SELECT 1"]\n'
+        "    inspect_all()\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n"
+    )
+    assert migration_dml_violations(src, "m.py") == []
+
+
+def test_dml_guard_allows_closure_default_arg_on_old_container() -> None:
+    """Default arg captured before container rebind must not taint the new binding."""
+    src = (
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 0"]\n'
+        "    def push(saved=stmts):\n"
+        '        saved.append("DELETE FROM t")\n'
+        '    stmts = ["SELECT 1"]\n'
+        "    push()\n"
+        "    for s in stmts:\n"
+        "        op.execute(s)\n"
+    )
+    assert migration_dml_violations(src, "m.py") == []
+
+
+_FU4_REGRESSION_BYPASS_CASES = [
+    (
+        "vars_sys_get_modules_fresh_shadow_dml",
+        "import sys, types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    helper(vars(sys).get("modules"))\n'
+        "    a = types.SimpleNamespace()\n"
+        "    b = types.SimpleNamespace()\n"
+        "    a.run = op.execute\n"
+        '    b.run("DELETE FROM t")\n',
+    ),
+    (
+        "vars_sys_get_modules_sa_text_dml",
+        "import sys\n"
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    helper(vars(sys).get("modules"))\n'
+        '    op.execute(sa.text("SELECT 1"))\n',
+    ),
+    (
+        "vars_types_get_function_fresh_shadow_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    helper(vars(types).get("__getattr__"))\n'
+        "    a = types.SimpleNamespace()\n"
+        "    b = types.SimpleNamespace(run=print)\n"
+        "    a.run = op.execute\n"
+        '    b.run("DELETE FROM t")\n',
+    ),
+    (
+        "print_types_dict_get_fresh_shadow_dml",
+        "import types\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(types.__dict__.get("__name__"))\n'
+        "    a = types.SimpleNamespace()\n"
+        "    b = types.SimpleNamespace(run=print)\n"
+        "    a.run = op.execute\n"
+        '    b.run("DELETE FROM t")\n',
+    ),
+    (
+        "print_globals_get_sa_text_dml",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(globals().get("__name__"))\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "print_sa_dict_get_sa_text_dml",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(sa.__dict__.get("__name__"))\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "comp_setattr_textclause_element_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = [sa.text("SELECT 1")]\n'
+        '    [setattr(s, "text", "DELETE FROM t") for s in stmts]\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "comp_copy_textclause_escape_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = [sa.text("SELECT 1")]\n'
+        "    copy = [s for s in stmts]\n"
+        '    setattr(copy[0], "text", "DELETE FROM t")\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "for_setattr_textclause_element_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = [sa.text("SELECT 1")]\n'
+        "    for s in stmts:\n"
+        '        setattr(s, "text", "DELETE FROM t")\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "comp_target_subscript_store_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = ["SELECT 1"]\n'
+        '    [0 for s in stmts for stmts[0] in ["DELETE FROM t"]]\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+    (
+        "comp_target_element_attr_store_dml",
+        "import sqlalchemy as sa\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = [sa.text("SELECT 1")]\n'
+        '    [0 for s in stmts for s.text in ["DELETE FROM t"]]\n'
+        "    for s in stmts:\n"
+        "        op.execute(s)\n",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("case_id", "source"),
+    _FU4_REGRESSION_BYPASS_CASES,
+    ids=[case[0] for case in _FU4_REGRESSION_BYPASS_CASES],
+)
+def test_dml_guard_rejects_fu4_element_and_modules_bypasses(
+    case_id: str, source: str
+) -> None:
+    """Namespace-dict `.get` reads passed to calls and clause elements fail closed."""
+    assert len(migration_dml_violations(source, "m.py")) == 1, case_id

@@ -697,6 +697,7 @@ def _stmt_mutated_quad(
             pat_name = cur.rest if isinstance(cur, ast.MatchMapping) else cur.name
             if pat_name:
                 no_calls.add(pat_name)
+                direct.add(pat_name)
                 non_sa.add(pat_name)
         elif (mut_target := mutating_call_target(cur)) is not None:
             calls_only.add(mut_target)

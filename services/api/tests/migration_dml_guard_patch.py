@@ -250,6 +250,7 @@ def _is_module_namespace_dict(
     sys_mod_roots: Collection[str] = (),
 ) -> bool:
     """True when `node` names `sys.modules[...]`, `globals()`, `vars()`, or alias."""
+    res = _ast.resolve_getattr_expr(node) or node
     return (
         _sa.is_sys_modules_access(node, sys_roots, sys_mod_roots)
         or (isinstance(node, ast.Name) and node.id in ns_roots)
@@ -259,11 +260,25 @@ def _is_module_namespace_dict(
             and node.value.id in ns_roots
         )
         or (
+            isinstance(res, ast.Attribute)
+            and isinstance(res.value, ast.Name)
+            and res.value.id in sys_roots
+            and res.attr == "__dict__"
+        )
+        or (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
             and node.func.id in {"globals", "vars", "locals"}
-            and not node.args
             and not node.keywords
+            and (
+                not node.args
+                or (
+                    node.func.id == "vars"
+                    and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id in sys_roots
+                )
+            )
         )
     )
 
@@ -373,42 +388,22 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
     return any(is_dyn_expr(call.func) for call in calls)
 
 
-def _arg_exposes_dict(
-    expr: ast.AST,
-    is_dict: Callable[[ast.AST], bool],
-    unsafe_get_keys: Collection[str] | None = None,
-) -> bool:
-    """True if `expr` passes a tracked dictionary outside `.keys`/safe `.get` reads."""
-    # Rule 8: sys.modules.get(...).__dict__ reflection stays unchased;
-    # the guard lints our migrations (0 matches via rg in migrations/).
+def arg_exposes_dict(expr: ast.AST, is_dict: Callable[[ast.AST], bool]) -> bool:
+    """True if `expr` passes a tracked dictionary anywhere but a `.keys()` read."""
     if is_dict(expr):
         return True
     if (
         isinstance(expr, ast.Call)
         and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr == "keys"
+        and not expr.args
+        and not expr.keywords
         and is_dict(expr.func.value)
     ):
-        attr = expr.func.attr
-        if attr == "keys" and not expr.args and not expr.keywords:
-            return False
-        if (
-            attr == "get"
-            and unsafe_get_keys is not None
-            and len(expr.args) >= 1
-            and isinstance(expr.args[0], ast.Constant)
-            and isinstance(expr.args[0].value, str)
-            and expr.args[0].value not in unsafe_get_keys
-        ):
-            return any(
-                _arg_exposes_dict(a, is_dict, unsafe_get_keys)
-                for a in (*expr.args, *(kw.value for kw in expr.keywords))
-            )
+        return False
     if isinstance(expr, ast.Constant):
         return False
-    return any(
-        _arg_exposes_dict(child, is_dict, unsafe_get_keys)
-        for child in ast.iter_child_nodes(expr)
-    )
+    return any(arg_exposes_dict(child, is_dict) for child in ast.iter_child_nodes(expr))
 
 
 def has_dynamic_namespace_write(
@@ -422,12 +417,6 @@ def has_dynamic_namespace_write(
         dynamic_namespace_roots(tree, sys_roots, sys_mod_roots)
         if ns_roots is None
         else ns_roots
-    )
-    unsafe_ns_keys = (
-        frozenset(roots)
-        | frozenset(sys_roots)
-        | frozenset(sys_mod_roots)
-        | {"__builtins__", "__dict__", "builtins", "sys", "types", "sqlalchemy"}
     )
 
     def is_ns_dict(node: ast.AST) -> bool:
@@ -453,7 +442,7 @@ def has_dynamic_namespace_write(
             ):
                 return True
             if any(
-                _arg_exposes_dict(a, is_ns_dict, unsafe_ns_keys)
+                arg_exposes_dict(a, is_ns_dict)
                 for a in (*node.args, *(kw.value for kw in node.keywords))
             ):
                 return True
@@ -833,18 +822,9 @@ def is_sa_monkeypatched(
 
     has_patch_surface = False
     if saw_dict_surface or st.sa_dict_roots:
-        unsafe_sa_keys = (
-            st.sa_roots
-            | st.sa_text_roots
-            | st.sa_dict_roots
-            | st.unknown_dict_roots
-            | frozenset(st.sys_roots)
-            | frozenset(st.sys_mod_roots)
-            | {"__builtins__", "__dict__", "builtins", "sys", "types", "sqlalchemy"}
-        )
         for call in arg_calls:
             if any(
-                _arg_exposes_dict(a, is_sa_dict_or_sys, unsafe_sa_keys)
+                arg_exposes_dict(a, is_sa_dict_or_sys)
                 for a in (*call.args, *(kw.value for kw in call.keywords))
             ):
                 return True

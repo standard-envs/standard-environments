@@ -26,6 +26,7 @@ covers:
   - "services/api/tests/migration_dml_guard_aliases.py"
   - "services/api/tests/migration_dml_guard_allowlist.py"
   - "services/api/tests/migration_dml_guard_ast.py"
+  - "services/api/tests/migration_dml_guard_fresh.py"
   - "services/api/tests/migration_dml_guard_patch.py"
   - "services/api/tests/migration_dml_guard_sa.py"
   - "services/api/tests/migration_dml_guard_sql.py"
@@ -33,6 +34,7 @@ covers:
   - "services/api/tests/migration_dml_guard_walk.py"
   - "services/api/tests/test_migration_dml_guard.py"
   - "services/api/tests/test_migration_dml_guard_sa.py"
+  - "services/api/tests/test_migration_dml_guard_closures.py"
   - "services/api/tests/test_migration_dml_guard_scopes.py"
   - "services/api/tests/test_migration_dml_guard_sinks.py"
 verified:
@@ -286,6 +288,7 @@ ran in Migrate `47280581305` from `06:21` to `08:00` UTC).
 `services/api/tests/migration_dml_guard_support.py`,
 `services/api/tests/migration_dml_guard_aliases.py`,
 `services/api/tests/migration_dml_guard_ast.py`,
+`services/api/tests/migration_dml_guard_fresh.py`,
 `services/api/tests/migration_dml_guard_patch.py`,
 `services/api/tests/migration_dml_guard_sa.py`,
 `services/api/tests/migration_dml_guard_sql.py`,
@@ -306,6 +309,17 @@ or unresolvable dynamic SQL in `.execute(...)`, `.exec_driver_sql(...)`, `.scala
 preceding `# bounded: <why>` Python comment. Pure constant `SELECT` statements without `INTO`
 or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` without `USING`,
 `ADD COLUMN ... DEFAULT`, or `GENERATED ... STORED` inside `.execute(...)` are not flagged statically.
+The static walk keeps closure definitions local in mutually exclusive `if`, `match`,
+and ordinary exception-handler/else branches, then retains all possible definitions at
+the join; a try body can reach its handlers, and except-star handlers can coexecute. The scanner
+checks shadowing for every trusted container builtin; structural pattern captures are local bindings.
+An `sa.text` clause is mutable, so its SQL resolves only inline at a checked call or through a
+name whose every load in the file is the statement argument (first positional or
+`statement=`) of a checked call on `op`, `op.get_bind()` or a name bound only to
+`op.get_bind()` (each used only as `name.attr`); a list,
+tuple or dict holding a clause never resolves, so executing its elements needs the marker.
+A namespace dictionary (`globals()`, `vars(...)`, `sys.modules`, a module's `__dict__`) passed
+to a call counts as exposed in every form except `.keys()`, including `.get(...)`.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while

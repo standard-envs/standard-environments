@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent7"
+  at: "2026-12-06T09:57:14.398466Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/runbooks/approved-database-migrations.md covers and Running and verifying after addressing Codex first-push P1 closure-order finding (4e35bf1678) and all 3 PR #3623 Codex round-1 findings (PRRT_kwDOT8sw5c7ASTI3, ASTI4, ASTI7) red-first: moved is_types_or_sys_dict and collect_fresh_shadows to migration_dml_guard_fresh.py; excluded eagerly evaluated closure headers/defaults/class bases in invalidate_prior_closures via _scan_closure_late_escapes; added 'modules' to UNSAFE_MODULE_DICT_KEYS and matched vars(sys)/sys.__dict__ in _is_module_namespace_dict; and added has_elem_escape checks across For loops and comprehension targets (including shadowing and non-display comprehension exports). Verified ruff format --check, ruff check, mypy (13 files, 0 issues), 0 missing docstrings, all 13 files <=999 lines, pytest test_suite_sibling_imports.py + test_migration_dml_guard*.py (500 passed in 5.66s; warm 498 passed in 3.24s, all <1s/call), and 476/477 real migrations with 0 extra violations."
+  details: "Added services/api/tests/migration_dml_guard_fresh.py to okf/runbooks/approved-database-migrations.md covers and module list."
