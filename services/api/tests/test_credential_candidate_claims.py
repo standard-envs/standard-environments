@@ -12,12 +12,21 @@ from unittest.mock import AsyncMock, Mock, call
 from uuid import UUID, uuid4
 
 import pytest
+from credential_vault_support import Vault, use_roster
 from custom_benchmarks_unit_support import Result, Scalars
-from selected_reads_support import bound
+from selected_reads_support import bound, passes
+from sqlalchemy.orm.attributes import set_committed_value
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobLogRedactionContext,
+    ModelEndpoint,
+    PluginRunGatewayRoute,
+    UserCredential,
+)
 from ge_api.services import credentials as creds
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 
 NOW = datetime(2026, 12, 8, tzinfo=UTC)
 OWNER = "synthetic-owner"
@@ -402,3 +411,336 @@ async def test_revocation_cut_records_only_requested_free_rows(
         assert NOW in bound(write)
         assert mark.await_args.args == (session,)
         assert bound(mark.await_args.kwargs["runs"]) == [[first, second]]
+
+
+@pytest.mark.parametrize("include_revoked", [False, True], ids=["live", "history"])
+async def test_candidate_metadata_matches_agent_requirement(
+    monkeypatch, include_revoked
+):
+    """The roster's provider and kinds select the owner's matching saved metadata."""
+    use_roster(monkeypatch)
+    api = credential(label="api", created_at=NOW - timedelta(days=2))
+    subscription = credential(
+        label="subscription",
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        created_at=NOW - timedelta(days=1),
+    )
+    revoked = credential(label="retired", revoked_at=NOW)
+    unrelated = [
+        credential(provider=CredentialProvider.ANTHROPIC),
+        credential(kind=CredentialKind.ADMIN_KEY),
+        credential(user_id="other-fixture-owner"),
+    ]
+    vault = Vault(api, *unrelated, revoked, subscription)
+    requirement, candidates = await creds.candidate_credentials_for_agent(
+        vault.session, user_id=OWNER, agent="codex", include_revoked=include_revoked
+    )
+    assert requirement == (
+        CredentialProvider.OPENAI,
+        frozenset({CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION}),
+    )
+    assert [row.credential_id for row in candidates] == [
+        row.credential_id
+        for row in (
+            [revoked, subscription, api] if include_revoked else [subscription, api]
+        )
+    ]
+
+
+async def test_candidate_metadata_for_credentialless_agent(monkeypatch):
+    """A credentialless harness lists model credentials, not compute accounts."""
+    use_roster(monkeypatch)
+    api = credential(created_at=NOW - timedelta(days=1))
+    google = credential(provider=CredentialProvider.GOOGLE)
+    compute = credential(provider=CredentialProvider.HUGGINGFACE)
+    vault = Vault(compute, api, google, credential(user_id="other-fixture-owner"))
+    requirement, candidates = await creds.candidate_credentials_for_agent(
+        vault.session, user_id=OWNER, agent="oracle"
+    )
+    assert requirement is None
+    assert [row.credential_id for row in candidates] == [
+        google.credential_id,
+        api.credential_id,
+    ]
+
+
+async def test_no_requirement_has_no_candidates(monkeypatch):
+    """A classified absent requirement returns no proposed saved keys."""
+    vault = Vault(credential())
+    classify = Mock(return_value=[None])
+    monkeypatch.setattr(creds, "credential_requirements_for_agents", classify)
+    assert await creds.candidate_credentials_for_agent(
+        vault.session, user_id=OWNER, agent="fixture-agent"
+    ) == (None, [])
+    classify.assert_called_once_with(["fixture-agent"])
+    assert not vault.loaded
+
+
+async def test_runnable_candidates_exclude_unavailable_metadata(monkeypatch):
+    """Only healthy candidates appear as runnable in the list."""
+    use_roster(monkeypatch)
+    current = credential(label="current")
+    expired = credential(label="expired", expires_at=datetime(2000, 1, 1, tzinfo=UTC))
+    revoked = credential(label="revoked", revoked_at=NOW)
+    other = credential(provider=CredentialProvider.GOOGLE)
+    vault = Vault(expired, current, revoked, other)
+    result = await creds.runnable_credentials_for_agent(
+        vault.session, user_id=OWNER, agent="codex"
+    )
+    assert [row.credential_id for row in result] == [current.credential_id]
+
+
+async def test_live_names_excluding_the_edited_row():
+    """An edit leaves its own name out of the occupied-name set."""
+    kept = credential(label="kept")
+    edited = credential(label="edited")
+    revoked = credential(label="retired", revoked_at=NOW)
+    unrelated = credential(label="other", user_id="other-fixture-owner")
+    vault = Vault(kept, edited, revoked, unrelated)
+    # Direct-column projections reflect committed data, not a loaded object's edit.
+    loaded = await vault.get(UserCredential, kept.credential_id)
+    loaded.label = "local draft"
+    names = await creds._live_names(vault.session, OWNER, edited.credential_id)
+    assert names == {"kept"}
+
+
+class ClaimVault(Vault):
+    """Record claim read and timestamp-write intent on the shared Vault fake."""
+
+    def __init__(self, *rows):
+        """Keep one sequence for the requested scope lock, read and write."""
+        super().__init__(*rows)
+        self.calls = []
+
+    async def scalar(self, statement):
+        """Read by the actual predicate and retain the statement's refresh flag."""
+        self.calls.append(("read", statement))
+        row = await super().scalar(statement)
+        if row is not None and statement.get_execution_options().get(
+            "populate_existing"
+        ):
+            for key, value in self.stored[row.credential_id].items():
+                set_committed_value(row, key, value)
+        return row
+
+    async def execute(self, statement):
+        """Apply the actual timestamp update."""
+        self.calls.append(("write", statement))
+        return await super().execute(statement)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["missing", "revoked", "replaced", "new-stamp", "recent-stamp"],
+    ids=["missing", "revoked", "replaced", "new-stamp", "recent-stamp"],
+)
+async def test_claim_metadata_decisions(monkeypatch, case):
+    """A claim locks before reading metadata, refuses stale states and records use."""
+    row = credential(label="selected")
+    if case == "replaced":
+        row.kind = CredentialKind.OAUTH_SUBSCRIPTION
+        row.expires_at = NOW - timedelta(seconds=1)
+    elif case == "recent-stamp":
+        row.last_used_at = NOW - timedelta(seconds=30)
+    decoy = credential(label="unrelated")
+    vault = ClaimVault(decoy, *([] if case == "missing" else [row]))
+    if case == "revoked":
+        loaded = await vault.get(UserCredential, row.credential_id)
+        assert loaded.revoked_at is None
+        vault.stored[row.credential_id]["revoked_at"] = NOW
+
+    async def lock(session, *, credential_id, shared):
+        """Record requested scope lock in the same sequence as the selected reads."""
+        vault.calls.append(("lock", session, credential_id, shared))
+
+    requested = AsyncMock(side_effect=lock)
+    monkeypatch.setattr(creds, "lock_credential_admission_scope", requested)
+    original_used = row.last_used_at
+    prepared_ref = "synthetic:earlier-metadata" if case == "replaced" else None
+    if case in ("missing", "revoked", "replaced"):
+        expected = {
+            "missing": "is gone",
+            "revoked": "was revoked",
+            "replaced": "was replaced",
+        }[case]
+        with pytest.raises(creds.CredentialUnusable, match=expected):
+            await creds.claim_credential_use(
+                vault.session, row.credential_id, NOW, prepared_ref=prepared_ref
+            )
+        assert len(vault.calls) == 2
+        if case != "missing":
+            assert vault.stored[row.credential_id]["last_used_at"] == original_used
+    else:
+        assert (
+            await creds.claim_credential_use(vault.session, row.credential_id, NOW)
+            == row.secret_ref
+        )
+        expected_used = original_used if case == "recent-stamp" else NOW
+        assert vault.stored[row.credential_id]["last_used_at"] == expected_used
+        assert vault.loaded[row.credential_id].last_used_at == expected_used
+        assert [record[0] for record in vault.calls] == ["lock", "read", "write"]
+    requested.assert_awaited_once_with(
+        vault.session, credential_id=row.credential_id, shared=True
+    )
+    assert vault.calls[0] == ("lock", vault.session, row.credential_id, True)
+    kind, statement = vault.calls[1]
+    assert kind == "read"
+    assert statement.get_execution_options()["populate_existing"] is True
+    assert statement._for_update_arg is None
+    assert bound(statement) == [row.credential_id]
+    assert vault.stored[decoy.credential_id]["last_used_at"] is None
+
+
+async def test_rerun_selects_compatible_saved_metadata():
+    """A new run can choose the compatible metadata, not unrelated defaults."""
+    previous = credential(label="retired", revoked_at=NOW)
+    replacement = credential(label="compatible")
+    wrong_provider = credential(provider=CredentialProvider.GOOGLE, is_default=True)
+    wrong_kind = credential(kind=CredentialKind.OAUTH_SUBSCRIPTION, is_default=True)
+    unrelated = credential(user_id="other-fixture-owner", is_default=True)
+    vault = Vault(previous, wrong_provider, wrong_kind, unrelated, replacement)
+    result = await creds.rerun_credential(
+        vault.session,
+        credential_id=previous.credential_id,
+        user_id=OWNER,
+        role=CredentialRole.AGENT,
+    )
+    assert result == replacement.credential_id
+
+
+class ReferenceRows(Vault):
+    """Use Vault for credential projections and passes for other reference tables."""
+
+    def __init__(self, *rows):
+        """Store the regular synthetic ORM rows by their model."""
+        super().__init__(*(row for row in rows if isinstance(row, UserCredential)))
+        self.other = [row for row in rows if not isinstance(row, UserCredential)]
+
+    async def scalars(self, statement):
+        """Project the selected column of each matching row of its table."""
+        (column,) = statement.column_descriptions
+        model = column["entity"]
+        if model is UserCredential:
+            return await super().scalars(statement)
+        assert column["expr"] is not model
+        return [
+            getattr(row, column["expr"].key)
+            for row in self.other
+            if type(row) is model and passes(row, statement)
+        ]
+
+
+def job_route(label, *, retired=False, judge=False):
+    """A synthetic job route with its own persisted reference labels."""
+    return JobGatewayRoute(
+        job_id=uuid4(),
+        gateway_id="https://gateway.example.invalid",
+        key_alias=f"fixture-{label}",
+        model="fixture/model",
+        judge_model="fixture/judge" if judge else None,
+        protocol="openai_compatible",
+        token_id=f"fixture-{label}",
+        secret_ref=f"synthetic:job-{label}",
+        judge_secret_ref=f"synthetic:judge-{label}" if judge else None,
+        created_at=NOW,
+        released_at=NOW if retired else None,
+        funding_route="platform",
+    )
+
+
+def plugin_route(label, parent, *, minted=True, retired=False):
+    """A synthetic plugin route before or after its material was written."""
+    return PluginRunGatewayRoute(
+        run_id=uuid4(),
+        role="agent",
+        route_id=uuid4(),
+        gateway_id="https://gateway.example.invalid",
+        key_alias=f"fixture-{label}",
+        model="fixture/model",
+        cli_model="fixture/model",
+        protocol="openai_compatible",
+        token_id=f"fixture-{label}" if minted else None,
+        secret_ref=f"synthetic:plugin-{label}",
+        credential_id=parent.credential_id,
+        credential_secret_ref=parent.secret_ref,
+        provider=parent.provider,
+        upstream_model="fixture/model",
+        deployment_alias="fixture-deployment",
+        input_cost_per_token=0.1,
+        output_cost_per_token=0.1,
+        catalog_observed_at=NOW,
+        created_at=NOW,
+        minted_at=NOW if minted else None,
+        released_at=NOW if retired else None,
+    )
+
+
+def redaction_context(label, *, retired=False):
+    """A synthetic capture reference with an optional retirement marker."""
+    return JobLogRedactionContext(
+        context_id=uuid4(),
+        job_id=uuid4(),
+        secret_ref=f"synthetic:context-{label}",
+        created_at=NOW,
+        purged_at=NOW if retired else None,
+    )
+
+
+def endpoint_reference(label, *, retired=False, relay=True):
+    """A synthetic endpoint row using the persisted access shape."""
+    return ModelEndpoint(
+        endpoint_id=uuid4(),
+        user_id=OWNER,
+        label=label,
+        access=EndpointAccess.RELAY if relay else EndpointAccess.PUBLIC_URL,
+        public_url=None if relay else "https://models.example.invalid",
+        connector_secret_ref=f"synthetic:connector-{label}" if relay else None,
+        upstream_key_secret_ref=f"synthetic:upstream-{label}",
+        status=EndpointStatus.REVOKED if retired else EndpointStatus.CONNECTED,
+        created_at=NOW,
+        revoked_at=NOW if retired else None,
+    )
+
+
+async def test_live_reference_inventory_uses_each_owner_projection():
+    """The inventory returns only existing live reference metadata, never row copies."""
+    saved = credential(secret_ref="synthetic:saved-current")
+    retired = credential(secret_ref="synthetic:saved-retired", revoked_at=NOW)
+    active_job = job_route("current", judge=True)
+    plain_job = job_route("plain")
+    old_job = job_route("retired", retired=True, judge=True)
+    active_plugin = plugin_route("current", saved)
+    active_plugin.credential_secret_ref = "synthetic:historical-copy"
+    pending_plugin = plugin_route("pending", saved, minted=False)
+    old_plugin = plugin_route("retired", saved, retired=True)
+    active_context = redaction_context("current")
+    old_context = redaction_context("retired", retired=True)
+    relay = endpoint_reference("relay")
+    public = endpoint_reference("public", relay=False)
+    old_endpoint = endpoint_reference("retired", retired=True)
+    vault = ReferenceRows(
+        old_context,
+        active_context,
+        pending_plugin,
+        active_plugin,
+        old_plugin,
+        saved,
+        retired,
+        old_job,
+        plain_job,
+        active_job,
+        old_endpoint,
+        relay,
+        public,
+    )
+    assert await creds._live_secret_refs(vault.session) == {
+        "synthetic:saved-current",
+        "synthetic:job-current",
+        "synthetic:job-plain",
+        "synthetic:judge-current",
+        "synthetic:plugin-current",
+        "synthetic:context-current",
+        "synthetic:connector-relay",
+        "synthetic:upstream-relay",
+        "synthetic:upstream-public",
+    }
