@@ -75,3 +75,17 @@
   status: pass
   method: "Read alert-triage.md's Gmail watch section and run-analysis-plugin.md's renewal bullet against plugin_events.py (store_trigger_state, store_renewal_state), plugin_sign_in.py (_finish), sources.py (save_sources, watch_state) and plugin_triggers.py (_renew_step). The rest of each note was not read."
   details: "STA-579: a renewal due now is stored as the database's time."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-579"
+  at: "2026-12-08T04:21:55.825349Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto #3669, read each note's housekeeping registry passage against schedules.housekeeping, counting one unconditional and one settings-gated row. The rest of each note was not read."
+  details: "STA-579: with harness-release-sync and plugin-trigger-renew both gone, secret-gc is the one settings-gated row left."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent1/sta-579"
+  at: "2026-12-08T04:21:55.825349Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto #3669, read each note's housekeeping registry passage against schedules.housekeeping, counting one unconditional and one settings-gated row. The rest of each note was not read."
+  details: "STA-579: with harness-release-sync and plugin-trigger-renew both gone, secret-gc is the one settings-gated row left."
