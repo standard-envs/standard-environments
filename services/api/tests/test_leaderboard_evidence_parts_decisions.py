@@ -160,6 +160,24 @@ async def test_restore_keeps_inline_rows_and_restores_both_page_sections() -> No
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "page",
+    [{}, {"items": [_row([_evidence(1, 0.3)])], "incomplete": []}],
+    ids=["empty", "inline"],
+)
+async def test_restore_has_nothing_to_restore_when_no_row_names_a_part(
+    page: dict[str, object],
+) -> None:
+    """A page whose rows carry their own evidence restores with no page id or read."""
+    before = deepcopy(page)
+    session = SimpleNamespace(execute=AsyncMock())
+
+    assert await subject.restore_evidence(session, BOARD, page, None) is True
+    assert page == before
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_store_removes_only_obsolete_parts_on_the_requested_board(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

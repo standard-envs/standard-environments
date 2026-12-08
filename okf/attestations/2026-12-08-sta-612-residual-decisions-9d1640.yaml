@@ -1,0 +1,45 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:00:00.424027Z"
+  kind: reread
+  status: pass
+  method: "Read the model-group refresh and leaderboard-totals test paragraphs against test_leaderboard_evidence_parts_decisions.py and test_leaderboard_totals_decisions.py and their mutant survey; the rest of the note was not re-read."
+  details: "Added that a page whose rows carry their own evidence restores with no page id and no read, and that no owners or no creator names read and write nothing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:00:02.594621Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard and settings test paragraphs against test_leaderboard_usage_decisions.py, test_leaderboard_scoring_decisions.py, test_leaderboard_settings_decisions.py and test_leaderboard_sources_decisions.py and their mutant survey; the rest of the note was not re-read."
+  details: "Added the usage, judge-sum, refused source group, private-source access and group-summary decisions the new tests hold."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:00:04.770650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for campaign_source and CampaignSource and found only its covers entry and an unrelated frontend reference; the note was not read, since this PR adds one test of CampaignSource.matches and changes no campaign code."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:06:04.877441Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the builder tests against test_benchmark_builder_build.py and the survey of its 10 mutants; the rest of the note was not re-read."
+  details: "Added that the build tests compile the benchmark lock and the live-member read and check what they select, not that the lock blocks."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:07:06.872194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for lock_built_benchmark, _member_rows, test_benchmark_builder_build and FOR UPDATE and found none; the notes were not read, since this PR adds tests of the builder's lock and member read and changes no builder code."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:07:06.872194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for lock_built_benchmark, _member_rows, test_benchmark_builder_build and FOR UPDATE and found none; the notes were not read, since this PR adds tests of the builder's lock and member read and changes no builder code."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:07:06.872194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for lock_built_benchmark, _member_rows, test_benchmark_builder_build and FOR UPDATE and found none; the notes were not read, since this PR adds tests of the builder's lock and member read and changes no builder code."

@@ -75,3 +75,49 @@ async def test_store_gap_only_writes_unstored_owner_or_creator(
             write.assert_not_awaited()
         else:
             write.assert_awaited_once_with(session, owner, None)
+
+
+NO_CREATOR = ("dataset", UUID("00000000-0000-0000-0000-000000000001"), "")
+
+
+@pytest.mark.asyncio
+async def test_no_owners_to_look_up_reads_no_stored_totals() -> None:
+    """With no owners asked about, none is stored and no statement runs."""
+    session = MagicMock()
+    session.execute = AsyncMock()
+
+    assert await subject.stored_owners(session, []) == set()
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("creators", [[], [NO_CREATOR]], ids=["none", "unnamed"])
+async def test_owners_with_no_creator_name_record_no_creator_state(
+    creators: list[tuple[str, UUID, str]],
+) -> None:
+    """Only a named creator has a state row, so none writes no statement."""
+    session = MagicMock()
+    session.execute = AsyncMock()
+
+    await subject._mark_creators_stored(session, creators)
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("creators", [[], [NO_CREATOR]], ids=["none", "unnamed"])
+async def test_owners_with_no_creator_name_sync_no_private_totals(
+    monkeypatch: pytest.MonkeyPatch, creators: list[tuple[str, UUID, str]]
+) -> None:
+    """With no named creator nothing is deleted, rebuilt or recorded."""
+    session = MagicMock()
+    session.execute = AsyncMock()
+    private, store, mark = AsyncMock(), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(subject, "private_families", private)
+    monkeypatch.setattr(subject, "store_owner_totals", store)
+    monkeypatch.setattr(subject, "_mark_creators_stored", mark)
+
+    await subject._sync_unstored_creators(session, creators)
+
+    for touched in (session.execute, private, store, mark):
+        touched.assert_not_awaited()

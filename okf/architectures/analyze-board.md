@@ -93,7 +93,8 @@ report) is separate and unchanged.
 ## Model-group leaderboard refresh
 
 The database-free refresh and evidence-part tests check held score marks, stale
-build snapshots, evidence identity and digest validation before a page is restored.
+build snapshots, evidence identity and digest validation before a page is restored, and
+that a page whose rows carry their own evidence restores with no page id and no read.
 
 Each saved model setup is stored on Standard's stored-page path (2026-11-02), one row per
 setup keyed by `settings_id`: a benchmark's in `analyze_model_stats`, a dataset's (public
@@ -995,8 +996,9 @@ For example, the omnibus card shows `χ² = 13.839, p = 0.031`, never a dot that
 
 ## Leaderboard totals (STA-125, 2026-11-30; STA-136, 2026-12-01)
 
-The database-free totals tests check stored-owner and creator gaps and continue after
-an owner fails while retaining the first failure.
+The database-free totals tests check stored-owner and creator gaps, that no owners or no
+creator names read and write nothing, and continue after an owner fails while retaining the
+first failure.
 
 <!-- Review finding declined (PR 3077): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->

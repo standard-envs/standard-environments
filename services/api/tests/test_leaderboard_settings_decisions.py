@@ -217,6 +217,36 @@ async def test_write_refuses_a_changed_source_snapshot(
 
 
 @pytest.mark.asyncio
+async def test_write_refuses_a_source_group_the_benchmark_does_not_show(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A group missing from the readable run groups cannot be chosen as the source."""
+    benchmark = _benchmark()
+    current = subject.settings_document(benchmark, _tasks(), [])
+    monkeypatch.setattr(subject, "read_settings", AsyncMock(return_value=current))
+    monkeypatch.setattr(subject, "source_group_access", Mock(return_value=sa.true()))
+    monkeypatch.setattr(
+        subject, "run_group_evidence_allowed", Mock(return_value=sa.true())
+    )
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=SimpleNamespace(all=Mock(return_value=[]))),
+        execute=AsyncMock(),
+        flush=AsyncMock(),
+    )
+    body = BenchmarkLeaderboardSettingsWrite(
+        version=current.version,
+        task_ids=[FIRST],
+        source_group_id=GROUP,
+        source_version=SOURCE_VERSION,
+    )
+
+    with pytest.raises(CustomBenchmarkInvalid, match="select a visible run group"):
+        await subject.write_settings(session, benchmark, body, SimpleNamespace())
+    assert benchmark.leaderboard_source_group_id is None
+    session.flush.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_write_retains_prior_and_new_members_before_saving(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

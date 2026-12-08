@@ -1716,7 +1716,10 @@ judge settings. Public benchmark pages are unchanged. See
 ## Overall leaderboard
 
 Database-free decision tests cover competition rank ties, pass@k eligibility, per-task
-usage means, and first-version selection for an any-version task family.
+usage means, a judge's counts summed across its trials, and first-version selection for an
+any-version task family. Usage decisions add a run with no stored usage, a job-scoped recorded
+cost kept whole, a known cost without full trajectory coverage kept partial, and a page with
+no root trials reading nothing.
 `test_leaderboard_model_group_settings.py` covers a model setup's owner context and edit
 authority, its saved families and version token, the editor read's task versions and model
 identities, a save's insert, group reuse and delete, and the stored page's reader rule and
@@ -1843,7 +1846,9 @@ a definition's fields: it is a validated document stored whole, like the existin
 configuration documents.
 
 The database-free settings and group decision tests cover omitted versus empty task
-selections, stale saves, visible evidence choices and following current members.
+selections, stale saves, visible evidence choices and following current members, a source
+group the benchmark does not show refused on save, who may read private source groups, and
+group summaries listed without loading their tasks.
 
 The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button remembers
 it for that viewer and benchmark in the browser's storage

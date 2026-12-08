@@ -236,3 +236,49 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
     assert scored[CONFIG_A].levels == ("high",)
     assert scored[CONFIG_B].levels == ("low",)
     observed.assert_awaited_once_with(session, {digest, CONFIG_B})
+
+
+def test_the_same_judge_is_one_judge_with_its_counts_summed() -> None:
+    """Judges equal whatever their key order are one; another judge stays its own."""
+    judge_a = {"backend": "provider", "model": "judge-a", "effort": "high"}
+    reordered = {"effort": "high", "model": "judge-a", "backend": "provider"}
+    judge_b = {"backend": "provider", "model": "judge-b", "effort": "low"}
+    scored = subject.ScoredConfiguration(
+        1,
+        1,
+        0,
+        1.0,
+        {TASK_ONE: 1},
+        {TASK_ONE: 1},
+        [(judge_a, 2), (reordered, 3), (judge_b, 2)],
+        [
+            {
+                "config": {
+                    "model_provider": "anthropic",
+                    "model_name": "model",
+                    "harness": "claude-code",
+                    "harness_version": "1.0.0",
+                    "reasoning_effort": "high",
+                    "agent_options": {},
+                },
+                "config_digest": CONFIG_A,
+                "executed_task_id": UUID(TASK_ONE),
+                "task_digest": CONFIG_B,
+                "task_name": "task",
+                "trial_id": UUID(TASK_TWO),
+                "job_id": UUID(TASK_TWO),
+                "sample_round": 1,
+                "reward": 1.0,
+                "included": True,
+            }
+        ],
+    )
+
+    row = subject.leaderboard_row(
+        CONFIG_A, scored, [TASK_ONE], round_group=UUID(TASK_TWO)
+    )
+
+    assert {j.model: j.trial_count for j in row.configuration.judges} == {
+        "judge-a": 5,
+        "judge-b": 2,
+    }

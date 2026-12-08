@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Result, Session, benchmark
 
 import ge_api.services.custom_benchmark_run_scores as rs
@@ -687,3 +688,80 @@ async def test_a_stored_page_is_behind_only_when_it_lacks_a_finished_trial(
     session = RoundSession(scalar=probes, gets=gets)
 
     assert await rs.stored_rounds_behind(session, held.benchmark_id, OWNER) is behind
+
+
+class Coverage:
+    """A fake session answering each read by the table or CTE its SQL names."""
+
+    def __init__(self, answers: dict[str, list[UUID]]) -> None:
+        """Hold the ids each marker answers and the statements asked so far."""
+        self.answers = answers
+        self.asked: list[str] = []
+
+    async def scalars(self, statement: Any) -> list[UUID]:
+        """The ids of the one marker the statement's SQL contains."""
+        sql = str(statement)
+        self.asked.append(sql)
+        (found,) = (ids for marker, ids in self.answers.items() if marker in sql)
+        return found
+
+
+def eligible_stub(scope: object, *, ungraded: bool = False) -> sa.CTE:
+    """Stand in for the eligible-trials CTE, named by which kind it selects."""
+    name = "eligible_ungraded" if ungraded else "eligible_all"
+    return sa.select(sa.column("trial_id")).select_from(sa.table(name)).cte(name)
+
+
+@pytest.fixture
+def coverage(monkeypatch: pytest.MonkeyPatch) -> tuple[Coverage, dict[str, UUID]]:
+    """A session over one graded, one ungraded, one slot and one trial-task id."""
+    ids = {name: uuid4() for name in ("graded", "ungraded", "group", "slot", "task")}
+    monkeypatch.setattr(rs, "eligible_round_trials", eligible_stub)
+    monkeypatch.setattr(rs, "benchmark_evaluation_access", lambda _: sa.true())
+    monkeypatch.setattr(rs, "run_group_evidence_allowed", lambda _: sa.true())
+    session = Coverage(
+        {
+            "FROM eligible_all": [ids["graded"]],
+            "FROM eligible_ungraded": [ids["ungraded"]],
+            "FROM run_groups": [ids["group"]],
+            "FROM run_group_tasks": [ids["slot"]],
+            "FROM trials": [ids["task"]],
+        }
+    )
+    return session, ids
+
+
+@pytest.mark.asyncio
+async def test_omitted_graded_ids_are_read_from_the_eligible_trials(
+    coverage: tuple[Coverage, dict[str, UUID]],
+) -> None:
+    """With no graded list the graded trials come from the eligible read."""
+    session, ids = coverage
+
+    found = await rs._stored_coverage(session, SimpleNamespace(), OWNER, uuid4())
+
+    assert found[0] == [ids["graded"]]
+    assert found[3] == sorted([ids["graded"], ids["ungraded"]], key=str)
+    assert sum("FROM eligible_all" in sql for sql in session.asked) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
+    coverage: tuple[Coverage, dict[str, UUID]],
+) -> None:
+    """A caller's graded ids stand, and only the ungraded trials are read."""
+    session, ids = coverage
+    given = [UUID(int=2), UUID(int=1)]
+
+    found = await rs._stored_coverage(
+        session,
+        SimpleNamespace(),
+        OWNER,
+        uuid4(),
+        given,
+    )
+
+    assert found[0] == sorted(given, key=str)
+    assert found[3] == sorted([*given, ids["ungraded"]], key=str)
+    assert not any("FROM eligible_all" in sql for sql in session.asked)
+    assert sum("FROM eligible_ungraded" in sql for sql in session.asked) == 1

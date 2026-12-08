@@ -101,6 +101,28 @@ async def test_member_counts_service_scopes_graded_counts_and_collects_unrunnabl
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("include_unrunnable", [True, False])
+async def test_member_counts_with_no_task_ids_checks_the_benchmark_and_reads_nothing(
+    include_unrunnable: bool,
+) -> None:
+    """Naming no members still checks the viewer may read the benchmark, then stops."""
+    benchmark_id, principal, session = uuid4(), _principal(), AsyncMock()
+
+    with (
+        patch.object(service_mod, "load_owned", AsyncMock()) as mock_load,
+        patch.object(service_mod, "run_readiness", AsyncMock()) as mock_ready,
+    ):
+        facts, _ = await service_mod.member_counts(
+            session, principal, benchmark_id, [], include_unrunnable=include_unrunnable
+        )
+
+    mock_load.assert_awaited_once_with(session, principal, benchmark_id, edit=False)
+    assert facts == {}
+    session.execute.assert_not_awaited()
+    mock_ready.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_member_counts_page_only_filters_sql_and_skips_unrunnable_scan() -> None:
     """include_unrunnable=False filters member_rows_query to requested task_ids and
     returns unrunnable=None; empty or over-500 task_ids fail schema validation."""
