@@ -110,5 +110,7 @@ async def test_listing_the_groups_reads_summaries_without_loading_tasks(
         (FIRST, created, 5, []),
         (SECOND, created, 2, []),
     ]
-    assert len(session.asked) == 1
-    assert "visible" in session.asked[0] and "allowed" in session.asked[0]
+    [sql] = session.asked
+    where, order = sql.index("WHERE"), sql.index("ORDER BY")
+    assert where < sql.index("visible") < order and where < sql.index("allowed") < order
+    assert sql[order:].startswith("ORDER BY run_groups.created_at DESC, ")

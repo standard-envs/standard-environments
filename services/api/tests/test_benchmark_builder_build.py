@@ -902,6 +902,9 @@ class _Reads(_Session):
 
     async def execute(self, statement: Any) -> _Result:
         """Keep the compiled statement, and answer it as the member read does."""
+        # Review finding shown invalid: answering by the compiled SQL is the brief's
+        # ruling on doubles, so a renamed table or column must fail here, not pass on
+        # a canned answer; the failing assertion names the rows it did not get.
         text = str(
             statement.compile(
                 dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}

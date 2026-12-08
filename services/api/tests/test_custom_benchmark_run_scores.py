@@ -750,7 +750,7 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
     coverage: tuple[Coverage, dict[str, UUID]],
 ) -> None:
     """A caller's graded ids stand, and only the ungraded trials are read."""
-    session, _ = coverage
+    session, ids = coverage
     given = [UUID(int=2), UUID(int=1)]
 
     found = await rs._stored_coverage(
@@ -762,4 +762,6 @@ async def test_a_given_graded_list_is_kept_without_reading_the_eligible_trials(
     )
 
     assert found[0] == sorted(given, key=str)
+    assert found[3] == sorted([*given, ids["ungraded"]], key=str)
     assert not any("FROM eligible_all" in sql for sql in session.asked)
+    assert sum("FROM eligible_ungraded" in sql for sql in session.asked) == 1
