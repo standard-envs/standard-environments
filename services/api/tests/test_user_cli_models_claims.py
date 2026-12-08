@@ -108,6 +108,9 @@ class _Session:
         limit = int(found.group(1)) if found else None
         locks = re.search(r"FOR (NO KEY )?UPDATE", text) is not None
         if text.startswith("SELECT users.user_id"):
+            # Review (STA-639), shown invalid: the eligibility and ranking SQL
+            # (`_claimable`, `position == 1`) needs a real database; a test of its
+            # text would only copy it, so the PR body names it as unproven.
             owners = self._unlocked(self.eligible, text, self.locked)[:limit]
             self.principals_locked = owners if locks else []
             return list(owners)
@@ -161,6 +164,8 @@ class _Session:
         assert text.startswith("SELECT EXISTS"), text
         tests: list[tuple[str, str]] = []
         live_only = False
+        # Review (STA-639), shown invalid: a test this does not read must fail
+        # loudly; a lenient parse once let `credential_id IS NULL` pass unseen.
         for part in text.split("WHERE ", 1)[1].split(") AS", 1)[0].split(" AND "):
             if part == "user_credentials.revoked_at IS NULL":
                 live_only = True
@@ -193,6 +198,13 @@ def _clock(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     clock = AsyncMock(side_effect=[READ_AT, NOW])
     monkeypatch.setattr(service, "database_now", clock)
     return clock
+
+
+def _bound_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Replace the catalog's bound fields with one named for the harness asked."""
+    monkeypatch.setattr(
+        service, "bound_catalog_fields", lambda harness: (f"{harness}-field",)
+    )
 
 
 def _request(
@@ -406,18 +418,16 @@ def test_setting_an_entry_keeps_the_other_kinds_and_releases():
     assert SUB.value not in versions[VERSION]
 
 
-@pytest.mark.parametrize(
-    "request_",
-    [_request(asked=(A, B)), _request(KEY, sign_in=A, asked=(A,))],
-)
-def test_removing_a_group_with_no_other_key_drops_its_request(request_):
-    """A shared group, or a key whose request names no other key, leaves nothing."""
-    group = ListingGroup("u1", "codex", KEY, sign_in=A)
+def test_removing_a_shared_group_leaves_no_request():
+    """A shared group has no key to remove, even when its request names several."""
     shared = ListingGroup("u1", "codex", SUB)
-    assert (
-        _after_key_removed(request_, shared if request_["kind"] == SUB.value else group)
-        is None
-    )
+    assert _after_key_removed(_request(asked=(A, B)), shared) is None
+
+
+def test_removing_a_key_whose_request_names_no_other_key_leaves_no_request():
+    """With no other key asked, nothing remains for the key's group to list."""
+    group = ListingGroup("u1", "openai", KEY, sign_in=A)
+    assert _after_key_removed(_request(KEY, sign_in=A, asked=(A,)), group) is None
 
 
 def test_removing_a_key_keeps_the_other_keys_an_older_writer_added():
@@ -960,6 +970,7 @@ async def test_an_exhausted_request_that_may_retry_stores_nothing(monkeypatch):
 async def test_an_exhausted_request_stamps_the_groups_kept_list_as_tried(monkeypatch):
     """A refusal that cannot retry marks the good list checked, with fields tried."""
     _clock(monkeypatch)
+    _bound_fields(monkeypatch)
     good = _good()
     versions = {VERSION: {SUB.value: good}}
     row = _row([_exhausted(last_failure="invalid_response")], versions=versions)
@@ -974,7 +985,7 @@ async def test_an_exhausted_request_stamps_the_groups_kept_list_as_tried(monkeyp
                 "checked_version": VERSION,
                 "checked_reason": None,
                 "unusable": [],
-                "tried_catalog_fields": ["efforts"],
+                "tried_catalog_fields": ["codex-field"],
             }
         }
     }
@@ -986,6 +997,7 @@ async def test_an_exhausted_request_stamps_the_release_its_list_was_kept_at(
 ):
     """The stamp lands on the kept list's release and carries the refusals in force."""
     _clock(monkeypatch)
+    _bound_fields(monkeypatch)
     kept = _good()
     refusing = _failed(EARLIER + timedelta(hours=1), unusable=(B,))
     row = _row(
@@ -1002,7 +1014,7 @@ async def test_an_exhausted_request_stamps_the_release_its_list_was_kept_at(
                 "checked_version": VERSION,
                 "checked_reason": None,
                 "unusable": [str(B)],
-                "tried_catalog_fields": ["efforts"],
+                "tried_catalog_fields": ["codex-field"],
             }
         },
         VERSION: {SUB.value: refusing},
@@ -1050,6 +1062,7 @@ async def test_an_exhausted_key_request_is_stored_under_its_own_key(monkeypatch)
 async def test_an_exhausted_key_request_stamps_that_keys_own_list(monkeypatch):
     """The key's list at the request's release is stamped, under that key."""
     _clock(monkeypatch)
+    _bound_fields(monkeypatch)
     own = _good()
     refusing = _good(EARLIER + timedelta(hours=1), unusable=[str(B)])
     request = _request(KEY, sign_in=A, asked=(A,), claimed_until=LAPSED, attempts=2)
@@ -1068,7 +1081,7 @@ async def test_an_exhausted_key_request_stamps_that_keys_own_list(monkeypatch):
                 "checked_version": VERSION,
                 "checked_reason": None,
                 "unusable": [str(B)],
-                "tried_catalog_fields": [],
+                "tried_catalog_fields": ["openai-field"],
             }
         },
         "0.2.0": {str(A): refusing},
