@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent8/sta-455-clone-handoff-mocks"
+  at: "2026-12-08T07:41:43.354770Z"
+  kind: reread
+  status: pass
+  method: "Read the clone-handoff paragraph against scripts/run_touched_tests.py (_pushed_tree, execute_groups) and cli/tests/test_clone_handoff_mocked.py::test_clean_checkout_gate_runs_in_the_pushed_checkout. The rest of the runbook was not re-read."
+  details: "A clean checkout whose HEAD is the pushed SHA is what the gate reads, so an edit made there during the gate is what it reads (STA-599). Any other checkout is a detached worktree of the pushed SHA."
