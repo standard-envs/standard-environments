@@ -143,12 +143,11 @@ class Refresh:
         sql = _sql(statement)
         if "analyze_board_parts" in sql:
             prefix = re.search(r"LIKE '(.*?)' \|\|", sql)
+            assert prefix, sql
             rows = [
                 (part, digest)
                 for board, part, digest in self.board_parts
-                if f"board_id = '{board}'" in sql
-                and prefix
-                and part.startswith(prefix.group(1))
+                if f"board_id = '{board}'" in sql and part.startswith(prefix.group(1))
             ]
             ordered = (
                 sorted(rows) if "ORDER BY analyze_board_parts.part" in sql else rows
@@ -277,6 +276,11 @@ class Refresh:
         """Record the status part's creation."""
         self.events.append(("status", listing.listing_id))
 
+    def board_reads(self) -> list[str]:
+        """The SQL of each board-part read the last pass made."""
+        texts = [_sql(statement) for statement in self.statements]
+        return [text for text in texts if "analyze_board_parts" in text]
+
     def calls(self, name: str) -> list[tuple[Any, ...]]:
         """The arguments of each recorded event of one kind, in order."""
         return [event[1:] for event in self.events if event[0] == name]
@@ -308,7 +312,8 @@ class Refresh:
         kept = {
             part: digest for part, digest in self.stored.items() if part not in gone
         }
-        self.stored = kept | {d.part: d.digest for d in documents} | {"status": "flag"}
+        status = {subject.STATUS: subject._STATUS_DIGEST}
+        self.stored = kept | {d.part: d.digest for d in documents} | status
 
     async def next_pass(self) -> int:
         """Settle the last pass's writes, then run another."""
@@ -327,6 +332,8 @@ async def test_first_build_stores_every_part_and_records_each_source(
     refresh: Refresh,
 ) -> None:
     """A listing with nothing stored gets every part and a source for each."""
+    # Review finding shown invalid: 7 is no count this pass computes, so this fails
+    # unless `refresh_listing` returns what `_store` reported.
     assert await refresh.run() == 7
     assert refresh.documents == {
         "card": {"name": "Bench", "owner": "Owner", "task_count": 3},
@@ -346,9 +353,10 @@ async def test_first_build_stores_every_part_and_records_each_source(
     assert digests["shape"] == subject._SHAPE_DIGEST
     assert not digests["analysis"].startswith("none:")
     assert not digests["measures"].startswith("none:")
-    for name in BYTASK:
-        document = subject._Document(name, refresh.documents[name])
-        assert digests[name] == document.digest
+    assert digests[BYTASK[0]] == (
+        "a1f8621356a6aa4a202896542f6984c7d3eb228d2f7d83a03ba37473e0ee93b7"
+    )
+    assert len({digests[name] for name in BYTASK}) == len(BYTASK)
     assert refresh.calls("status") == [(LISTING,)]
     assert refresh.listing.refreshed_at == NOW
     refresh.session.flush.assert_awaited_once()
@@ -672,15 +680,14 @@ async def test_a_rebuilt_measures_forgets_the_by_task_parts_it_no_longer_builds(
 async def test_evidence_is_read_for_the_stored_board_only(refresh: Refresh) -> None:
     """A page with a board reads that board's evidence parts; one without reads none."""
     await refresh.run()
-    assert len(refresh.statements) == 2
-    params = refresh.statements[1].compile().params
-    assert BOARD in params.values()
+    reads = refresh.board_reads()
+    assert len(reads) == 1 and f"board_id = '{BOARD}'" in reads[0]
     refresh.page.board_id = None
     await refresh.run()
-    assert len(refresh.statements) == 1
+    assert refresh.board_reads() == []
     refresh.page = None
     await refresh.run()
-    assert len(refresh.statements) == 1
+    assert refresh.board_reads() == []
 
 
 @pytest.mark.asyncio
