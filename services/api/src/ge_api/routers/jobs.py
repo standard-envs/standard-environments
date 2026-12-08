@@ -40,7 +40,6 @@ from ge_api.db.tables import (
 from ge_api.deps import (
     Admin,
     ApiConfig,
-    ByApiKey,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -49,7 +48,6 @@ from ge_api.deps import (
     ImagePublisher,
     LiveRelays,
     ModelCatalogs,
-    refuse_key_organization,
 )
 from ge_api.schemas import (
     AgentRetryRequest,
@@ -88,11 +86,6 @@ from ge_api.services.jobs import (
     retry_agent_job,
     submit_task_job,
 )
-from ge_api.services.launch_organization import (
-    chosen_organization,
-    remember_organization,
-)
-from ge_api.services.organizations import OrganizationNotFound
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
@@ -321,10 +314,8 @@ async def create_job(
     body: JobSubmitRequest,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
-    by_api_key: ByApiKey,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
-    refuse_key_organization(by_api_key, body.organization_id)
 
     async def authorize_price() -> bool:
         """Check the subject before looking up a credential-scoped price."""
@@ -342,9 +333,6 @@ async def create_job(
     subject = await _submitted_subject(session, principal, body)
 
     try:
-        chosen = await chosen_organization(
-            session, principal.user_id, body.organization_id
-        )
         require_stored_archive(subject)
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
@@ -461,9 +449,8 @@ async def create_job(
             compaction=body.compaction,
             skill_overlay=skill_overlay,
             model_admission=admission,
-            organization_id=chosen,
         )
-    except (SkillOverlayNotFound, OrganizationNotFound) as exc:
+    except SkillOverlayNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
         ) from exc
@@ -501,7 +488,6 @@ async def create_job(
             detail=f"no credential {exc}",
         ) from exc
 
-    await remember_organization(session, principal.user_id, chosen)
     return await _read(session, job, principal)
 
 

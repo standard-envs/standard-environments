@@ -126,7 +126,7 @@ class AccountProfileRow(Base):
     record_gateway_calls: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
-    #: The organization the account last chose for a launch; null is no choice yet.
+    #: Unused: a launch no longer names its organization. A later migration drops it.
     last_launch_organization_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey(

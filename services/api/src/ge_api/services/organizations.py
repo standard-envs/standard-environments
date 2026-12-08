@@ -3,11 +3,14 @@ Not the task-publishing `orgs` (`okf/architectures/organizations.md`)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -170,6 +173,18 @@ async def list_organizations(
     )
 
 
+@contextmanager
+def _joining() -> Iterator[None]:
+    """Refuse the caller's second shared organization, which a trigger stops."""
+    try:
+        yield
+    except IntegrityError as exc:
+        # 23505 is unique_violation, which only that trigger raises in a join.
+        if getattr(exc.orig, "sqlstate", None) != "23505":
+            raise
+        raise OrganizationRefused("you can be in only one shared organization") from exc
+
+
 async def create_organization(
     session: AsyncSession, user_id: str, name: str
 ) -> OrganizationRead:
@@ -183,13 +198,14 @@ async def create_organization(
             created_by=user_id,
         )
     )
-    await session.execute(
-        sa.insert(OrganizationMember).values(
-            organization_id=organization_id,
-            user_id=user_id,
-            role=OrganizationRole.OWNER,
+    with _joining():
+        await session.execute(
+            sa.insert(OrganizationMember).values(
+                organization_id=organization_id,
+                user_id=user_id,
+                role=OrganizationRole.OWNER,
+            )
         )
-    )
     return OrganizationRead(
         organization_id=organization_id,
         name=name,
@@ -329,9 +345,10 @@ async def accept_invitation(
     session: AsyncSession, user_id: str, invitation_id: UUID, verified_email: str
 ) -> OrganizationRead:
     """Join the organization that invited the caller's WorkOS-verified email."""
-    joined = await join_invited_organizations(
-        session, user_id, verified_email, invitation_id=invitation_id
-    )
+    with _joining():
+        joined = await join_invited_organizations(
+            session, user_id, verified_email, invitation_id=invitation_id
+        )
     if not joined:
         raise OrganizationNotFound("no such invitation")
     mine = _organizations_of(user_id).where(Organization.organization_id == joined[0])

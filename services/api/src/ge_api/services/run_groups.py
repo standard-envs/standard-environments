@@ -406,9 +406,9 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     """Caller intent in the PR 384 digest shape: the effort alias and the generic
     effort option hash alike, and absent keys stay absent for older groups."""
     intent = body.model_dump(mode="json")
-    for unset in ("dataset_id", "custom_benchmark_id", "organization_id"):
-        if intent.get(unset) is None:
-            intent.pop(unset, None)  # the absent field keeps older digests
+    for source in ("dataset_id", "custom_benchmark_id"):
+        if intent.get(source) is None:
+            intent.pop(source, None)  # the unused source keeps older digests
     run = intent["run"]
     if not body.run.use_active_skill:
         run.pop("use_active_skill", None)
@@ -1096,9 +1096,6 @@ async def prepare_run_group(
 ) -> PreparedRunGroup:
     """Freeze selected launch inputs and review contracts for one idempotent group;
     *campaign_id* is the server-set campaign a join launches for."""
-    if campaign_id is not None:
-        # A repeated pledge finds its group whichever organization it names.
-        body = body.model_copy(update={"organization_id": None})
     digest = request_intent_digest(body)
     scope = json.dumps(
         ["run-group", principal.user_id, body.idempotency_key], separators=(",", ":")

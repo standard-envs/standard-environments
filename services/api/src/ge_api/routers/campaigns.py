@@ -14,7 +14,6 @@ from fastapi.responses import JSONResponse
 from ge_api import leaderboard_admission
 from ge_api.deps import (
     ApiConfig,
-    ByApiKey,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -22,7 +21,6 @@ from ge_api.deps import (
     ImageLivenessDep,
     ImagePublisher,
     ModelCatalogs,
-    refuse_key_organization,
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
@@ -78,13 +76,12 @@ def campaign_launcher(
     model_admission: ModelAdmission,
     rerun_of: UUID | None = None,
     organization_id: UUID | None = None,
-    chosen: UUID | None = None,
 ) -> Launch:
     """The ordinary group launch with a campaign set on it by the server, and marked
     as *rerun_of*'s rerun when Use latest version rejoins for that run."""
 
     async def launch(body: RunGroupSubmitRequest, campaign_id: UUID) -> RunGroupRead:
-        """Launch one run group as part of this campaign, under *chosen* if named."""
+        """Launch one run group as part of this campaign."""
         return await submit_group(
             principal,
             session,
@@ -92,7 +89,7 @@ def campaign_launcher(
             settings,
             catalogs,
             harness_registry,
-            body.model_copy(update={"organization_id": chosen}),
+            body,
             image_publisher,
             image_liveness,
             rerun_of=rerun_of,
@@ -138,12 +135,10 @@ async def start_campaign_route(
     harness_registry: HarnessRegistry,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
-    by_api_key: ByApiKey,
     body: CampaignStartRequest,
 ) -> CampaignJoinRead:
     """A duplicate answers with the campaign to land on and how its setup differs; a
     round to convert is read first, and a round no longer offered answers 409."""
-    refuse_key_organization(by_api_key, body.organization_id)
     admission = ModelAdmission()
 
     async def read_conversion() -> RoundGap | None:
@@ -195,7 +190,6 @@ async def start_campaign_route(
         image_publisher,
         image_liveness,
         admission,
-        chosen=body.organization_id,
     )
     try:
         with http_refusals():
@@ -286,13 +280,11 @@ async def join_campaign_route(
     harness_registry: HarnessRegistry,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
-    by_api_key: ByApiKey,
     campaign_id: UUID,
     body: CampaignJoinRequest,
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
-    refuse_key_organization(by_api_key, body.organization_id)
     admission = ModelAdmission()
 
     async def prime(
@@ -321,7 +313,6 @@ async def join_campaign_route(
         image_publisher,
         image_liveness,
         admission,
-        chosen=body.organization_id,
     )
     with http_refusals():
         return await join_campaign(

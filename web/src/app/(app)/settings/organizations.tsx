@@ -36,29 +36,33 @@ export function Organizations() {
   const failure = [...new Set([...Object.values(changes).map((change) => change.error), organizations.error]
     .flatMap((error) => (error ? [error.message] : [])))]
     .join(" · ");
+  // A person can be in only one shared organization.
+  const mayCreate = !organizations.isLoading && !organizations.data?.organizations.some(({ kind }) => kind === "shared");
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <section data-docs-target="settings-organizations-create" tabIndex={-1} className="surface-card space-y-3 p-4">
-        <h2 className="text-[12.5px] font-medium">Create an organization</h2>
-        <div className="flex flex-wrap items-end gap-4 text-[12px]">
-          <label className="grid gap-1">
-            <span className="text-[10.5px] text-faint">Organization name</span>
-            <input
-              value={name}
-              onChange={(event) => { setName(event.target.value); resetIdle(changes.create); }}
-              className="input w-64"
-            />
-          </label>
-          <Button
-            variant="primary"
-            disabled={!name.trim() || changes.create.isPending}
-            onClick={() => { resetChanges(changes); changes.create.mutate(name.trim(), { onSuccess: clearIfSent(setName, name.trim()) }); }}
-          >
-            {changes.create.isPending ? "Creating…" : "Create organization"}
-          </Button>
-        </div>
-      </section>
+      {mayCreate ? (
+        <section data-docs-target="settings-organizations-create" tabIndex={-1} className="surface-card space-y-3 p-4">
+          <h2 className="text-[12.5px] font-medium">Create an organization</h2>
+          <div className="flex flex-wrap items-end gap-4 text-[12px]">
+            <label className="grid gap-1">
+              <span className="text-[10.5px] text-faint">Organization name</span>
+              <input
+                value={name}
+                onChange={(event) => { setName(event.target.value); resetIdle(changes.create); }}
+                className="input w-64"
+              />
+            </label>
+            <Button
+              variant="primary"
+              disabled={!name.trim() || changes.create.isPending}
+              onClick={() => { resetChanges(changes); changes.create.mutate(name.trim(), { onSuccess: clearIfSent(setName, name.trim()) }); }}
+            >
+              {changes.create.isPending ? "Creating…" : "Create organization"}
+            </Button>
+          </div>
+        </section>
+      ) : null}
 
       {organizations.data && organizations.data.invitations.length > 0 ? (
         <section data-docs-target="settings-organizations-invitations" tabIndex={-1} className="surface-card space-y-3 p-4">

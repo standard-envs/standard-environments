@@ -759,15 +759,6 @@ CompactionChoices = dict[
     Annotated[str, StringConstraints(min_length=1, max_length=200)], bool
 ]
 
-#: The billing organization a launch names; null takes the caller's default.
-LaunchOrganization = Annotated[
-    UUID | None,
-    Field(
-        description="The organization to launch under, or null for your default. "
-        "Only a signed-in browser session may name one."
-    ),
-]
-
 
 class ModelTargetRequest(BaseModel):
     """An exact target a launch names, parsed into the id ModelTarget holds."""
@@ -918,7 +909,6 @@ class JobSubmitRequest(BaseModel):
     sandbox: SandboxSelection | None = None
     #: Skill folders every agent runs with in place of the task image's own.
     skill_overlay_id: UUID | None = None
-    organization_id: LaunchOrganization = None
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
@@ -1484,7 +1474,6 @@ class RunGroupSubmitRequest(BaseModel):
     selection: RunGroupAllSelection | RunGroupSubsetSelection
     idempotency_key: str = Field(min_length=1, max_length=200)
     run: RunGroupLaunchRequest
-    organization_id: LaunchOrganization = None
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
@@ -1509,7 +1498,6 @@ class CampaignRangeRequest(BaseModel):
     #: Stored under `campaign:<id>:<key>`, so this leaves room for the prefix.
     idempotency_key: str = Field(min_length=1, max_length=150)
     run: RunGroupLaunchRequest
-    organization_id: LaunchOrganization = None
 
     @model_validator(mode="after")
     def _range_runs_forward(self) -> Self:
@@ -1734,7 +1722,6 @@ class RunGroupComparisonSubmitRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=190)
     #: Every version fans out inside one held transaction, so the count stays small.
     runs: list[RunGroupLaunchRequest] = Field(min_length=2, max_length=4)
-    organization_id: LaunchOrganization = None
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:

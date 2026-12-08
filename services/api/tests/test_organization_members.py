@@ -260,8 +260,9 @@ async def test_an_owner_who_cannot_sign_in_does_not_count() -> None:
 
 @pytest.mark.parametrize("invitation_id", [None, INVITATION])
 async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> None:
-    """A join deletes the invitations it uses and keeps a role already held."""
+    """A join deletes the invitation it uses and keeps a role already held."""
     session = AsyncMock()
+    session.scalars.return_value = MagicMock(all=lambda: [INVITATION])
     session.execute.return_value = MagicMock()
     session.execute.return_value.all.return_value = [(ORGANIZATION, OWNER)]
 
@@ -275,7 +276,7 @@ async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> No
         "DELETE FROM organization_invitations"
         " WHERE organization_invitations.email = 'ann@example.com'"
     )
-    assert ("invitation_id = " in _sql(claim)) is (invitation_id is not None)
+    assert f"invitation_id = '{INVITATION}'" in _sql(claim)
     assert f"VALUES ('{ORGANIZATION}', 'ann', 'owner')" in _sql(insert)
     assert _sql(insert).endswith("ON CONFLICT (organization_id, user_id) DO NOTHING")
 

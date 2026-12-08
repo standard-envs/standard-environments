@@ -141,17 +141,27 @@ async def join_invited_organizations(
     *,
     invitation_id: UUID | None = None,
 ) -> list[UUID]:
-    """Turn the email's invitations, or just *invitation_id*, into memberships.
+    """Turn *invitation_id*, or else the email's only invitation, into a membership.
 
     Deleting the row claims it, so a revoke or a second accept finds nothing."""
+    if invitation_id is None:
+        waiting = await session.scalars(
+            sa.select(OrganizationInvitation.invitation_id).where(
+                OrganizationInvitation.email == verified_email
+            )
+        )
+        # A person joins only one, so with several waiting they pick which to accept.
+        ids = waiting.all()
+        if len(ids) != 1:
+            return []
+        invitation_id = ids[0]
     # Review finding (whoever holds the email later can take its invitation), left as
     # is: only the platform owner can invite a new account (ADR-0010), every member
     # sees pending invitations, and an owner can revoke them.
     taken = sa.delete(OrganizationInvitation).where(
-        OrganizationInvitation.email == verified_email
+        OrganizationInvitation.email == verified_email,
+        OrganizationInvitation.invitation_id == invitation_id,
     )
-    if invitation_id is not None:
-        taken = taken.where(OrganizationInvitation.invitation_id == invitation_id)
     invitations = (
         await session.execute(
             taken.returning(
