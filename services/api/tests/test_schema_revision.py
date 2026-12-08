@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
-import subprocess
+import runpy
 import sys
 from pathlib import Path
 
@@ -109,19 +109,19 @@ def test_the_literals_read_give_alembics_own_map() -> None:
     assert any(len(parents) > 1 for _, parents in ran)
 
 
-def test_the_workflows_read_the_head_from_the_module(tmp_path: Path) -> None:
-    """deploy.yml and migrate-database.yml run `python -m` over a scripts folder."""
+def test_the_workflows_read_the_head_from_the_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """deploy.yml and migrate-database.yml run `python -m` over a scripts folder; its
+    `__main__` runs here in-process, as `-m` runs it, without a second interpreter."""
     _revision(tmp_path / "versions", "a1", None)
     _revision(tmp_path / "versions", "b2", "a1")
+    monkeypatch.setattr(sys, "argv", ["schema_revision", str(tmp_path)])
+    monkeypatch.delitem(sys.modules, "ge_api.db.schema_revision")
 
-    printed = subprocess.run(
-        [sys.executable, "-m", "ge_api.db.schema_revision", str(tmp_path)],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    runpy.run_module("ge_api.db.schema_revision", run_name="__main__")
 
-    assert printed.strip() == "b2"
+    assert capsys.readouterr().out.strip() == "b2"
 
 
 def test_the_image_ships_the_migrations_where_the_schema_gate_finds_them(

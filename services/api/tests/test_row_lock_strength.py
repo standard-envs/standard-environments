@@ -4,9 +4,13 @@ foreign-key check, so a lock there takes `key_share=True` unless its site is lis
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
+
+from source_scan_support import marked_lines, spans
 
 from ge_api.db.base import Base
 from ge_api.db.tables import score_projection
@@ -86,7 +90,7 @@ def _exclusive(lock: ast.expr) -> bool:
             {
                 key.value: value
                 for key, value in zip(lock.keys, lock.values, strict=True)
-                if isinstance(key, ast.Constant)
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
             }
         )
     return True
@@ -153,30 +157,53 @@ class _Scope:
 
 
 def sites(source: str, module: str, parents: frozenset[str]) -> Iterator[Site]:
-    """Every lock in *source* that can be plain `FOR UPDATE` on a *parents* row."""
+    """Every lock in *source* that can be plain `FOR UPDATE` on a *parents* row; only a
+    file naming a parent and lines naming `with_for_update` hold one (Tests rule 9)."""
+    if not any(model in source for model in parents):
+        return
+    if not (marked := marked_lines(source, "with_for_update")):
+        return
     tree = ast.parse(source)
-    aliases = {
-        alias.asname or alias.name: alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom)
-        for alias in node.names
-    }
 
-    def walk(node: ast.AST, scope: str, owner: _Scope) -> Iterator[Site]:
+    @cache
+    def aliases() -> dict[str, str]:
+        """Each name the module imports, as the name it was imported by, from the nodes
+        whose lines spell `import`, as each `from` import's do."""
+        imports = marked_lines(source, "import")
+        found: dict[str, str] = {}
+        todo: deque[ast.AST] = deque(
+            [tree]
+        )  # Breadth first, as `ast.walk`, so a later import wins.
+        while todo:
+            node = todo.popleft()
+            if isinstance(node, ast.ImportFrom):
+                found.update({a.asname or a.name: a.name for a in node.names})
+            todo.extend(c for c in ast.iter_child_nodes(node) if spans(c, imports))
+        return found
+
+    def scoped(function: ast.AST | None) -> Callable[[], _Scope]:
+        """*function*'s scope, built when a lock in it is first read."""
+        return cache(lambda: _Scope(function, aliases(), parents))
+
+    def walk(node: ast.AST, scope: str, owner: Callable[[], _Scope]) -> Iterator[Site]:
         """Visit *node*, tracking the dotted name and scope of its enclosing def."""
+        if not spans(node, marked):
+            return
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             scope = f"{scope}.{node.name}" if scope else node.name
             if not isinstance(node, ast.ClassDef):
-                owner = _Scope(node, aliases, parents)
+                owner = scoped(node)
         if isinstance(node, ast.Call):
             yield from _locks(node, module, scope, owner)
         for child in ast.iter_child_nodes(node):
             yield from walk(child, scope, owner)
 
-    yield from walk(tree, "", _Scope(None, aliases, parents))
+    yield from walk(tree, "", scoped(None))
 
 
-def _locks(call: ast.Call, module: str, scope: str, owner: _Scope) -> Iterator[Site]:
+def _locks(
+    call: ast.Call, module: str, scope: str, owner: Callable[[], _Scope]
+) -> Iterator[Site]:
     """The exclusive parent lock *call* takes, if any."""
     func = call.func
     if isinstance(func, ast.Attribute) and func.attr == "with_for_update":
@@ -184,13 +211,13 @@ def _locks(call: ast.Call, module: str, scope: str, owner: _Scope) -> Iterator[S
         if _weaker(flags):
             return
         line = func.end_lineno or call.lineno
-        models = owner.models(flags.get("of", func.value), line)
+        models = owner().models(flags.get("of", func.value), line)
     else:
         keyword = next((k for k in call.keywords if k.arg == "with_for_update"), None)
         if keyword is None or not _exclusive(keyword.value):
             return
         line = keyword.lineno
-        models = owner.models(call.args[0], line) if call.args else frozenset()
+        models = owner().models(call.args[0], line) if call.args else frozenset()
     if models:
         yield Site(module, scope, models, line)
 

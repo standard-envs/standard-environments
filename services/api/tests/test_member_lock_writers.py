@@ -262,18 +262,24 @@ def _scan(
     return writes, functions
 
 
-def _services() -> tuple[dict[str, list[int]], dict[str, Any]]:
-    """`_scan` over every module in `ge_api/services`."""
-    writes: dict[str, list[int]] = {}
-    functions: dict[str, Any] = {}
-    for path in sorted(SERVICES.rglob("*.py")):
-        if not _MARKED.search(text := path.read_text()):
-            continue
-        module = ".".join(path.relative_to(SERVICES).with_suffix("").parts)
-        found, defined = _scan(ast.parse(text), module)
-        writes.update(found)
-        functions.update(defined)
-    return writes, functions
+def _module(path: Path) -> str:
+    """The dotted name `_scan` gives the services module at *path*."""
+    return ".".join(path.relative_to(SERVICES).with_suffix("").parts)
+
+
+def _scanned() -> list[str]:
+    """Each services module `_MARKED` finds a write shape in, and each holding a
+    `COVERED` writer; collection runs that regex alone and parses nothing."""
+    paths = sorted(SERVICES.rglob("*.py"))
+    marked = {_module(path) for path in paths if _MARKED.search(path.read_text())}
+    modules = [_module(path) for path in paths]
+    return sorted(
+        marked
+        | {
+            next((m for m in modules if name.startswith(f"{m}.")), name)
+            for name in COVERED
+        }
+    )
 
 
 _ROOTS = ((SERVICES, ""), (SERVICES.parent / "routers", "routers."))
@@ -540,15 +546,18 @@ def _unlocked(
     return sorted(late)
 
 
-def test_every_trigger_source_writer_names_its_lock() -> None:
+@pytest.mark.parametrize("module", _scanned())
+def test_every_trigger_source_writer_names_its_lock(module: str) -> None:
     """Each service write to a member-trigger source table is registered, and a call the
     registry names comes before it in its transaction."""
-    writes, functions = _services()
-    assert set(writes) == set(COVERED)
+    text = SERVICES.joinpath(*module.split(".")).with_suffix(".py").read_text()
+    marked = _MARKED.search(text)
+    writes, functions = _scan(ast.parse(text), module) if marked else ({}, {})
+    assert set(writes) == {name for name in COVERED if name.startswith(f"{module}.")}
     late = {
         name: lines
-        for name, cover in COVERED.items()
-        if cover.isidentifier()
+        for name in writes
+        if (cover := COVERED[name]).isidentifier()
         and (lines := _unlocked(functions[name], cover, writes[name]))
     }
     assert late == {}

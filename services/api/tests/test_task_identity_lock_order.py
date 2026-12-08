@@ -24,9 +24,12 @@ LOOPS = (
 
 
 def _looped_identity_locks(path: Path) -> list[str]:
-    """Each `lock_task_identity` call inside a loop or comprehension in *path*."""
+    """Each `lock_task_identity` call inside a loop or comprehension in *path*; a file
+    without the name is not parsed, as every call matched spells it (Tests rule 9)."""
+    if "lock_task_identity" not in (text := path.read_text()):
+        return []
     found = []
-    for loop in ast.walk(ast.parse(path.read_text(), filename=str(path))):
+    for loop in ast.walk(ast.parse(text, filename=str(path))):
         if not isinstance(loop, LOOPS):
             continue
         for node in ast.walk(loop):
