@@ -47,6 +47,7 @@ from ge_core.metering.payer import (
 )
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
+    GLOBAL_REGION,
     AttemptShape,
     PriceRow,
     estimate_from_rate,
@@ -105,17 +106,22 @@ async def _launch_rates(
     if not has_priced_parts(shape):
         return None, None
     on = started_at.astimezone(BILL_DAY).date()
+    regions = [shape.region]
+    newest_per: list[Any] = [ComputePrice.sku, ComputePrice.source]
+    if shape.external_ip:
+        # An address is priced globally; each region keeps its own row of a SKU.
+        regions.append(GLOBAL_REGION)
+        newest_per.append(ComputePrice.region)
     rows = list(
         await session.scalars(
             sa.select(ComputePrice)
-            .distinct(ComputePrice.sku, ComputePrice.source)
+            .distinct(*newest_per)
             .where(
-                ComputePrice.region.is_not_distinct_from(shape.region),
+                sa.or_(*(ComputePrice.region.is_not_distinct_from(r) for r in regions)),
                 ComputePrice.effective_from <= on,
             )
             .order_by(
-                ComputePrice.sku,
-                ComputePrice.source,
+                *newest_per,
                 ComputePrice.effective_from.desc(),
                 ComputePrice.recorded_at.desc(),
                 ComputePrice.price_id.desc(),
