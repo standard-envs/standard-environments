@@ -97,9 +97,8 @@ def test_the_downgrade_puts_the_earlier_functions_back(
 def test_a_membership_change_queues_its_holders_boards(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Joining or leaving queues, for the drain alone, each family in a slot of the
-    account's own benchmarks that another member has a version of, and each whose
-    runs the account reads and one of which moved to such a version."""
+    """Joining or leaving queues, for the drain alone, the account's own boards and the
+    run counts that another member's version of a task changes."""
     written = re.compile(
         r"CREATE TRIGGER score_refresh_(\w+) AFTER (\w+) ON organization_members"
         r" REFERENCING (.+) FOR EACH STATEMENT EXECUTE FUNCTION"

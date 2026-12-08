@@ -375,7 +375,7 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
     assert "deletion_started_at" not in stmt_sql
 
 
-#: The join to members of the shared organization a run's own version belongs to.
+#: The join from an organization's members to its tasks.
 _MEMBERS = (
     "FROM organization_members JOIN tasks ON tasks.organization_id ="
     " organization_members.organization_id"
@@ -403,8 +403,8 @@ async def test_a_member_is_not_counted_with_a_look_alike_outside() -> None:
 
 @pytest.mark.asyncio
 async def test_members_count_a_run_that_moved_to_their_version() -> None:
-    """A family's candidates, and an account's recounted families, both reach a shared
-    organization's members through a run whose parent ran another version."""
+    """Counting a task's runs, or one account's, includes the members of the shared
+    organization whose version a retry or regrade moved a run onto."""
     session = AsyncMock()
     session.scalars.return_value = _scalars_result([])
     session.execute.return_value = SimpleNamespace(all=list)

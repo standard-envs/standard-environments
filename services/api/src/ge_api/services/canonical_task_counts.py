@@ -289,8 +289,8 @@ def _family_task_ids_select(
 
 
 def _member_run_tasks(*columns: Any) -> sa.Select[Any]:
-    """*columns* of each shared organization's members and its versions that a run on
-    another version was retried or regraded on, which its members alone may count."""
+    """*columns* for each shared organization's members and each of its tasks that a
+    retry or regrade moved a run onto, since membership lets them read that run."""
     run, parent = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
     source = sa.orm.aliased(Trial)
     return (

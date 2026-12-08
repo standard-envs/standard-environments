@@ -259,8 +259,8 @@ BOARD_FAMILIES = (
     " JOIN tasks v ON v.org = t.org AND v.name = t.name"
     " AND v.organization_id = c.organization_id"
     " AND v.contributor_id IS DISTINCT FROM c.user_id"
-    # And each, in a benchmark whose runs the account reads, with a run retried or
-    # regraded on such a version: its stored count includes it only while a member.
+    # And each task with a run retried or regraded on such a version, when the account
+    # reads its benchmark's runs: the stored run count includes it only for a member.
     " UNION SELECT v.org, v.name, NULL::uuid FROM changed c"
     " JOIN organizations o ON o.organization_id = c.organization_id"
     " AND o.kind = 'shared'"
