@@ -807,6 +807,7 @@ def test_run_setup_explains_comparisons_without_live_releases():
     assert "type a cataloged release on the first card" in text
     assert "select the same harness again" in text
     assert "Each comparison card needs a cataloged release" in text
+    assert "On a locked card, Refresh is disabled" in text
     assert (
         "If its release source is unavailable, select Try again beside the version"
         in text

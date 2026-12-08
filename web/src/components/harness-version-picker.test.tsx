@@ -29,6 +29,21 @@ describe("HarnessVersionPicker", () => {
     render(<HarnessVersionPicker harness="codex" versions={versions} value={undefined} onChange={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   });
+
+  it("disables admin refresh on a locked card", async () => {
+    const refresh = vi.spyOn(api, "refreshHarnessReleases").mockResolvedValue();
+    const client = new QueryClient();
+    const { rerender } = render(<QueryClientProvider client={client}><HarnessVersionPicker harness="codex" versions={versions}
+      value={undefined} onChange={vi.fn()} admin devUserId="operator" disabled /></QueryClientProvider>);
+    const button = screen.getByRole("button", { name: "Refresh" });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(refresh).not.toHaveBeenCalled();
+    rerender(<QueryClientProvider client={client}><HarnessVersionPicker harness="codex" versions={versions}
+      value={undefined} onChange={vi.fn()} admin devUserId="operator" /></QueryClientProvider>);
+    expect(button).toBeEnabled();
+    refresh.mockRestore();
+  });
   it.each([
     ["comparison", "Enter a cataloged release for this comparison card."],
   ] as const)(

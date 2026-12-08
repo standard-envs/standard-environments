@@ -18,16 +18,16 @@ function rereadHarness(client: QueryClient, devUserId: string, harness: string) 
 function RetryHarness({ harness, devUserId }: { harness: string; devUserId: string }) {
   const client = useQueryClient();
   return <button type="button" className="rounded-sm border border-accent px-2 py-1 text-xs text-accent"
-    onClick={() => void rereadHarness(client, devUserId, harness)}>Try again</button>;
+    onClick={/** Reread this harness after a feed outage. */ () => void rereadHarness(client, devUserId, harness)}>Try again</button>;
 }
 
 /** Refresh this card even when the fetched release list did not change. */
-function RefreshHarness({ harness, devUserId }: { harness: string; devUserId: string }) {
+function RefreshHarness({ harness, devUserId, disabled }: { harness: string; devUserId: string; disabled: boolean }) {
   const queryClient = useQueryClient();
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
   return <>
-    <button type="button" className="rounded-sm border border-accent px-2 py-1 text-xs text-accent disabled:opacity-50" disabled={refreshing}
+    <button type="button" className="rounded-sm border border-accent px-2 py-1 text-xs text-accent disabled:opacity-50" disabled={disabled || refreshing}
       onClick={/** Refresh this harness and reread its cards. */ async () => {
         setRefreshing(true);
         setRefreshError(null);
@@ -142,7 +142,7 @@ export function HarnessVersionPicker({
         </span>
       ) : null}
       {retryable && !disabled && devUserId ? <RetryHarness harness={harness} devUserId={devUserId} /> : null}
-      {admin && devUserId ? <RefreshHarness harness={harness} devUserId={devUserId} /> : null}
+      {admin && devUserId ? <RefreshHarness harness={harness} devUserId={devUserId} disabled={disabled} /> : null}
       {synced ? (
         <span className="font-mono text-[10px] text-faint">
           releases as of {synced}

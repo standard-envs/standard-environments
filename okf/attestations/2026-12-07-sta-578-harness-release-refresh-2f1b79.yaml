@@ -229,3 +229,10 @@
   status: pass
   method: "Read version-specific roster and card error handling against useVersionFallbackRows, AgentSelector and HarnessVersionPicker; other sections were not reread."
   details: "A 503 on an unlocked card offers Try again to reread that harness without changing its version."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T03:31:04.225666Z"
+  kind: reread
+  status: pass
+  method: "Read the locked version-card controls against AgentSelector and HarnessVersionPicker; other sections were not reread."
+  details: "An admin cannot refresh a locked version card."
