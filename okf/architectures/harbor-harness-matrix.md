@@ -454,8 +454,9 @@ build does not constitute a cloud rollout.
 
 GE pinned Harbor 0.28.0 at fork commit `6d793796` (`patched/v0.28.0`, harbor-patches#126,
 STA-377; GE's port is STA-378), moved to `463b2365` (`harbor-patches#127`,
-`F-agent-install-drift`), and now pins `41ce858c4c04a070e1ca73137f81e3fb638b5004` (`patched/v0.28.0`,
-`harbor-patches#128`–`#134`, `F-agent-token-gap` / `STA-521`). [Harbor fork pin history](harbor-fork-pin-history.md)
+`F-agent-install-drift`) and `41ce858c` (`harbor-patches#128`–`#134`, `F-agent-token-gap` / `STA-521`),
+and now pins `1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf` (`harbor-patches#135`, muse-code on tasks with skills
+and an allowlist). [Harbor fork pin history](harbor-fork-pin-history.md)
 holds the error-policy, environment, install-drift, and token-reporting changes (`aider` and
 `mcode` now emit ATIF `trajectory.json` and `AgentContext` usage; `swe-agent`, `hermes`, `vibe`,
 and `openclaw` populate token/cache metrics from `model_stats`, session totals, unified stores,
@@ -985,7 +986,7 @@ Not covered yet: an `XAI_API_KEY` credential kind, a grok judge, and a mid-run r
 
 ## Muse Code (2026-11-20)
 
-Muse Code runs through the `muse` provider row: `meta/` model prefix, credential provider `meta`, and a Meta API key or a `muse login` sign-in. [muse-code-harness.md](muse-code-harness.md) holds the credential routing, the stored model list, the launch options and the unpinned installer.
+Muse Code runs through the `muse` provider row: `meta/` model prefix, credential provider `meta`, and a Meta API key or a `muse login` sign-in. [muse-code-harness.md](muse-code-harness.md) holds the credential routing, the stored model list, the launch options, tasks with skills and the unpinned install.
 
 ## The effort control reads the own-key route's listing (2026-11-11)
 

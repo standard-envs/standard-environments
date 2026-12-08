@@ -98,3 +98,45 @@ pr = 125
 patch = "budget-errors-graded"
 why = "a host-process agent's ContextLengthExceededError or OutputLengthExceededError ended a one-machine trial void instead of graded"
 proof = "tests/unit/test_single_step_trial.py"
+
+[38dad4d9f87e8d3db31790c58fd02224c89a5c62]
+pr = 128
+patch = "agent-token-reporting"
+why = "swe-agent, hermes, mcode, vibe, aider and openclaw runs recorded no tokens, or no trajectory, though their logs held them"
+proof = "tests/unit/agents/installed/test_swe_agent.py"
+
+[3b5881a75c197560481ae4af0e72b0d53b9b97dd]
+pr = 132
+patch = "litellm-production-mode"
+why = "importing LiteLLM in its DEV mode loaded a .env nobody named into Harbor's process"
+proof = "tests/unit/cli/test_cli_dotenv_isolation.py"
+
+[bc392f4581d354b141a98b6e3296936b9284a1fe]
+pr = 131
+patch = "claude-code-unknown-cost"
+why = "a Claude Code run whose per-model totals had no price recorded no cost even when its priced steps covered exactly those totals"
+proof = "tests/unit/agents/installed/test_claude_code_trajectory.py"
+
+[a3e9a8906123d94fc74767056f83024b5ca57f5c]
+pr = 133
+patch = "claude-code-unknown-cost"
+why = "a resumed Claude Code run missing an earlier call was priced as the new step minus the previous session, a negative cost"
+proof = "tests/unit/agents/installed/test_claude_code_metrics.py"
+
+[12e03d30f4d16e198d846161a15f5b10f3fb1c29]
+pr = 129
+patch = "egress-policy-fatal"
+why = "a trial went on to grading after its network policy could not be applied or restored; it now ends as EgressPolicyFatalError with no reward"
+proof = "tests/unit/trial/test_network_policy.py"
+
+[228d954c7cd484244022dfde18d3189560e267da]
+pr = 130
+patch = "confine-container-writable-host-writes"
+why = "host writes into container-writable log folders followed links a task could plant"
+proof = "tests/unit/utils/test_path_safety_writes.py"
+
+[41ce858c4c04a070e1ca73137f81e3fb638b5004]
+pr = 134
+patch = "confine-container-writable-host-reads"
+why = "host reads of container-writable logs and verifier outputs followed links a task could plant"
+proof = "tests/unit/utils/test_path_safety_reads.py"
