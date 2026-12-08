@@ -47,6 +47,26 @@ CAPABILITIES_LOGGER = "ge_api.services.capabilities"
 SLOW_LOGGER = "uvicorn.error.ge_api.performance"
 
 
+async def test_harness_syncs_stop_before_api_engine(
+    lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Shared refreshes stop before the API disposes its engine."""
+    events: list[str] = []
+    monkeypatch.setattr(
+        main_module,
+        "cancel_inflight_harness_syncs",
+        AsyncMock(side_effect=lambda: events.append("sync stopped")),
+    )
+    monkeypatch.setattr(
+        main_module,
+        "dispose_engine",
+        AsyncMock(side_effect=lambda: events.append("engine disposed")),
+    )
+    async with lifespan(create_app(ApiSettings())):
+        pass
+    assert events == ["sync stopped", "engine disposed"]
+
+
 class RecordingGcsStorage:
     """Stands in for the real GCS adapter, which needs credentials to build."""
 

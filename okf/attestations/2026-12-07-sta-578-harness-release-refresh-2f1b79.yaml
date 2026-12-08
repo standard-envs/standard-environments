@@ -166,3 +166,17 @@
   status: pass
   method: "Read the launch attribution passage against the five launch routes, refuse_key_organization and test_launch_organization; other sections were not checked against their code."
   details: "The organization test fixture now supplies cataloged releases and asserts API-key refusal precedes catalog reads."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:39:56.042413Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh and 422 passages against refresh_missing_picks, _shared_sync, API and worker shutdown, and their focused tests; other passages were not checked."
+  details: "Clarify which picks refresh, and cancel and await shared syncs before shutdown disposes the engine."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:39:56.042413Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh and 422 passages against refresh_missing_picks, _shared_sync, API and worker shutdown, and their focused tests; other passages were not checked."
+  details: "Clarify which picks refresh, and cancel and await shared syncs before shutdown disposes the engine."

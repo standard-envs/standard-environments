@@ -319,6 +319,8 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    # Review finding shown invalid (2026-12-07): authenticated roster reads can
+    # already refresh a pick; launch refresh must finish before any locks or writes.
     await refresh_missing_picks(
         session,
         [body.harness_versions],

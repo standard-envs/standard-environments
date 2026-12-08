@@ -41,7 +41,10 @@ from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
 )
-from ge_api.services.harness_releases import HarnessCatalogUnavailable
+from ge_api.services.harness_releases import (
+    HarnessCatalogUnavailable,
+    cancel_inflight_harness_syncs,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
@@ -289,12 +292,14 @@ async def _sync_harness_releases_at_start(
         try:
             changed = await service.sync_harness_releases(pending)
         except Exception as exc:  # noqa: BLE001 -- retried only on failure
-            if isinstance(exc, HarnessCatalogUnavailable) and exc.failed:
-                pending = exc.failed
+            failed = exc.failed if isinstance(exc, HarnessCatalogUnavailable) else ()
+            if failed:
+                pending = failed
             delay = _backoff_delay(attempt)
             logger.warning(
-                "harness release sync failed type=%s; retrying in %ss",
+                "harness release sync failed type=%s failed=%s; retrying in %ss",
                 type(exc).__name__,
+                failed,
                 delay,
             )
             await sleep(delay)
@@ -1063,6 +1068,7 @@ async def serve(settings: WorkerSettings) -> None:
         set_round_registry_starter(None)
         if not listener.closed:
             await listener.close()
+        await cancel_inflight_harness_syncs()
         await service.close()
         # The start pass and every background start end before the engine does.
         await stop_beside()

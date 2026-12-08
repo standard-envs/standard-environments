@@ -241,6 +241,14 @@ async def _sync_one(
 _inflight: dict[tuple[Any, str], asyncio.Task[HarnessSyncOutcome]] = {}
 
 
+async def cancel_inflight_harness_syncs() -> None:
+    """Stop shared downloads before the process disposes its database engine."""
+    tasks = tuple(_inflight.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def _shared_sync(
     sessions: async_sessionmaker[AsyncSession],
     row: HarnessRelease,

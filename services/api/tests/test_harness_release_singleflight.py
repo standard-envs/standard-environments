@@ -61,10 +61,46 @@ async def test_request_connection_is_released_before_refresh(
         """Check the request session at the refresh boundary."""
         session.commit.assert_awaited_once()
 
-    monkeypatch.setattr(harness_releases, "refresh_harness_on_miss", refresh)
+    refresh_mock = AsyncMock(side_effect=refresh)
+    monkeypatch.setattr(harness_releases, "refresh_harness_on_miss", refresh_mock)
     await harness_releases.refresh_missing_picks(
         session, [{"codex": "0.999.0"}], enabled=True
     )
+    refresh_mock.assert_awaited_once_with(session, "codex")
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancels_and_awaits_orphaned_sync(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled waiter leaves no sync running past engine shutdown."""
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    async def sync_one(*_args, **_kwargs):
+        """Block until shutdown cancels the download."""
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    monkeypatch.setattr(harness_releases, "_sync_one", sync_one)
+    waiter = asyncio.create_task(
+        harness_releases.sync_harness_releases(lambda: None, harnesses=("codex",))
+    )
+    await started.wait()
+    waiter.cancel()
+    await asyncio.gather(waiter, return_exceptions=True)
+    assert not stopped.is_set()
+    try:
+        await harness_releases.cancel_inflight_harness_syncs()
+    finally:
+        tasks = list(harness_releases._inflight.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert stopped.is_set()
+    assert not harness_releases._inflight
 
 
 @pytest.mark.asyncio

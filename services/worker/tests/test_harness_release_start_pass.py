@@ -3,6 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, call
 
+import pytest
+
 from ge_api.services.harness_releases import (
     HarnessCatalogUnavailable,
     HarnessSyncOutcome,
@@ -11,7 +13,9 @@ from ge_api.services.harness_releases import (
 from ge_worker import main
 
 
-async def test_start_retries_only_failed_harnesses() -> None:
+async def test_start_retries_only_failed_harnesses(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """A good registry is not fetched again when another is unavailable."""
     report = HarnessSyncReport(
         (
@@ -26,3 +30,4 @@ async def test_start_retries_only_failed_harnesses() -> None:
     )
     assert sync.await_args_list == [call(None), call(("claude-code",))]
     sleep.assert_awaited_once_with(5)
+    assert "claude-code" in caplog.text

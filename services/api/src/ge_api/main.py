@@ -146,6 +146,7 @@ from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
 )
+from ge_api.services.harness_releases import cancel_inflight_harness_syncs
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import (
     LANE_READINESS_SUBJECT,
@@ -479,6 +480,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
                 if first_error is not None:
                     raise first_error
             finally:
+                await cancel_inflight_harness_syncs()
                 await dispose_engine()
 
 
