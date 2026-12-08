@@ -3532,3 +3532,154 @@ def test_legacy_paths_run_on_the_current_trees_venv(
 
     assert log.read_text().split() == [f"{tree.resolve()}/.venv", str(tree.resolve())]
     assert os.environ["UV_PROJECT_ENVIRONMENT"] == str(tmp_path / "elsewhere" / ".venv")
+
+
+def _capture_test_targets(
+    monkeypatch: pytest.MonkeyPatch, paths: list[str]
+) -> list[str]:
+    """Execute only the selector and record the actual bounded-suite targets."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr(gate, "run_bounded_suite", calls.append)
+    monkeypatch.setattr(gate, "install_polling_parser", lambda targets: None)
+    gate.execute(paths, lint_python=False)
+    return [path for call in calls for path in call]
+
+
+@pytest.mark.parametrize(
+    "mode", ["surfaces", "execute", "evidence"], ids=["surfaces", "execute", "evidence"]
+)
+def test_changed_test_module_selects_its_importers(tmp_path, monkeypatch, mode):
+    """The STA-649 reader still runs when the test module it imports changes."""
+    source = "packages/ge-core/tests/test_gcp_batch_runner_live.py"
+    reader = "packages/ge-core/tests/test_batch_phase_events.py"
+    helper = "packages/ge-core/tests/phase_helpers.py"
+    transitive = "packages/ge-core/tests/test_phase_helpers.py"
+    files = {
+        source: "def replacement(): pass\n",
+        reader: "from test_gcp_batch_runner_live import _fake_live_harbor\n",
+        helper: "from test_batch_phase_events import run_event\n",
+        transitive: "from phase_helpers import run_event\n",
+        "packages/ge-core/tests/test_unrelated.py": (
+            "# test_gcp_batch_runner_live is a different test\n"
+            'MESSAGE = "test_gcp_batch_runner_live"\n'
+        ),
+        "services/api/tests/test_gcp_batch_runner_live.py": "VALUE = 0\n",
+        "services/api/tests/test_other_reader.py": (
+            "from test_gcp_batch_runner_live import VALUE\n"
+        ),
+    }
+    _fixture(
+        monkeypatch, tmp_path, files, before={source: "def _fake_live_harbor(): pass\n"}
+    )
+    expected = {reader, transitive}
+    if mode == "surfaces":
+        roots, web, unknown = gate.touched_surfaces([source], base="base")
+        assert set(roots) == expected and not web and not unknown
+    elif mode == "execute":
+        assert set(_capture_test_targets(monkeypatch, [source])) == expected | {source}
+    else:
+
+        def pushed(sha):
+            """The requested head is the synthetic tree, not the base."""
+            assert sha == "pushed"
+            return nullcontext(tmp_path)
+
+        monkeypatch.setattr(gate, "_pushed_tree", pushed)
+        monkeypatch.setattr(gate, "project_environment", lambda tree: nullcontext({}))
+        group = gate.PushedGroup("pushed", [source], "base", (("M", source),))
+        assert set(gate.selected_tests_for_head([group], "pushed")) == expected | {
+            source
+        }
+
+
+@pytest.mark.parametrize(
+    "source,import_line",
+    [
+        (
+            "cli/tests/test_compile_graph.py",
+            "from cli.tests.test_compile_graph import helper",
+        ),
+        (
+            "packages/ge-core/tests/fixtures/test_probe.py",
+            "from fixtures.test_probe import helper",
+        ),
+    ],
+    ids=["qualified", "test-root-relative"],
+)
+def test_changed_test_module_preserves_qualified_imports(
+    tmp_path, monkeypatch, source, import_line
+):
+    """A test's qualified imports select the same runnable reader as bare imports."""
+    root = gate.python_test_root(source)
+    reader = f"{root}/test_reader.py"
+    unrelated = f"{root}/test_unrelated.py"
+    files = {
+        source: "def helper(): pass\n",
+        reader: import_line + "\n",
+        unrelated: "import json\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate.touched_surfaces([source])[0] == [reader]
+    assert set(_capture_test_targets(monkeypatch, [source])) == {source, reader}
+
+
+@pytest.mark.parametrize("renamed", [False, True], ids=["deleted", "renamed"])
+def test_removed_test_module_selects_surviving_old_name_importers(
+    tmp_path, monkeypatch, renamed
+):
+    """A missing test file's old-name import can still break collection."""
+    source = "packages/ge-core/tests/test_removed.py"
+    reader = "packages/ge-core/tests/test_reader.py"
+    moved = "packages/ge-core/tests/test_moved.py"
+    moved_reader = "packages/ge-core/tests/test_moved_reader.py"
+    files = {
+        reader: "from test_removed import helper\n",
+        "packages/ge-core/tests/test_other.py": "import json\n",
+        "services/api/tests/test_other_reader.py": "from test_removed import helper\n",
+    }
+    if renamed:
+        files[moved] = "def helper(): pass\n"
+        files[moved_reader] = "from test_moved import helper\n"
+    _fixture(monkeypatch, tmp_path, files, before={source: "def helper(): pass\n"})
+    paths = [source, moved] if renamed else [source]
+    changes = (("R100", source, moved),) if renamed else (("D", source),)
+    expected = {reader, moved_reader} if renamed else {reader}
+    roots, web, unknown = gate.touched_surfaces(paths, changes=changes, base="base")
+    assert set(roots) == expected and not web and not unknown
+    assert set(_capture_test_targets(monkeypatch, paths)) == expected | (
+        {moved} if renamed else set()
+    )
+
+
+def test_changed_unimported_runnable_test_does_not_select_its_suite(
+    tmp_path, monkeypatch
+):
+    """An isolated runnable test still selects itself, never the whole root."""
+    source = "services/api/tests/test_one.py"
+    other = "services/api/tests/test_other.py"
+    _fixture(
+        monkeypatch,
+        tmp_path,
+        {source: "def test_one(): pass\n", other: "def test_other(): pass\n"},
+    )
+    assert gate.touched_surfaces([source])[0] == []
+    assert _capture_test_targets(monkeypatch, [source]) == [source]
+
+
+def test_changed_test_module_selects_package_relative_reader(tmp_path, monkeypatch):
+    """A sibling imported through a Python package is still a test reader."""
+    root = "packages/ge-core/tests/examples"
+    source = f"{root}/test_probe.py"
+    reader = f"{root}/test_reader.py"
+    decoy = "packages/ge-core/tests/other/test_probe.py"
+    files = {
+        f"{root}/__init__.py": "",
+        source: "def helper(): pass\n",
+        reader: "from .test_probe import helper\n",
+        f"{root}/test_other.py": "import json\n",
+        decoy: "def helper(): pass\n",
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate.touched_surfaces([source])[0] == [reader]
+    assert set(_capture_test_targets(monkeypatch, [source])) == {source, reader}
+    assert gate.touched_surfaces([decoy])[0] == []

@@ -557,6 +557,12 @@ collection cannot fail on a test that imports another suite's module, as the wor
 from #2920 until 2026-11-29. `services/worker/tests/test_suite_sibling_imports.py` reads every
 testpath's imports, function-local ones included, and its `SHARED_GUARD_INPUTS` row selects it for
 a service test or `pyproject.toml` change, not a package or cli test, which would add a worker lane. Helpers both suites use live in `ge_api.testing`.
+
+A changed runnable Python test module also selects the runnable tests importing it
+(STA-668), through test helpers and other tests, with the same-root bare and qualified
+names resolved by the cached import graph. Deletion and rename keep surviving old-name
+readers; a module with no importer selects no additional suite. The same rule supplies
+the gate's execution targets and pushed-head test evidence.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no
