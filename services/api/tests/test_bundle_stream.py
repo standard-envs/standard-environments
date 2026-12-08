@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import io
 import os
@@ -9,6 +10,7 @@ import queue
 import tarfile
 import threading
 import tracemalloc
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -110,7 +112,9 @@ async def test_a_large_world_streams_in_bounded_memory(tmp_path) -> None:
         for _ in range(40):
             handle.write(os.urandom(MIB))
     archive = tmp_path / "bundle.tar.gz"
-    with tarfile.open(archive, mode="w:gz") as tar:
+    # Random bytes do not compress: stored gzip blocks keep the archive 40 MiB and the
+    # stream still inflates it, without the compressor's second of work.
+    with tarfile.open(archive, mode="w:gz", compresslevel=0) as tar:
         tar.add(root, arcname=".")
     storage = LocalFileStorage(tmp_path / "cas")
     expected = await LocalFileStorage(tmp_path / "expected").put_dir_layered(root)
@@ -483,25 +487,79 @@ async def test_without_an_entry_file_the_tree_is_kept_as_uploaded(tmp_path) -> N
     ]
 
 
+#: The source folder holding the `ge_api` package.
+_SOURCE = Path(bundle_stream.__file__).parents[2]
+
+
+def _module_path(name: str) -> Path | None:
+    """The file `ge_api` module *name* runs from, or None when it is not one."""
+    base = _SOURCE.joinpath(*name.split("."))
+    for path in (base.with_suffix(".py"), base / "__init__.py"):
+        if path.is_file():
+            return path
+    return None
+
+
+def _runs_at_import(body: list[ast.stmt]) -> Iterator[ast.stmt]:
+    """Each statement of *body* that runs when its module is imported: every branch of
+    an `if`, `try` or `with` and a class body, never a function or `TYPE_CHECKING`."""
+    for node in body:
+        yield node
+        if isinstance(node, ast.If):
+            checking = ast.unparse(node.test) in {
+                "TYPE_CHECKING",
+                "typing.TYPE_CHECKING",
+            }
+            yield from _runs_at_import(node.orelse if checking else node.body)
+            if not checking:
+                yield from _runs_at_import(node.orelse)
+        elif isinstance(node, ast.Try | ast.TryStar):
+            for block in (node.body, node.orelse, node.finalbody):
+                yield from _runs_at_import(block)
+            for handler in node.handlers:
+                yield from _runs_at_import(handler.body)
+        elif isinstance(node, ast.With | ast.ClassDef):
+            yield from _runs_at_import(node.body)
+
+
+def _imported_by(name: str) -> set[str]:
+    """Every `ge_api` module importing *name* loads, read from source: the imports each
+    module and its packages run at import, followed through."""
+    seen: set[str] = set()
+    pending = [name]
+    while pending:
+        current = pending.pop()
+        parts = current.split(".")
+        for size in range(1, len(parts) + 1):
+            module = ".".join(parts[:size])
+            path = _module_path(module)
+            if module in seen or path is None:
+                continue
+            seen.add(module)
+            package = (
+                module if path.name == "__init__.py" else module.rpartition(".")[0]
+            )
+            for node in _runs_at_import(ast.parse(path.read_text()).body):
+                if isinstance(node, ast.Import):
+                    pending += [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    anchor = package.split(".")[
+                        : len(package.split(".")) - node.level + 1
+                    ]
+                    base = ".".join(anchor) if node.level else ""
+                    source = ".".join(filter(None, [base, node.module or ""]))
+                    pending.append(source)
+                    pending += [f"{source}.{alias.name}" for alias in node.names]
+    return seen
+
+
 def test_the_upload_stream_does_not_load_authoring() -> None:
     """Authoring calls the upload credential check, so the stream it rests on must not
-    depend back on authoring; a fresh interpreter shows what importing it loads."""
-    import subprocess
-    import sys
+    depend back on authoring; its import graph, read from source, never reaches it."""
+    loaded = _imported_by("ge_api.services.upload_secrets")
 
-    loaded = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys, ge_api.services.upload_secrets; "
-            "print('ge_api.services.authoring' in sys.modules)",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-
-    assert loaded.stdout.strip() == "False", loaded.stderr
+    assert {"ge_api.services.upload_secrets", "ge_api.services.bundle_stream"} <= loaded
+    assert "ge_api.services.authoring" not in loaded
 
 
 class _SlowStore(LocalFileStorage):
