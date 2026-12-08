@@ -24,9 +24,9 @@ from ge_api.db.tables import CanonicalDatasetPublication
 from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, OptionalUser
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
     completion_read,
     judge_override,
+    round_read,
 )
 from ge_api.schemas import (
     AnalyzeBoardQuery,
@@ -526,7 +526,7 @@ async def get_round_completion(
             round_key=round_key,
         )
 
-    return completion_read(await admitted_round_read(plan))
+    return completion_read(await round_read(plan))
 
 
 @router.post(

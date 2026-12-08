@@ -1796,7 +1796,7 @@ groups"); anyone who may edit the benchmark may change it.
 A validated legacy group preview uses the same legacy scorer as an ordinary
 leaderboard read, preserving its source, task selection and version matching.
 Both preview modes score the owner's folded totals (STA-156,
-`okf/architectures/analyze-board.md`), with no admission slot (STA-574).
+`okf/architectures/analyze-board.md`).
 `GET /custom-benchmarks/{id}/leaderboard` accepts `group_id`, `partition_id` and `sort`.
 Each saved group is a `leaderboard_groups` row: `kind` is `benchmark`,
 `custom_benchmark_id` names the benchmark, `position` is its place in the list, and the
@@ -1949,7 +1949,7 @@ replay a plain run it also pools; with none left it refuses as an overlay to upl
 Another user's owner-only trials are also left out of source choice, the replay document and the retired-lane message (`trial_evidence_allowed`), on `GET /custom-benchmarks/{id}/leaderboard/completion` and `GET /{custom-benchmarks|datasets}/{id}/leaderboard/model-groups/completion`, for Docker, GKE, GCP Batch and a retired lane alike. It
 handles the judge and regrades alike (a private round regrades only a trial one of this
 benchmark's run groups ran, since only those count on its leaderboard), and answers within 30 seconds
-(`routers/round_completion_http.py`), with no admission slot (STA-574). It leaves out a task the caller's own
+(`routers/round_completion_http.py`). It leaves out a task the caller's own
 completion is still running when that completion fills this row (`_launches_round_model`).
 On Docker, GKE and GCP Batch, when a retained trial records an agent-phase failure,
 round completion plans a new agent run instead of regrading that output, even if the
@@ -2234,7 +2234,7 @@ identifies task rules, not a run. Group IDs and private evidence remain filtered
 The benchmark owner retains access to comparison snapshots after source deletion;
 peer admins still need a visible source reference. Settings hide an unreadable saved
 source ID and require choosing a replacement. All-current mode may save an empty task set.
-Settings reads/writes have no admission slot (STA-574) or deadline (since 2026-10-27);
+Settings reads/writes have no deadline (since 2026-10-27);
 task choices use the same SQL reads. Settings list group headers and counts,
 loading tasks only for the saved source and the group requested with
 `source_group_id`. PUT rechecks that group against `source_version`. A deleted or
@@ -2252,9 +2252,8 @@ Choosing Current uses the saved source and version mode, and an out-of-range pag
 its Previous action. A run group seen settling after the page's first answer cancels
 in-flight member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
-Leaderboard reads hold no admission slot (`leaderboard_admission.py` removed, STA-574) and
-have no deadline (until 2026-10-27 a ten-second one returned 503 with Retry-After: 1).
-Round completion keeps its 30-second deadline.
+Leaderboard reads have no deadline (until 2026-10-27 a ten-second one returned 503 with
+Retry-After: 1). Round completion keeps its 30-second deadline.
 A saved group's read (`group_id` named, no `revision`) answers from the page its last
 board refresh stored (`analyze_group_stats.page`, see `analyze-board.md`): one row read
 plus the viewer check, sorted and cut in Python with `sort_rows`, so it no longer waits

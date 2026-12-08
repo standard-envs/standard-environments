@@ -393,6 +393,9 @@ async def read_leaderboard(
         limit=limit,
     ):
         return stored
+    # Review finding (nothing bounds concurrent live reads) stands as decided: Code
+    # rule 12 takes no cap without an incident, and production queued none of 38
+    # leaderboard reads, 2026-12-04 to 12-08.
     return await benchmark_leaderboard(
         session,
         benchmark,

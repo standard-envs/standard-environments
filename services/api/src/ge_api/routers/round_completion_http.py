@@ -31,7 +31,7 @@ from ge_api.services.round_completion import (
 ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 
 
-#: What `admitted_round_read` answers besides success, for each completion route's docs.
+#: What `round_read` answers besides success, for each completion route's docs.
 ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
     409: {
         "description": "The round is complete, moved or refused (object for a judge"
@@ -41,7 +41,7 @@ ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
 }
 
 
-async def admitted_round_read[ResultT](
+async def round_read[ResultT](
     read: Callable[[], Awaitable[ResultT]],
 ) -> ResultT:
     """Run `read` under the completion deadline, answering a refusal with 409 and a

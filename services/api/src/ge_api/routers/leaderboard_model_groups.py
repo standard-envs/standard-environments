@@ -20,9 +20,9 @@ from ge_api.leaderboard_model_schemas import (
 from ge_api.routers.custom_benchmarks import http_error
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
     completion_read,
     judge_override,
+    round_read,
 )
 from ge_api.schemas import DatasetLeaderboardProgressRead, RoundCompletionRead
 from ge_api.services.benchmark_access import benchmark_access, may_launch
@@ -397,7 +397,7 @@ async def _round_gap_read(
         return found.progress
 
     try:
-        return await admitted_round_read(gap)
+        return await round_read(gap)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -450,7 +450,7 @@ async def _completion_read(
         )
 
     try:
-        return completion_read(await admitted_round_read(plan))
+        return completion_read(await round_read(plan))
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 

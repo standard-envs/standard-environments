@@ -1118,8 +1118,6 @@ Community leaderboards materialize retry ancestry, root ordering and attempt
 counts once per query. These intermediate results live only for the statement;
 they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
-Leaderboard and dataset group reads hold no admission slot and record no queue wait time
-(`leaderboard_admission.py` and `queue_ms` removed, STA-574).
 
 **Stored dataset rounds (2026-11-23).** `build_dataset_rounds`
 (`services/stored_dataset_rounds.py`) scores a dataset's rounds in one statement and writes

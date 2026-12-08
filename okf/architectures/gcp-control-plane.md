@@ -387,7 +387,7 @@ without waiting for the first API request to configure trust.
 
 API responses expose `Server-Timing` for time to headers (`api`), driver execution
 (`db`), connection acquisition (`db_connect`) and authentication (`auth`),
-including unhandled 500 responses (`queue` / `queue_ms` removed with `leaderboard_admission.py`, STA-574).
+including unhandled 500 responses.
 Timing wraps the full FastAPI middleware stack. Authentication time includes its SQL and
 connection acquisition. The production pool measures each acquisition attempt, including
 the wait, pre-ping and connection creation when applicable. An attempt that times out

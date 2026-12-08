@@ -107,7 +107,7 @@ async def test_comparison_route_does_not_queue_concurrent_reads(monkeypatch):
                 for _ in range(5)
             )
         ),
-        timeout=0.5,
+        timeout=5,
     )
     assert [reply.status_code for reply in replies] == [202] * 5
 

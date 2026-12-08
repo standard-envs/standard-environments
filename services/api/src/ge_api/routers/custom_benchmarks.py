@@ -37,9 +37,9 @@ from ge_api.routers.follow_origin_http import (
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
     completion_read,
     judge_override,
+    round_read,
 )
 from ge_api.schemas import (
     AnalyzeBoardQuery,
@@ -921,7 +921,7 @@ async def read_private_round_gap(
         return found.progress
 
     try:
-        return await admitted_round_read(gap)
+        return await round_read(gap)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 
@@ -978,7 +978,7 @@ async def read_private_round_completion(
         )
 
     try:
-        return completion_read(await admitted_round_read(plan))
+        return completion_read(await round_read(plan))
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
 

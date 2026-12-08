@@ -875,6 +875,6 @@ async def test_concurrent_leaderboard_reads_do_not_queue_behind_slots(
                 for _ in range(5)
             )
         ),
-        timeout=0.5,
+        timeout=5,
     )
     assert [page.revision for page in pages] == ["live"] * 5

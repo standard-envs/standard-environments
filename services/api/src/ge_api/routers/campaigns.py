@@ -22,7 +22,7 @@ from ge_api.deps import (
 )
 from ge_api.routers.round_completion_http import (
     ROUND_COMPLETION_ERRORS,
-    admitted_round_read,
+    round_read,
 )
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
@@ -153,7 +153,7 @@ async def start_campaign_route(
         if (round_ref := body.round) is None:
             return None
         source = TaskSource(body.dataset_id, body.custom_benchmark_id)
-        return await admitted_round_read(
+        return await round_read(
             lambda: convertible_round(
                 session, principal, source, round_ref, page_size=settings.max_page_size
             ),
