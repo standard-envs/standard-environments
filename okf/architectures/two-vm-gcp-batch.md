@@ -56,6 +56,7 @@ verified:
 stale_after: "2027-08-29"
 covers:
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
+  - "packages/ge-core/tests/test_gcp_batch_runner_live.py"
   - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
@@ -844,6 +845,8 @@ A queued job's digest was `:main` at launch, so only ten rebuilds within its pla
 budget could age it out; the KEEP rule's note in `main.tf` records why that cannot happen.
 
 ## Live publication from the agent VM (414)
+
+`test_gcp_batch_runner_live.py` now uses a receipt-driven fake Harbor runner and event-backed filesystem observers rather than launching a subprocess. The tests retain the real phase and live publication logic, checking the scrubbed named objects and unsealed phase tree, grader silence, worker join and final relay/cleanup order on errors and cancellation. The mocked tests do not establish subprocess or native watcher behavior.
 
 The agent-phase VM no longer waits silently for Harbor to exit. `run_phase`
 starts `VmLivePublication` (`ge_core.live.vm`) beside the Harbor process. It
