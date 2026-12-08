@@ -24,7 +24,6 @@ async def test_job_refreshes_only_selected_harness(
 
     monkeypatch.setattr(jobs, "ModelAdmission", stop_after_refresh)
     body = SimpleNamespace(
-        organization_id=None,
         targets=None,
         agents=["codex"],
         harness_versions={"codex": "0.999.0", "gemini-cli": "0.999.0"},
@@ -42,7 +41,6 @@ async def test_job_refreshes_only_selected_harness(
             body=body,
             image_publisher=None,
             image_liveness=None,
-            by_api_key=False,
         )
     refresh.assert_awaited_once_with(session, "codex")
     with pytest.raises(harness_releases.HarnessVersionRefused, match="does not run"):
