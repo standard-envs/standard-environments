@@ -292,6 +292,31 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
     assert params["charge_micros_per_second"] == Decimal("1120")
 
 
+async def test_record_launch_fixes_a_public_address_into_both_rates() -> None:
+    """A launch with an address adds its global hourly row ($0.005, 1.389 µ$/s) to the
+    cost and the charge; the same launch without one keeps 560 µ$/s."""
+    markup = ComputeMarkup(
+        markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG
+    )
+    address = _price_orm(
+        "External IP Charge on a Standard VM",
+        "hour",
+        "0.005",
+        "global",
+        PriceSource.CATALOG,
+    )
+    session = _FakeSession(prices=[*BASE_PRICES, address], markup=markup)
+    await record_launch(session, _batch_launch(external_ip=True))  # type: ignore[arg-type]
+    await record_launch(session, _batch_launch(attempt_key="ge-job-plain"))  # type: ignore[arg-type]
+
+    (_, _, held), (_, _, plain) = session.inserts
+    assert abs(held["cost_micros_per_second"] - Decimal(560) - Decimal(5000) / 3600) < (
+        Decimal("1e-20")
+    )
+    assert held["charge_micros_per_second"] == held["cost_micros_per_second"] * 2
+    assert plain["cost_micros_per_second"] == Decimal("560")
+
+
 async def test_record_launch_skips_existing_key_and_uses_distinct_on_sku() -> None:
     """Duplicate launches skip price reads; new launches select DISTINCT ON sku."""
     existing = _attempt_orm(cost_rate=Decimal("560"))

@@ -5061,6 +5061,7 @@ def _launch_record(
         boot_disk_gib=request.boot_disk_gb,
         gpu_type=gpu.gpu_type if gpu else None,
         gpu_count=gpu.gpus if gpu else 0,
+        external_ip=request.external_ip,
     )
 
 

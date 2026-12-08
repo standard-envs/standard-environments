@@ -130,7 +130,20 @@ RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` r
 effect when it started (`rate_micros`), choosing by `PRICE_SOURCE_PRECEDENCE`
 (`catalog` before `bill_export` since 2026-12-04, STA-66: a `catalog` row (Google's list price) prices its
 part even when a `bill_export` row is newer, and `bill_export` rows price SKUs the list lacks); a part with no row leaves the attempt unpriced, never partly
-priced. `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
+priced, except the public address. A Batch VM launched with one (`external_ip` on `LaunchRecord`,
+`JobShape` and `Launch`, set from the job request's `GcpBatchSettings.external_ip`; STA-66) adds one
+more part, one address for the VM's whole run, priced under `ADDRESS_SKU` ("External IP Charge on a
+Standard VM", $0.005 an hour) or `SPOT_ADDRESS_SKU` ("External IP Charge on a Spot Preemptible VM",
+$0.0025). The Catalog lists both for the region `global`, not per region (read 2026-12-08), so that
+part carries `GLOBAL_REGION` and is matched on it, while every other part still matches its shape's
+region. The address is the one optional part: with no price row (the daily sync stores it, since
+`part_of` names the SKUs `address`) the attempt is priced without it, and a missing core, RAM, disk
+or GPU price still leaves it unpriced. The estimate charges the list price and does not pass on the
+Catalog's first 744 free hours a month. Left out, each with its reason: Cloud Run lanes (no VM),
+review runners (platform cost class, not attempts), `usage_backfill` history (no record of an address)
+and `write_estimates` for attempts priced late (the attempt row has no address column). A Batch job
+is one task on one VM (`task_count=1`), so the address is charged once per attempt.
+`SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
 
@@ -284,7 +297,8 @@ shapes priced late, `write_estimates`; append-only estimate rows written before 
 Compute Engine minimum landed are kept as written), bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
-each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk` or `other`. A
+each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk`, `address` (page label
+"Public address") or `other`. No attempt records an address part, so those lines split by machine size as `other` ones do. A
 part's dollars go to the attempts that used it, weighted by GPU-seconds of that model or by
 vCPU-, GiB- or disk-GiB-seconds. A part no attempt used, and `other`, are split by seconds
 weighted by machine size. Each allocated row records its part, and a billed row takes its

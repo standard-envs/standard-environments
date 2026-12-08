@@ -4,6 +4,7 @@ with the image read from the recorded Cloud Run job template (2026-10-11)."""
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -308,6 +309,24 @@ async def test_the_usage_record_names_the_batch_lane_machine_and_disk() -> None:
         "e2-standard-4",
         50,
     )
+
+
+async def test_the_usage_record_names_the_vms_public_address() -> None:
+    """The record carries the shape's address setting, the one the job request gets."""
+    recorded: list[JobShape] = []
+
+    async def record(shape: JobShape) -> None:
+        """Keep the shape the adapter records."""
+        recorded.append(shape)
+
+    for external_ip in (False, True):
+        jobs = BatchPluginJobs(
+            batch=FakeBatch(),
+            images=_Images(),
+            shape=replace(SHAPE, external_ip=external_ip),
+        )
+        await jobs.run({}, timeout_seconds=60, record=record)
+    assert [shape.external_ip for shape in recorded] == [False, True]
 
 
 async def test_an_undeclared_plugin_runs_on_the_lanes_own_floor() -> None:

@@ -106,6 +106,7 @@ class BatchPluginJobs:
                     lane=RunnerEnvironment.GCPBATCH.value,
                     machine_type=machine,
                     boot_disk_gib=s.boot_disk_gb,
+                    external_ip=s.external_ip,
                 )  # fmt: skip
             )
         except Exception:  # noqa: BLE001 -- the usage books never refuse a launch

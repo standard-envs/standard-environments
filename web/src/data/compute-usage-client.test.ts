@@ -6,6 +6,7 @@ import {
   closeUsageMonth,
   fetchUsageAttempts,
   formatMicros,
+  partLabel,
 } from "./compute-usage-client";
 
 /** A minimal fetch Response carrying *payload* as JSON with *status*. */
@@ -14,6 +15,14 @@ function response(payload: unknown, status = 200): Response {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("part labels", () => {
+  it("names the public address instead of calling it Other", () => {
+    expect(partLabel("address")).toBe("Public address");
+    expect(partLabel("gpu:Nvidia L4 GPU")).toBe("GPU · Nvidia L4");
+    expect(partLabel("something-new")).toBe("Other");
+  });
+});
 
 describe("compute usage client", () => {
   it("asks for one feature's page in the sort it names", async () => {

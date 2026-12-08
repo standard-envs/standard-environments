@@ -95,6 +95,7 @@ class Launch:
     source: UsageSource = UsageSource.LIVE
     approximations: tuple[str, ...] = ()
     organization_id: str | None = None
+    external_ip: bool = False
 
 
 async def _launch_rates(
@@ -270,6 +271,7 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
         boot_disk_gib=launch.boot_disk_gib,
         gpu_type=gpu_type,
         gpu_count=gpu_count,
+        external_ip=launch.external_ip,
     )
     cost_rate, charge_rate = await _launch_rates(
         session, attempt_shape, launch.started_at
@@ -574,6 +576,7 @@ class JobUsageMeter:
                     boot_disk_gib=record.boot_disk_gib,
                     gpu_type=record.gpu_type,
                     gpu_count=record.gpu_count,
+                    external_ip=record.external_ip,
                     started_at=self._clock(),
                 ),
             )
@@ -823,6 +826,7 @@ def cloud_run_recorder(
                         vcpus=shape.vcpus,
                         memory_mib=shape.memory_mib,
                         boot_disk_gib=shape.boot_disk_gib,
+                        external_ip=shape.external_ip,
                         started_at=clock(),
                     ),
                 )

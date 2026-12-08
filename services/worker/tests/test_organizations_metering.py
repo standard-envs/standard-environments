@@ -194,6 +194,63 @@ async def test_cloud_run_recorder_forwards_organization_id() -> None:
     assert captured[0].organization_id == ORG
 
 
+async def test_launch_paths_forward_the_vms_public_address() -> None:
+    """The Batch meter and the plugin recorder carry `external_ip` onto the `Launch`."""
+    captured: list[Launch] = []
+
+    async def capture(_session: object, launch: Launch) -> None:
+        """Capture each `Launch` handed to `record_launch`."""
+        captured.append(launch)
+
+    session = MagicMock()
+    session.commit = AsyncMock()
+    session.get = AsyncMock(
+        return_value=SimpleNamespace(
+            submitted_by="alice",
+            organization_id=None,
+            kind="harbor_run",
+            environment="gcpbatch",
+        )
+    )
+    meter = JobUsageMeter(lambda: _SessionCtx(session), clock=lambda: NOW)  # type: ignore[arg-type]
+    recorder = cloud_run_recorder(
+        lambda: _SessionCtx(session),  # type: ignore[arg-type]
+        attempt_key="plugin_run:123",
+        user_id="alice",
+        feature="run-analysis",
+        subject_kind="analysis",
+        subject_id="123",
+        clock=lambda: NOW,
+    )
+    with patch("ge_worker.metering.record_launch", side_effect=capture):
+        for external_ip in (True, False):
+            await meter.launched(
+                LaunchRecord(
+                    job_id=uuid4(),
+                    attempt_key=f"ge-job-agent-{external_ip}",
+                    phase="agent",
+                    attempt=0,
+                    machine_type="n2-standard-4",
+                    region="us-east1",
+                    provisioning_model="STANDARD",
+                    external_ip=external_ip,
+                )
+            )
+            await recorder(
+                JobShape(
+                    "ge-plugin-batch-0a6c",
+                    "us-east1",
+                    None,
+                    None,
+                    lane="gcpbatch",
+                    machine_type="e2-standard-4",
+                    external_ip=external_ip,
+                )
+            )
+
+    assert [launch.external_ip for launch in captured] == [True, True, False, False]
+
+
 async def test_record_close_books_estimate_to_organization_fallback_or_platform() -> (
     None
 ):

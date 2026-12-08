@@ -1,0 +1,7 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-66-c-public-address-charge"
+  at: "2026-12-08T17:12:34.367070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_organizations_metering.py gained one test that external_ip is forwarded onto the Launch. Searched the note for external_ip, public address, LaunchRecord, JobShape, record_launch and pricing: the only match is the metering paragraph (line 262) on organization_id through JobUsageMeter._launched and cloud_run_recorder, which this change leaves as is. The rest of the note was not read."
+  details: "No change to organization handling; the test added covers the address flag on the same forwarders."
