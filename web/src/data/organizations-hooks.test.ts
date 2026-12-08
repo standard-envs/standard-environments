@@ -174,7 +174,7 @@ it("lets go of an expired role change once the replica no longer lists that memb
   expect(hook.result.current.read.data?.members.map(/** Each member's id. */ (each) => each.userId)).toEqual([ME]);
 });
 
-it("keeps an accepted invitation gone until the replica lists the organization and drops the invitation", /** The organization and invitation lists are separate reads. */ async () => {
+it("keeps an accepted invitation gone until the replica lists the organization and drops the invitation, then lets go",/** The organization and invitation lists are separate reads. */ async () => {
   const org = { organizationId: "new", name: "Newco", kind: "shared", createdAt: T0 };
   replica.usable = [];
   replica.received = [{ invitationId: "inv-9", organizationId: "new", email: "me@example.test", role: "member", createdAt: T0, organization: org }];
@@ -186,4 +186,11 @@ it("keeps an accepted invitation gone until the replica lists the organization a
   rerender();
 
   expect(result.current.read.data?.invitations).toEqual([]);
+
+  replica.received = [];
+  rerender();
+  replica.usable = [];
+  rerender();
+
+  expect(result.current.read.data?.organizations).toEqual([]);
 });

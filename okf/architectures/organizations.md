@@ -281,7 +281,7 @@ A create form sits above the cards, and an Invitations to you list with Accept a
 when the viewer's stored email has any. The page offers only what the viewer's role
 permits, and the API still decides each change: a refusal (409, 403, 503) shows its
 `detail` in one red line, a message that several failed list reads and writes share shows once
-there, a card's own failed members read shows on that card, and typed text stays in place. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
+there, a card's own failed members read shows on that card, and typed text stays in place. A create or invite still running keeps its disabled button and its own result when its field is edited or another action runs, and on success its field empties only if it still holds the text that was sent. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
 (its own slug, because `settings-organizations` is still the Task orgs guide), and its
 target keys are `settings-organizations`, `-create`, `-invitations` and `-members`.
 

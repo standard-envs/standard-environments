@@ -11,9 +11,19 @@ import { queryView, useMarkContent } from "@/lib/page-reads";
 
 type Changes = ReturnType<typeof useBillingChanges>;
 
-/** Clears every change's last error, so a refusal never outlives the next action. */
+/** Clears a change's last outcome unless its request is still running, which keeps its button and its result. */
+function resetIdle(change: { isPending: boolean; reset: () => void }) {
+  if (!change.isPending) change.reset();
+}
+
+/** Clears every idle change's last error, so a refusal never outlives the next action. */
 function resetChanges(changes: Changes) {
-  for (const change of Object.values(changes)) change.reset();
+  Object.values(changes).forEach(resetIdle);
+}
+
+/** Empties a field once its write lands, but only while it still holds the text that was sent. */
+function clearIfSent(set: (update: (current: string) => string) => void, sent: string) {
+  return () => set((current) => (current.trim() === sent ? "" : current));
 }
 
 /** The billing organizations the account belongs to: create one, accept invitations, and as an owner manage members. */
@@ -36,14 +46,14 @@ export function Organizations() {
             <span className="text-[10.5px] text-faint">Organization name</span>
             <input
               value={name}
-              onChange={(event) => { setName(event.target.value); changes.create.reset(); }}
+              onChange={(event) => { setName(event.target.value); resetIdle(changes.create); }}
               className="input w-64"
             />
           </label>
           <Button
             variant="primary"
             disabled={!name.trim() || changes.create.isPending}
-            onClick={() => { resetChanges(changes); changes.create.mutate(name.trim(), { onSuccess: () => setName("") }); }}
+            onClick={() => { resetChanges(changes); changes.create.mutate(name.trim(), { onSuccess: clearIfSent(setName, name.trim()) }); }}
           >
             {changes.create.isPending ? "Creating…" : "Create organization"}
           </Button>
@@ -178,7 +188,7 @@ function OrganizationCard({ organization, changes }: {
                 <input
                   type="email"
                   value={email}
-                  onChange={(event) => { setEmail(event.target.value); changes.invite.reset(); }}
+                  onChange={(event) => { setEmail(event.target.value); resetIdle(changes.invite); }}
                   className="input w-64"
                 />
               </label>
@@ -195,7 +205,7 @@ function OrganizationCard({ organization, changes }: {
                 disabled={!email.trim() || changes.invite.isPending}
                 onClick={() => { resetChanges(changes); changes.invite.mutate(
                   { organizationId: id, email: email.trim(), role },
-                  { onSuccess: () => setEmail("") },
+                  { onSuccess: clearIfSent(setEmail, email.trim()) },
                 ); }}
               >
                 Invite

@@ -310,7 +310,78 @@ it("invites an email in a role, and keeps what was typed when the server refuses
   expect(field).toHaveValue("dave@example.test");
 });
 
-it("changes a role, removes a member and withdraws an invitation through their routes", /** Each owner act is one request to its own route. */ async () => {
+/** A fetch stub whose POST answers only when the returned function is called, and whose other calls answer 204. */
+function holdPost() {
+  let release!: (reply: Response) => void;
+  const reply = new Promise<Response>(/** Wait for the test to answer. */ (resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => (init?.method === "POST" ? reply : response(null, 204))));
+  return release;
+}
+
+it("keeps a create pending when its name is edited, and shows its refusal when it ends", /** Editing the field must neither free the button nor drop the running request's outcome. */ async () => {
+  const release = holdPost();
+  const user = userEvent.setup();
+  mount();
+
+  const field = screen.getByRole("textbox", { name: "Organization name" });
+  await user.type(field, "Acme");
+  await user.click(screen.getByRole("button", { name: "Create organization" }));
+  await user.type(field, "2");
+
+  expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+  release(response({ detail: "name taken" }, 409));
+  expect(await screen.findByRole("alert")).toHaveTextContent("name taken");
+  expect(field).toHaveValue("Acme2");
+});
+
+it("clears a created name only while the field still holds the name sent", /** A name typed while the create ran was not sent. */ async () => {
+  const release = holdPost();
+  const user = userEvent.setup();
+  mount();
+
+  const field = screen.getByRole("textbox", { name: "Organization name" });
+  await user.type(field, "Acme");
+  await user.click(screen.getByRole("button", { name: "Create organization" }));
+  await user.type(field, "2");
+  release(response({ organization_id: ACME, name: "Acme", kind: "shared", role: "owner" }, 201));
+
+  expect(await screen.findByRole("article", { name: "Organization Acme" })).toBeInTheDocument();
+  expect(field).toHaveValue("Acme2");
+});
+
+it("keeps a create pending when another action resets the changes", /** A running request keeps its button and its outcome across another button's click. */ async () => {
+  const release = holdPost();
+  holdAcme("owner");
+  const user = userEvent.setup();
+  mount();
+
+  await user.type(screen.getByRole("textbox", { name: "Organization name" }), "Newco");
+  await user.click(screen.getByRole("button", { name: "Create organization" }));
+  await user.click(screen.getByRole("button", { name: "Withdraw invitation to carol@example.test" }));
+
+  expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+  release(response({ detail: "name taken" }, 409));
+  expect(await screen.findByRole("alert")).toHaveTextContent("name taken");
+});
+
+it("keeps an invite pending when its address is edited, and shows its refusal when it ends", /** The invite field follows the create field's rule. */ async () => {
+  const release = holdPost();
+  holdAcme("owner");
+  const user = userEvent.setup();
+  mount();
+
+  const field = screen.getByRole("textbox", { name: "Invite by email" });
+  await user.type(field, "dave@example.test");
+  await user.click(screen.getByRole("button", { name: "Invite" }));
+  await user.type(field, "x");
+
+  expect(screen.getByRole("button", { name: "Invite" })).toBeDisabled();
+  release(response({ detail: "no account uses that email yet" }, 409));
+  expect(await screen.findByRole("alert")).toHaveTextContent("no account uses that email yet");
+  expect(field).toHaveValue("dave@example.testx");
+});
+
+it("changes a role, removes a member and withdraws an invitation through their routes",/** Each owner act is one request to its own route. */ async () => {
   const fetchMock = vi.fn().mockResolvedValue(response(null, 204));
   vi.stubGlobal("fetch", fetchMock);
   holdAcme("owner");
