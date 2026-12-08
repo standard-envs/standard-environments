@@ -38,6 +38,16 @@ def _sql(statement: Any) -> str:
     return str(statement.compile(dialect=postgresql.dialect()))
 
 
+def _literal(statement: Any) -> str:
+    """The same SQL with bound values inlined, so a clause can be matched."""
+    return str(
+        statement.compile(
+            dialect=postgresql.dialect(),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+
+
 def _params(statement: Any) -> dict[str, Any]:
     """Bound values of one statement, keyed as the compiler names them."""
     return dict(statement.compile(dialect=postgresql.dialect()).params)
@@ -154,6 +164,7 @@ def _answers() -> dict[str, list[Any]]:
         "readable": [
             (RUN_TRIAL, "harbor", "1", "gpt"),
             (OTHER, "harbor", "1", "gpt"),
+            (SECRET, "harbor", "1", "gpt"),
         ],
         "decisions": [
             SimpleNamespace(
@@ -204,7 +215,10 @@ def _rows(kind: str, statement: Any, answers: dict[str, list[Any]]) -> list[Any]
     if kind == "readable":
         if _reader(statement) == "other":
             return []
-        return [row for row in answers[kind] if row[0] in ids]
+        rows = [row for row in answers[kind] if row[0] in ids]
+        if "submitted_by = 'owner'" not in _literal(statement):
+            return [row for row in rows if row[0] != SECRET]
+        return rows
     if kind == "decisions":
         return list(answers[kind]) if RUN_TRIAL in ids else []
     if kind == "candidates":
@@ -277,19 +291,32 @@ async def test_regrade_sources_name_the_run_they_grade() -> None:
     assert missing == []
 
 
+def _visible_sql(session: _Session) -> str:
+    """The visibility read this session ran, with its bound values inlined."""
+    for kind, statement in zip(session.calls, session.statements, strict=True):
+        if kind == "visible":
+            return _literal(statement)
+    raise AssertionError("no visibility read")
+
+
 async def test_graded_runs_drop_a_run_the_reader_cannot_open() -> None:
-    """The owner and the public keep the graded run; another reader does not."""
+    """Each reader keeps the run only through that reader's visibility clause."""
+    owner_session, public_session, stranger_session = _Session(), _Session(), _Session()
+    stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
     owned = await results.graded_runs(
-        _as_session(_Session()), OWNER, Trial.trial_id, [TRIAL]
+        _as_session(owner_session), OWNER, Trial.trial_id, [TRIAL]
     )
     public = await results.graded_runs(
-        _as_session(_Session()), None, Trial.trial_id, [TRIAL]
+        _as_session(public_session), None, Trial.trial_id, [TRIAL]
     )
-    stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
     hidden = await results.graded_runs(
-        _as_session(_Session()), stranger, Trial.trial_id, [TRIAL]
+        _as_session(stranger_session), stranger, Trial.trial_id, [TRIAL]
     )
 
+    assert "submitted_by = 'owner'" in _visible_sql(owner_session)
+    assert "submitted_by" not in _visible_sql(public_session)
+    assert "visibility = 'benchmark'" in _visible_sql(public_session)
+    assert "submitted_by = 'stranger'" in _visible_sql(stranger_session)
     assert owned[TRIAL] == (RUN_TRIAL, RUN_JOB)
     assert public[TRIAL] == (RUN_TRIAL, RUN_JOB)
     assert hidden == {}
@@ -367,10 +394,11 @@ async def test_tallies_keep_a_skip_out_of_the_decided_count() -> None:
     answers["tallies"] = [(RUN_TRIAL, 0, 0, 1)]
     session = _Session(answers)
 
-    found = await results._tallies(_as_session(session), Trial.trial_id, [RUN_TRIAL])
+    await results._tallies(_as_session(session), Trial.trial_id, [RUN_TRIAL])
 
-    assert found[RUN_TRIAL] == results.Tally(0, 0, 1)
-    assert "shown_task_ids" in _sql(session.statements[0])
+    sql = _literal(session.statements[0])
+    assert "outcome != 'skip'" in sql
+    assert "shown_task_ids" in sql
     assert await results._tallies(_as_session(session), Trial.trial_id, [OTHER]) == {}
 
 
@@ -391,17 +419,28 @@ async def test_trial_preference_is_missing_when_no_group_launched_the_run() -> N
     assert found is None
 
 
-async def test_trial_review_hides_a_leader_the_reader_cannot_open() -> None:
-    """The vote leader stays off the page when the reader cannot open that run."""
-    page = await results.trial_review(_as_session(_Session()), OWNER, TRIAL, JOB)
+async def test_trial_review_names_a_leader_the_owner_clause_opens() -> None:
+    """The leader is listed only when the readable statement carries the owner
+    clause."""
+    session = _Session()
+    page = await results.trial_review(_as_session(session), OWNER, TRIAL, JOB)
+    readable = next(
+        statement
+        for kind, statement in zip(session.calls, session.statements, strict=True)
+        if kind == "readable"
+    )
 
+    assert "submitted_by = 'owner'" in _literal(readable)
     assert page.trial_id == TRIAL
     assert page.job_id == RUN_JOB
     assert page.human_preference is not None
     assert page.human_preference.leading is False
     assert page.human_preference.preferred_count == 1
-    assert page.leaders == []
-    assert [run.trial_id for run in page.decisions[0].chosen_runs] == [RUN_TRIAL]
+    assert [leader.trial_id for leader in page.leaders] == [SECRET]
+    assert [run.trial_id for run in page.decisions[0].chosen_runs] == [
+        SECRET,
+        RUN_TRIAL,
+    ]
     assert page.decisions[0].outcome == "favorite"
 
 
