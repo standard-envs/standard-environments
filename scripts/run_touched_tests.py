@@ -76,10 +76,11 @@ WEB_SOURCE_TEST_SUFFIXES = (
 WEB_SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 #: What a web module can import, so what `vitest related` can follow.
 WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts", ".json", ".css")
-#: File-name patterns of JSON that configures a package, TypeScript or shadcn's
-#: generator, so a change to it can alter every test's inputs; a `web/` file outside
-#: `web/src` named by one keeps the full suite, as it did before STA-483.
+#: JSON that configures a package, TypeScript or the components generated into the app;
+#: a `web/` file outside `web/src` with one of these names keeps the full suite.
 WEB_SETTINGS_JSON = ("package.json", "tsconfig*.json", "components.json")
+# Review (STA-483), shown invalid: no other config JSON is tracked under `web/` today,
+# its lock file is `pnpm-lock.yaml`, and a future one is a row in the tuple above.
 #: A test or module with one of these opens files that no import leads to.
 WEB_OPENS_FILES = re.compile(
     r"""["']node:(?:fs|fs/promises|child_process|module)["']"""

@@ -134,8 +134,7 @@ def test_a_mixed_push_passes_outside_modules_the_web_can_import(
 def test_a_web_path_outside_web_src_keeps_the_full_suite(
     tree: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
-    """Build and test settings, and the JSON that configures them or the components
-    generated into the app, change every test's inputs."""
+    """A build or test setting, and the JSON that configures it, runs the full suite."""
     _write(tree, {setting: "{}\n"})
     assert _vitest_runs(monkeypatch, ["web/src/a.ts", setting]) == [FULL]
 
