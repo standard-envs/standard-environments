@@ -1,7 +1,7 @@
 import Link from "next/link";
+import { ArrowLeft } from "lucide-react";
 import { useId, type ReactNode } from "react";
 
-import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface WorkspaceHeaderProps {
@@ -11,8 +11,8 @@ interface WorkspaceHeaderProps {
   actions?: ReactNode;
   meta?: ReactNode;
   sticky?: boolean;
-  /** The page this one returns to, linked as a button before the title. */
-  back?: { href: string; label: string };
+  /** The return destination and the breadcrumb shown beside it. */
+  back?: { href: string; breadcrumb: string };
 }
 
 /** A shared compact masthead that wraps on a narrow screen: the title with its meta, any back link before them, the actions at the end. */
@@ -33,14 +33,18 @@ export function WorkspaceHeader({
       )}
     >
       <div className="mx-auto flex w-full min-w-0 max-w-[1440px] flex-wrap items-center gap-x-4 gap-y-1.5">
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent shadow-[0_0_28px_var(--accent-dim)]">
-          ◈
-        </span>
         {back ? (
-          <Link href={back.href} className={cn(buttonVariants({ variant: "default", size: "sm" }), "shrink-0")}>
-            {back.label}
-          </Link>
-        ) : null}
+          <>
+            <Link href={back.href} aria-label="Back" className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim text-accent shadow-[0_0_28px_var(--accent-dim)] transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+              <ArrowLeft aria-hidden="true" size={16} />
+            </Link>
+            <span className="text-sm text-text-muted">{back.breadcrumb}</span>
+          </>
+        ) : (
+          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl border border-accent/35 bg-accent-dim font-mono text-sm font-bold text-accent shadow-[0_0_28px_var(--accent-dim)]">
+            ◈
+          </span>
+        )}
         <div className="flex min-w-0 flex-[1_1_230px] flex-wrap items-center gap-x-3">
           {title ? (
             <>

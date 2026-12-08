@@ -1210,10 +1210,10 @@ it("keeps the back button in the masthead on the Task QA tab (STA-291)", async (
 
   renderDetail("qa");
 
-  const back = await screen.findByRole("link", { name: "my benchmark / detail" });
+  const back = await screen.findByRole("link", { name: "Back" });
   expect(back).toHaveAttribute("href", "/tasks");
   expect(back.closest(".workspace-header")).not.toBeNull();
-  expect(back).toHaveClass("border", "bg-elev");
+  expect(back).toHaveClass("border", "bg-accent-dim");
 });
 
 // Code review, PR 577: run counts were read once, and then a 30 s poll reread every

@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-682-header-back"
+  at: "2026-12-08T16:42:54.977553Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for back arrow, back button, back link, breadcrumb and masthead; read the Analyze board opening and sticky bar, benchmark builder opening and list section, and RandomBench README. The remaining Analyze board and builder text was not reread."
+  details: "The dependencies describe the header return arrow; these notes do not describe that control."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-682-header-back"
+  at: "2026-12-08T16:42:54.977553Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for back arrow, back button, back link, breadcrumb and masthead; read the Analyze board opening and sticky bar, benchmark builder opening and list section, and RandomBench README. The remaining Analyze board and builder text was not reread."
+  details: "The dependencies describe the header return arrow; these notes do not describe that control."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-682-header-back"
+  at: "2026-12-08T16:42:54.977553Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for back arrow, back button, back link, breadcrumb and masthead; read the Analyze board opening and sticky bar, benchmark builder opening and list section, and RandomBench README. The remaining Analyze board and builder text was not reread."
+  details: "The dependencies describe the header return arrow; these notes do not describe that control."

@@ -335,8 +335,8 @@ function CustomBenchmarkDetailView({
     <div className={view === "qa" ? "flex h-full min-h-0 flex-col min-w-0 overflow-clip [&>.workspace-header]:shrink-0" : "h-full overflow-y-auto"}>
       <WorkspaceHeader
         back={published && !owned
-          ? { href: "/benchmarks/custom", label: "community benchmark / detail" }
-          : { href: "/tasks", label: "my benchmark / detail" }}
+          ? { href: "/benchmarks/custom", breadcrumb: "community benchmark / detail" }
+          : { href: "/tasks", breadcrumb: "my benchmark / detail" }}
         title={data?.name ?? "Custom benchmark"}
         meta={
           <>

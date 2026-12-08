@@ -392,7 +392,7 @@ function BenchmarkDetailForDataset({
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        back={{ href: "/benchmarks", label: "benchmark / detail" }}
+        back={{ href: "/benchmarks", breadcrumb: "benchmark / detail" }}
         title={dataset.data ? qualifiedSlug(dataset.data) : datasetId}
         description={dataset.data?.description ? undefined : "Task inventory, sector coverage, and execution history."}
         meta={
