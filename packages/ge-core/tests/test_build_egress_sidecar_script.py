@@ -178,9 +178,23 @@ def test_main_returns_the_docker_failure(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         module.shutil, "copytree", lambda source, target: target.mkdir()
     )
+
+    image_version = "sha-" + "c" * 40
+    tag = f"{module.DEFAULT_REGISTRY}/harbor-egress-sidecar:{image_version}"
+    inspect_command = ["docker", "buildx", "imagetools", "inspect", tag]
+    inspected: list[list[str]] = []
+
+    def inspect(command: list[str], **kwargs: object):
+        """Verify the image inspection and report an absent tag."""
+        assert command == inspect_command
+        inspected.append(command)
+        return subprocess.CompletedProcess(command, 1, "", "manifest unknown")
+
+    monkeypatch.setattr(module.subprocess, "run", inspect)
     monkeypatch.setattr(module.subprocess, "call", lambda command, **kwargs: 7)
 
-    assert module.main(["--image-version", "sha-" + "c" * 40]) == 7
+    assert module.main(["--image-version", image_version]) == 7
+    assert inspected == [inspect_command]
 
 
 def test_a_commit_lock_serializes_separate_processes(tmp_path: Path) -> None:
