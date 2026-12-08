@@ -56,7 +56,7 @@ const AUTH_INTERVALS = ['ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS', 'ZERO_AUTH_RETR
 const STARTUP_LAG_READINESS_THRESHOLD_MS = '5000';
 
 // Zero takes over when its serving copy connects or this delay ends. At the 15 s default the delay ended first, and three
-// standbys purged change-log rows their 27-31 s copies still needed, then exited (2026-12-08, STA-683).
+// standbys purged rows their 27-31 s copies needed and exited (2026-12-08, STA-683). 600 s is set-zero-release.sh's limit.
 const TAKEOVER_DELAY_MS = '600000';
 
 /** Resume the lone Recreate replica immediately, count its startup lag report as ready and let its copy start the takeover, unless overridden. */
