@@ -293,8 +293,8 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
 
 
 async def test_record_launch_fixes_a_public_address_into_both_rates() -> None:
-    """A launch with an address adds its global hourly row ($0.005, 1.389 µ$/s) to the
-    cost and the charge; the same launch without one keeps 560 µ$/s."""
+    """With the global address row loaded (this fake serves every row; the region filter
+    is `_launch_rates`'s SQL), an address adds $0.005/h to cost and charge."""
     markup = ComputeMarkup(
         markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG
     )

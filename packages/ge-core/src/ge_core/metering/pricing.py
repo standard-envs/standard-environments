@@ -67,8 +67,8 @@ SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
 MICROS_PER_DOLLAR = Decimal(1_000_000)
 MICROS_PER_CENT = 10_000
 #: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
-CPU_PART, MEMORY_PART, DISK_PART, OTHER_PART = "cpu", "memory", "disk", "other"
-ADDRESS_PART = "address"
+CPU_PART, MEMORY_PART, DISK_PART = "cpu", "memory", "disk"
+ADDRESS_PART, OTHER_PART = "address", "other"
 GPU_PART = "gpu:{model}"
 #: Compute Engine bills a GiB-month as 730 hours.
 _SECONDS_PER = {"second": 1, "hour": 3600, "month": 730 * 3600}
