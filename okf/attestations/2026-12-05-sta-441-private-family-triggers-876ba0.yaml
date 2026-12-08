@@ -1,0 +1,28 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-441-private-family-triggers"
+  at: "2026-12-05T20:56:42.680805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through analyze-board.md, zero-display-sync.md, and custom-benchmarks.md dependencies only. Searched each note for queue_deleted_benchmark, prune_orphan_canonical_task_viewer_counts, canonical_task_viewer_counts, draft_revision_runs, task_run_returns, and score_refresh_queue: only campaigns.md line 70 mentions reading task_run_returns for Library leaderboard adoption (unaffected by adding a score_refresh_queue trigger); zero other matches. Other passages were not read."
+  details: "STA-441 PR 2 closes remaining private-family score_refresh_queue trigger gaps and adds member-delete orphan viewer-count pruning with no migration DML."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-441-private-family-triggers"
+  at: "2026-12-05T20:56:42.680805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through analyze-board.md, zero-display-sync.md, and custom-benchmarks.md dependencies only. Searched each note for queue_deleted_benchmark, prune_orphan_canonical_task_viewer_counts, canonical_task_viewer_counts, draft_revision_runs, task_run_returns, and score_refresh_queue: only campaigns.md line 70 mentions reading task_run_returns for Library leaderboard adoption (unaffected by adding a score_refresh_queue trigger); zero other matches. Other passages were not read."
+  details: "STA-441 PR 2 closes remaining private-family score_refresh_queue trigger gaps and adds member-delete orphan viewer-count pruning with no migration DML."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-441-private-family-triggers"
+  at: "2026-12-05T20:56:42.680805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through analyze-board.md, zero-display-sync.md, and custom-benchmarks.md dependencies only. Searched each note for queue_deleted_benchmark, prune_orphan_canonical_task_viewer_counts, canonical_task_viewer_counts, draft_revision_runs, task_run_returns, and score_refresh_queue: only campaigns.md line 70 mentions reading task_run_returns for Library leaderboard adoption (unaffected by adding a score_refresh_queue trigger); zero other matches. Other passages were not read."
+  details: "STA-441 PR 2 closes remaining private-family score_refresh_queue trigger gaps and adds member-delete orphan viewer-count pruning with no migration DML."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent9/sta-441-private-family-triggers"
+  at: "2026-12-05T20:56:42.680805Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through analyze-board.md, zero-display-sync.md, and custom-benchmarks.md dependencies only. Searched each note for queue_deleted_benchmark, prune_orphan_canonical_task_viewer_counts, canonical_task_viewer_counts, draft_revision_runs, task_run_returns, and score_refresh_queue: only campaigns.md line 70 mentions reading task_run_returns for Library leaderboard adoption (unaffected by adding a score_refresh_queue trigger); zero other matches. Other passages were not read."
+  details: "STA-441 PR 2 closes remaining private-family score_refresh_queue trigger gaps and adds member-delete orphan viewer-count pruning with no migration DML."

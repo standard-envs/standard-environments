@@ -365,9 +365,12 @@ async def test_a_drain_that_holds_the_locks_first_projects_only_what_is_still_qu
 
     assert await stages.drain() == 0
 
+    from ge_api.services.score_drain import DRAIN_KEY
+
     assert stages.args("decide") == [(B, {RUN})]
     assert stages.args("project") == [(B,)]
     assert stages.tally.projected == {J2}
+    assert stages.session.info.get(DRAIN_KEY) is True
 
 
 async def test_a_failed_family_lock_fails_every_row_and_plans_nothing(

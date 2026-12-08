@@ -1203,30 +1203,36 @@ async def project_then_mark(
     await follow_comparisons(session, projected)
 
 
-async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
-    """Delete these queue rows, their changes projected."""
-    await session.execute(
-        sa.delete(ScoreRefreshQueue).where(
+def _unlocked_queue_ids(ids: Sequence[int]) -> sa.Select[tuple[int]]:
+    """Unlocked queue rows of *ids*, ordered by `queue_id`, with `SKIP LOCKED` so
+    drains never block on a writer bumping a row before taking member locks."""
+    return (
+        sa.select(ScoreRefreshQueue.queue_id)
+        .where(
             ScoreRefreshQueue.queue_id
             == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+        )
+        .order_by(ScoreRefreshQueue.queue_id)
+        .with_for_update(skip_locked=True)
+    )
+
+
+async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
+    """Delete unlocked queue rows of *ids*, leaving any row locked by a writer."""
+    await session.execute(
+        sa.delete(ScoreRefreshQueue).where(
+            ScoreRefreshQueue.queue_id.in_(_unlocked_queue_ids(ids))
         )
     )
 
 
 async def _still_queued(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
-    """*queued* without the rows a drain that held the family lock first already
-    projected and dequeued; read under that lock."""
+    """*queued* without rows already dequeued or locked by another writer; locks
+    surviving rows in `queue_id` order with `SKIP LOCKED` to stay deadlock-free."""
     if not queued:
         return []
     ids = [row.queue_id for row in queued]
-    alive = set(
-        await session.scalars(
-            sa.select(ScoreRefreshQueue.queue_id).where(
-                ScoreRefreshQueue.queue_id
-                == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
-            )
-        )
-    )
+    alive = set(await session.scalars(_unlocked_queue_ids(ids)))
     return [row for row in queued if row.queue_id in alive]
 
 
@@ -1401,10 +1407,7 @@ async def _fail(
     )
     await session.execute(
         sa.update(ScoreRefreshQueue)
-        .where(
-            ScoreRefreshQueue.queue_id
-            == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
-        )
+        .where(ScoreRefreshQueue.queue_id.in_(_unlocked_queue_ids(ids)))
         .values(
             failed_at=sa.func.clock_timestamp(),
             last_error=f"{type(error).__name__}: {error}"[:2000],
@@ -1614,10 +1617,23 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         await _fail(session, ids, "families", error)
         failed, queued = len(families), []
     else:
-        # A drain that held these locks first may have projected these rows; drop them.
-        # Review finding shown invalid (2026-11-26): `_isolated` retries only 40001,
-        # 40P01 and 55P03, which a plain select at READ COMMITTED does not raise.
-        queued = await _still_queued(session, queued)
+        # Lock unlocked surviving rows with SKIP LOCKED before reads so drains never
+        # deadlock with writers (e.g. `set_role`) bumping a row before member locks.
+        surviving: list[Any] = []
+
+        async def _lock_surviving() -> None:
+            """Lock surviving queue rows in `queue_id` order with `SKIP LOCKED`."""
+            surviving[:] = await _still_queued(session, queued)
+
+        if lock_error := await _isolated(session, _lock_surviving):
+            ids = [row.queue_id for row in queued]
+            await _fail(session, ids, "queue_rows", lock_error)
+            failed, queued = len(families), []
+        else:
+            if len(surviving) < len(queued):
+                # Re-ask drain in case a skipped row was held by a rolled-back writer.
+                request_score_drain(session)
+            queued = surviving
     tally.looping = time.monotonic()
     DRAIN_BOARD_TIMING.set(tally.board)
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -1980,52 +1996,98 @@ async def queue_waits(sessions: async_sessionmaker[AsyncSession]) -> bool:
         )
 
 
+async def _waiting_families_page(
+    session: AsyncSession,
+    *,
+    retry_failed: bool,
+    after: tuple[str, str] | None,
+    up_to: int,
+) -> list[tuple[str, str]]:
+    """Next `SWEEP_FAMILIES` distinct queued families after *after* with
+    `queue_id <= up_to`, by keyset."""
+    stmt = (
+        sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+        .distinct()
+        .where(ScoreRefreshQueue.queue_id <= up_to)
+    )
+    if not retry_failed:
+        stmt = stmt.where(ScoreRefreshQueue.failed_at.is_(None))
+    if after is not None:
+        stmt = stmt.where(
+            sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name) > after
+        )
+    stmt = stmt.order_by(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name).limit(
+        SWEEP_FAMILIES
+    )
+    return [(org, name) for org, name in (await session.execute(stmt)).all()]
+
+
 async def _project_families(
     sessions: async_sessionmaker[AsyncSession], *, retry_failed: bool
 ) -> int:
     """Project queued families one per commit, marking the boards each changes; each
     family's failed rows go along with its waiting ones; returns families done."""
-    waiting = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-    if not retry_failed:
-        waiting = waiting.where(ScoreRefreshQueue.failed_at.is_(None))
-    # One pass drops families with nothing to score, a chunk per commit so its advisory
-    # locks stay few; a chunk commits only when it drops one.
+    # Bound the pass to the starting queue_id high-water mark so concurrent inserts
+    # into earlier keyspace cannot starve later tenants' families in the same pass.
     async with sessions() as session:
-        family = sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
-        rows = (
-            await session.execute(sa.select(*QUEUE_COLUMNS).where(family.in_(waiting)))
-        ).all()
-    ordered = sorted({(row.task_org, row.task_name) for row in rows})
-    for start in range(0, len(ordered), SWEEP_FAMILIES):
-        chunk = set(ordered[start : start + SWEEP_FAMILIES])
-        held = [row for row in rows if (row.task_org, row.task_name) in chunk]
+        high_water = await session.scalar(
+            sa.select(sa.func.max(ScoreRefreshQueue.queue_id))
+        )
+    if high_water is None:
+        return 0
+    # Sweep unscored families in `SWEEP_FAMILIES` keyset pages so neither memory nor
+    # per-commit advisory locks grow with total queue depth.
+    cursor: tuple[str, str] | None = None
+    while True:
         async with sessions() as session:
-            if len(await skip_unscored(session, held)) < len(held):
-                await session.commit()
-    async with sessions() as session:
-        families = (
-            await session.execute(
-                waiting.distinct().order_by(
-                    ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name
-                )
+            page = await _waiting_families_page(
+                session, retry_failed=retry_failed, after=cursor, up_to=high_water
             )
-        ).all()
-    failed = 0
-    for org, name in families:
-        async with sessions() as session, session.begin():
-            queued = (
+            if not page:
+                break
+            cursor = page[-1]
+            held = (
                 await session.execute(
                     sa.select(*QUEUE_COLUMNS).where(
-                        ScoreRefreshQueue.task_org == org,
-                        ScoreRefreshQueue.task_name == name,
+                        in_arrays(
+                            (ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name),
+                            text_array(org for org, _ in page),
+                            text_array(name for _, name in page),
+                        )
                     )
                 )
             ).all()
-            failed += await drain(session, queued)
-    logger.info(
-        "projected queued scores families=%d failed=%d", len(families) - failed, failed
-    )
-    return len(families) - failed
+            if held and len(await skip_unscored(session, held)) < len(held):
+                await session.commit()
+        if len(page) < SWEEP_FAMILIES:
+            break
+    total = 0
+    failed = 0
+    cursor = None
+    while True:
+        async with sessions() as session:
+            page = await _waiting_families_page(
+                session, retry_failed=retry_failed, after=cursor, up_to=high_water
+            )
+        if not page:
+            break
+        cursor = page[-1]
+        total += len(page)
+        for org, name in page:
+            async with sessions() as session, session.begin():
+                queued = (
+                    await session.execute(
+                        sa.select(*QUEUE_COLUMNS).where(
+                            ScoreRefreshQueue.task_org == org,
+                            ScoreRefreshQueue.task_name == name,
+                        )
+                    )
+                ).all()
+                failed += await drain(session, queued)
+        if len(page) < SWEEP_FAMILIES:
+            break
+    logger.info("projected queued scores families=%d failed=%d", total - failed, failed)
+    return total - failed
 
 
 # A queue row outlives its commit for the drain, a failed projection (stale, retried
