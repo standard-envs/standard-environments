@@ -4231,8 +4231,11 @@ shares, and each value of a filter a scalar column cannot hold (`dataset:`, `cb:
 of `run_list_parts`, but neither the part bodies nor `run_list_asks`. A run of a member task
 of a published, live benchmark also holds `cb:open:<benchmark id>` (`OPEN_SCOPE_KEY`, written
 by `_keys`) beside its `cb:<benchmark id>`, whether or not one of the benchmark's groups
-launched it; an unpublish, archive or deletion takes the key at the next pass.
-Zero's benchmark scope narrows by it for a viewer holding none of the benchmark's keys
+launched it; an unpublish, archive or deletion takes the key at the next pass. A run of a
+member task of a shared organization's live benchmark likewise holds
+`cb:org_member:<organization id>:<benchmark id>` (2026-12-08, STA-598). No account holds a key
+that starts with `cb:`, so neither opens a run.
+Zero's benchmark scope narrows by them for a viewer holding none of the benchmark's keys
 (`benchmarkRuns`, `services/zero/src/queries.ts`); REST's scope still matches `cb:<id>` behind
 its own benchmark check (`_require_custom_benchmark_scope`).
 
@@ -4321,7 +4324,8 @@ runs (`TWIN_KEYS`; no other asked table's positions are ever rewritten). The
 `custom_benchmarks` row (revision `c8e4a17b93d6`, 2026-11-29) asks when a benchmark's
 `visibility`, `archived_at` or `deletion_started_at` moves, the columns `public_benchmark`
 reads: for the runs of its groups, which gain or lose `bench:open`, and for the runs of its
-member tasks: each gains or loses `cb:open:<benchmark id>`, and a share crosses to a member
+member tasks: each gains or loses `cb:open:<benchmark id>`, or its organization's scope key at
+an archive or a deletion, and a share crosses to a member
 of any published benchmark. Publishing or
 unpublishing production's published benchmark asks for about 11,877 runs, answered in
 commits of `RUN_BATCH`. The runs reached are
@@ -4381,6 +4385,8 @@ named each published benchmark until that pass had run; it now returns the store
 Version 4 (2026-11-29) asks for every row once more so each member run of a published
 benchmark gains `cb:open:<benchmark id>`; it needs no migration, because the
 `custom_benchmarks` ask already names a benchmark's member-task runs.
+The organization's scope key (2026-12-08, STA-598) took no new version, because production had
+no shared organization: a run stored before that deploy gains the key when its row is next rewritten.
 Version 5 (2026-11-30) asks for every row once more so each gains `trial_outcomes`; its
 migration adds the `trial_outcomes` ask (`ASK_TABLES`, seeded by the outcome's own `job_id`,
 with JIT off like every ask function), so a projection that changes an outcome rewrites its

@@ -1,0 +1,125 @@
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:29.420829Z"
+  kind: reread
+  status: pass
+  method: "Read the status and decision 1 against member_task, member_benchmark, own_organizations and 20261208_member_access_keys.py, and checked reads, runs, forks, a removal and an archive with several accounts on a throwaway local database. Decisions 2 to 6 were not re-read against the code."
+  details: "The third PR is in: members see, run and fork private tasks and run private benchmarks."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:30.424814Z"
+  kind: reread
+  status: pass
+  method: "Read What members can use against task_access.py, benchmark_access.py, organization_access.py, round_completion.py, organizations.py, 20261208_member_access_keys.py, organization-work.tsx and access-reset.tsx, and ran each rule on a throwaway local database with Zero and a browser. Launch attribution, usage and the invitation sections were not re-read."
+  details: "New section on what a shared organization's members can use, where they find it and the locks around a membership."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:31.430555Z"
+  kind: reread
+  status: pass
+  method: "Read the new bullet on joining or leaving a shared organization, and its neighbours on shares and admin roles, against 20261208_member_access_keys.py and 20261202_benchmark_access_marks_boards.py; a join, a removal, an invitation, a role change and an unrelated owner were each run on a throwaway local database and the queued rows and rebuilt board read. The rest of the note was not re-read."
+  details: "Joining or leaving a shared organization queues the account's own boards that hold a teammate's version."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:32.435606Z"
+  kind: reread
+  status: pass
+  method: "Read the fork lineage filter and Benchmark recipients passages against GET /tasks and organization-work.tsx. The rest of the note was not re-read."
+  details: "GET /tasks?organization=true and the My organization section."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:33.433772Z"
+  kind: reread
+  status: pass
+  method: "Read the Settings guides passage against docs_seed/settings-billing-organizations.json, tasks.json and custom-benchmarks.json. The rest of the note was not re-read."
+  details: "The Organizations guide's What members share section."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:34.408642Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages on the custom benchmark header, task documents, member fork facts and the runs scope against task_keys.py, custom_benchmark_keys.py, user_permissions.py, 20261208_member_access_keys.py and services/zero/src/queries.ts, and compared Zero's answers with REST for several accounts on a local replica. The rest of the note was not re-read."
+  details: "Organization keys on tasks, benchmarks and accounts."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:35.413761Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages on stored run rows and their scope keys against run_list_rows.py and services/zero/src/queries.ts. The rest of the note was not re-read."
+  details: "The organization's scope key on a run of a member task."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:36.426707Z"
+  kind: reread
+  status: pass
+  method: "Read the Organization invitations entry against organizations.py, task_access.py and benchmark_access.py, with a removal checked on open pages in a browser. The rest of the note was not re-read."
+  details: "What joining a shared organization opens and what removal closes."
+- note: "okf/architectures/prompt-workspaces.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:37.445259Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against list_prompt_tasks and member_benchmark, with the listing read as a member on a throwaway local database. The rest of the note was not re-read."
+  details: "A member's Prompts listing leaves out tasks that member cannot read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:38.437906Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages (who can read a benchmark, My organization, account keys, launch access, list parameters and round completion) against benchmark_access.py, user_permissions.py, custom_benchmark_reads.py, routers/custom_benchmarks.py and round_completion.py, with 152 GET routes read as a member on a local API. The rest of the note was not re-read."
+  details: "Members of a shared organization read and launch its benchmarks, and a round refusal names no task they cannot read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:39.428537Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on GET /tasks?domain= against visible_to in task_access.py. The rest of the note was not re-read."
+  details: "GET /tasks?domain= also returns forks private to the caller's shared organization."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:40.424160Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch. Read the Converting a round passage, which shares the round refusal this PR rewords and does not describe its text, and the billing organization line, which does not change. The rest was not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:41.413309Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on changed. Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch; no passage in the body describes what this PR changes. The note was not re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:42.391636Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on changed. Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch; no passage in the body describes what this PR changes. The note was not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:43.388119Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on changed. Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch; no passage in the body describes what this PR changes. The note was not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:44.373664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a note it depends on changed. Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch; no passage in the body describes what this PR changes. The note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:45.365562Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch; the body's score_refresh_queue, users.permissions and ge-organization passages describe run and machine writes this PR does not change. The rest was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:46.374225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched for organization, organization_members, member_task, member_benchmark, visible_to, score_refresh, drain_only, round gap, round completion, My organization, GET /tasks, users.permissions, task_keys, runnable_to and can_launch; this dated comparison names none of them. The note was not re-read."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:03:47.397621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because account-scoped-shell.tsx changed, which now also mounts AccessReset. Read the passage on the authenticated shell and identity changes, which still holds. The rest was not re-read."

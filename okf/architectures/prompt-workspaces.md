@@ -93,6 +93,11 @@ A published Community benchmark reaches every signed-in account as a View share 
 prompts on the read-only page, only the prompts it declares, through the owner's GitHub App
 installation, with no consent beyond the publish (`custom-benchmarks.md`, Publishing).
 
+A shared organization's benchmark reaches its members the same way (2026-12-08, STA-598,
+`member_benchmark`). It can hold a task one of them made before joining, which the others
+cannot read, so the listing leaves out each task the caller may not read
+(`list_prompt_tasks`), and reading that task's instruction is a 404.
+
 Overlays belong to whoever builds them, because a launch loads only its caller's. So
 `build_overlays` reuses the workspace's committed overlay through `own_overlay_like` and
 otherwise stores the caller's own copy. Task QA keeps its own owner-or-admin gates, so a
