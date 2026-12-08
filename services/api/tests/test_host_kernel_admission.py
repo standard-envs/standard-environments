@@ -270,6 +270,13 @@ async def test_mixed_kernel_floor_run_group_launches_each_child_on_its_own_image
     tmp_path: Path,
 ) -> None:
     """Mixed floors (`6.8`, `6.12`, keyless) admit and boot per-child images."""
+    import ge_core.runner_contract as runner_contract
+
+    def recipe() -> str:
+        """Skip the checkout recipe; this case asserts boot images."""
+        return "r" * 16
+
+    monkeypatch.setattr(runner_contract, "recipe_ingredient", recipe)
     from ge_api.routers.run_groups import _resolve_sandboxes
     from ge_api.services.run_group_lanes import lane_for
     from ge_core.bundle import task_reference
@@ -283,6 +290,12 @@ async def test_mixed_kernel_floor_run_group_launches_each_child_on_its_own_image
         kernel_boot_images={"6.9": img_6_9, "6.12": img_6_12, "6.18": img_6_18}
     )
     harness = Harness(tmp_path / "batch", settings=batch_cfg)
+
+    async def runner_image(*_args: object, **_kwargs: object) -> str:
+        """Skip the checkout contract; this case asserts boot images."""
+        return "runner@sha256:" + ("a" * 64)
+
+    monkeypatch.setattr(harness.runner, "_runner_image", runner_image)
 
     async def stage(name: str, toml: str) -> str:
         """Store a real task bundle in *harness* CAS and return its digest."""

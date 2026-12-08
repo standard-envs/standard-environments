@@ -34,6 +34,7 @@ existing bare calls are the fallbacks that keep an un-classified ingest on it.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -57,16 +58,30 @@ EVIDENCE_SOURCE = ("ge_api/services/results.py", "_read_trial_results")
 EVIDENCE_SINK = ("ge_api/services/results.py", "ingest_job_result")
 
 
+_EVIDENCE_CALL = re.compile(r"_TrialEvidence\s*\(")
+_EVIDENCE_KEYWORD = re.compile(r"_evidence\s*=")
+
+
 def _production_modules() -> list[tuple[str, ast.Module]]:
+    """Parse production files that spell `_TrialEvidence(` or `_evidence=`.
+
+    A hit spelled without those two patterns would be missed.
+    """
     modules = []
     for root in PRODUCTION_ROOTS:
         base = REPO / root
         assert base.is_dir(), f"production root missing: {root}"
         for path in sorted(base.rglob("*.py")):
+            text = path.read_text()
+            if (
+                _EVIDENCE_CALL.search(text) is None
+                and _EVIDENCE_KEYWORD.search(text) is None
+            ):
+                continue
             modules.append(
                 (
                     path.relative_to(base).as_posix(),
-                    ast.parse(path.read_text(), filename=str(path)),
+                    ast.parse(text, filename=str(path)),
                 )
             )
     return modules
