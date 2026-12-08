@@ -87,7 +87,9 @@ class _Transaction:
         """Hold a write until commit, or lock the invitations once a join is done."""
         await asyncio.sleep(0)
         if isinstance(statement, sa.Select):
-            if statement._for_update_arg is not None:
+            locks = statement._for_update_arg is not None
+            (read,) = statement.column_descriptions
+            if locks and read["entity"] is OrganizationInvitation:
                 self.books.members |= self.books.joining
                 self.books.invited -= set(self.books.joining)
             return

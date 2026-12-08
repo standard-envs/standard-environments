@@ -148,9 +148,9 @@ async def _keep_an_owner(
 
 
 async def _is_alone(session: AsyncSession, organization_id: UUID, user_id: str) -> bool:
-    """Whether the user is the organization's only member; keeps anyone from joining.
+    """Whether the user is the only member, once any join already under way is done.
 
-    A join deletes its invitation first, so locking those waits for one under way."""
+    A join deletes its invitation first, so locking the invitations waits for it."""
     await session.execute(
         sa.select(OrganizationInvitation.invitation_id)
         .where(OrganizationInvitation.organization_id == organization_id)
