@@ -1,0 +1,7 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "agent5/sta-616"
+  at: "2026-12-08T09:45:36.495530Z"
+  kind: reread
+  status: pass
+  method: "Read the rounds, access and readiness sections against human_review_preparation.py and the new mocked preparation tests; other sections were not reverified."
+  details: "Added tests for round preparation, inventory rechecks, lock-helper call order, frozen membership and transaction outcomes; database execution and concurrent locking were not exercised."
