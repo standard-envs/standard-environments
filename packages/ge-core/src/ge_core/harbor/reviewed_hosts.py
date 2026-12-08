@@ -129,7 +129,7 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
         ),
         "muse-code": HarnessHosts(
             # Unpinned by the owner's 2026-11-21 decision. No install reads this host;
-            # a retry of a run stored with it is admitted only while a row lists it.
+            # dropping it would change the evaluation identity of runs stored with it.
             setup=("dev.meta.ai",),
             # Native runs speak the Responses API at the pinned default endpoint
             # (muse_code.py resolve_model_connection_config).

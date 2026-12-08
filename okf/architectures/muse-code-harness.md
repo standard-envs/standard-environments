@@ -86,13 +86,13 @@ downloads that release from `lookaside.facebook.com`. Before that Harbor piped M
 `install.sh` into `bash`, which read `api.meta.ai` from the sandbox during setup. That is
 the model host, open only while the agent runs, so no allowlist task could install Muse.
 `REVIEWED_HOSTS` records the native model host `api.meta.ai` and still lists `dev.meta.ai`
-at setup, because `evaluation_config` admits a stored run's setup hosts only while some row
-lists them and the runs launched before 2026-12-08 carry it.
+at setup: runs launched before 2026-12-08, and their retries, carry it, and
+`evaluation_config` sets a run's setup hosts aside only when some row lists each one.
 
 A task with a `skills_dir` runs since the same change. Harbor already copied the skills to
 `$XDG_CONFIG_HOME/muse/skills`, but `MuseCode` did not declare the `skills` capability, so
 the trial refused the task before the agent started: all 20 trials of a code-review
 benchmark run on 2026-12-07. Whether Muse loads that folder on its own is not verified.
-The owner
-accepted the unpinned installer on 2026-11-21, and the Muse Code row's comments in
+
+The owner accepted the unpinned install on 2026-11-21, and the Muse Code row's comments in
 `model_providers.py` and `reviewed_hosts.py` record that ruling.
