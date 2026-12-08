@@ -85,7 +85,7 @@ function McpCatalogueBody({
                 <td className="px-4 py-3 font-medium">
                   <Link
                     href={`/mcp/${encodeURIComponent(server.slug)}`}
-                    className="inline-flex items-center rounded-md border border-border bg-panel px-2.5 py-1 text-xs font-medium text-accent hover:border-accent/60"
+                    className="font-medium hover:text-accent"
                   >
                     {server.name}
                   </Link>

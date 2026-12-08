@@ -71,12 +71,25 @@ it("renders a single source view with Download source, Copy, Raw / download, saf
   expect(container.firstElementChild).toHaveClass("h-full", "overflow-y-auto");
   expect(await screen.findByRole("heading", { name: "GitHub" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Harbor adapter" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "← MCP" })).toHaveAttribute("href", "/mcp");
-  expect(await screen.findByRole("link", { name: "Download source" })).toHaveAttribute(
+  const backLink = screen.getByRole("link", { name: "← MCP" });
+  expect(backLink).toHaveAttribute("href", "/mcp");
+  expect(backLink).toHaveClass("text-sm", "text-muted");
+  expect(backLink).not.toHaveClass("border");
+  expect(backLink).not.toHaveClass("bg-panel");
+  expect(backLink).not.toHaveClass("rounded-md");
+  const downloadSourceLink = await screen.findByRole("link", { name: "Download source" });
+  expect(downloadSourceLink).toHaveAttribute(
     "href",
     "/api/ge/mcp-catalog/github-mcp/archive",
   );
-  expect(screen.getByRole("link", { name: "Upstream ↗" })).toHaveAttribute("href", sampleServer.upstream);
+  expect(downloadSourceLink).toHaveClass("border", "bg-panel");
+  const upstreamLink = screen.getByRole("link", { name: "Upstream ↗" });
+  expect(upstreamLink).toHaveAttribute("href", sampleServer.upstream);
+  expect(upstreamLink).toHaveClass("text-accent");
+  expect(upstreamLink).not.toHaveClass("border");
+  expect(upstreamLink).not.toHaveClass("bg-panel");
+  expect(upstreamLink).not.toHaveClass("rounded-md");
+  expect(screen.getByRole("button", { name: "Copy snippet" })).toHaveClass("border", "bg-bg");
   expect(screen.getByText(`github-mcp · ${sampleServer.digest}`)).toBeVisible();
   expect(await screen.findByRole("link", { name: "Raw / download" })).toHaveAttribute(
     "href",
