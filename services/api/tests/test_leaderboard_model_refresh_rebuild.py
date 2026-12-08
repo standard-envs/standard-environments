@@ -691,9 +691,7 @@ async def test_backfill_answers_how_many_it_marked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The start-up backfill reports the count its one commit marked."""
-    monkeypatch.setattr(
-        subject, "_mark_unstored_setups", AsyncMock(return_value=3)
-    )
+    monkeypatch.setattr(subject, "_mark_unstored_setups", AsyncMock(return_value=3))
     assert await subject.backfill_model_setups(lambda: None) == 3
 
 
