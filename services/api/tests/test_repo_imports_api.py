@@ -231,3 +231,40 @@ def test_the_prefetch_groups_a_deep_tree_in_work_linear_in_its_paths() -> None:
     # Linear work grows about 10 times here and the replaced loop about 100 times.
     shallow, deep = spent(300), spent(3000)
     assert deep < 30 * shallow, (shallow, deep)
+
+
+async def test_list_imports_breaks_created_at_ties_by_import_id_desc(
+    monkeypatch,
+) -> None:
+    """REST list_imports shares Zero's (created_at DESC, import_id DESC) order."""
+    from types import SimpleNamespace
+
+    from ge_core.ports.identity import Principal, Role
+
+    source_id = uuid4()
+    captured: list[object] = []
+
+    class FakeSession:
+        """Capture SQL statements without touching a database."""
+
+        async def scalars(self, statement):
+            """Record the query and return no rows."""
+            captured.append(statement)
+            return []
+
+    async def fake_load_repo_source(_session, _principal, sid):
+        """Return a minimal source matching *sid*."""
+        return SimpleNamespace(source_id=sid)
+
+    monkeypatch.setattr(repo_imports, "load_repo_source", fake_load_repo_source)
+    principal = Principal(
+        user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner", can_review=False
+    )
+    assert (
+        await repo_imports.list_imports(FakeSession(), principal, source_id, 20) == []
+    )
+    order_sql = str(captured[0].compile())
+    assert (
+        "ORDER BY repo_imports.created_at DESC, repo_imports.import_id DESC"
+        in order_sql
+    )

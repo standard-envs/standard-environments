@@ -7,7 +7,7 @@ import { schema, type Schema } from "../../../services/zero/src/schema";
 import type { ZeroRunActiveArgs, ZeroRunListArgs, ZeroRunRow } from "./zero-run-types";
 import { ZERO_PENDING, ZeroNoClientContext, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroNoClientReason, useZeroPendingDeadline, useZeroWait, useRestHold } from "./zero-connection";
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
-import { queries, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
+import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardPart } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
@@ -693,6 +693,38 @@ const pickRepoSource = (row: ZeroRepoSource): ZeroRepoSource => row;
 /** The viewer's connected repositories, newest first with no cap; an empty list is an answer. */
 export function useZeroRepoSources(enabled: boolean): ZeroRepoSource[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows<ZeroRepoSource>("repoSources", openRepoSources, pickRepoSource, enabled, { emptyIsAnswer: true, read: "repoSources.own" });
+}
+/** One task folder of a repository import in the replica. */
+export type ZeroRepoImportTask = {
+  importId: string; path: string; state: string; taskId?: string | null;
+  trusted: boolean; reason?: string | null; hasReviewSnapshot: boolean;
+};
+/** One repository import in the replica, with its ordered task folders. */
+export type ZeroRepoImport = {
+  importId: string; sourceId: string; manifestPath?: string | null; commitSha: string;
+  state: string; reason?: string | null; createdAt: number; finishedAt?: number | null;
+  tasks: ZeroRepoImportTask[];
+};
+export { REPO_IMPORTS_WINDOW };
+/** Open one repository's newest imports with their folders, live. */
+const openRepoImports = (zero: Zero<Schema>, key: string): FileView => {
+  const [sourceId, manifestPath] = JSON.parse(key) as [string, string | null];
+  return zero.materialize(queries.repoSources.imports({ sourceId, manifestPath, limit: REPO_IMPORTS_WINDOW }), { ttl: 60 }) as FileView;
+};
+/** Copy each import's related task folders while the replica view is live. */
+const pickRepoImport = (row: ZeroRepoImport): ZeroRepoImport => ({ ...row, tasks: [...(row.tasks ?? [])] });
+/** One repository eval set's newest 20 imports from Zero; an empty list is an answer. */
+export function useZeroRepoImports(
+  sourceId: string,
+  manifestPath: string | null,
+  enabled: boolean,
+): ZeroRepoImport[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  const validSource = UUID_PATTERN.test(sourceId) ? sourceId.toLowerCase() : undefined;
+  const validPath = manifestPath === null || (manifestPath.length >= 1 && manifestPath.length <= 255);
+  const key = validSource && validPath ? JSON.stringify([validSource, manifestPath]) : undefined;
+  return useZeroRows<ZeroRepoImport>(key, openRepoImports, pickRepoImport, enabled && key !== undefined, {
+    emptyIsAnswer: true, fallbackOnDisconnect: true, read: "repoSources.imports",
+  });
 }
 
 export type ZeroVaultCredential = Row<typeof schema.tables.userCredentials>;

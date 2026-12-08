@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:39.977826Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Repository/Zero sync, Where it shows, live-events table, and Human-review support count sections against services/zero/src/schema.ts, queries.ts, publication.json, services/api/src/ge_api/db/tables/repo_sources.py, services/api/src/ge_api/services/repo_imports.py, web/src/lib/zero-reads.tsx, and web/src/components/repo-imports.tsx. Unrelated sections were not re-read."
+  details: "Documented STA-572: repoSources.imports over Zero, stored generated has_review_snapshot, tie-break and millisecond timestamp ordering, pending-write overlay with 10s expired-write fallback, fallbackOnDisconnect, and REST/SSE fallback."
+- note: "okf/architectures/repo-imports.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:39.977826Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Repository/Zero sync, Where it shows, live-events table, and Human-review support count sections against services/zero/src/schema.ts, queries.ts, publication.json, services/api/src/ge_api/db/tables/repo_sources.py, services/api/src/ge_api/services/repo_imports.py, web/src/lib/zero-reads.tsx, and web/src/components/repo-imports.tsx. Unrelated sections were not re-read."
+  details: "Documented STA-572: repoSources.imports over Zero, stored generated has_review_snapshot, tie-break and millisecond timestamp ordering, pending-write overlay with 10s expired-write fallback, fallbackOnDisconnect, and REST/SSE fallback."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:39.977826Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Repository/Zero sync, Where it shows, live-events table, and Human-review support count sections against services/zero/src/schema.ts, queries.ts, publication.json, services/api/src/ge_api/db/tables/repo_sources.py, services/api/src/ge_api/services/repo_imports.py, web/src/lib/zero-reads.tsx, and web/src/components/repo-imports.tsx. Unrelated sections were not re-read."
+  details: "Documented STA-572: repoSources.imports over Zero, stored generated has_review_snapshot, tie-break and millisecond timestamp ordering, pending-write overlay with 10s expired-write fallback, fallbackOnDisconnect, and REST/SSE fallback."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:39.977826Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Repository/Zero sync, Where it shows, live-events table, and Human-review support count sections against services/zero/src/schema.ts, queries.ts, publication.json, services/api/src/ge_api/db/tables/repo_sources.py, services/api/src/ge_api/services/repo_imports.py, web/src/lib/zero-reads.tsx, and web/src/components/repo-imports.tsx. Unrelated sections were not re-read."
+  details: "Documented STA-572: repoSources.imports over Zero, stored generated has_review_snapshot, tie-break and millisecond timestamp ordering, pending-write overlay with 10s expired-write fallback, fallbackOnDisconnect, and REST/SSE fallback."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:40.983457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for repo_imports, repo_import_tasks, repoSources.imports, markRepoImportWrite, startRepoImport, has_review_snapshot, and useRepoImports (0 matches). The notes were not re-read."
+  details: "Dependency notes untouched by STA-572 Zero repo-imports sync."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:40.983457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for repo_imports, repo_import_tasks, repoSources.imports, markRepoImportWrite, startRepoImport, has_review_snapshot, and useRepoImports (0 matches). The notes were not re-read."
+  details: "Dependency notes untouched by STA-572 Zero repo-imports sync."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:40.983457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for repo_imports, repo_import_tasks, repoSources.imports, markRepoImportWrite, startRepoImport, has_review_snapshot, and useRepoImports (0 matches). The notes were not re-read."
+  details: "Dependency notes untouched by STA-572 Zero repo-imports sync."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-572-repo-imports-zero"
+  at: "2026-12-07T22:49:40.983457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all four notes for repo_imports, repo_import_tasks, repoSources.imports, markRepoImportWrite, startRepoImport, has_review_snapshot, and useRepoImports (0 matches). The notes were not re-read."
+  details: "Dependency notes untouched by STA-572 Zero repo-imports sync."

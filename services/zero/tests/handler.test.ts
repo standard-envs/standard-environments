@@ -574,7 +574,7 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
-    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'agentVerdicts.list', args: {plugin: false}},
+    {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
     {name: 'plugins.sharedRuns', args: {plugin: 'run-analysis'}}, {name: 'plugins.conversations', args: {plugin: 'run-analysis'}},
@@ -605,7 +605,7 @@ test('a key taken from the stored list between two transforms is gone from the s
   assert.deepEqual(asked.map(query => query.name).sort(), Object.keys(KEYED_QUERIES).sort());
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The People, Activity and compute usage tables filter `owner_key` directly; those tests are elsewhere, not an EXISTS on a key table.
-  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'people.names', 'agentVerdicts.list',
+  const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list',
     'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
     'plugins.sharedRuns', 'plugins.conversations', 'datasets.list', 'datasets.get',
     'datasets.facets', 'datasets.facetState',
@@ -1039,4 +1039,38 @@ test('activity queries require owner keys, bound launch history to 30 days, and 
       assert.ok(gePred && typeof gePred.right?.value === 'number', 'activity.launches must constrain bucket_at >= cutoff');
     }
   }
+});
+
+test('repoSources.imports validates args, refuses inactive viewers, and gates non-admins on owner_id', /** Verify arg bounds, 401 on empty keys, and role-based owner_id filtering including demotion. */ async () => {
+  const sourceId = '11111111-1111-4111-8111-111111111111';
+  for (const bad of [{}, {sourceId: 'not-a-uuid'}, {sourceId, manifestPath: ''}, {sourceId, limit: 0}, {sourceId, limit: 51}, {sourceId, extra: 1}]) {
+    assert.equal((await handleRequest(request('repoSources.imports', bad), unread)).status, 400, JSON.stringify(bad));
+  }
+  const inactive: Access = {secret: SECRET, held: /** Deactivated user has empty keys. */ async () => ({keys: [], role: 'contributor'})};
+  assert.equal((await handleRequest(request('repoSources.imports', {sourceId}), inactive)).status, 401);
+  let currentRole = 'admin';
+  const switching: Access = {secret: SECRET, held: /** Viewer whose stored role can be demoted. */ async () => ({keys: KEYS, role: currentRole})};
+  /** Whether the AST constrains `repo_sources.owner_id` via correlated EXISTS. */
+  const hasOwnerCheck = (ast: QueryAST): boolean => conjuncts(ast.where).some(
+    /** Detect the owner_id EXISTS predicate on repo_sources. */ c => c.type === 'correlatedSubquery'
+      && c.op === 'EXISTS' && c.related?.subquery.table === 'repo_sources'
+      && conjuncts(c.related.subquery.where).some(/** Check owner_id equals the token account. */ p => p.type === 'simple' && p.left?.name === 'owner_id' && p.right?.value === ACCOUNT),
+  );
+  const adminRes = await handleRequest(request('repoSources.imports', {sourceId, manifestPath: 'se.toml'}), switching);
+  assert.equal(adminRes.status, 200);
+  const adminAst: QueryAST = (await adminRes.json()).queries[0].ast;
+  assert.equal(adminAst.table, 'repo_imports');
+  requireScalar(adminAst, 'source_id', '=', sourceId);
+  requireScalar(adminAst, 'manifest_path', '=', 'se.toml');
+  assert.equal(hasOwnerCheck(adminAst), false);
+  // Demoting admin to contributor restores the repo_sources owner_id EXISTS gate.
+  currentRole = 'contributor';
+  const demotedRes = await handleRequest(request('repoSources.imports', {sourceId}), switching);
+  assert.equal(demotedRes.status, 200);
+  assert.equal(hasOwnerCheck((await demotedRes.json()).queries[0].ast), true);
+  // Lab role is also non-admin and requires owner_id match.
+  currentRole = 'lab';
+  const labRes = await handleRequest(request('repoSources.imports', {sourceId}), switching);
+  assert.equal(labRes.status, 200);
+  assert.equal(hasOwnerCheck((await labRes.json()).queries[0].ast), true);
 });

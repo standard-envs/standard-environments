@@ -135,3 +135,44 @@ test('compute usage attempts query filters by owner, month, user, feature, and m
     assert.deepEqual(await runFor({month: '2026-11', userId: 'alice', ...organization, sort: 'started', limit: 50}, ['audience:evidence', 'user:dev']), []);
   }
 });
+
+test('repoSources.imports hides another owner from non-admins, opens to admins, and matches REST order', /** Verify owner/non-owner/admin access, manifest filtering, tie-break order and task sorting. */ async () => {
+  const {db, delegate} = replica();
+  const s1 = '11111111-1111-4111-8111-111111111111';
+  const s2 = '22222222-2222-4222-8222-222222222222';
+  const i1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
+  const i2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2';
+  const i3 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3';
+  const i4 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
+  db.exec('CREATE TABLE "repoImports" ("importId" TEXT PRIMARY KEY, "sourceId" TEXT, "manifestPath" TEXT, "commitSha" TEXT, "state" TEXT, "reason" TEXT, "createdAt" REAL, "finishedAt" REAL)');
+  db.exec('CREATE TABLE "repoImportTasks" ("importId" TEXT, "path" TEXT, "state" TEXT, "taskId" TEXT, "trusted" INTEGER, "reason" TEXT, "hasReviewSnapshot" INTEGER, PRIMARY KEY ("importId", "path"))');
+  db.exec(`INSERT INTO "repoSources" VALUES ('${s1}', 'alice', 7, 10, 'acme/alpha', 'main', 'se.toml', 10, NULL, NULL), ('${s2}', 'bob', 7, 11, 'acme/beta', 'main', 'se.toml', 11, NULL, NULL)`);
+  db.exec(`INSERT INTO "repoImports" VALUES
+    ('${i1}', '${s1}', 'se.toml', '1111111', 'done', NULL, 200, 210),
+    ('${i2}', '${s1}', 'se.toml', '2222222', 'running', NULL, 200, NULL),
+    ('${i3}', '${s1}', 'evals/se.toml', '3333333', 'failed', 'bad', 100, 120),
+    ('${i4}', '${s2}', 'se.toml', '4444444', 'done', NULL, 300, 310)`);
+  db.exec(`INSERT INTO "repoImportTasks" VALUES
+    ('${i2}', 'tasks/z', 'pending', NULL, 0, NULL, 0),
+    ('${i2}', 'tasks/a', 'done', 't1', 1, NULL, 1),
+    ('${i1}', 'tasks/b', 'done', 't2', 1, NULL, 1)`);
+  /** Run repoSources.imports for *args* under *ctx*. */
+  const runFor = (args: {sourceId: string; manifestPath?: string | null; limit?: number}, ctx: {userId: string; role?: string}): Promise<any[]> =>
+    delegate.run(mustGetQuery(queries, 'repoSources.imports').fn({args: {manifestPath: null, limit: 20, ...args} as any, ctx: ctx as any}) as any) as Promise<any[]>;
+  // Owner sees own source sorted createdAt DESC then importId DESC, tasks sorted path ASC with hasReviewSnapshot.
+  const own = await runFor({sourceId: s1}, {userId: 'alice', role: 'contributor'});
+  assert.deepEqual(own.map(/** Extract import id. */ (row: any) => row.importId), [i2, i1, i3]);
+  assert.deepEqual(own[0].tasks.map(/** Extract task path and snapshot flag. */ (t: any) => [t.path, Boolean(t.hasReviewSnapshot)]), [['tasks/a', true], ['tasks/z', false]]);
+  // manifestPath filter narrows to one set; limit bounds the window.
+  assert.deepEqual((await runFor({sourceId: s1, manifestPath: 'se.toml'}, {userId: 'alice', role: 'contributor'})).map(/** Extract import id. */ (row: any) => row.importId), [i2, i1]);
+  assert.deepEqual((await runFor({sourceId: s1, manifestPath: 'evals/se.toml'}, {userId: 'alice', role: 'contributor'})).map(/** Extract import id. */ (row: any) => row.importId), [i3]);
+  assert.deepEqual((await runFor({sourceId: s1, limit: 2}, {userId: 'alice', role: 'contributor'})).map(/** Extract import id. */ (row: any) => row.importId), [i2, i1]);
+  // Another non-admin user (contributor or lab) receives no rows for alice's source.
+  assert.deepEqual(await runFor({sourceId: s1}, {userId: 'bob', role: 'contributor'}), []);
+  assert.deepEqual(await runFor({sourceId: s1}, {userId: 'bob', role: 'lab'}), []);
+  // Admin and dev see alice's source imports just as REST load_repo_source allows.
+  assert.deepEqual((await runFor({sourceId: s1}, {userId: 'carol', role: 'admin'})).map(/** Extract import id. */ (row: any) => row.importId), [i2, i1, i3]);
+  assert.deepEqual((await runFor({sourceId: s1}, {userId: 'dave', role: 'dev'})).map(/** Extract import id. */ (row: any) => row.importId), [i2, i1, i3]);
+  // Client evaluation (role omitted) keeps every server-synced row matching sourceId/manifestPath.
+  assert.deepEqual((await runFor({sourceId: s1, manifestPath: 'se.toml'}, {userId: 'carol'})).map(/** Extract import id. */ (row: any) => row.importId), [i2, i1]);
+});

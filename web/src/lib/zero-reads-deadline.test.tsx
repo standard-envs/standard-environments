@@ -6,7 +6,7 @@ import { useActiveRuns, useRuns } from "@/data/runs-hooks";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroReplica, useZeroRows, useZeroRunList, useZeroRunsByFamily, useZeroTrialDisplay } from "./zero-reads";
+import { ZeroReadProvider, useZeroBoardParts, useZeroCommunityBenchmarks, useZeroRepoImports, useZeroReplica, useZeroRows, useZeroRunList, useZeroRunsByFamily, useZeroTrialDisplay } from "./zero-reads";
 import { connectTo, openRows, pickRow, resetSync, runRow, sync } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -107,6 +107,32 @@ it("the Community hook falls back on disconnect until its new snapshot completes
     expect(screen.getByTestId("community")).toHaveTextContent("rest");
     act(/** The complete list has no published benchmark. */ () => sync.listeners[1]([], "complete"));
     expect(screen.getByTestId("community")).toHaveTextContent("empty");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("the repo-imports hook falls back on disconnect until its new snapshot completes", /** A running import must not go stale while Zero is offline. */ async () => {
+  slowReplica();
+  try {
+    const sourceId = "11111111-1111-4111-8111-111111111111";
+    /** Show the repo-imports read's import ids or fallback state. */
+    function Probe() {
+      const rows = useZeroRepoImports(sourceId, "se.toml", true);
+      return <span data-testid="imports">{rows === undefined ? "rest" : rows === ZERO_PENDING ? "pending" : Array.isArray(rows) ? rows.map(/** Pick the import id. */ row => row.importId).join(",") || "empty" : "revoked"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    await waitFor(/** Wait for the repo-imports view. */ () => expect(sync.listeners).toHaveLength(1));
+    expect(sync.queries).toContainEqual({ repoImports: { sourceId, manifestPath: "se.toml", limit: 20 } });
+    act(/** Deliver a running import snapshot. */ () => sync.listeners[0]([{ importId: "imp-1", tasks: [] }], "complete"));
+    expect(screen.getByTestId("imports")).toHaveTextContent("imp-1");
+    act(/** Lose the replica while the import is running. */ () => connectTo("disconnected", "offline"));
+    expect(screen.getByTestId("imports")).toHaveTextContent("rest");
+    act(/** Reconnect the replica. */ () => connectTo("connected"));
+    await waitFor(/** Wait for the new view. */ () => expect(sync.listeners).toHaveLength(2));
+    act(/** A partial answer cannot replace REST. */ () => sync.listeners[1]([{ importId: "imp-1", tasks: [] }], "unknown"));
+    expect(screen.getByTestId("imports")).toHaveTextContent("rest");
+    act(/** The new complete snapshot takes over. */ () => sync.listeners[1]([{ importId: "imp-2", tasks: [] }], "complete"));
+    expect(screen.getByTestId("imports")).toHaveTextContent("imp-2");
   } finally {
     vi.useRealTimers();
   }

@@ -152,8 +152,21 @@ repository list has no cap: the 200 came with #797, which named no incident. A p
 trades one `read_fallback` line per read and reason when it answers from REST instead;
 the Repositories page reads the published `snapshot` while `snapshot_stale_at` is null and
 falls back to the GitHub-backed manifest read when it is absent or stale, or when the user
-clicks Refresh (which enables one read even for a current snapshot); its import reads stay
-REST (`okf/architectures/repo-sources.md`).
+clicks Refresh (which enables one read even for a current snapshot). Since 2026-12-07 (STA-572)
+eval-set import history also reads through Zero via `repoSources.imports` over named display
+columns of `repo_imports` and `repo_import_tasks` (including the stored generated boolean
+`has_review_snapshot` so `human_review_task_count` is computed without publishing
+`review_snapshot`, `gate_evidence`, `manifest_digest`, `review_settings`, `allow_globs`,
+`tree_sha` or `machine_result_role`, while `repo_import_trees` and `repo_blob_objects` stay
+unpublished): non-admins are gated to their own `repo_sources.owner_id`, admins and devs read
+any source matching REST, rows sort by `created_at` descending then `import_id` descending with
+tasks sorted by `path` ascending (Zero epoch-millisecond timestamp precision on `created_at`
+is accepted, as for `dataset_pipeline_runs`, since the `one_running_import_per_set` index
+allows one running import per eval set), a newly started import is held by pending-write
+overlay until its row replicates or the 10-second hold expires, and REST plus `repo_imports:` live-event
+invalidation answer whenever Zero is unavailable, disconnected (`fallbackOnDisconnect`), or
+revoked, or after a pending-write hold expires while Zero still holds older rows
+(`okf/architectures/repo-imports.md`).
 
 Settings Credentials, Plugins, run setup and the benchmark run launcher read the
 owner's live credentials through `vault.credentials` (STA-223). The server takes

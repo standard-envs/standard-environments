@@ -1283,7 +1283,11 @@ async def list_imports(
     if manifest_path is not None:
         query = query.where(RepoImport.manifest_path == manifest_path)
     imports = list(
-        await session.scalars(query.order_by(RepoImport.created_at.desc()).limit(limit))
+        await session.scalars(
+            query.order_by(
+                RepoImport.created_at.desc(), RepoImport.import_id.desc()
+            ).limit(limit)
+        )
     )
     rows = await session.scalars(
         sa.select(RepoImportTask)

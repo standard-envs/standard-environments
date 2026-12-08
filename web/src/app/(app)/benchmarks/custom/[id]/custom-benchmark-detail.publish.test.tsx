@@ -18,6 +18,8 @@ vi.mock("@/lib/zero-reads", /** Stub Zero hooks so publish tests exercise REST r
   useZeroRunGroupList: () => undefined,
   /** Disable replicated repo sources in publish suite. */
   useZeroRepoSources: () => undefined,
+  /** Disable replicated repo imports in publish suite. */
+  useZeroRepoImports: () => undefined,
   /** Disable replicated person names so REST answers. */
   useZeroPersonNames: () => ({ rows: undefined, held: false }),
   /** Stub Zero client invalidation handle. */
