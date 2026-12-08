@@ -76,6 +76,7 @@ covers:
   - "web/src/data/dataset-pipeline-hooks.ts"
   - "web/src/data/plugin-cards-hooks.ts"
   - "web/src/data/plugin-cards-zero.ts"
+  - "web/src/data/plugin-runs-hooks.ts"
   - "web/src/data/dataset-pipeline-client.ts"
   - "web/src/lib/zero-custom-members.ts"
   - "web/src/lib/zero-revocation-gate.ts"
@@ -272,14 +273,20 @@ to offer Load more. A ready replica answers without a history GET. REST
 answers when the replica cannot. File and archive downloads remain explicit.
 The projection treats a legacy non-array `artifacts` value as an empty file list.
 
-`plugin_history_runs` carries a nullable `owner_id` (`NULL` on every row until the
-follow-up migration updates `plugin_history_run_sync` and drops the four exclusions),
-and `plugins.runs` restricts rows to stored roles `admin` and `dev` with
-`owner_id IS NULL OR owner_id = ctx.userId` (STA-573). While this schema and query
-filter roll out ahead of the trigger update, the existing source trigger keeps
-excluding owner-only, comparison, refinement and skill-overlay runs so an older Zero
-container cannot expose owner-only rows before the filter is live; Recent runs keeps
-reading REST until the page switches to Zero. Neither display publishes raw artifacts,
+`plugin_history_runs` supplies Recent runs in Settings > Plugins through
+`plugins.runs` (STA-573). `plugin_history_run_sync` maintains every launched run
+(`agent IS NOT NULL`), setting `owner_id` to `submitted_by` when `owner_only`,
+`target_kind = 'refinement'`, or `skill_overlay_id IS NOT NULL`, and `NULL`
+otherwise; owner-scoped rows with `submitted_by IS NULL` are omitted (and deleted
+when a user delete nulls `submitted_by`) so they never surface as shared rows.
+`plugins.runs` restricts rows to stored roles `admin` and `dev` with `owner_id IS
+NULL OR owner_id = ctx.userId` and pages newest first on the full PostgreSQL
+timestamp and analysis ID using a 51-row window. A ready replica answers without a
+history GET; REST answers when the replica cannot, and file listings and downloads
+remain explicit REST reads. One accepted difference from REST: if a source in a
+refinement or skill-overlay run's context is later removed, its submitter keeps
+seeing the run summary row in Settings > Plugins (no report content), while opening
+its files or report still returns 404. Neither display publishes raw artifacts,
 file contents, conversation messages, credentials or execution data.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions

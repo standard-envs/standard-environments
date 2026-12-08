@@ -373,6 +373,108 @@ async def test_round_staging_keeps_private_previous_recommendations_private(
     assert row.public_inputs is False
 
 
+async def test_source_staging_propagates_owner_only_to_dependent_comparisons(
+    store, tmp_path, monkeypatch
+) -> None:
+    """When staging flips a source run owner_only, queued dependent comparisons flip
+    in the same transaction so neither analyses nor plugin_history_runs drifts."""
+    source_id = uuid4()
+    row = SimpleNamespace(
+        analysis_id=source_id,
+        status=AnalysisStatus.QUEUED,
+        target_kind=AnalysisTarget.RUN_GROUP,
+        producer=_producer(),
+        round_id=None,
+        submitted_by=LAUNCHER,
+        owner_only=False,
+        public_inputs=True,
+        deployment=None,
+        execution=None,
+    )
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    session.get = AsyncMock(return_value=row)
+    session.execute = AsyncMock()
+    session.begin.return_value.__aenter__ = AsyncMock()
+    session.begin.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(plugin_runs, "queued_run_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(plugin_runs, "staging_target", AsyncMock(return_value=object()))
+    monkeypatch.setattr(
+        plugin_runs, "stage_plugin_run", AsyncMock(return_value=("cas:skill", {}))
+    )
+    monkeypatch.setattr(plugin_runs, "owner_only_inputs", AsyncMock(return_value=True))
+    deps = _deps(lambda: session, store, tmp_path, FakeJobs(), FakeSecrets())
+
+    assert await PluginRunActivities(deps).stage(str(source_id)) == "cas:skill"
+    assert row.owner_only is True
+    assert session.execute.await_count == 1
+    sql = str(session.execute.await_args.args[0])
+    assert "UPDATE analyses SET owner_only=" in sql
+    assert "analysis_sources" in sql
+    assert "source_analysis_id" in sql
+    assert "analyses.owner_only IS false" in sql
+
+
+async def test_comparison_staging_inherits_owner_only_from_private_source(
+    store, tmp_path, monkeypatch
+) -> None:
+    """A comparison launched while a source was flipping picks up owner_only when it
+    stages, even though comparison_inputs records no /jobs routes."""
+    comparison_id, src_a, src_b = uuid4(), uuid4(), uuid4()
+    row = SimpleNamespace(
+        analysis_id=comparison_id,
+        status=AnalysisStatus.QUEUED,
+        target_kind=AnalysisTarget.COMPARISON,
+        producer=_producer(),
+        round_id=None,
+        submitted_by=LAUNCHER,
+        owner_only=False,
+        public_inputs=False,
+        deployment=None,
+        execution=None,
+    )
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    session.get = AsyncMock(return_value=row)
+    session.scalars = AsyncMock(
+        return_value=[
+            SimpleNamespace(status=AnalysisStatus.READY),
+            SimpleNamespace(status=AnalysisStatus.READY),
+        ]
+    )
+    session.scalar = AsyncMock(return_value=True)
+    session.execute = AsyncMock()
+    session.begin.return_value.__aenter__ = AsyncMock()
+    session.begin.return_value.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(plugin_runs, "queued_run_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        plugin_runs,
+        "staging_target",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                spec=SimpleNamespace(analysis_ids=(src_a, src_b))
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        plugin_runs, "stage_plugin_run", AsyncMock(return_value=("cas:skill", {}))
+    )
+    monkeypatch.setattr(plugin_runs, "owner_only_inputs", AsyncMock(return_value=False))
+    deps = _deps(lambda: session, store, tmp_path, FakeJobs(), FakeSecrets())
+
+    assert await PluginRunActivities(deps).stage(str(comparison_id)) == "cas:skill"
+    assert row.owner_only is True
+    assert session.scalar.await_count == 1
+    sql = str(session.scalar.await_args.args[0])
+    assert "analysis_sources" in sql
+    assert "analyses.owner_only" in sql
+    assert "analyses.target_kind" in sql
+    assert "analyses.skill_overlay_id IS NOT NULL" in sql
+    assert session.execute.await_count == 0
+
+
 @pytest.mark.parametrize(
     ("error", "refused"),
     [

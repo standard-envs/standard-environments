@@ -1,7 +1,7 @@
 "use client";
 
 import { queryView, useMarkContent } from "@/lib/page-reads";
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
@@ -25,7 +25,6 @@ import {
   fetchPluginRunFiles,
   fetchPluginConversationArchive,
   fetchPluginConversationFile,
-  fetchPluginRuns,
   pickFromRequest,
   pluginCursor,
   PLUGIN_HISTORY_PAGE_SIZE,
@@ -47,7 +46,8 @@ import {
 } from "@/data/plugin-settings-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { usePluginConversationsPage } from "@/data/plugin-conversations-hooks";
-import type { PluginConversationAfter } from "@/lib/zero-reads";
+import { usePluginRunsPage } from "@/data/plugin-runs-hooks";
+import type { PluginHistoryAfter } from "@/lib/zero-reads";
 import { configuredRunRequest } from "@/data/run-setup";
 import { saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
@@ -662,42 +662,29 @@ function conversationRow(row: PluginConversation): KeptRow {
   };
 }
 
+/** Stable id extractor for one-shot plugin runs. */
+const runRowId = (row: PluginRun) => row.analysisId;
+/** Stable id extractor for chat plugin conversations. */
+const conversationRowId = (row: PluginConversation) => row.sessionId;
+
 /** A plugin's recent work, each row opening to the files it kept, downloadable one by
  *  one or together: a one-shot plugin's runs, or a chat plugin's conversations. */
 function PluginRuns({ plugin, conversational }: { plugin: string; conversational: boolean }) {
   const { identity } = useIdentity();
+  const historyKey = `${identity.userId}:${plugin}`;
   return conversational
-    ? <PluginConversationHistory key={`${identity.userId}:${plugin}`} plugin={plugin} />
-    : <PluginRunHistory plugin={plugin} />;
+    ? <PluginConversationHistory key={historyKey} plugin={plugin} />
+    : <PluginRunHistory key={historyKey} plugin={plugin} />;
 }
 
-/** The REST reader and cache for one-shot plugin runs. */
+/** The live Zero-backed reader (with REST fallback) for one-shot plugin runs. */
 function PluginRunHistory({ plugin }: { plugin: string }) {
-  const noun = "runs";
-  const rows = useInfiniteQuery({
-    queryKey: [...PLUGINS_KEY, plugin, noun],
-    initialPageParam: undefined as string | undefined,
-    queryFn: /** Read one page of one-shot plugin runs. */ async ({ pageParam, signal }) => (await fetchPluginRuns(plugin, { limit: PLUGIN_HISTORY_PAGE_SIZE + 1, cursor: pageParam }, signal)).map(runRow),
-    /** Request 51 rows and page on the 50th when a 51st confirms another page exists. */
-    getNextPageParam: (lastPage) =>
-      lastPage.length > PLUGIN_HISTORY_PAGE_SIZE
-        ? pluginCursor(lastPage[PLUGIN_HISTORY_PAGE_SIZE - 1].createdAt, lastPage[PLUGIN_HISTORY_PAGE_SIZE - 1].id)
-        : undefined,
-  });
-  /** Flatten loaded pages to 50 rows each and drop ids already shown on an earlier page. */
-  const items = useMemo(() => {
-    const seen = new Set<string>();
-    const combined: KeptRow[] = [];
-    for (const page of rows.data?.pages ?? []) {
-      for (const row of page.slice(0, PLUGIN_HISTORY_PAGE_SIZE)) {
-        if (seen.has(row.id)) continue;
-        seen.add(row.id);
-        combined.push(row);
-      }
-    }
-    return combined;
-  }, [rows.data]);
-  return <PluginHistory plugin={plugin} noun={noun} items={items} {...rows} isError={rows.isError || rows.isFetchNextPageError} />;
+  return <PluginLiveHistory plugin={plugin} noun="runs" usePage={usePluginRunsPage} rowId={runRowId} toRow={runRow} />;
+}
+
+/** The live Zero-backed reader (with REST fallback) for chat plugin conversations. */
+function PluginConversationHistory({ plugin }: { plugin: string }) {
+  return <PluginLiveHistory plugin={plugin} noun="conversations" usePage={usePluginConversationsPage} rowId={conversationRowId} toRow={conversationRow} />;
 }
 
 /** The shared list state for runs and conversation pages. */
@@ -711,13 +698,24 @@ interface PluginHistoryState {
   readonly fetchNextPage: () => unknown;
 }
 
+/** One page result from a live Zero-backed plugin history hook. */
+interface PluginHistoryPageResult<Row> {
+  readonly data: readonly Row[] | undefined;
+  readonly authority: string;
+  readonly zeroPending: boolean;
+  readonly isError: boolean;
+  readonly isSuccess: boolean;
+  readonly isFetching: boolean;
+  readonly refetch: () => unknown;
+}
+
 const EMPTY_HISTORY: PluginHistoryState = { items: [], isError: false, isSuccess: false, isFetching: true,
   isFetchingNextPage: false, hasNextPage: false, fetchNextPage: /** Nothing is ready to page yet. */ () => {} };
 
 /** Displayed tail boundary kept within one read authority so live insertions do not drop rows. */
-interface ConversationTail {
+interface HistoryTail {
   readonly authority: string;
-  readonly floor: PluginConversationAfter;
+  readonly floor: PluginHistoryAfter;
   readonly items: readonly KeptRow[];
   readonly revoked?: boolean;
 }
@@ -728,9 +726,10 @@ function sameKeptWhat(left: KeptRow["what"], right: KeptRow["what"]): boolean {
   return typeof left === "object" && typeof right === "object" && left.userId === right.userId;
 }
 
-/** Check whether two kept-row file lists expose the same keys, labels, and notes. */
+/** Check whether two kept-row file lists expose the same keys, labels, and notes (or both load lazily). */
 function sameKeptFiles(left: KeptRow["files"], right: KeptRow["files"]): boolean {
   if (left === right) return true;
+  if (typeof left === "function" && typeof right === "function") return true;
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
   return left.every(/** Compare file identity, label, and conversion note. */ (file, index) => {
     const other = right[index];
@@ -751,7 +750,7 @@ function sameKeptRow(left: KeptRow, right: KeptRow): boolean {
 }
 
 /** Check whether two tail snapshots describe the same authority, floor, and rendered rows. */
-function sameConversationTail(left: ConversationTail | undefined, right: ConversationTail): boolean {
+function sameHistoryTail(left: HistoryTail | undefined, right: HistoryTail): boolean {
   return !!left && left.authority === right.authority && !left.revoked === !right.revoked
     && left.floor.createdAt === right.floor.createdAt && left.floor.id === right.floor.id
     && left.items.length === right.items.length
@@ -760,13 +759,15 @@ function sameConversationTail(left: ConversationTail | undefined, right: Convers
 }
 
 /** Keep the rendered list mounted while its live cursor subscriptions change. */
-function PluginConversationHistory({ plugin }: { plugin: string }) {
+function PluginLiveHistory<Row extends { readonly createdAt: string }>({ plugin, noun, usePage, rowId, toRow }: {
+  plugin: string; noun: string; usePage: (plugin: string, after?: PluginHistoryAfter) => PluginHistoryPageResult<Row>; rowId: (row: Row) => string; toRow: (row: Row) => KeptRow;
+}) {
   const [history, setHistory] = useState(EMPTY_HISTORY);
   const [pages, setPages] = useState(1);
-  const [tail, setTail] = useState<ConversationTail | undefined>(undefined);
+  const [tail, setTail] = useState<HistoryTail | undefined>(undefined);
   const loadMore = useCallback(/** Expand past any live overflow tail without reloading 0 new rows. */ (depth: number, pageFull: boolean) =>
     setPages(/** Advance the visible page window when overflow or scrolling needs more rows. */ (count) => Math.max(count + 1, pageFull ? depth + 1 : depth)), []);
-  const report = useCallback(/** Publish history state and update the displayed tail boundary on settle. */ (nextHistory: PluginHistoryState, rootAuthority: string, chainAuthority?: string, nextTail?: ConversationTail) => {
+  const report = useCallback(/** Publish history state and update the displayed tail boundary on settle. */ (nextHistory: PluginHistoryState, rootAuthority: string, chainAuthority?: string, nextTail?: HistoryTail) => {
     setHistory(nextHistory);
     setTail(/** Keep tail revocation across fetches and accept a settled tail matching the current authority. */ (current) => {
       if (current && rootAuthority !== current.authority) {
@@ -779,18 +780,18 @@ function PluginConversationHistory({ plugin }: { plugin: string }) {
         return chainAuthority === current.authority ? current : { ...current, items: EMPTY_HISTORY.items, revoked: true };
       }
       if (!nextTail) return undefined;
-      return sameConversationTail(current, nextTail) ? current : nextTail;
+      return sameHistoryTail(current, nextTail) ? current : nextTail;
     });
   }, []);
   return <>
-    <ConversationPages plugin={plugin} pages={pages} depth={1} tail={tail} loadMore={loadMore} report={report} />
-    <PluginHistory plugin={plugin} noun="conversations" {...history} />
+    <LiveHistoryPages plugin={plugin} usePage={usePage} rowId={rowId} toRow={toRow} pages={pages} depth={1} tail={tail} loadMore={loadMore} report={report} />
+    <PluginHistory plugin={plugin} noun={noun} {...history} />
   </>;
 }
 
 /** One live page linked to its preceding pages. */
-interface ConversationPageNode {
-  readonly previous?: ConversationPageNode;
+interface HistoryPageNode {
+  readonly previous?: HistoryPageNode;
   readonly items: readonly KeptRow[];
   readonly carried: readonly KeptRow[];
 }
@@ -801,7 +802,7 @@ function compareOrdinal(left: string, right: string): number {
 }
 
 /** Compare an exclusive cursor without dropping its submillisecond timestamp precision. */
-function beforeConversationCursor(row: { createdAt: string; id: string }, after: PluginConversationAfter): boolean {
+function beforeHistoryCursor(row: { createdAt: string; id: string }, after: PluginHistoryAfter): boolean {
   const milliseconds = Date.parse(row.createdAt) - Date.parse(after.createdAt);
   if (milliseconds) return milliseconds < 0;
   const left = (/\.(\d+)/.exec(row.createdAt)?.[1] ?? "").padEnd(6, "0").slice(3);
@@ -810,45 +811,47 @@ function beforeConversationCursor(row: { createdAt: string; id: string }, after:
   return (fraction || compareOrdinal(row.id.toLowerCase(), after.id.toLowerCase())) < 0;
 }
 
-/** Compute visible page rows, overflow cursor boundary, and paging flags for `ConversationPages`. */
-function overflowWindow(
-  data: ReturnType<typeof usePluginConversationsPage>["data"],
+/** Compute visible page rows, overflow cursor boundary, and paging flags for `LiveHistoryPages`. */
+function overflowWindow<Row extends { readonly createdAt: string }>(
+  data: readonly Row[] | undefined,
+  rowId: (row: Row) => string,
+  toRow: (row: Row) => KeptRow,
   pages: number,
   zeroPending: boolean,
-  after: PluginConversationAfter | undefined,
-  activeTail: ConversationTail | undefined,
-  tailBoundary: PluginConversationAfter | undefined,
+  after: PluginHistoryAfter | undefined,
+  activeTail: HistoryTail | undefined,
+  tailBoundary: PluginHistoryAfter | undefined,
   floorCreatedAt: string | undefined,
   floorId: string | undefined,
 ) {
   const retainingOverflow = pages <= 0 && zeroPending && data === undefined && !!after && !!activeTail;
   const retainedOverflowItems = retainingOverflow && after && activeTail
     ? activeTail.items.filter(/** Only rows behind the overflow cursor down to the floor. */ (row) =>
-        beforeConversationCursor(row, after) && !beforeConversationCursor(row, activeTail.floor))
+        beforeHistoryCursor(row, after) && !beforeHistoryCursor(row, activeTail.floor))
     : undefined;
   const base = data ?? [];
-  let windowRows: typeof base = [];
+  let windowRows: readonly Row[] = [];
   if (pages > 0) {
     windowRows = base.slice(0, PLUGIN_HISTORY_PAGE_SIZE);
   } else if (floorCreatedAt !== undefined && floorId !== undefined) {
     windowRows = base.slice(0, PLUGIN_HISTORY_PAGE_SIZE).filter(/** Keep overflow rows down to the displayed floor. */ (row) =>
-      !beforeConversationCursor({ createdAt: row.createdAt, id: row.sessionId }, { createdAt: floorCreatedAt, id: floorId }));
+      !beforeHistoryCursor({ createdAt: row.createdAt, id: rowId(row) }, { createdAt: floorCreatedAt, id: floorId }));
   }
-  const local = retainedOverflowItems ?? windowRows.map(conversationRow);
+  const local = retainedOverflowItems ?? windowRows.map(toRow);
   const fullWindow = !retainedOverflowItems && windowRows.length === PLUGIN_HISTORY_PAGE_SIZE;
   const boundaryRow = data && data.length > PLUGIN_HISTORY_PAGE_SIZE && fullWindow ? data[PLUGIN_HISTORY_PAGE_SIZE - 1] : undefined;
-  const next = boundaryRow ? { createdAt: boundaryRow.createdAt, id: boundaryRow.sessionId } : undefined;
-  const extendTail = !!next && !!tailBoundary && beforeConversationCursor(tailBoundary, next);
+  const next = boundaryRow ? { createdAt: boundaryRow.createdAt, id: rowId(boundaryRow) } : undefined;
+  const extendTail = !!next && !!tailBoundary && beforeHistoryCursor(tailBoundary, next);
   const nested = !!next && (pages > 1 || extendTail);
   const hasMore = pages > 0 ? !!boundaryRow : !!data && data.length > windowRows.length;
   return { local, fullWindow, next, nested, hasMore };
 }
 
 /** Keep every loaded cursor subscribed so updates and withdrawals reach earlier pages. */
-function ConversationPages({ plugin, after, previous, pages, depth, tail, previousAuthority, loadMore, report, previousError = false, previousFetching = false }: {
-  plugin: string; after?: PluginConversationAfter; previous?: ConversationPageNode; pages: number; depth: number; tail?: ConversationTail; previousAuthority?: string; loadMore: (depth: number, pageFull: boolean) => void; previousError?: boolean; previousFetching?: boolean; report: (history: PluginHistoryState, rootAuthority: string, chainAuthority?: string, nextTail?: ConversationTail) => void;
+function LiveHistoryPages<Row extends { readonly createdAt: string }>({ plugin, usePage, rowId, toRow, after, previous, pages, depth, tail, previousAuthority, loadMore, report, previousError = false, previousFetching = false }: {
+  plugin: string; usePage: (plugin: string, after?: PluginHistoryAfter) => PluginHistoryPageResult<Row>; rowId: (row: Row) => string; toRow: (row: Row) => KeptRow; after?: PluginHistoryAfter; previous?: HistoryPageNode; pages: number; depth: number; tail?: HistoryTail; previousAuthority?: string; loadMore: (depth: number, pageFull: boolean) => void; previousError?: boolean; previousFetching?: boolean; report: (history: PluginHistoryState, rootAuthority: string, chainAuthority?: string, nextTail?: HistoryTail) => void;
 }) {
-  const page = usePluginConversationsPage(plugin, after);
+  const page = usePage(plugin, after);
   const cursor = after ? pluginCursor(after.createdAt, after.id) : undefined;
   const rootAuthority = previousAuthority ?? page.authority;
   const chainAuthority = previousAuthority === undefined || previousAuthority === page.authority ? page.authority : undefined;
@@ -864,18 +867,18 @@ function ConversationPages({ plugin, after, previous, pages, depth, tail, previo
   const retaining = page.zeroPending && !!after && last.cursor !== cursor && last.authority === page.authority;
   const data = page.data ?? (retaining ? last.data : undefined);
   const carried = useMemo(/** Keep displayed predecessor rows that moved behind the replacement cursor. */ () =>
-    retaining && after ? (last.previous ?? []).filter(/** Only rows now belonging to this older page. */ (row) => beforeConversationCursor(row, after)) : EMPTY_HISTORY.items,
+    retaining && after ? (last.previous ?? []).filter(/** Only rows now belonging to this older page. */ (row) => beforeHistoryCursor(row, after)) : EMPTY_HISTORY.items,
   [retaining, after, last.previous]);
   const floorCreatedAt = activeTail?.floor.createdAt;
   const floorId = activeTail?.floor.id;
   const { local, fullWindow, next, nested, hasMore } = useMemo(/** Resolve this page's visible rows and next boundary. */ () =>
-    overflowWindow(data, pages, page.zeroPending, after, activeTail, tailBoundary, floorCreatedAt, floorId),
-  [data, pages, page.zeroPending, after, activeTail, tailBoundary, floorCreatedAt, floorId]);
+    overflowWindow(data, rowId, toRow, pages, page.zeroPending, after, activeTail, tailBoundary, floorCreatedAt, floorId),
+  [data, rowId, toRow, pages, page.zeroPending, after, activeTail, tailBoundary, floorCreatedAt, floorId]);
   const node = useMemo(/** Link page-local rows to earlier live pages. */ () => ({ previous, items: local, carried }), [previous, local, carried]);
   const items = useMemo(/** Flatten and deduplicate once at the loaded leaf. */ () => {
     if (nested) return EMPTY_HISTORY.items;
-    const chain: ConversationPageNode[] = [];
-    for (let current: ConversationPageNode | undefined = node; current; current = current.previous) chain.push(current);
+    const chain: HistoryPageNode[] = [];
+    for (let current: HistoryPageNode | undefined = node; current; current = current.previous) chain.push(current);
     const seen = new Set<string>();
     const combined: KeptRow[] = [];
     for (const part of chain.reverse()) {
@@ -900,7 +903,7 @@ function ConversationPages({ plugin, after, previous, pages, depth, tail, previo
       fetchNextPage: /** Load another live page, or retry the failed page. */ () => hasMore ? loadMore(depth, fullWindow) : void refetch() },
     rootAuthority, chainAuthority, nextTail);
   }, [nested, items, anyError, anyFetching, isSuccess, isFetching, after, hasMore, fullWindow, depth, page.data, refetch, loadMore, rootAuthority, chainAuthority, report]);
-  return nested && next ? <ConversationPages plugin={plugin} after={next} previous={node} pages={pages - 1} depth={depth + 1} tail={tail} previousAuthority={chainAuthority ?? ""} loadMore={loadMore} previousError={anyError} previousFetching={anyFetching} report={report} /> : null;
+  return nested && next ? <LiveHistoryPages plugin={plugin} usePage={usePage} rowId={rowId} toRow={toRow} after={next} previous={node} pages={pages - 1} depth={depth + 1} tail={tail} previousAuthority={chainAuthority ?? ""} loadMore={loadMore} previousError={anyError} previousFetching={anyFetching} report={report} /> : null;
 }
 
 /** The existing expandable rows and download actions for either history reader. */

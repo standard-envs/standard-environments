@@ -1,0 +1,35 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-573-plugin-runs-zero-b"
+  at: "2026-12-07T23:46:27.870882Z"
+  kind: reread
+  status: pass
+  method: "Updated and verified the plugin_history_runs paragraph and covers list against PR B migration, worker staging propagation, useZeroPluginRuns, usePluginRunsPage, and plugins.tsx. Unrelated sections were not re-read."
+  details: "Documented STA-573 PR B: live plugin_history_run_sync trigger with owner_id, NULL-submitter omission, Recent runs reading plugins.runs over Zero with REST fallback, and the refinement/overlay removed-source summary difference."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "agent9/sta-573-plugin-runs-zero-b"
+  at: "2026-12-07T23:46:28.842498Z"
+  kind: reread
+  status: pass
+  method: "Updated and verified the Plugin histories in Settings section (line 99) against PR B migration, worker plugin_run_stage propagation, and web PluginRunHistory. Unrelated sections were not re-read."
+  details: "Updated Recent runs description from REST-only to plugins.runs over Zero with owner_id scoping, comparison owner_only propagation at staging, REST fallback, and explicit file downloads."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-573-plugin-runs-zero-b"
+  at: "2026-12-07T23:46:29.832291Z"
+  kind: reread
+  status: pass
+  method: "Searched task-qa.md for Recent runs, plugin_history, owner_only, plugin_run_stage, and STAGE_WAIT; only line 1521 mentions job-level owner_only config, untouched by PR B. Unrelated sections were not re-read."
+  details: "Verified no task-qa.md claims are invalidated by STA-573 PR B."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-573-plugin-runs-zero-b"
+  at: "2026-12-07T23:46:30.801270Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for plugin_history_runs, plugins.runs, and Recent runs (0 matches). Notes not re-read."
+  details: "Dependency notes untouched by STA-573 PR B."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-573-plugin-runs-zero-b"
+  at: "2026-12-07T23:46:30.801270Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for plugin_history_runs, plugins.runs, and Recent runs (0 matches). Notes not re-read."
+  details: "Dependency notes untouched by STA-573 PR B."

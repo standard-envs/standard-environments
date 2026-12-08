@@ -344,7 +344,7 @@ export interface PluginRun {
   readonly createdAt: string;
 }
 
-const pluginRunWireSchema = z.object({
+export const pluginRunWireSchema = z.object({
   analysis_id: z.string(),
   target_kind: analysisTargetKindSchema,
   status: analysisStatusSchema,
@@ -353,6 +353,19 @@ const pluginRunWireSchema = z.object({
   error: z.string().nullable(),
   created_at: z.string(),
 });
+
+/** A validated plugin run summary row in the page's field names. */
+export function pluginRunFromWire(run: z.infer<typeof pluginRunWireSchema>): PluginRun {
+  return {
+    analysisId: run.analysis_id,
+    targetKind: run.target_kind,
+    status: run.status,
+    producer: run.producer,
+    model: run.model,
+    error: run.error,
+    createdAt: run.created_at,
+  };
+}
 
 /** Keyset cursor from the last item of a previous plugin runs or conversations page. */
 export function pluginCursor(createdAt: string, id: string): string {
@@ -385,18 +398,7 @@ export async function fetchPluginRuns(
     `${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}/runs${pageQuery(options)}`,
     { cache: "no-store", signal },
   );
-  return z
-    .array(pluginRunWireSchema)
-    .parse(await parsed(response))
-    .map((run) => ({
-      analysisId: run.analysis_id,
-      targetKind: run.target_kind,
-      status: run.status,
-      producer: run.producer,
-      model: run.model,
-      error: run.error,
-      createdAt: run.created_at,
-    }));
+  return z.array(pluginRunWireSchema).parse(await parsed(response)).map(pluginRunFromWire);
 }
 
 /** The API path of the folder a run's kept files sit in. */

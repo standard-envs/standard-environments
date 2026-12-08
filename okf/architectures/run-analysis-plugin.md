@@ -96,7 +96,7 @@ Recent conversations shows admins and devs every user's sessions with the opened
 
 Runtime checkpoints reject non-array artifact lists. A legacy non-array value publishes no file descriptors, so it cannot prevent the history backfill or later session writes.
 
-Recent runs keeps its REST result while the scoped grants are developed. The shared-run Zero query exposes runs with an agent and a matching plugin producer, excluding owner-only, comparison, refinement and skill-overlay runs. Those exclusions apply to the Zero query. The Settings list still includes a scoped run whenever the current REST source checks allow that administrator to see it.
+Recent runs reads `plugins.runs` over Zero (STA-573), with REST fallback when the replica cannot answer. `plugin_history_run_sync` maintains every launched run (`agent IS NOT NULL` and matching plugin producer), setting `owner_id` to `submitted_by` when `owner_only`, `target_kind = 'refinement'`, or `skill_overlay_id IS NOT NULL`, and `NULL` otherwise; owner-scoped rows with `submitted_by IS NULL` are omitted (and removed if user deletion nulls `submitted_by`), and `plugin_run_stage` propagates `owner_only` onto dependent comparisons in the same transaction when a source flips `owner_only` or when a comparison stages over a private source. File listings, file downloads and archives still call the authorized REST routes. One accepted difference from REST: if a source in a refinement or skill-overlay run's context is later removed, its submitter keeps seeing the run summary row while opening its files or report still returns 404.
 
 ## External plugins (2026-11-12)
 

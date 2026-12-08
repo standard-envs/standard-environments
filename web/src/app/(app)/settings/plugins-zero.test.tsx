@@ -72,6 +72,9 @@ vi.mock("@/lib/zero-reads", /** The plugin row hooks over `replica`. */ async (i
     /** A page's complete rows, pending sentinel or withdrawal. */
     useZeroPluginConversations: (plugin: string, after: { createdAt: string; id: string } | undefined, enabled: boolean) =>
       useSyncExternalStore(replica.subscribe, /** The selected page while enabled. */ () => enabled ? (replica.rows().conversations as Record<string, unknown> | undefined)?.[JSON.stringify([plugin, after])] : undefined),
+    /** A page's complete run rows, pending sentinel or withdrawal. */
+    useZeroPluginRuns: (plugin: string, after: { createdAt: string; id: string } | undefined, enabled: boolean) =>
+      useSyncExternalStore(replica.subscribe, /** The selected run page while enabled. */ () => enabled ? (replica.rows().runs as Record<string, unknown> | undefined)?.[JSON.stringify([plugin, after])] : undefined),
   };
 });
 
@@ -101,7 +104,7 @@ function show(client = new QueryClient({ defaultOptions: { queries: { retry: fal
 }
 
 beforeEach(() => {
-  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], picks: [], settings: [], roles: [], conversations: {}, listGeneration: undefined });
+  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], picks: [], settings: [], roles: [], conversations: {}, runs: {}, listGeneration: undefined });
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockReturnValue(new Promise(() => {}));
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockReturnValue(new Promise(() => {}));
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
@@ -792,4 +795,120 @@ it("keeps the overflow tail after an authority generation bump without row chang
     },
   }));
   expect(panel.querySelector(`[data-analysis-id="${all[99].sessionId}"]`)).toBeInTheDocument();
+});
+
+/** One Zero plugin run row with microsecond precision. */
+const pluginRun = (index = 1, overrides: Record<string, unknown> = {}) => ({
+  analysisId: `33333333-3333-4333-8333-${String(index).padStart(12, "0")}`,
+  plugin: "run-analysis",
+  createdAt: `2026-12-07T12:00:00.${String(999999 - index).padStart(6, "0")}Z`,
+  targetKind: "run_group",
+  status: "ready",
+  producer: "run-analysis@0.23.0",
+  model: "openai/gpt-6",
+  ownerId: null as string | null,
+  ...overrides,
+});
+
+/** Open the one-shot run-analysis card with one replica answer per requested cursor. */
+function runRows(pages: Record<string, unknown>) {
+  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], runs: pages });
+  nav.go("/settings?section=plugins&plugin=run-analysis");
+}
+
+it("renders ready plugin run summaries without a runs GET and fetches files only on expand and download", /** Read run summaries from Zero; keep files and downloads on REST. */ async () => {
+  const shared = pluginRun(1, { ownerId: null });
+  const own = pluginRun(2, { targetKind: "refinement", ownerId: identityStore.PRESETS.admin.userId });
+  runRows({ [JSON.stringify(["run-analysis", undefined])]: [shared, own] });
+  const files = vi.spyOn(pluginsApi, "fetchPluginRunFiles").mockResolvedValue(["result.json"]);
+  const blob = new Blob(["{}"]);
+  const file = vi.spyOn(pluginsApi, "fetchPluginRunFile").mockResolvedValue({ filename: "result.json", blob });
+  const archive = vi.spyOn(pluginsApi, "fetchPluginRunArchive").mockResolvedValue({ filename: "run.zip", blob });
+  const saved = vi.spyOn(download, "saveBlob").mockImplementation(/** Suppress browser downloads. */ () => {});
+  const user = userEvent.setup();
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(2);
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+  expect(files).not.toHaveBeenCalled();
+  await user.click(within(panel.querySelector(`[data-analysis-id="${own.analysisId}"]`) as HTMLElement).getByRole("button"));
+  expect(files).toHaveBeenCalledWith(own.analysisId, expect.anything());
+  expect(within(panel).getByRole("link", { name: "open the report" })).toHaveAttribute("href", `/benchmarks/analyses/${own.analysisId}`);
+  await user.click(await within(panel).findByRole("button", { name: "result.json" }));
+  expect(file).toHaveBeenCalledWith(own.analysisId, "result.json");
+  expect(saved).toHaveBeenCalledWith("result.json", blob);
+  await user.click(within(panel).getByRole("button", { name: "download all (.zip)" }));
+  expect(archive).toHaveBeenCalledWith(own.analysisId);
+});
+
+it("treats an empty ready run page as an answer and waits through pending without REST", /** Keep pending distinct from an empty runs page. */ async () => {
+  const key = JSON.stringify(["run-analysis", undefined]);
+  runRows({ [key]: ZERO_PENDING });
+  show();
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  expect(panel).not.toHaveTextContent("No runs yet.");
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+
+  act(/** Apply a replica change. */ () => replica.commit({ runs: { [key]: [] } }));
+  expect(panel).toHaveTextContent("No runs yet.");
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+});
+
+it("pages live plugin runs cumulatively with the full microsecond cursor and updates earlier rows", /** Keep earlier run pages live while paging. */ async () => {
+  const user = userEvent.setup();
+  const first = Array.from({ length: 51 }, /** Build one run row. */ (_, index) => pluginRun(index + 1));
+  const after = { createdAt: first[49].createdAt, id: first[49].analysisId };
+  const key = JSON.stringify(["run-analysis", undefined]);
+  const secondKey = JSON.stringify(["run-analysis", after]);
+  runRows({ [key]: first, [secondKey]: [first[50], pluginRun(52)] });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(50);
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(52);
+  expect(within(panel).queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+
+  act(/** Apply a live status update to the newest run. */ () => replica.commit({
+    runs: { [key]: [{ ...first[0], status: "failed" }, ...first.slice(1)], [secondKey]: [first[50], pluginRun(52)] },
+  }));
+  expect(panel.querySelector(`[data-analysis-id="${first[0].analysisId}"]`)).toHaveTextContent("failed");
+});
+
+it("drops withdrawn run pages without exposing cached REST rows and falls back when a replica row names another owner", /** Guard revocation and foreign ownerId rows. */ async () => {
+  const row = pluginRun(1, { ownerId: identityStore.PRESETS.admin.userId });
+  const key = JSON.stringify(["run-analysis", undefined]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["settings", "plugins", "run-analysis", "runs", identityStore.PRESETS.admin.userId, true, undefined, undefined, undefined], [
+    { analysisId: row.analysisId, targetKind: "run_group", status: "ready", producer: row.producer, model: row.model, error: null, createdAt: row.createdAt },
+  ]);
+  runRows({ [key]: [row] });
+  vi.mocked(pluginsApi.fetchPluginRuns).mockReturnValue(new Promise(/** Leave REST pending. */ () => {}));
+  show(client);
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(1);
+
+  act(/** Revoke the Zero read. */ () => replica.commit({ runs: { [key]: { zeroReadRevokedAt: 1 } } }));
+  expect(panel.querySelectorAll("li[data-plugin-run-row]")).toHaveLength(0);
+  expect(pluginsApi.fetchPluginRuns).toHaveBeenCalledTimes(1);
+
+  act(/** Deliver a stale replica row owned by another user. */ () => replica.commit({
+    runs: { [key]: [pluginRun(3, { ownerId: "other-admin" })] },
+  }));
+  expect(panel.querySelector(`[data-analysis-id="${pluginRun(3).analysisId}"]`)).toBeNull();
+});
+
+it("uses the exact microsecond replica cursor if an older run page falls back to REST", /** Pass exact cursor boundary to fetchPluginRuns. */ async () => {
+  const user = userEvent.setup();
+  const first = Array.from({ length: 51 }, /** Build one run row. */ (_, index) => pluginRun(index + 1));
+  runRows({ [JSON.stringify(["run-analysis", undefined])]: first });
+  show();
+
+  const panel = await screen.findByRole("region", { name: "Recent runs" });
+  await user.click(within(panel).getByRole("button", { name: "Load more" }));
+  expect(pluginsApi.fetchPluginRuns).toHaveBeenCalledWith("run-analysis", {
+    limit: 51, cursor: `2026-12-07T12:00:00.999949Z|${first[49].analysisId}`,
+  }, expect.anything());
 });
