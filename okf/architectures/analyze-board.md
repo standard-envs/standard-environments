@@ -27,6 +27,7 @@ covers:
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
   - "services/api/tests/test_leaderboard_model_refresh_decisions.py"
+  - "services/api/tests/test_leaderboard_model_refresh_rebuild.py"
   - "services/api/tests/test_leaderboard_evidence_parts_decisions.py"
   - "services/api/src/ge_api/services/leaderboard_model_refresh.py"
   - "services/api/src/ge_api/services/score_projection.py"
@@ -110,7 +111,9 @@ The owner events Standard uses mark every setup of the owner, personal ones too:
 settings change, by definition) and `mark_dataset_boards` (a publish, by definition) call
 `leaderboard_model_refresh.mark_model_group_settings`; a Standard dataset group save marks
 no setup, since no setup reads Standard groups. A score mark (a job of a run still going, below) reaches only the setups saving the changed family (`setup_families`); one that follows its benchmark's members (`follows_members`) saves no fixed set, so any changed family marks it. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
-built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
+built yet, and marks the board. `test_leaderboard_model_refresh_rebuild.py` covers those
+marks, the build snapshot and definition digest, a rebuild that stores, discards or fails,
+the marks it holds and clears, and the start-up backfill, with database-free inputs. The owner workflow (`rebuild_model_group_settings`)
 rebuilds each marked setup in its own commit and clears only the marks it read before
 the build; its worker run now continues as new past 1,000 history events even when Temporal does not suggest it (2026-11-23). A benchmark setup is built as the benchmark's current owner, never the
 account that saved it. A public dataset setup is built from community evidence with no
