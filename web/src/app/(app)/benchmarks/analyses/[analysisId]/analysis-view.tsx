@@ -56,22 +56,22 @@ function taskBackHref(detail: AnalysisDetail): string {
 }
 
 /** The header's link back, title and what the analysis read, per target kind. */
-function heading(detail: AnalysisDetail): { href: string; backLabel: string; title: string } {
+function heading(detail: AnalysisDetail): { href: string; breadcrumb: string; title: string } {
   // Event and refinement analyses are plugin runs, stored as `name@version` (plugin_runs.py).
   if (detail.targetKind === "event") return {
-    href: pluginSettingsHref(detail.producer.split("@")[0]), backLabel: "plugins / event run", title: "Event run",
+    href: pluginSettingsHref(detail.producer.split("@")[0]), breadcrumb: "plugins / event run", title: "Event run",
   };
   if (detail.targetKind === "refinement") return {
-    href: pluginSettingsHref(detail.producer.split("@")[0]), backLabel: "plugins / skill refinement", title: "Skill refinement",
+    href: pluginSettingsHref(detail.producer.split("@")[0]), breadcrumb: "plugins / skill refinement", title: "Skill refinement",
   };
   if (detail.targetKind === "comparison") return {
     href: detail.customBenchmarkId ? `/benchmarks/custom/${detail.customBenchmarkId}?view=analyze&comparison=${detail.analysisId}` : detail.datasetId ? `/benchmarks/${detail.datasetId}?view=analyze&comparison=${detail.analysisId}` : "/tasks",
-    backLabel: "benchmark / comparison", title: "Comparison analysis",
+    breadcrumb: "benchmark / comparison", title: "Comparison analysis",
   };
   if (detail.targetKind === "round") {
     return {
       href: `/benchmarks/${detail.datasetId}`,
-      backLabel: "benchmark / round analysis",
+      breadcrumb: "benchmark / round analysis",
       title: `Round #${detail.roundNumber} analysis`,
     };
   }
@@ -80,20 +80,20 @@ function heading(detail: AnalysisDetail): { href: string; backLabel: string; tit
       href: detail.customBenchmarkId
         ? `/benchmarks/custom/${detail.customBenchmarkId}`
         : `/benchmarks/${detail.datasetId}`,
-      backLabel: "benchmark / run analysis",
+      breadcrumb: "benchmark / run analysis",
       title: "Run group analysis",
     };
   }
   const count = detail.jobIds.length;
   const config = targetConfigLabel(detail);
   const href = taskBackHref(detail);
-  const backLabel = detail.taskId ? "task / analysis" : "evaluations / analysis";
+  const breadcrumb = detail.taskId ? "task / analysis" : "evaluations / analysis";
   if (detail.taskName) {
     const base = config ? `${detail.taskName} · ${config}` : detail.taskName;
-    return { href, backLabel, title: count > 1 ? `${base} (${count} runs)` : base };
+    return { href, breadcrumb, title: count > 1 ? `${base} (${count} runs)` : base };
   }
   const base = `Analysis of ${count} task run${count === 1 ? "" : "s"}`;
-  return { href, backLabel, title: config ? `${base} · ${config}` : base };
+  return { href, breadcrumb, title: config ? `${base} · ${config}` : base };
 }
 
 /** One analysis of a round, run group or chosen jobs: its summary, sections and results. */
@@ -151,7 +151,7 @@ export function AnalysisView({ analysisId }: { analysisId: string }) {
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        back={head ? { href: head.href, label: head.backLabel } : undefined}
+        back={head ? { href: head.href, breadcrumb: head.breadcrumb } : undefined}
         title={head ? head.title : "Analysis"}
         actions={detail ? <AnalysisDeleteMenu analysis={detail} onDeleted={leaveDeletedAnalysis} /> : null}
         description={detail ? undefined : "An analysis of a round, a run group or chosen task runs."}

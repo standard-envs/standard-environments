@@ -1215,6 +1215,8 @@ draw the same board over their community pool (2026-10-27), with the lineup in i
 ## Where it shows
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
+The detail header's back arrow returns to Community for a published benchmark the viewer does not own, and to Evaluations otherwise.
+The breadcrumb beside the arrow is plain text.
 Its tab strip (`role="tablist"`, "Benchmark views") carries `data-docs-target="custom-benchmark-tabs"`, the anchor
 for the Custom benchmarks guide's Tabs section; the public benchmark page's strip carries
 `data-docs-target="benchmark-tabs"`, the anchor for the Benchmarks guide's Tabs section.

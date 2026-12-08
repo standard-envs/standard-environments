@@ -73,7 +73,7 @@ The Read a trial guide's failure table explains when provider rejections and exh
 budgets count as zero and names the current one-machine Harbor grading gap (STA-345).
 Its budget evidence paragraph names readable Batch sidecars, the source-trial, task-digest
 and artifact-manifest checks, and the checked grader-only regrade case.
-The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides name each detail page's back button and where it returns to (2026-12-03, STA-291).
+The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides describe each detail page's back arrow and where it returns to (2026-12-03, STA-291).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge

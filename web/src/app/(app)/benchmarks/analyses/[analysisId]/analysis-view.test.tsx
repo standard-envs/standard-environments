@@ -141,7 +141,7 @@ describe("AnalysisView", () => {
       expect(
         await screen.findByRole("heading", { name: "dev-admin/remotion-video-gen-patched-fork · codex · gpt-6.2-sol" }),
       ).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "task / analysis" })).toHaveAttribute(
+      expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute(
         "href",
         `/tasks/${taskId}?job=${jobId}`,
       );
@@ -171,7 +171,7 @@ describe("AnalysisView", () => {
       expect(
         await screen.findByRole("heading", { name: "dev-admin/remotion-video-gen-patched-fork (2 runs)" }),
       ).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "task / analysis" })).toHaveAttribute("href", `/tasks/${taskId}`);
+      expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", `/tasks/${taskId}`);
     },
   );
 
@@ -194,7 +194,7 @@ describe("AnalysisView", () => {
         targetModel: "gpt-6.2-sol",
       });
       expect(await screen.findByRole("heading", { name: "dev-admin/deleted-task · codex · gpt-6.2-sol" })).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "evaluations / analysis" })).toHaveAttribute("href", "/tasks");
+      expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/tasks");
     },
   );
 
@@ -219,7 +219,7 @@ describe("AnalysisView", () => {
       expect(
         await screen.findByRole("heading", { name: "Analysis of 2 task runs · codex · openai/gpt-6.2-sol" }),
       ).toBeInTheDocument();
-      expect(screen.getByRole("link", { name: "evaluations / analysis" })).toHaveAttribute("href", "/tasks");
+      expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/tasks");
     },
   );
 
@@ -339,7 +339,7 @@ describe("AnalysisView", () => {
     renderView({ ...DETAIL, targetKind: "refinement", producer: "skill-refinement@0.5.0", jobIds: [], roundId: null });
     expect(await screen.findByRole("heading", { name: "Skill refinement" })).toBeInTheDocument();
     expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins&plugin=skill-refinement");
+    expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/settings?section=plugins&plugin=skill-refinement");
     expect(screen.getByText(/skill-refinement@0\.5\.0/)).toHaveTextContent("model: claude-sonnet-5-5");
   });
 
@@ -347,7 +347,7 @@ describe("AnalysisView", () => {
     renderView({ ...DETAIL, targetKind: "event", producer: "alert-triage@0.1.4", jobIds: [], roundId: null });
     expect(await screen.findByRole("heading", { name: "Event run" })).toBeInTheDocument();
     expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
-    expect(screen.getByRole("link", { name: "plugins / event run" })).toHaveAttribute("href", "/settings?section=plugins&plugin=alert-triage");
+    expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute("href", "/settings?section=plugins&plugin=alert-triage");
     expect(screen.getByText(/alert-triage@0\.1\.4/)).toHaveTextContent("model: claude-sonnet-5-5");
   });
 
@@ -367,7 +367,7 @@ describe("AnalysisView", () => {
       roundNumber: null, configDigest: null, stale: false, customBenchmarkId, datasetId,
       sourceAnalysisIds: ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"],
       baselineAnalysisId: "11111111-1111-4111-8111-111111111111" });
-    expect(await screen.findByRole("link", { name: "benchmark / comparison" })).toHaveAttribute("href", href);
+    expect(await screen.findByRole("link", { name: "Back" })).toHaveAttribute("href", href);
     expect(screen.getByRole("heading", { name: "Comparison analysis" })).toBeInTheDocument();
   });
 
@@ -596,7 +596,7 @@ describe("AnalysisView", () => {
     });
 
     expect(await screen.findByRole("heading", { name: "Run group analysis" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "benchmark / run analysis" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Back" })).toHaveAttribute(
       "href",
       `/benchmarks/custom/${benchmarkId}`,
     );

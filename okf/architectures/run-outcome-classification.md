@@ -1610,6 +1610,7 @@ or combines jobs into a model/harness leaderboard. A real graded zero remains
 visible; a no-answer zero counts as a completed grade only when the agent produced
 output tokens, in the trial's total or in any step's `agent_result`.
 
+The benchmark detail header has a back arrow to the Library before its plain breadcrumb.
 The benchmark detail page labels its second task-taxonomy axis Capability in
 the facet group and task table. This display change leaves completed-grade
 selection and run projections unchanged.

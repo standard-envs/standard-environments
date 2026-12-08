@@ -121,12 +121,16 @@ describe("WorkspaceHeader slim line (STA-291)", () => {
     expect(header).toContainElement(screen.getByRole("button", { name: "Refresh" }));
   });
 
-  it("shows a back link as a button before the title", () => {
-    render(<WorkspaceHeader title="Apex Agents" back={{ href: "/benchmarks", label: "benchmark / detail" }} />);
+  it("replaces the icon with a back link and leaves the breadcrumb as plain text", () => {
+    render(<WorkspaceHeader title="Apex Agents" back={{ href: "/benchmarks", breadcrumb: "benchmark / detail" }} />);
 
-    const link = screen.getByRole("link", { name: "benchmark / detail" });
+    const link = screen.getByRole("link", { name: "Back" });
     expect(link).toHaveAttribute("href", "/benchmarks");
-    expect(link).toHaveClass("border", "bg-elev");
+    expect(link).toHaveClass("h-7", "w-7", "bg-accent-dim", "hover:bg-accent/20", "focus-visible:ring-2");
+    expect(link.querySelector("svg")).toHaveClass("lucide-arrow-left");
+    const breadcrumb = screen.getByText("benchmark / detail");
+    expect(breadcrumb.closest("a, button")).toBeNull();
+    expect(screen.queryByText("◈")).not.toBeInTheDocument();
     const before = link.compareDocumentPosition(screen.getByRole("heading", { name: "Apex Agents" }));
     expect(before & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -135,5 +139,6 @@ describe("WorkspaceHeader slim line (STA-291)", () => {
     render(<WorkspaceHeader title="Settings" />);
 
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    expect(screen.getByText("◈")).toBeInTheDocument();
   });
 });

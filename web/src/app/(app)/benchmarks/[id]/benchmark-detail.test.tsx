@@ -1696,9 +1696,9 @@ describe("BenchmarkDetail", () => {
 
     renderDetail(APEX_AGENTS_ID);
 
-    const back = await screen.findByRole("link", { name: "benchmark / detail" });
+    const back = await screen.findByRole("link", { name: "Back" });
     expect(back).toHaveAttribute("href", "/benchmarks");
-    expect(back).toHaveClass("border", "bg-elev");
+    expect(back).toHaveClass("border", "bg-accent-dim");
     expect(back.closest(".workspace-header")).not.toBeNull();
   });
 
