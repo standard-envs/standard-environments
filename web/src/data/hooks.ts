@@ -1292,7 +1292,7 @@ export function useVersionFallbackRows(
   const queryClient = useQueryClient();
   const refusedVersionPicks = picks.filter((pick) => {
     const error = rowErrors.get(cardRowKey(pick));
-    return pick.harnessVersion && error instanceof api.ApiRequestError && error.status === 422;
+    return pick.harnessVersion && error instanceof api.ApiRequestError && (error.status === 422 || error.status === 503);
   });
   const fallbackHarnesses = [...new Set(refusedVersionPicks.map((pick) => pick.harness))];
   const unversionedPicks = refusedVersionPicks.map((pick) => ({ ...pick, harnessVersion: undefined }));

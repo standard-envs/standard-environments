@@ -215,3 +215,10 @@
   status: pass
   method: "Read the missing-pick, outage, response and retry passages against refresh_missing_picks, the API exception handler, roster and job routes, picker retry policy and focused tests; other passages were not checked."
   details: "Failed feeds return retryable 503 for uncataloged picks, while known picks and confirmed refusals retain their existing behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T02:39:52.107209Z"
+  kind: reread
+  status: pass
+  method: "Read the 422 and 503 version fallback passage against useVersionFallbackRows, retryCardRead, the launcher card and the focused regression; other passages were not checked."
+  details: "Keep the version field editable after a 503 as well as a 422 while retaining the refused row for admission."
