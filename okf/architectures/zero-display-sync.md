@@ -485,7 +485,7 @@ Migration-preservation assertions name each captured schema property.
 `publication-events-mocked.test.ts` drives the real watcher with fake LISTEN and
 snapshot reads to check startup ordering, serialized wakes, reconnect, failures and
 close. It does not prove postgres.js socket reconnect or transactional delivery.
-The launcher consumes pure stop and replica-reset plans. Mocked lifecycle tests check
+The launcher runs ordered shutdown operations and a replica-reset plan. Mocked lifecycle tests check
 the stop action order, two startup stop checks and marker-before-spawn ordering, while
 launcher wiring tests execute its lifecycle call expressions with fake boundaries and
 check the publication epoch is set before reconciliation and passed to both children.

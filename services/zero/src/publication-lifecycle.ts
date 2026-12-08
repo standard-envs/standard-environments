@@ -20,33 +20,22 @@ export type StopOperations = {
   setExitCode(code: number): void;
 };
 
-type StopStep = 'proxy-shutdown' | 'listener' | 'children' | 'proxy-close' | 'connector-close' | 'operator' | 'exit';
-
-/** Return the launcher's shutdown actions in their execution order. */
-export function planStop(): StopStep[] {
-  return ['proxy-shutdown', 'listener', 'children', 'proxy-close', 'connector-close', 'operator', 'exit'];
-}
-
-/** Run the shutdown plan at most once, preserving each synchronous and awaited step. */
+/** Run shutdown at most once, preserving each synchronous and awaited step. */
 export function createStopper(ops: StopOperations): {stop(code: number): Promise<void>; isStopping(): boolean} {
   let stopping = false;
   /** Run the configured cleanup in order and keep the first exit code. */
   async function stop(code: number): Promise<void> {
     if (stopping) return;
     stopping = true;
-    for (const step of planStop()) {
-      switch (step) {
-        case 'proxy-shutdown': ops.proxyShutdown(); break;
-        // Review finding shown invalid: postgres.end resolves and stopChildren waits on exits,
-        // so the connector closes after these awaits without a try/finally.
-        case 'listener': await ops.closePublication(); break;
-        case 'children': await ops.stopChildren(); break;
-        case 'proxy-close': ops.closeProxy(); break;
-        case 'connector-close': ops.closeConnector(); break;
-        case 'operator': await ops.removeOperator(); break;
-        case 'exit': ops.setExitCode(code); break;
-      }
-    }
+    ops.proxyShutdown();
+    // Review finding shown invalid: postgres.end resolves and stopChildren waits on exits,
+    // so the connector closes after these awaits without a try/finally.
+    await ops.closePublication();
+    await ops.stopChildren();
+    ops.closeProxy();
+    ops.closeConnector();
+    await ops.removeOperator();
+    ops.setExitCode(code);
   }
   /** Report whether cleanup has started. */
   function isStopping(): boolean {return stopping;}
