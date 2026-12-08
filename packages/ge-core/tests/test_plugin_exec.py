@@ -72,8 +72,7 @@ REFRESHED = json.dumps(
     }
 )
 
-#: The timeout tests' agent limit: past the fake CLI's start-up on a loaded gate (the
-#: 1 s it was let a busy run kill the fake before it wrote anything).
+#: The timeout tests' configured agent limit.
 STOP_SEC = 5
 
 #: What `codex exec --json` prints for one turn (codex 0.159.2, `turn.completed`).
@@ -788,19 +787,68 @@ async def test_a_report_past_64_mib_is_collected(tmp_path: Path) -> None:
     )
 
 
-async def test_a_report_past_five_thousand_files_is_collected(tmp_path: Path) -> None:
-    """Owner, 2026-10-21 (PR 1139): one analysis file per attempt can pass 5,000
-    files; a report is bounded by its bytes, so the file-count cap is gone."""
-    many = (
-        "for n in range(5_001):\n    (out / 'sections' / f'a-{n}.md').write_text('x')\n"
-    )
+async def test_a_report_past_five_thousand_files_is_collected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One analysis file per attempt can pass 5,000 files (PR 1139, 2026-10-21)."""
+    import hashlib
 
-    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN, then=many)
+    from ge_core import plugin_exec
+
+    names = {f"sections/a-{n}.md" for n in range(5_001)}
+    backing = tmp_path / "one-byte"
+    backing.write_bytes(b"x")
+    digest = "sha256:" + hashlib.sha256(b"x").hexdigest()
+    rglob, open_file = Path.rglob, plugin_exec.open_plain_file
+    put_file = LocalFileStorage.put_file
+    uploaded = set()
+    stored = None
+
+    def walk(directory, pattern, *args, **kwargs):
+        """Extend only the report directory's real traversal with synthetic files."""
+        yield from rglob(directory, pattern, *args, **kwargs)
+        if directory.name == "analysis" and pattern == "*":
+            yield from (directory / name for name in names)
+
+    def open_report(directory, path, *args, **kwargs):
+        """Read the actual one-byte fixture for each synthetic path."""
+        if (
+            directory.name == "analysis"
+            and path.relative_to(directory).as_posix() in names
+        ):
+            return open_file(backing.parent, backing, *args, **kwargs)
+        return open_file(directory, path, *args, **kwargs)
+
+    async def upload(storage, source, *, expected_digest, content_type=None):
+        """Check content identity and store the repeated content once."""
+        nonlocal stored
+        if source.parent.parent.name == "analysis":
+            relative = source.relative_to(source.parent.parent).as_posix()
+            if relative in names:
+                assert expected_digest == digest
+                uploaded.add(relative)
+                if stored is None:
+                    stored = await storage.put_bytes(
+                        backing.read_bytes(), content_type=content_type
+                    )
+                assert stored.digest == expected_digest and stored.size_bytes == 1
+                return stored
+        return await put_file(
+            storage, source, expected_digest=expected_digest, content_type=content_type
+        )
+
+    monkeypatch.setattr(Path, "rglob", walk)
+    monkeypatch.setattr(plugin_exec, "open_plain_file", open_report)
+    monkeypatch.setattr(LocalFileStorage, "put_file", upload)
+    result, _, storage = await _run(tmp_path, CredentialKind.SIGNIN)
 
     assert (result.exit_code, result.error) == (0, None)
     assert result.report is not None
     entries = decode_layer_manifest(await storage.get_bytes(result.report))
     assert sum(e.path.startswith("sections/a-") for e in entries) == 5_001
+    assert {e.path for e in entries if e.path.startswith("sections/a-")} == names
+    assert uploaded == names
+    assert await storage.get_bytes(digest) == b"x"
 
 
 async def test_a_report_whose_manifest_passes_the_reader_cap_uploads_nothing(
@@ -961,39 +1009,117 @@ async def test_the_check_sees_the_skills_entry_and_version_as_the_agent_did(
     assert result.report is not None and result.error is None
 
 
-async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Devin (PR 827): the agent stops at its own timeout, so the execution's reserve
-    is left for the check and the upload."""
+@pytest.fixture
+def expired_child(tmp_path, monkeypatch):
+    """Model a started CLI whose one-shot wait expires, without spawning it."""
+    from types import SimpleNamespace
+
+    from ge_core import plugin_exec
+    from ge_core.live import plugin_role
     from ge_core.run_plugins import PluginManifest
 
     real = PluginManifest.model_validate
 
-    def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        """The shipped manifest with a short agent timeout."""
-        # An external plugin has no run, so its manifest takes no time limit.
+    def short(data, *args, **kwargs):
+        """Use the configured short timeout only for runnable plugins."""
         timed = (
             data if data.get("external") else {**data, "agent_timeout_sec": STOP_SEC}
         )
         return real(timed, *args, **kwargs)
 
     monkeypatch.setattr(PluginManifest, "model_validate", short)
+    calls = []
+    fixture = SimpleNamespace(calls=calls, rotate=False)
 
-    rotations: list[str] = []
+    class Child:
+        """A running child whose exit is observable only after it is killed."""
 
-    result, _, _ = await _run(
-        tmp_path,
-        CredentialKind.SIGNIN,
-        rotate=True,
-        rotations=rotations,
-        then="import time; time.sleep(30)\n",
+        def __init__(self):
+            """The started child has not yet exited."""
+            self.returncode = None
+            self.exited = asyncio.Event()
+
+        def kill(self):
+            """Record the stop and make the process exit."""
+            assert self.returncode is None
+            calls.append("kill")
+            self.returncode = -9
+            self.exited.set()
+
+        async def wait(self):
+            """Return the exit code once killed, otherwise remain pending."""
+            await self.exited.wait()
+            calls.append("wait")
+            return self.returncode
+
+    child = Child()
+
+    async def spawn(*launch, stdout, stderr):
+        """Write the same benign fixture outputs from the supplied launch HOME."""
+        assert launch[0] == str(tmp_path / "bin/sandbox")
+        split = launch.index("--")
+        assert launch[split + 1] == str(tmp_path / "bin/codex")
+        home = Path(launch[launch.index("--workdir") + 1])
+        assert home.is_dir()
+        assert stdout is not None and stderr is not None
+        auth = home / ".codex/auth.json"
+        assert auth.read_text() == SIGNED_IN
+        if fixture.rotate:
+            auth.write_text(REFRESHED)
+        out = home / "analysis"
+        out.mkdir(exist_ok=True)
+        (out / "SUMMARY.md").write_text("# Summary\n")
+        sessions = home / SESSIONS
+        sessions.mkdir(parents=True)
+        for sid, source in (
+            (MAIN_ID, "exec"),
+            (
+                CHILD_ID,
+                {
+                    "subagent": {
+                        "thread_spawn": {"parent_thread_id": MAIN_ID, "depth": 1}
+                    }
+                },
+            ),
+        ):
+            meta = {"type": "session_meta", "payload": {"id": sid, "source": source}}
+            (sessions / f"rollout-2026-10-12T16-09-30-{sid}.jsonl").write_text(
+                json.dumps(meta) + "\n"
+            )
+        (tmp_path / "seen.json").write_text(json.dumps({"home": str(home)}))
+        calls.append("spawn")
+        return child
+
+    async def expire(process, timeout):
+        """Expire the deadline of the still-running child."""
+        assert process is child and process.returncode is None
+        assert timeout == STOP_SEC
+        calls.append(("deadline", timeout))
+        raise TimeoutError
+
+    monkeypatch.setattr(
+        plugin_role,
+        "asyncio",
+        SimpleNamespace(**{**vars(asyncio), "create_subprocess_exec": spawn}),
     )
+    monkeypatch.setattr(plugin_role, "_wait_for_exit", expire)
+    monkeypatch.setattr(plugin_exec, "_conversion", lambda *args, **kwargs: None)
+    return fixture
+
+
+async def test_an_agent_past_its_timeout_is_stopped_and_files_no_report(
+    tmp_path: Path, expired_child
+) -> None:
+    """The agent stops at its own timeout, leaving the reserve for check/upload."""
+    rotations: list[str] = []
+    expired_child.rotate = True
+
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, rotations=rotations)
 
     assert (result.exit_code, result.report) == (-1, None)
     assert result.error == f"the agent did not finish in {STOP_SEC}s"
-    # Gitar (PR 827): a refresh made before the stop still goes back to the vault.
     assert rotations == [REFRESHED]
+    assert expired_child.calls == ["spawn", ("deadline", STOP_SEC), "kill", "wait"]
 
 
 #: Where codex 0.159.2 keeps one agent's rollout, and its first line (`session_meta`).
@@ -1895,35 +2021,17 @@ def test_a_held_trace_still_writes_each_line_its_newline_ends(
 
 
 async def test_a_timed_out_run_still_keeps_its_traces(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, expired_child
 ) -> None:
     """An agent stopped at its timeout leaves its rollouts, and they are kept."""
-    from ge_core.run_plugins import PluginManifest
-
-    real = PluginManifest.model_validate
-
-    def short(data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        """The shipped manifest with a short agent timeout."""
-        # An external plugin has no run, so its manifest takes no time limit.
-        timed = (
-            data if data.get("external") else {**data, "agent_timeout_sec": STOP_SEC}
-        )
-        return real(timed, *args, **kwargs)
-
-    monkeypatch.setattr(PluginManifest, "model_validate", short)
     store = LocalNamedObjectStore(tmp_path / "bucket")
-
-    result, _, _ = await _run(
-        tmp_path,
-        CredentialKind.SIGNIN,
-        then=WRITE_SESSIONS + "import time; time.sleep(30)\n",
-        traces=store,
-    )
+    result, _, _ = await _run(tmp_path, CredentialKind.SIGNIN, traces=store)
 
     assert result.exit_code == -1
     assert f"home/{SESSIONS}/rollout-2026-10-12T16-09-30-{CHILD_ID}.jsonl" in _kept(
         tmp_path / "bucket"
     )
+    assert expired_child.calls == ["spawn", ("deadline", STOP_SEC), "kill", "wait"]
 
 
 def test_an_order_carries_no_secret_value() -> None:
@@ -2038,23 +2146,16 @@ async def test_a_sign_in_without_a_new_refresh_token_is_not_handed_back(
     assert rotations == []
 
 
-def test_the_work_dir_is_one_the_sandbox_will_mount() -> None:
-    """`sandbox do` refuses bind sources under /root, /home or /var/lib (2026-10-12);
-    the image runs as root, so a HOME-relative default never starts the CLI."""
-    import os
-    import subprocess
+def test_the_work_dir_is_one_the_sandbox_will_mount(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The root image's default working directory must be mountable."""
+    import runpy
 
-    found = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from ge_core.plugin_exec import WORK_DIR; print(WORK_DIR)",
-        ],
-        env={**os.environ, "HOME": "/root"},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
+    from ge_core import plugin_exec
+
+    monkeypatch.setenv("HOME", "/root")
+    found = str(runpy.run_path(plugin_exec.__file__)["WORK_DIR"])
 
     assert found.startswith("/")
     assert not any(

@@ -278,11 +278,18 @@ def test_the_plugins_root_is_the_checkout_folder_unless_set(
     assert plugins_root() == tmp_path
 
 
-def test_plugin_code_stays_out_of_the_runner_contract() -> None:
+def test_plugin_code_stays_out_of_the_runner_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The runner build hashes `ge_core.config` and its imports, so plugin settings
     living there would force a runner image rebuild for an analysis-only change."""
     root = runner_contract.repo_root()
     assert root is not None
+    from functools import cache
+
+    monkeypatch.setattr(
+        runner_contract, "_recipe_module", cache(runner_contract._recipe_module)
+    )
     assert "plugins_root" not in runner_contract._recipe_sources(root)
 
 
@@ -313,9 +320,12 @@ async def test_the_runner_rebuilds_the_packed_skill_folder(tmp_path: Path) -> No
     from ge_core.run_plugins import publish_skill
 
     store = LocalFileStorage(tmp_path / "cas")
-    # A copy, so the compiled folder this test plants never lands in the checkout.
+    # Copy only the shipped sources and manifest, not the unrelated eval datasets.
     copied = tmp_path / "plugins"
-    shutil.copytree(REPO_PLUGINS / "run-analysis", copied / "run-analysis")
+    source = REPO_PLUGINS / "run-analysis"
+    destination = copied / "run-analysis"
+    shutil.copytree(source / "src", destination / "src")
+    shutil.copyfile(source / "plugin.toml", destination / "plugin.toml")
     shutil.copytree(REPO_PLUGINS / SHARED_FOLDER, copied / SHARED_FOLDER)
     found = plugin("run-analysis", copied)
     (found.folder / "src" / "scripts" / "__pycache__").mkdir(exist_ok=True)
