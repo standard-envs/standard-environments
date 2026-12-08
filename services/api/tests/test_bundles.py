@@ -18,9 +18,11 @@ import importlib
 import os
 import time
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
+from openapi_contract_support import scoped_openapi
 
 from ge_api.services.bundles import (
     BundleError,
@@ -294,7 +296,9 @@ def test_parse_bundle_still_requires_a_root_instruction_for_a_single_step_task(
 def test_bundle_ingest_openapi_documents_identity_conflict() -> None:
     from ge_api.main import create_app
 
-    response = create_app().openapi()["paths"]["/bundles"]["post"]["responses"]["409"]
+    response = scoped_openapi(create_app(), "/bundles")["paths"]["/bundles"]["post"][
+        "responses"
+    ]["409"]
 
     schema = response["content"]["application/json"]["schema"]
     assert schema["type"] == "object"
@@ -457,7 +461,8 @@ def test_content_digest_from_entries_needs_no_file_reads(tmp_path: Path) -> None
     }
     real_open = Path.open
 
-    def guarded_open(self: Path, *args: object, **kwargs: object):
+    def guarded_open(self: Path, *args: Any, **kwargs: Any):
+        """Reject reopening hashed files and forward other Path.open arguments."""
         try:
             relative = self.resolve().relative_to(resolved_bundle).as_posix()
         except ValueError:

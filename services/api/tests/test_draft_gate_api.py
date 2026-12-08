@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+from openapi_contract_support import scoped_openapi
+
 from ge_api.db.tables import (
     UserCredential,
 )
@@ -45,7 +47,11 @@ async def _quality_credential(session, users) -> UserCredential:
 
 
 def test_openapi_pins_draft_gate_operations_statuses_and_schemas() -> None:
-    document = create_app().openapi()
+    document = scoped_openapi(
+        create_app(),
+        "/drafts/{draft_id}/gate",
+        "/drafts/{draft_id}/revisions/{revision_id}/gate",
+    )
     post_path = "/drafts/{draft_id}/gate"
     get_path = "/drafts/{draft_id}/revisions/{revision_id}/gate"
 

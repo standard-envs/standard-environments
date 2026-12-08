@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+from openapi_contract_support import scoped_openapi
 
 from ge_api.main import create_app
 from ge_api.settings import PRODUCT_NAME, ApiSettings
@@ -18,7 +19,7 @@ def test_the_openapi_document_names_the_product() -> None:
     """The served document and the checked-in copy name the product in title and
     description."""
     checked_in = json.loads((REPO_ROOT / "services/api/openapi.json").read_text())
-    for info in (create_app().openapi()["info"], checked_in["info"]):
+    for info in (scoped_openapi(create_app())["info"], checked_in["info"]):
         assert info["title"] == "Standard Environments API"
         assert info["description"].startswith(
             "Backend for the Standard Environments platform."
@@ -30,7 +31,7 @@ def test_no_setting_renames_the_title_apart_from_the_description(
 ) -> None:
     """A `GE_API_TITLE` in the environment leaves the title naming PRODUCT_NAME."""
     monkeypatch.setenv("GE_API_TITLE", "Other API")
-    info = create_app(ApiSettings()).openapi()["info"]
+    info = scoped_openapi(create_app(ApiSettings()))["info"]
     assert info["title"] == f"{PRODUCT_NAME} API"
     assert info["description"].startswith(f"Backend for the {PRODUCT_NAME} platform.")
 

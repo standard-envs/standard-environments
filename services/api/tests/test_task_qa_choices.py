@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from custom_benchmark_rounds_api_support import OWNER
 from fastapi import HTTPException
+from openapi_contract_support import scoped_openapi
 
 from ge_core.ports.identity import Principal, Role
 
@@ -114,7 +115,9 @@ async def test_evidence_choices_response_has_a_closed_schema():
     """Generated clients can inspect the endpoint's execution and group fields."""
     from ge_api.main import create_app
 
-    document = create_app().openapi()
+    document = scoped_openapi(
+        create_app(), "/task-qa/benchmarks/{benchmark_id}/evidence-choices"
+    )
     schema = document["paths"]["/task-qa/benchmarks/{benchmark_id}/evidence-choices"][
         "get"
     ]["responses"]["200"]["content"]["application/json"]["schema"]

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import jwt
 import pytest
+from openapi_contract_support import scoped_openapi
 
 from ge_api.services import signed_tokens
 from ge_api.testing import as_user
@@ -69,7 +70,12 @@ def test_kept_version_routes_describe_their_raw_bodies_in_openapi() -> None:
     """Files and pages travel as raw bytes, so the spec names them, never JSON."""
     from ge_api.main import create_app
 
-    paths = create_app().openapi()["paths"]
+    paths = scoped_openapi(
+        create_app(),
+        "/blog/reviews/files/{name}",
+        "/blog/reviews/versions",
+        "/blog/review/files/{name}",
+    )["paths"]
     binary = {"schema": {"type": "string", "format": "binary"}}
     upload = paths["/blog/reviews/files/{name}"]["post"]["requestBody"]
     assert upload["content"] == {"*/*": binary} and upload["required"] is True

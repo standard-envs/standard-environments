@@ -1,11 +1,13 @@
 """Benchmark share responses expose a stable typed client contract."""
 
+from openapi_contract_support import scoped_openapi
+
 from ge_api.main import create_app
 
 
 def test_benchmark_share_openapi_contract():
     """Generated clients receive required recipient fields with nullable profiles."""
-    document = create_app().openapi()
+    document = scoped_openapi(create_app(), "/custom-benchmarks/{benchmark_id}/shares")
     response = document["paths"]["/custom-benchmarks/{benchmark_id}/shares"]["get"][
         "responses"
     ]["200"]["content"]["application/json"]["schema"]
