@@ -111,6 +111,33 @@ type ZeroDatasetFacetCountPublication = ZeroDatasetPublication & {
   readonly viewerOnlyStaleMarks?: Iterable<{ readonly markId: number; readonly datasetId: string }>;
 };
 
+/** Replicated `site_counts` freshness stamps shared by summary and single-select count snapshots. */
+type FacetStateStamps = {
+  readonly taxonomyVersion: string | null;
+  readonly countsTaxonomyVersion: string | null;
+  readonly summariesTaxonomyVersion: string | null;
+  readonly viewerOnlyReady: boolean;
+};
+
+/** Parsed payload extracted from the primary publication view of a three-view facet snapshot. */
+type SummaryMainState = {
+  readonly publications: ZeroDatasetPublication[];
+  readonly pairs: ZeroBenchmarkFacetPair[];
+  readonly hasStaleMarks: boolean;
+  readonly hasSummaryStaleMarks: boolean;
+  readonly hasViewerOnlyStaleMarks: boolean;
+  readonly hasMalformedSummaries: boolean;
+};
+
+/** Parsed payload extracted from the narrowed `datasets.facetCounts` view. */
+type CountMainState = {
+  readonly publications: ZeroDatasetPublication[];
+  readonly counts: ZeroBenchmarkFacetCount[];
+  readonly hasStaleMarks: boolean;
+  readonly hasCountStaleMarks: boolean;
+  readonly hasViewerOnlyStaleMarks: boolean;
+};
+
 /** True when *value* is a string or null, matching one element of a summary pair tuple. */
 const isOptionalString = (value: unknown): value is string | null =>
   value === null || typeof value === "string";
@@ -158,47 +185,83 @@ function readStamp(value: unknown, field: string): string | null {
   return typeof candidate === "string" ? candidate : null;
 }
 
-type SharedDatasetFacets = {
+/** Parse a complete `datasets.facetSummaries` emission into publications, pairs, and stale flags. */
+function parseSummaryMain(rows: ZeroDatasetFacetSummaryPublication[]): SummaryMainState {
+  const publications: ZeroDatasetPublication[] = [];
+  const pairs: ZeroBenchmarkFacetPair[] = [];
+  const nextPairId = { value: 1 };
+  let hasStaleMarks = false;
+  let hasSummaryStaleMarks = false;
+  let hasViewerOnlyStaleMarks = false;
+  let hasMalformedSummaries = false;
+  for (const row of rows) {
+    publications.push(pickDatasetPublication(row));
+    if (!unpackSummaryPairs(row.datasetId, row.facetSummary, pairs, nextPairId)) {
+      hasMalformedSummaries = true;
+    }
+    if (!hasStaleMarks && hasAnyMark(row.staleMarks)) hasStaleMarks = true;
+    if (!hasSummaryStaleMarks && hasAnyMark(row.summaryStaleMarks)) hasSummaryStaleMarks = true;
+    if (!hasViewerOnlyStaleMarks && hasAnyMark(row.viewerOnlyStaleMarks)) hasViewerOnlyStaleMarks = true;
+  }
+  return { publications, pairs, hasStaleMarks, hasSummaryStaleMarks, hasViewerOnlyStaleMarks, hasMalformedSummaries };
+}
+
+/** Parse a complete `datasets.facetCounts` emission into publications, counts, and stale flags. */
+function parseCountMain(rows: ZeroDatasetFacetCountPublication[]): CountMainState {
+  const publications: ZeroDatasetPublication[] = [];
+  const counts: ZeroBenchmarkFacetCount[] = [];
+  let hasStaleMarks = false;
+  let hasCountStaleMarks = false;
+  let hasViewerOnlyStaleMarks = false;
+  for (const row of rows) {
+    publications.push(pickDatasetPublication(row));
+    for (const count of row.facetCounts ?? []) {
+      counts.push({
+        countId: count.countId,
+        datasetId: count.datasetId,
+        domainKey: count.domainKey,
+        capabilityKey: count.capabilityKey,
+        taskCount: count.taskCount,
+      });
+    }
+    if (!hasStaleMarks && hasAnyMark(row.staleMarks)) hasStaleMarks = true;
+    if (!hasCountStaleMarks && hasAnyMark(row.countStaleMarks)) hasCountStaleMarks = true;
+    if (!hasViewerOnlyStaleMarks && hasAnyMark(row.viewerOnlyStaleMarks)) hasViewerOnlyStaleMarks = true;
+  }
+  return { publications, counts, hasStaleMarks, hasCountStaleMarks, hasViewerOnlyStaleMarks };
+}
+
+type SharedFacetSnapshot<Snapshot> = {
   refCount: number;
   destroyed: boolean;
   readonly listeners: Set<FileListener>;
-  latest?: { readonly rows: readonly ZeroDatasetFacetsSnapshot[]; readonly resultType: "complete" | "unknown" };
+  latest?: { readonly rows: readonly Snapshot[]; readonly resultType: "complete" | "unknown" };
   readonly release: () => void;
 };
 
-const sharedDatasetFacets = new WeakMap<Zero<Schema>, SharedDatasetFacets>();
-
-/** Materialize the three compact Library facet summary views once per Zero client and fan out coalesced snapshots. */
-function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
-  const summariesView = zero.materialize(queries.datasets.facetSummaries({}), { ttl: 60 }) as ZeroFileView;
+/** Compose *mainView*, `datasets.facetState`, and `datasets.viewerOnlyFacetMemberCount` into one microtask-coalesced snapshot. */
+function createComposedFacetSnapshot<MainRow, MainState, Snapshot>(
+  zero: Zero<Schema>,
+  mainView: ZeroFileView,
+  parseMain: (rows: MainRow[]) => MainState,
+  buildSnapshot: (main: MainState, stamps: FacetStateStamps, viewerOnlyMemberCount: number) => Snapshot,
+): SharedFacetSnapshot<Snapshot> {
   const stateView = zero.materialize(queries.datasets.facetState({}), { ttl: 60 }) as ZeroFileView;
   const viewerOnlyView = zero.materialize(queries.datasets.viewerOnlyFacetMemberCount({}), { ttl: 60 }) as ZeroFileView;
-  let publications: ZeroDatasetPublication[] | undefined;
-  let pairs: ZeroBenchmarkFacetPair[] | undefined;
-  let hasStaleMarks: boolean | undefined;
-  let hasSummaryStaleMarks: boolean | undefined;
-  let hasViewerOnlyStaleMarks: boolean | undefined;
-  let hasMalformedSummaries = false;
-  let stateReady = false;
-  let taxonomyVersion: string | null = null;
-  let summariesTaxonomyVersion: string | null = null;
-  let viewerOnlyReady = false;
+  let mainState: MainState | undefined;
+  let stamps: FacetStateStamps | undefined;
   let viewerOnlyMemberCount: number | undefined;
   let scheduled = false;
   const stops: Array<() => void> = [];
-  /** Unsubscribe every registered child listener once. */
-  const stopAll = () => {
-    while (stops.length > 0) stops.pop()?.();
-  };
-  const shared: SharedDatasetFacets = {
+  const shared: SharedFacetSnapshot<Snapshot> = {
     refCount: 0,
     destroyed: false,
     listeners: new Set<FileListener>(),
-    /** Unsubscribe and release all three backing facet summary views. */
+    /** Unsubscribe and release all three backing facet views. */
     release() {
       shared.destroyed = true;
-      stopAll();
-      summariesView.destroy();
+      while (stops.length > 0) stops.pop()?.();
+      mainView.destroy();
       stateView.destroy();
       viewerOnlyView.destroy();
     },
@@ -210,31 +273,10 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
     queueMicrotask(/** Deliver the latest composed snapshot once the current poke turn finishes. */ () => {
       scheduled = false;
       if (shared.destroyed) return;
-      const ready =
-        publications !== undefined &&
-        pairs !== undefined &&
-        hasStaleMarks !== undefined &&
-        hasSummaryStaleMarks !== undefined &&
-        hasViewerOnlyStaleMarks !== undefined &&
-        stateReady &&
-        viewerOnlyMemberCount !== undefined;
-      const next: { readonly rows: readonly ZeroDatasetFacetsSnapshot[]; readonly resultType: "complete" | "unknown" } = ready
-        ? {
-          rows: [{
-            publications: publications!,
-            pairs: pairs!,
-            taxonomyVersion,
-            summariesTaxonomyVersion,
-            hasStaleMarks: hasStaleMarks!,
-            hasSummaryStaleMarks: hasSummaryStaleMarks!,
-            hasViewerOnlyStaleMarks: hasViewerOnlyStaleMarks!,
-            hasMalformedSummaries,
-            viewerOnlyReady,
-            viewerOnlyMemberCount: viewerOnlyMemberCount!,
-          }],
-          resultType: "complete",
-        }
-        : { rows: [], resultType: "unknown" };
+      const next: { readonly rows: readonly Snapshot[]; readonly resultType: "complete" | "unknown" } =
+        mainState !== undefined && stamps !== undefined && viewerOnlyMemberCount !== undefined
+          ? { rows: [buildSnapshot(mainState, stamps, viewerOnlyMemberCount)], resultType: "complete" }
+          : { rows: [], resultType: "unknown" };
       shared.latest = next;
       for (const listener of [...shared.listeners]) {
         listener(next.rows, next.resultType);
@@ -242,56 +284,19 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
     });
   };
   stops.push(
-    summariesView.addListener(/** Copy publications, unpacked summary pairs, and stale marks from one atomic query. */ (value, resultType) => {
-      if (resultType !== "complete" || !Array.isArray(value)) {
-        publications = undefined;
-        pairs = undefined;
-        hasStaleMarks = undefined;
-        hasSummaryStaleMarks = undefined;
-        hasViewerOnlyStaleMarks = undefined;
-        hasMalformedSummaries = false;
-      } else {
-        const rows = value as ZeroDatasetFacetSummaryPublication[];
-        const nextPubs: ZeroDatasetPublication[] = [];
-        const nextPairs: ZeroBenchmarkFacetPair[] = [];
-        const nextPairId = { value: 1 };
-        let stale = false;
-        let summaryStale = false;
-        let viewerOnlyStale = false;
-        let malformed = false;
-        for (const row of rows) {
-          nextPubs.push(pickDatasetPublication(row));
-          if (!unpackSummaryPairs(row.datasetId, row.facetSummary, nextPairs, nextPairId)) {
-            malformed = true;
-          }
-          if (!stale && hasAnyMark(row.staleMarks)) stale = true;
-          if (!summaryStale && hasAnyMark(row.summaryStaleMarks)) summaryStale = true;
-          if (!viewerOnlyStale && hasAnyMark(row.viewerOnlyStaleMarks)) viewerOnlyStale = true;
-        }
-        publications = nextPubs;
-        pairs = nextPairs;
-        hasStaleMarks = stale;
-        hasSummaryStaleMarks = summaryStale;
-        hasViewerOnlyStaleMarks = viewerOnlyStale;
-        hasMalformedSummaries = malformed;
-      }
+    mainView.addListener(/** Parse the primary publication rows when complete, or clear on unknown transitions. */ (value, resultType) => {
+      mainState = resultType === "complete" && Array.isArray(value) ? parseMain(value as MainRow[]) : undefined;
       emit();
     }),
-    stateView.addListener(/** Read the stored facet pair, summary, and viewer-only readiness stamps. */ (value, resultType) => {
-      if (resultType !== "complete") {
-        stateReady = false;
-        taxonomyVersion = null;
-        summariesTaxonomyVersion = null;
-        viewerOnlyReady = false;
-      } else {
-        stateReady = true;
-        taxonomyVersion = readStamp(value, "facetsTaxonomyVersion");
-        summariesTaxonomyVersion = readStamp(value, "facetSummariesTaxonomyVersion");
-        viewerOnlyReady =
-          value && typeof value === "object" && "viewerOnlyFacetCountsReady" in value && value.viewerOnlyFacetCountsReady === true
-            ? true
-            : false;
-      }
+    stateView.addListener(/** Read stored facet taxonomy and viewer-only readiness stamps from `site_counts`. */ (value, resultType) => {
+      stamps = resultType === "complete"
+        ? {
+          taxonomyVersion: readStamp(value, "facetsTaxonomyVersion"),
+          countsTaxonomyVersion: readStamp(value, "facetCountsTaxonomyVersion"),
+          summariesTaxonomyVersion: readStamp(value, "facetSummariesTaxonomyVersion"),
+          viewerOnlyReady: Boolean(value && typeof value === "object" && "viewerOnlyFacetCountsReady" in value && value.viewerOnlyFacetCountsReady === true),
+        }
+        : undefined;
       emit();
     }),
     viewerOnlyView.addListener(/** Track viewer-readable non-benchmark canonical members. */ (value, resultType) => {
@@ -302,13 +307,11 @@ function createSharedDatasetFacets(zero: Zero<Schema>): SharedDatasetFacets {
   return shared;
 }
 
-/** Share one ref-counted Library facet summary subscription across concurrent consumers on the same Zero client. */
-export function openDatasetFacetsSnapshot(zero: Zero<Schema>): ZeroFileView {
-  let shared = sharedDatasetFacets.get(zero);
-  if (!shared || shared.destroyed) {
-    shared = createSharedDatasetFacets(zero);
-    sharedDatasetFacets.set(zero, shared);
-  }
+/** Wrap a ref-counted `SharedFacetSnapshot` into a `ZeroFileView` handle with replay and last-consumer cleanup. */
+function attachSharedHandle<Snapshot>(
+  shared: SharedFacetSnapshot<Snapshot>,
+  onEmpty: () => void,
+): ZeroFileView {
   shared.refCount += 1;
   let handleDestroyed = false;
   let registered: FileListener | undefined;
@@ -340,148 +343,73 @@ export function openDatasetFacetsSnapshot(zero: Zero<Schema>): ZeroFileView {
       }
       shared.refCount -= 1;
       if (shared.refCount <= 0) {
-        if (sharedDatasetFacets.get(zero) === shared) sharedDatasetFacets.delete(zero);
+        onEmpty();
         shared.release();
       }
     },
   };
 }
 
-/** Compose one narrowed single-select taxonomy counts snapshot for *filterKey* (`JSON.stringify([domainKey, capabilityKey])`). */
+const sharedDatasetFacets = new WeakMap<Zero<Schema>, SharedFacetSnapshot<ZeroDatasetFacetsSnapshot>>();
+const sharedDatasetFacetCounts = new WeakMap<Zero<Schema>, Map<string, SharedFacetSnapshot<ZeroDatasetFacetCountsSnapshot>>>();
+
+/** Share one ref-counted Library facet summary subscription across concurrent consumers on the same Zero client. */
+export function openDatasetFacetsSnapshot(zero: Zero<Schema>): ZeroFileView {
+  let shared = sharedDatasetFacets.get(zero);
+  if (!shared || shared.destroyed) {
+    const mainView = zero.materialize(queries.datasets.facetSummaries({}), { ttl: 60 }) as ZeroFileView;
+    shared = createComposedFacetSnapshot(
+      zero,
+      mainView,
+      parseSummaryMain,
+      /** Assemble the Library facet summary snapshot from its three backing views. */
+      (main, stamps, viewerOnlyMemberCount): ZeroDatasetFacetsSnapshot => ({
+        ...main,
+        taxonomyVersion: stamps.taxonomyVersion,
+        summariesTaxonomyVersion: stamps.summariesTaxonomyVersion,
+        viewerOnlyReady: stamps.viewerOnlyReady,
+        viewerOnlyMemberCount,
+      }),
+    );
+    sharedDatasetFacets.set(zero, shared);
+  }
+  const current = shared;
+  return attachSharedHandle(current, /** Evict the shared summary entry once its last consumer closes. */ () => {
+    if (sharedDatasetFacets.get(zero) === current) sharedDatasetFacets.delete(zero);
+  });
+}
+
+/** Share one ref-counted narrowed single-select taxonomy counts subscription per Zero client and filter key. */
 export function openDatasetFacetCountsSnapshot(zero: Zero<Schema>, filterKey: string): ZeroFileView {
-  const [domainKey, capabilityKey] = JSON.parse(filterKey) as [string | null, string | null];
-  const countsView = zero.materialize(queries.datasets.facetCounts({ domainKey, capabilityKey }), { ttl: 60 }) as ZeroFileView;
-  const stateView = zero.materialize(queries.datasets.facetState({}), { ttl: 60 }) as ZeroFileView;
-  const viewerOnlyView = zero.materialize(queries.datasets.viewerOnlyFacetMemberCount({}), { ttl: 60 }) as ZeroFileView;
-  let publications: ZeroDatasetPublication[] | undefined;
-  let counts: ZeroBenchmarkFacetCount[] | undefined;
-  let hasStaleMarks: boolean | undefined;
-  let hasCountStaleMarks: boolean | undefined;
-  let hasViewerOnlyStaleMarks: boolean | undefined;
-  let stateReady = false;
-  let countsTaxonomyVersion: string | null = null;
-  let viewerOnlyReady = false;
-  let viewerOnlyMemberCount: number | undefined;
-  let scheduled = false;
-  let destroyed = false;
-  const listeners = new Set<FileListener>();
-  let latest: { readonly rows: readonly ZeroDatasetFacetCountsSnapshot[]; readonly resultType: "complete" | "unknown" } | undefined;
-  const stops: Array<() => void> = [];
-  /** Coalesce synchronous sibling notifications from one Zero poke into one emission. */
-  const emit = () => {
-    if (scheduled || destroyed) return;
-    scheduled = true;
-    queueMicrotask(/** Deliver the latest composed counts snapshot once the current poke turn finishes. */ () => {
-      scheduled = false;
-      if (destroyed) return;
-      const ready =
-        publications !== undefined &&
-        counts !== undefined &&
-        hasStaleMarks !== undefined &&
-        hasCountStaleMarks !== undefined &&
-        hasViewerOnlyStaleMarks !== undefined &&
-        stateReady &&
-        viewerOnlyMemberCount !== undefined;
-      const next: { readonly rows: readonly ZeroDatasetFacetCountsSnapshot[]; readonly resultType: "complete" | "unknown" } = ready
-        ? {
-          rows: [{
-            publications: publications!,
-            counts: counts!,
-            countsTaxonomyVersion,
-            hasStaleMarks: hasStaleMarks!,
-            hasCountStaleMarks: hasCountStaleMarks!,
-            hasViewerOnlyStaleMarks: hasViewerOnlyStaleMarks!,
-            viewerOnlyReady,
-            viewerOnlyMemberCount: viewerOnlyMemberCount!,
-          }],
-          resultType: "complete",
-        }
-        : { rows: [], resultType: "unknown" };
-      latest = next;
-      for (const listener of [...listeners]) {
-        listener(next.rows, next.resultType);
-      }
-    });
-  };
-  stops.push(
-    countsView.addListener(/** Copy publications, narrowed counts, and stale marks from one atomic query. */ (value, resultType) => {
-      if (resultType !== "complete" || !Array.isArray(value)) {
-        publications = undefined;
-        counts = undefined;
-        hasStaleMarks = undefined;
-        hasCountStaleMarks = undefined;
-        hasViewerOnlyStaleMarks = undefined;
-      } else {
-        const rows = value as ZeroDatasetFacetCountPublication[];
-        const nextPubs: ZeroDatasetPublication[] = [];
-        const nextCounts: ZeroBenchmarkFacetCount[] = [];
-        let stale = false;
-        let countStale = false;
-        let viewerOnlyStale = false;
-        for (const row of rows) {
-          nextPubs.push(pickDatasetPublication(row));
-          for (const count of row.facetCounts ?? []) {
-            nextCounts.push({
-              countId: count.countId,
-              datasetId: count.datasetId,
-              domainKey: count.domainKey,
-              capabilityKey: count.capabilityKey,
-              taskCount: count.taskCount,
-            });
-          }
-          if (!stale && hasAnyMark(row.staleMarks)) stale = true;
-          if (!countStale && hasAnyMark(row.countStaleMarks)) countStale = true;
-          if (!viewerOnlyStale && hasAnyMark(row.viewerOnlyStaleMarks)) viewerOnlyStale = true;
-        }
-        publications = nextPubs;
-        counts = nextCounts;
-        hasStaleMarks = stale;
-        hasCountStaleMarks = countStale;
-        hasViewerOnlyStaleMarks = viewerOnlyStale;
-      }
-      emit();
-    }),
-    stateView.addListener(/** Read the stored facet counts and viewer-only readiness stamps. */ (value, resultType) => {
-      if (resultType !== "complete") {
-        stateReady = false;
-        countsTaxonomyVersion = null;
-        viewerOnlyReady = false;
-      } else {
-        stateReady = true;
-        countsTaxonomyVersion = readStamp(value, "facetCountsTaxonomyVersion");
-        viewerOnlyReady =
-          value && typeof value === "object" && "viewerOnlyFacetCountsReady" in value && value.viewerOnlyFacetCountsReady === true
-            ? true
-            : false;
-      }
-      emit();
-    }),
-    viewerOnlyView.addListener(/** Track viewer-readable non-benchmark canonical members. */ (value, resultType) => {
-      viewerOnlyMemberCount = resultType === "complete" && typeof value === "number" ? value : undefined;
-      emit();
-    }),
-  );
-  return {
-    /** Attach one listener and replay the latest counts snapshot when already hydrated. */
-    addListener(listener) {
-      if (destroyed) return /** Ignore listeners on a closed handle. */ () => {};
-      listeners.add(listener);
-      if (latest) listener(latest.rows, latest.resultType);
-      return /** Detach this listener from the counts snapshot. */ () => {
-        listeners.delete(listener);
-      };
-    },
-    /** Unsubscribe and release all three backing facet count views. */
-    destroy() {
-      if (destroyed) return;
-      destroyed = true;
-      listeners.clear();
-      while (stops.length > 0) stops.pop()?.();
-      countsView.destroy();
-      stateView.destroy();
-      viewerOnlyView.destroy();
-    },
-  };
+  let byKey = sharedDatasetFacetCounts.get(zero);
+  if (!byKey) {
+    byKey = new Map();
+    sharedDatasetFacetCounts.set(zero, byKey);
+  }
+  let shared = byKey.get(filterKey);
+  if (!shared || shared.destroyed) {
+    const [domainKey, capabilityKey] = JSON.parse(filterKey) as [string | null, string | null];
+    const mainView = zero.materialize(queries.datasets.facetCounts({ domainKey, capabilityKey }), { ttl: 60 }) as ZeroFileView;
+    shared = createComposedFacetSnapshot(
+      zero,
+      mainView,
+      parseCountMain,
+      /** Assemble the narrowed single-select counts snapshot from its three backing views. */
+      (main, stamps, viewerOnlyMemberCount): ZeroDatasetFacetCountsSnapshot => ({
+        ...main,
+        countsTaxonomyVersion: stamps.countsTaxonomyVersion,
+        viewerOnlyReady: stamps.viewerOnlyReady,
+        viewerOnlyMemberCount,
+      }),
+    );
+    byKey.set(filterKey, shared);
+  }
+  const current = shared;
+  const map = byKey;
+  return attachSharedHandle(current, /** Evict the shared counts entry for *filterKey* once its last consumer closes. */ () => {
+    if (map.get(filterKey) === current) map.delete(filterKey);
+    if (map.size === 0 && sharedDatasetFacetCounts.get(zero) === map) sharedDatasetFacetCounts.delete(zero);
+  });
 }
 
 /** Keep the composed facet snapshot unchanged across events. */

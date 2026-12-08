@@ -385,7 +385,7 @@ export function useZeroDatasetFacets(
     openDatasetFacetsSnapshot,
     pickDatasetFacetsSnapshot,
     enabled,
-    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.facets" },
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "datasets.facetSummaries" },
   );
   return Array.isArray(result) ? result[0] : result;
 }
