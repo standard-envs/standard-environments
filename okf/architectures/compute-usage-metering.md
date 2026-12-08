@@ -331,14 +331,22 @@ then under the import lock, which every write of the pass also takes, reads that
 total again if a sync booked into the month meanwhile and writes one close row with the user, platform,
 always-on and unattributed lines, the restatements carried in from closed months, the
 cent-rounding residual, and the differences. Settings → Compute usage shows the same
-figures: months, lines with always-on by service, per-user totals at the markup
+figures: months, lines with always-on by service, per-organization and per-user totals at the markup
 (each sum beside how many attempts are running, unpriced, pending or unmatched), the
 gap (margin at the markup on user-paid compute, less always-on, per cost basis), accuracy by lane
 (a lane whose attempts are billed per run reads pending until its bill matches), Cloud
 Run by day (`/months/{month}/cloud-run-days`), and a paged attempt drill-down where
 a missing number names its state instead of $0.00. The month list, month books, and each person's features and attempts come from the stored
 views below over Zero, and from these routes only when Zero is disabled or unavailable. A person reads as their saved name and role
-(`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails. One page clock arms one one-shot timer at the next bill-day or known markup boundary. A REST-backed read rereads when that timer reaches a boundary, when a crossing kept while Zero was pending or authoritative reaches REST, and on mount when its cached result predates the latest boundary; it never reads on a schedule. A Zero-backed render uses the advanced clock and newly answered markup rows. `compute-usage-clock.test.tsx` covers the pending handoff, the crossing and mount rereads, and the REST bill-day and known-markup boundaries. It also holds the page to one armed boundary timer, a per-key in-flight read, and one queued reread per in-flight request. An empty `?month=`, `?user=` or `?feature=` query parameter in the URL reads as absent (`useDrill`), so `?month=` selects the first listed month's books (or the empty month list) and marks its `page_load`.
+(`PersonName`), "Unnamed" if they saved none, and a dash while the names load or after the lookup fails. One page clock arms one one-shot timer at the next bill-day or known markup boundary. A REST-backed read rereads when that timer reaches a boundary, when a crossing kept while Zero was pending or authoritative reaches REST, and on mount when its cached result predates the latest boundary; it never reads on a schedule. A Zero-backed render uses the advanced clock and newly answered markup rows. `compute-usage-clock.test.tsx` covers the pending handoff, the crossing and mount rereads, and the REST bill-day and known-markup boundaries. It also holds the page to one armed boundary timer, a per-key in-flight read, and one queued reread per in-flight request. An empty `?month=`, `?organization=`, `?user=` or `?feature=` query parameter in the URL reads as absent (`useDrill`), so `?month=` selects the first listed month's books (or the empty month list) and marks its `page_load`.
+
+Since 2026-12-07 (STA-65) the page lists the month by organization above People. An attempt counts
+under the organization stored on it, or under `platform` when it has none. Picking one sets
+`?organization=`, and People, features and attempts then show only that organization's attempts;
+Lines, accuracy, Cloud Run by day and the close always cover all of them.
+`GET /months/{month}/organizations` lists them, and the users, features and attempts routes take an
+optional `organization_id`. All four are owner only, like the rest: an organization's own owners
+and members cannot read them.
 
 The read routes take their numbers from two stored tables (migration `c7d2e5a19f43`,
 2026-11-14), not from the books. On 2026-11-14 from 19:10 UTC the page's four month reads took
@@ -391,15 +399,19 @@ only month the run asks for. The month close still reads the books live under th
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
 month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
-(`VIEWS_VERSION = 2`), accuracy, days and close, plus `compute_usage_attempt_views`
+(since version 2), `organizations` (since `VIEWS_VERSION = 3`), accuracy, days and close, plus `compute_usage_attempt_views`
 (migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
-PK) carrying its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
+PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
+row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
 `attempt_key`, `has_estimate`, `estimate_cents`, `has_billed`, `billed_cents`, `outcome`) and
 raw JSON `document` before markup. In the same transaction as `compute_usage_month_views`,
 `_sync_attempt_views` compares each attempt's mutable fingerprint (`attempt_fingerprint`)
 against stored rows, fetches and upserts only changed or new attempts in wire-limit batches
-(`32,767 // 14` rows) with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
-attempts emit no WAL, then removes any deleted attempts for that month. Its always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
+(`32,767 // 15` rows) with `ON CONFLICT (attempt_id) DO UPDATE ... WHERE ... IS DISTINCT FROM ...` so unchanged
+attempts emit no WAL, then removes any deleted attempts for that month. The month document's always-on services are stored as an ordered list of pairs, since JSONB reorders object keys.
+Each entry of `organizations` holds its totals, its own `users` and `user_features`, and the name, kind and creator
+the `organizations` table had when the month was last rewritten. The names are copied because Zero sends a
+viewer only the organizations they belong to.
 A separate
 owner-keyed row holds each markup and its effective date. Numbers are stored before markup is
 applied, so a read prices every month, closed ones included, at the markup in effect on the day

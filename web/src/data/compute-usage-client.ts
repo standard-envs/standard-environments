@@ -101,6 +101,14 @@ const userWireSchema = z.object({
   user_id: z.string(),
 });
 
+const organizationWireSchema = z.object({
+  ...totalsWireShape,
+  organization_id: z.string(),
+  name: z.string().nullable(),
+  kind: z.string().nullable(),
+  created_by: z.string().nullable(),
+});
+
 const featureWireSchema = z.object({ ...totalsWireShape, feature: z.string() });
 
 const accuracyWireSchema = z.object({
@@ -166,6 +174,7 @@ export type MonthsWire = z.infer<typeof monthsWireSchema>;
 export type MonthWire = z.infer<typeof monthWireSchema>;
 export type MonthCloseWire = z.infer<typeof closeWireSchema>;
 export type UserWire = z.infer<typeof userWireSchema>;
+export type OrganizationWire = z.infer<typeof organizationWireSchema>;
 export type FeatureWire = z.infer<typeof featureWireSchema>;
 export type AccuracyWire = z.infer<typeof accuracyWireSchema>;
 export type CloudRunDayWire = z.infer<typeof cloudRunDayWireSchema>;
@@ -252,6 +261,17 @@ export const PLATFORM_USER = "platform";
 export interface UsageUser extends UsageTotals {
   /** An account id, named through `/identity/names`, or `PLATFORM_USER`. */
   readonly userId: string;
+}
+
+/** The row that holds attempts with no organization (the API's `platform`). */
+export const PLATFORM_ORGANIZATION = "platform";
+
+export interface UsageOrganization extends UsageTotals {
+  readonly organizationId: string;
+  readonly name: string | null;
+  readonly kind: string | null;
+  /** An account id, which names a personal organization. */
+  readonly createdBy: string | null;
 }
 
 export interface UsageFeature extends UsageTotals {
@@ -445,9 +465,28 @@ export function usageMonth(wire: MonthWire): UsageMonth {
   };
 }
 
-/** Each person's totals for *month*. */
-export async function fetchUsageUsers(month: string, signal?: AbortSignal): Promise<UsageUser[]> {
-  return z.array(userWireSchema).parse(await usageJson(`/months/${month}/users`, { signal })).map(usageUser);
+/** Each organization's totals for *month*. */
+export async function fetchUsageOrganizations(month: string, signal?: AbortSignal): Promise<UsageOrganization[]> {
+  return z.array(organizationWireSchema).parse(await usageJson(`/months/${month}/organizations`, { signal })).map(usageOrganization);
+}
+
+/** One organization's row as the page reads it. */
+export function usageOrganization(row: OrganizationWire): UsageOrganization {
+  return { ...totals(row), organizationId: row.organization_id, name: row.name, kind: row.kind, createdBy: row.created_by };
+}
+
+/** *path*, asking for one organization's attempts when picked. */
+function underOrganization(path: string, organization: string | null): string {
+  return organization === null ? path : `${path}?${new URLSearchParams({ organization_id: organization })}`;
+}
+
+/** Each person's totals for *month*, under one organization when picked. */
+export async function fetchUsageUsers(
+  month: string,
+  organization: string | null = null,
+  signal?: AbortSignal,
+): Promise<UsageUser[]> {
+  return z.array(userWireSchema).parse(await usageJson(underOrganization(`/months/${month}/users`, organization), { signal })).map(usageUser);
 }
 
 /** One person's row as the page reads it. */
@@ -495,13 +534,15 @@ function userPath(month: string, userId: string): string {
   return `/months/${month}/users/${encodeURIComponent(userId)}`;
 }
 
-/** One person's totals per feature for *month*. */
+/** One person's totals per feature for *month*, under one organization when picked. */
 export async function fetchUsageFeatures(
   month: string,
   userId: string,
+  organization: string | null = null,
   signal?: AbortSignal,
 ): Promise<UsageFeature[]> {
-  return z.array(featureWireSchema).parse(await usageJson(`${userPath(month, userId)}/features`, { signal })).map(usageFeature);
+  const path = underOrganization(`${userPath(month, userId)}/features`, organization);
+  return z.array(featureWireSchema).parse(await usageJson(path, { signal })).map(usageFeature);
 }
 
 /** One feature's row as the page reads it. */
@@ -511,10 +552,11 @@ export function usageFeature(row: FeatureWire): UsageFeature {
 
 /** One page of a person's attempts for *month*. */
 export async function fetchUsageAttempts(
-  query: { month: string; userId: string; feature: string | null; sort: AttemptSort; page: number },
+  query: { month: string; userId: string; organization?: string | null; feature: string | null; sort: AttemptSort; page: number },
   signal?: AbortSignal,
 ): Promise<UsageAttempts> {
   const params = new URLSearchParams({ sort: query.sort, page: String(query.page) });
+  if (query.organization) params.set("organization_id", query.organization);
   if (query.feature) params.set("feature", query.feature);
   return usageAttempts(attemptsWireSchema.parse(
     await usageJson(`${userPath(query.month, query.userId)}/attempts?${params}`, { signal }),

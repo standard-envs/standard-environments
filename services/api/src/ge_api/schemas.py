@@ -5548,6 +5548,16 @@ class ComputeTotalsRead(BaseModel):
     gpu_allocated_cents: int
 
 
+class ComputeOrganizationRead(ComputeTotalsRead):
+    """One organization's totals for a month, with no name, kind or creator when
+    `organization_id` is `platform`: attempts that have none."""
+
+    organization_id: str
+    name: str | None
+    kind: str | None
+    created_by: str | None
+
+
 class ComputeUserMonthRead(ComputeTotalsRead):
     """One user's attempts started in the month; `platform` holds platform jobs.
     Names come from `/identity/names`, as on every other page."""

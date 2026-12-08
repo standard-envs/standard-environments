@@ -227,7 +227,7 @@ checks such as `rk.file_exists` enforce the same four refusals on the agent path
 file lets the rubric's SQL read only that file and write no file, and a query that reads another file or writes one errors with a permission error. The
 Admin guide's Compute usage section lists the page's parts, which months the list holds, each line of the month's books, what a closed month
 shows (Invoice, Difference, Credits difference), the three amounts and the five states a missing amount names
-(`compute-usage-metering.md`). Since STA-221 it also says the month list, Lines, People, Estimate accuracy and Cloud Run by day
+(`compute-usage-metering.md`). Since STA-65 (2026-12-07) its parts table has an Organizations row, which follows the books too. Since STA-221 it also says the month list, Lines, People, Estimate accuracy and Cloud Run by day
 follow the books with no reload, a month keeps its last figures while new ones are worked out and fills in once its first
 are stored, the month list shows Loading… until then, a month ends at midnight Pacific and a markup starts at midnight UTC,
 a close's buttons stay off for that month while it is sent and once it succeeds, with Close month itself off after a month switch, a failed close turns them back on, and features and attempts are read on selection once the month's figures are stored, and again when the figures or the markup in effect change. The Plugins guide's Skill refinement section says Refine skills

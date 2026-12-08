@@ -269,7 +269,7 @@ Settings → Task orgs (`task-orgs`, `okf/architectures/task-orgs.md`) is a sepa
 the old alias that sent `?section=organizations` there is gone.
 
 The page (`organizations.tsx`) shows one card per organization, with its name, kind and
-the viewer's role.
+the viewer's role. An admin or dev may have no role in `internal`.
 
 | Card | What shows |
 | --- | --- |
@@ -311,6 +311,7 @@ run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
 
 ## Rollout boundary
 
-A launch request accepts `organization_id`, but no page sends it yet. Still to come: the
-launch chooser, organization-visible runs, Settings → Compute usage grouping by
-organization, and per-user invoice line items.
+A launch request accepts `organization_id`, but no page sends it yet. Settings → Compute
+usage groups attempts by the organization stored on them, for the platform owner only
+([compute usage](compute-usage-metering.md)). Still to come: the launch chooser,
+organization-visible runs, organization owners' own usage, and per-user invoice line items.

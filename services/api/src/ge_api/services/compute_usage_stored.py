@@ -40,6 +40,7 @@ from ge_api.services.compute_usage import (
     month_close,
     month_lines,
     months,
+    organization_facts,
     stored_month_lines,
 )
 from ge_api.services.compute_usage_projection import (
@@ -64,10 +65,10 @@ FIRST_BACKOFF_SECONDS = 1.0
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
-VIEWS_VERSION = 2
-#: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 14 insert
+VIEWS_VERSION = 3
+#: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 15 insert
 #: columns; needed by the 2026-12-03 STA-225 10k-attempt backfill (140,000 params).
-_ATTEMPT_VIEW_BATCH = 32_767 // 14
+_ATTEMPT_VIEW_BATCH = 32_767 // 15
 
 
 async def _locked(session: AsyncSession, key: str) -> bool:
@@ -249,6 +250,7 @@ async def _existing_attempt_fingerprints(
             sa.select(
                 ComputeUsageAttemptView.attempt_id,
                 ComputeUsageAttemptView.user_id,
+                ComputeUsageAttemptView.organization_id,
                 ComputeUsageAttemptView.feature,
                 ComputeUsageAttemptView.started_at_key,
                 ComputeUsageAttemptView.outcome,
@@ -302,6 +304,7 @@ async def _sync_attempt_views(
                     set_={
                         "month": stmt.excluded.month,
                         "user_id": stmt.excluded.user_id,
+                        "organization_id": stmt.excluded.organization_id,
                         "feature": stmt.excluded.feature,
                         "started_at_key": stmt.excluded.started_at_key,
                         "attempt_key": stmt.excluded.attempt_key,
@@ -318,6 +321,9 @@ async def _sync_attempt_views(
                     where=sa.or_(
                         ComputeUsageAttemptView.month != stmt.excluded.month,
                         ComputeUsageAttemptView.user_id != stmt.excluded.user_id,
+                        ComputeUsageAttemptView.organization_id.is_distinct_from(
+                            stmt.excluded.organization_id
+                        ),
                         ComputeUsageAttemptView.feature != stmt.excluded.feature,
                         ComputeUsageAttemptView.started_at_key
                         != stmt.excluded.started_at_key,
@@ -380,6 +386,8 @@ async def store_views(session: AsyncSession) -> bool:
             pools,
             month_views,
             await month_close(session, month),
+            # Organization rows are only ever inserted, so these copies cannot go stale.
+            await organization_facts(session, month_views),
         )
         stmt = insert(ComputeUsageMonthView).values(
             month=month,

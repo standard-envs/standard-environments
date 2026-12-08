@@ -106,12 +106,12 @@ test('compute usage reads answer the owner one month and its waiting rebuilds, a
 
 test('compute usage attempts query filters by owner, month, user, feature, and matches REST sort order', /** Owner-key gating, sort orders, feature filter and limit on computeUsage.attempts. */ async () => {
   const {db, delegate} = replica();
-  db.exec('CREATE TABLE "computeUsageAttemptViews" ("attemptId" TEXT PRIMARY KEY, "month" TEXT, "userId" TEXT, "feature" TEXT, "startedAtKey" TEXT, "attemptKey" TEXT, "hasEstimate" INTEGER, "estimateCents" INTEGER, "hasBilled" INTEGER, "billedCents" INTEGER, "outcome" TEXT, "document" TEXT, "ownerKey" TEXT)');
+  db.exec('CREATE TABLE "computeUsageAttemptViews" ("attemptId" TEXT PRIMARY KEY, "month" TEXT, "userId" TEXT, "organizationId" TEXT, "feature" TEXT, "startedAtKey" TEXT, "attemptKey" TEXT, "hasEstimate" INTEGER, "estimateCents" INTEGER, "hasBilled" INTEGER, "billedCents" INTEGER, "outcome" TEXT, "document" TEXT, "ownerKey" TEXT)');
   db.exec(`INSERT INTO "computeUsageAttemptViews" VALUES
-    ('a1', '2026-11', 'alice', 'runs', '2026-11-10T10:00:00.000001Z', 'k2', 1, 0, 0, 0, 'completed', '{}', 'audience:owner'),
-    ('a2', '2026-11', 'alice', 'runs', '2026-11-10T10:00:00.000002Z', 'k1', 0, 0, 1, -5, 'failed', '{}', 'audience:owner'),
-    ('a3', '2026-11', 'alice', 'qa',   '2026-11-10T10:00:00.000002Z', 'k0', 1, 50, 1, 20, 'completed', '{}', 'audience:owner'),
-    ('a4', '2026-11', 'bob',   'runs', '2026-11-10T11:00:00.000000Z', 'k9', 1, 99, 1, 99, 'completed', '{}', 'audience:owner')`);
+    ('a1', '2026-11', 'alice', 'lab', 'runs', '2026-11-10T10:00:00.000001Z', 'k2', 1, 0, 0, 0, 'completed', '{}', 'audience:owner'),
+    ('a2', '2026-11', 'alice', 'platform', 'runs', '2026-11-10T10:00:00.000002Z', 'k1', 0, 0, 1, -5, 'failed', '{}', 'audience:owner'),
+    ('a3', '2026-11', 'alice', 'lab', 'qa',   '2026-11-10T10:00:00.000002Z', 'k0', 1, 50, 1, 20, 'completed', '{}', 'audience:owner'),
+    ('a4', '2026-11', 'bob',   'lab', 'runs', '2026-11-10T11:00:00.000000Z', 'k9', 1, 99, 1, 99, 'completed', '{}', 'audience:owner')`);
   /** Run computeUsage.attempts for *args* under *keys*. */
   const runFor = (args: object, keys: string[]): Promise<any[]> =>
     delegate.run(mustGetQuery(queries, 'computeUsage.attempts').fn({args: args as any, ctx: {userId: 'u1', keys} as any}) as any) as Promise<any[]>;
@@ -127,6 +127,11 @@ test('compute usage attempts query filters by owner, month, user, feature, and m
   assert.deepEqual((await runFor({month: '2026-11', userId: 'alice', sort: 'outcome', limit: 50}, owner)).map(/** Extract attempt id. */ (r: any) => r.attemptId), ['a2', 'a3', 'a1']);
   // feature filter narrows to that feature only.
   assert.deepEqual((await runFor({month: '2026-11', userId: 'alice', feature: 'runs', sort: 'started', limit: 50}, owner)).map(/** Extract attempt id. */ (r: any) => r.attemptId), ['a2', 'a1']);
-  // Non-owner receives zero rows.
-  assert.deepEqual(await runFor({month: '2026-11', userId: 'alice', sort: 'started', limit: 50}, ['audience:evidence', 'user:dev']), []);
+  // organization filter narrows to that organization only, alone or with a feature.
+  assert.deepEqual((await runFor({month: '2026-11', userId: 'alice', organizationId: 'lab', sort: 'started', limit: 50}, owner)).map(/** Extract attempt id. */ (r: any) => r.attemptId), ['a3', 'a1']);
+  assert.deepEqual((await runFor({month: '2026-11', userId: 'alice', organizationId: 'lab', feature: 'runs', sort: 'started', limit: 50}, owner)).map(/** Extract attempt id. */ (r: any) => r.attemptId), ['a1']);
+  // Non-owner receives zero rows, with or without an organization.
+  for (const organization of [{}, {organizationId: 'lab'}]) {
+    assert.deepEqual(await runFor({month: '2026-11', userId: 'alice', ...organization, sort: 'started', limit: 50}, ['audience:evidence', 'user:dev']), []);
+  }
 });

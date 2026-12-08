@@ -15,11 +15,13 @@ import {
   formatMicros,
   type Markup,
   partLabel,
+  PLATFORM_ORGANIZATION,
   PLATFORM_USER,
   STATE_LABELS,
   type UsageMonth,
   type UsageMonthSummary,
   type UsageNumber,
+  type UsageOrganization,
   type UsagePart,
   type UsageTotals,
 } from "@/data/compute-usage-client";
@@ -32,6 +34,7 @@ import {
   useUsageFeatures,
   useUsageMonth,
   useUsageMonths,
+  useUsageOrganizations,
   useUsageUsers,
 } from "@/data/compute-usage-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
@@ -45,9 +48,10 @@ function useDrill() {
   const router = useRouter();
   const pathname = usePathname();
   const sort = params.get("sort");
-  // An empty ?month=, ?user= or ?feature= reads as absent; go() updates only the keys in changes.
+  // An empty ?month=, ?organization=, ?user= or ?feature= reads as absent; go() updates only the keys in changes.
   return {
     month: params.get("month") || null,
+    organization: params.get("organization") || null,
     user: params.get("user") || null,
     feature: params.get("feature") || null,
     sort: (ATTEMPT_SORTS as readonly string[]).includes(sort ?? "") ? (sort as AttemptSort) : "started",
@@ -91,7 +95,7 @@ function ComputeUsagePage() {
           months={listed}
           month={month}
           markup={months.data.markup}
-          onPick={(picked) => drill.go({ month: picked, user: null, feature: null, page: null })}
+          onPick={(picked) => drill.go({ month: picked, organization: null, user: null, feature: null, page: null })}
         />
       ) : null}
       {months.isLoading ? <Status>Loading…</Status> : null}
@@ -191,7 +195,7 @@ function Figure({ label, micros }: { label: string; micros: number | null }) {
   );
 }
 
-/** One month's books: its lines, the people, accuracy, Cloud Run by day and the drill-down. */
+/** One month's books: its lines, organizations, people, accuracy, Cloud Run by day and the drill-down. */
 function MonthBooks({ month, summary }: { month: string; summary: UsageMonthSummary | undefined }) {
   const closed = summary?.closed ?? false;
   const drill = useDrill();
@@ -201,6 +205,7 @@ function MonthBooks({ month, summary }: { month: string; summary: UsageMonthSumm
     <>
       {books.data ? <Lines books={books.data} closed={closed} ended={summary?.ended ?? false} /> : null}
       {books.error ? <ErrorLine error={books.error} /> : null}
+      <Organizations month={month} />
       <Users month={month} />
       <Accuracy month={month} />
       <CloudRunDays month={month} />
@@ -441,10 +446,72 @@ function personIds(userIds: readonly string[]): string[] {
   return userIds.filter((userId) => userId !== PLATFORM_USER);
 }
 
+/** An organization's name: a personal one's person, and Platform for attempts with none. */
+function OrganizationName({ row, names }: { row: UsageOrganization; names: ReturnType<typeof usePersonNames> }) {
+  const platform = row.organizationId === PLATFORM_ORGANIZATION;
+  let name: React.ReactNode = platform ? "Platform" : (row.name ?? row.organizationId);
+  if (row.kind === "personal" && row.createdBy) name = <PersonName person={names.data?.get(row.createdBy)} settled={names.isSuccess} />;
+  const kind = platform ? "no organization" : row.kind;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span>{name}</span>
+      {kind ? <Chip>{kind}</Chip> : null}
+    </span>
+  );
+}
+
+/** The organizations table for a month, each row narrowing the people below to it. */
+function Organizations({ month }: { month: string }) {
+  const drill = useDrill();
+  const organizations = useUsageOrganizations(month);
+  const names = usePersonNames(organizations.data?.flatMap((row) => (row.kind === "personal" && row.createdBy ? [row.createdBy] : [])) ?? []);
+  return (
+    <Section
+      label="Organizations"
+      title="Organizations"
+      aside={
+        drill.organization ? (
+          <Button size="sm" variant="ghost" onClick={() => drill.go({ organization: null, user: null, feature: null, page: null })}>
+            All organizations
+          </Button>
+        ) : null
+      }
+    >
+      <div className="surface-card overflow-x-auto">
+        <table aria-label="Organizations" className="w-full text-left text-[12px]">
+          <TotalsHead first="Organization" />
+          <tbody>
+            {organizations.data?.map((row) => (
+              <tr
+                key={row.organizationId}
+                className={`border-t border-border ${drill.organization === row.organizationId ? "bg-elev" : ""}`}
+                aria-selected={drill.organization === row.organizationId}
+              >
+                <td className="px-3 py-2">
+                  <button
+                    type="button"
+                    className="text-left text-accent hover:underline"
+                    onClick={() => drill.go({ organization: row.organizationId, user: null, feature: null, page: null })}
+                  >
+                    <OrganizationName row={row} names={names} />
+                  </button>
+                </td>
+                <TotalsCells totals={row} />
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {organizations.data?.length === 0 ? <p className="p-3 text-[11.5px] text-faint">No attempts started this month.</p> : null}
+        {organizations.error ? <ErrorLine error={organizations.error} /> : null}
+      </div>
+    </Section>
+  );
+}
+
 /** The people table for a month, each row opening that person's drill-down. */
 function Users({ month }: { month: string }) {
   const drill = useDrill();
-  const users = useUsageUsers(month);
+  const users = useUsageUsers(month, drill.organization);
   const names = usePersonNames(personIds(users.data?.map((user) => user.userId) ?? []));
   return (
     <Section label="People" title="People" description="Each person's attempts started this month, largest estimate first. Pick one to see features and attempts.">
@@ -461,7 +528,7 @@ function Users({ month }: { month: string }) {
                 <td className="px-3 py-2">
                   <button
                     type="button"
-                    className="text-left hover:text-accent"
+                    className="text-left text-accent hover:underline"
                     onClick={() => drill.go({ user: user.userId, feature: null, page: null })}
                   >
                     <Who userId={user.userId} names={names} />
@@ -555,7 +622,7 @@ function CloudRunDays({ month }: { month: string }) {
 /** One person's month: their features, then their paged attempts. */
 function UserMonth({ month, userId }: { month: string; userId: string }) {
   const drill = useDrill();
-  const features = useUsageFeatures(month, userId);
+  const features = useUsageFeatures(month, userId, drill.organization);
   const names = usePersonNames(personIds([userId]));
   return (
     <Section
@@ -612,7 +679,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
 /** A person's attempts for the month, sorted and paged from the URL. */
 function Attempts({ month, userId }: { month: string; userId: string }) {
   const drill = useDrill();
-  const attempts = useUsageAttempts({ month, userId, feature: drill.feature, sort: drill.sort, page: drill.page });
+  const attempts = useUsageAttempts({ month, userId, organization: drill.organization, feature: drill.feature, sort: drill.sort, page: drill.page });
   const data = attempts.data;
   const pages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   return (

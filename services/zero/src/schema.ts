@@ -69,6 +69,7 @@ const computeUsageViewAsks = table('computeUsageViewAsks').from('compute_usage_v
 }).primaryKey('askId');
 const computeUsageAttemptViews = table('computeUsageAttemptViews').from('compute_usage_attempt_views').columns({
   attemptId: string().from('attempt_id'), month: string(), userId: string().from('user_id'), feature: string(),
+  organizationId: string().from('organization_id').optional(),
   startedAtKey: string().from('started_at_key'), attemptKey: string().from('attempt_key'),
   hasEstimate: boolean().from('has_estimate'), estimateCents: number().from('estimate_cents'),
   hasBilled: boolean().from('has_billed'), billedCents: number().from('billed_cents'),

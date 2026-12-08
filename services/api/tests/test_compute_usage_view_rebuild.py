@@ -26,6 +26,7 @@ from ge_api.services.compute_usage import (
 )
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.usage import BILL_DAY, UsageSource
+from ge_core.ports.identity import OrganizationKind
 
 
 @pytest.mark.parametrize("failure", ["numbers", "month"])
@@ -458,6 +459,7 @@ async def test_existing_attempt_fingerprints_matches_projected_rows() -> None:
         (
             row["attempt_id"],
             row["user_id"],
+            row["organization_id"],
             row["feature"],
             row["started_at_key"],
             row["outcome"],
@@ -488,6 +490,7 @@ async def test_existing_attempt_fingerprints_matches_projected_rows() -> None:
     for key in ("estimate", "billed", "allocated", "parts", "ended_at"):
         assert f"'{key}'" in sql
     assert "compute_usage_attempt_views.month = '2026-10'" in sql
+    assert "compute_usage_attempt_views.organization_id" in sql
     for view in (open_view, closed_view):
         assert fingerprints[view.attempt.attempt_id] == stored.attempt_fingerprint(
             view, version=stored.VIEWS_VERSION, owner_key=stored.OWNER_AUDIENCE_KEY
@@ -547,3 +550,99 @@ async def test_sync_attempt_views_splits_upserts_into_bounded_batches(
     for stmt in upserts:
         compiled = stmt.compile(dialect=postgresql.dialect())
         assert len(compiled.params) <= 32_767
+
+
+async def test_an_attempt_row_is_rewritten_with_its_organization(monkeypatch) -> None:
+    """A row stored without its organization gets the id the drill-down filters on."""
+    at = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    attempt_id = UUID("00000000-0000-4000-8000-000000000061")
+    lab = "00000000-0000-4000-8000-0000000000aa"
+    before, after = (
+        _view(
+            AttemptFacts(
+                attempt_id, "k", "alice", "runs", "gcpbatch", at, organization
+            ),
+            None,
+            AttemptNumbers(estimate=5),
+            at.date(),
+        )
+        for organization in (None, lab)
+    )
+    attempt = ComputeUsageAttempt(
+        attempt_id=attempt_id,
+        attempt_key="k",
+        user_id="alice",
+        feature="runs",
+        lane="gcpbatch",
+        phase="agent",
+        machine_type="n2-standard-4",
+        source=UsageSource.LIVE,
+        started_at=at,
+        approximations=[],
+    )
+    session = AsyncMock()
+    existing = {
+        attempt_id: stored.attempt_fingerprint(
+            before, version=stored.VIEWS_VERSION, owner_key=stored.OWNER_AUDIENCE_KEY
+        )
+    }
+    monkeypatch.setattr(
+        stored, "_existing_attempt_fingerprints", AsyncMock(return_value=existing)
+    )
+    monkeypatch.setattr(
+        stored, "attempt_rows", AsyncMock(return_value={attempt_id: (attempt, None)})
+    )
+
+    await stored._sync_attempt_views(session, "2026-10", [after])
+
+    [call] = session.execute.await_args_list
+    upsert = call.args[0].compile(dialect=postgresql.dialect())
+    assert lab in upsert.params.values()
+    assert "organization_id = excluded.organization_id" in str(upsert)
+    assert "organization_id IS DISTINCT FROM excluded.organization_id" in str(upsert)
+
+
+async def test_store_views_names_each_organization(monkeypatch) -> None:
+    """The month document carries the stored name, kind and creator of each one."""
+    at = datetime(2026, 10, 12, 15, tzinfo=UTC)
+    lab = "00000000-0000-4000-8000-0000000000aa"
+    view = _view(
+        AttemptFacts(UUID(int=62), "k", "alice", "runs", "gcpbatch", at, lab),
+        None,
+        AttemptNumbers(estimate=5),
+        at.date(),
+    )
+    session = AsyncMock()
+    session.scalars.return_value = []
+    _targeted_pass(
+        monkeypatch, session, AsyncMock(return_value=[("2026-10", False, None)])
+    )
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=[view]))
+    monkeypatch.setattr(stored, "_sync_attempt_views", AsyncMock())
+    asks, named, rest = MagicMock(), MagicMock(), MagicMock()
+    asks.all.return_value = [(7, "2026-10")]
+    named.all.return_value = [(lab, "Lab", OrganizationKind.SHARED, "bob")]
+
+    def answer(stmt):
+        """Answer the pass's asks and its organization names; writes return nothing."""
+        if "FROM organizations" in str(stmt):
+            return named
+        return asks if "FROM compute_usage_view_asks" in str(stmt) else rest
+
+    session.execute.side_effect = answer
+
+    assert await stored.store_views(session)
+
+    [write] = [
+        call.args[0].compile(dialect=postgresql.dialect()).params
+        for call in session.execute.await_args_list
+        if getattr(getattr(call.args[0], "table", None), "name", None)
+        == "compute_usage_month_views"
+    ]
+    [row] = write["document"]["organizations"]
+    assert (row["organization_id"], row["name"], row["kind"], row["created_by"]) == (
+        lab,
+        "Lab",
+        "shared",
+        "bob",
+    )

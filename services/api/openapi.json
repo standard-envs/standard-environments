@@ -7086,6 +7086,142 @@
         "title": "ComputeNumberRead",
         "type": "object"
       },
+      "ComputeOrganizationRead": {
+        "description": "One organization's totals for a month, with no name, kind or creator when\n`organization_id` is `platform`: attempts that have none.",
+        "properties": {
+          "allocated_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocated At Markup Cents"
+          },
+          "allocated_cents": {
+            "title": "Allocated Cents",
+            "type": "integer"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "billed_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed At Markup Cents"
+          },
+          "billed_cents": {
+            "title": "Billed Cents",
+            "type": "integer"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "estimate_at_markup_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate At Markup Cents"
+          },
+          "estimate_cents": {
+            "title": "Estimate Cents",
+            "type": "integer"
+          },
+          "gpu_allocated_cents": {
+            "title": "Gpu Allocated Cents",
+            "type": "integer"
+          },
+          "gpu_billed_cents": {
+            "title": "Gpu Billed Cents",
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "organization_id": {
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "pending_export": {
+            "title": "Pending Export",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "unmatched": {
+            "title": "Unmatched",
+            "type": "integer"
+          },
+          "unpriced": {
+            "title": "Unpriced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "attempts",
+          "estimate_cents",
+          "billed_cents",
+          "allocated_cents",
+          "estimate_at_markup_cents",
+          "billed_at_markup_cents",
+          "allocated_at_markup_cents",
+          "running",
+          "unpriced",
+          "pending_export",
+          "unmatched",
+          "gpu_billed_cents",
+          "gpu_allocated_cents",
+          "organization_id",
+          "name",
+          "kind",
+          "created_by"
+        ],
+        "title": "ComputeOrganizationRead",
+        "type": "object"
+      },
       "ComputePartRead": {
         "description": "One part an attempt ran on (`gpu:<model>`, `cpu`, `memory`, `disk`, `other`):\nwhat it billed and was allocated, each null when it has none.",
         "properties": {
@@ -36087,9 +36223,57 @@
         ]
       }
     },
+    "/admin/compute-usage/months/{month}/organizations": {
+      "get": {
+        "description": "Every organization with attempts started in the month, largest estimate first.",
+        "operationId": "readOrganizations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ComputeOrganizationRead"
+                  },
+                  "title": "Response Readorganizations",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Organizations",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/admin/compute-usage/months/{month}/users": {
       "get": {
-        "description": "Every user with attempts started in the month, largest estimate first.",
+        "description": "Every user with attempts started in the month (under one organization when\nnamed), largest estimate first.",
         "operationId": "readUsers",
         "parameters": [
           {
@@ -36100,6 +36284,22 @@
               "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
               "title": "Month",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
             }
           }
         ],
@@ -36157,6 +36357,22 @@
             "schema": {
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
             }
           },
           {
@@ -36253,6 +36469,22 @@
             "schema": {
               "title": "User Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
             }
           }
         ],
