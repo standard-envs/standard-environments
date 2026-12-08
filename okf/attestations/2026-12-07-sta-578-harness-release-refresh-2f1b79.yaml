@@ -159,3 +159,10 @@
   status: pass
   method: "After rebasing STA-577, read the registry-count and recovery passages against housekeeping and test_schedules: remote lane reconcile is unconditional; secret GC and plugin renewal are gated, while WorkOS deletion and revocation recovery run within reconcile. Other sections were not reread."
   details: "With both WorkOS identity and harness-release schedule rows retired, two settings-gated rows remain."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:07:54.947801Z"
+  kind: reread
+  status: pass
+  method: "Read the launch attribution passage against the five launch routes, refuse_key_organization and test_launch_organization; other sections were not checked against their code."
+  details: "The organization test fixture now supplies cataloged releases and asserts API-key refusal precedes catalog reads."
