@@ -134,25 +134,30 @@ class Vault:
             )
         return found
 
-    def _selected(self, statement: Any) -> list[UserCredential]:
-        """The rows a `select(UserCredential)` returns; anything else fails the test."""
+    def _selected(self, statement: Any) -> list[Any]:
+        """Return a credential row or one projected column from committed values."""
         assert isinstance(statement, sa.Select), statement
         assert [c["entity"] for c in statement.column_descriptions] == [UserCredential]
         found = self._matching(statement)
         if statement._for_update_arg is not None:
             self.locked.extend(found)
-        return [self._row(credential_id) for credential_id in found]
+        (selected,) = statement.column_descriptions
+        if selected["expr"] is UserCredential:
+            return [self._row(credential_id) for credential_id in found]
+        column = selected["expr"].key
+        assert column in COLUMNS
+        return [self.stored[credential_id][column] for credential_id in found]
 
     async def get(self, entity: type, credential_id: UUID) -> UserCredential | None:
         """The row by primary key, as the identity map holds it."""
         assert entity is UserCredential
         return self._row(credential_id) if credential_id in self.stored else None
 
-    async def scalars(self, statement: Any) -> list[UserCredential]:
+    async def scalars(self, statement: Any) -> list[Any]:
         """Every row the statement selects."""
         return self._selected(statement)
 
-    async def scalar(self, statement: Any) -> UserCredential | None:
+    async def scalar(self, statement: Any) -> Any:
         """The first row the statement selects, or None."""
         return next(iter(self._selected(statement)), None)
 
