@@ -91,6 +91,24 @@ async def test_a_judge_key_minted_under_another_name_is_revoked_and_refused() ->
     assert route.judge_token_id is None
 
 
+@pytest.mark.parametrize("key", ["agent", "judge"])
+async def test_a_job_writes_no_key_where_its_stored_route_names_none(key: str) -> None:
+    """Its route is stored before launch and names one gateway's refs, so a key on any
+    other gateway would be a secret the cleanup may delete."""
+    gateway = KeyMinter()
+    route = _route(gateway, uuid4())
+    route.gateway_id, route.token_id = "gateway-before", None
+    service = _service(gateway)
+
+    with pytest.raises(RuntimeError, match="gateway route manager is unavailable"):
+        if key == "agent":
+            await service._gateway_runtime(None, _job(route))
+        else:
+            await service._judge_gateway_runtime(None, _job(route), None, None)
+
+    assert gateway.prepared == []
+
+
 async def test_a_route_without_a_judge_key_gives_the_verifier_none() -> None:
     """A route that names no judge key gets no judge-only key minted for it."""
     gateway = KeyMinter()

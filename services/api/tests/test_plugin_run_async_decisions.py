@@ -30,6 +30,7 @@ from ge_api.services.plugin_runs import (
 from ge_core.models.credential import CredentialKind
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.secrets import SecretNotFound
 
 MEMBER = Principal(user_id="member", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="admin", role=Role.ADMIN)
@@ -449,6 +450,62 @@ async def test_an_external_api_key_order_pins_its_model_on_the_gateway(
     assert order.model == "m"
     assert dict(order.env) == {"BASE": "https://gateway.test/k/work/m"}
     assert order.key_env == "PROVIDER_KEY"
+
+
+async def test_an_external_sign_in_order_follows_a_replaced_sign_in(
+    monkeypatch,
+) -> None:
+    """A sign-in replaced after its row was read hands the runner what replaced it."""
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found(external=True))
+    run = SimpleNamespace(harbor_agent=None, signin_env="SIGN_IN")
+    monkeypatch.setattr(
+        plugin_runs,
+        "pinned_cli",
+        lambda agent: SimpleNamespace(name=agent, run=run, signin_file=None),
+    )
+    monkeypatch.setattr(
+        plugin_runs,
+        "saved_picks",
+        AsyncMock(
+            return_value={plugin_runs.DEFAULT_ROLE: PluginPick("claude", "m", "c1")}
+        ),
+    )
+    monkeypatch.setattr(plugin_runs, "REFRESHABLE", {})
+    monkeypatch.setattr(plugin_runs, "credential_health", lambda item: "healthy")
+    monkeypatch.setattr(plugin_runs, "RUNNABLE_HEALTH", ("healthy",))
+    monkeypatch.setattr(
+        plugin_runs,
+        "picked_model",
+        lambda model, picked, cred: plugin_runs.PickedModel(model, model, picked),
+    )
+    monkeypatch.setattr(plugin_runs, "agent_secret", lambda *args: args[-1])
+    credential = SimpleNamespace(
+        user_id=ADMIN.user_id,
+        provider="anthropic",
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        credential_id="c1",
+        secret_ref="file:old",
+        revoked_at=None,
+    )
+
+    async def vault(ref: str) -> str:
+        """The replaced blob is gone; the current one reads."""
+        if ref != "file:new":
+            raise SecretNotFound(ref)
+        return "new"
+
+    session = AsyncMock()
+    session.get.side_effect = [
+        SimpleNamespace(launch=PluginLaunch.EVERYONE),
+        credential,
+    ]
+    session.scalar.return_value = "file:new"
+
+    order = await external_order(
+        session, SimpleNamespace(get=vault), ADMIN, "review", gateway_base_url=None
+    )
+
+    assert dict(order.env) == {"SIGN_IN": "new"}
 
 
 async def test_the_shipped_plugins_read_with_their_saved_settings(monkeypatch) -> None:

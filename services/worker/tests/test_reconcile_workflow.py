@@ -30,7 +30,7 @@ from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from ge_core.config import TemporalSettings
 from ge_worker.activities import _ACTIVITY_SWEEPS, JobActivities, start_dispatcher
-from ge_worker.schedules import housekeeping, reconcile_input, tick
+from ge_worker.schedules import Kind, Sweep, housekeeping, reconcile_input, tick
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.housekeeping import HousekeepingInput
@@ -212,7 +212,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert "close_usage_attempts" not in ticks
     assert "refresh_credentials" not in ticks
     assert "sync_harness_releases" not in ticks
-    assert ticks["collect_orphaned_secrets"] == 2016
+    assert "collect_orphaned_secrets" not in ticks
     assert "sync_workos_identities" not in ticks
 
 
@@ -231,7 +231,14 @@ def test_the_dispatcher_wake_is_a_signal_each_reconcile_not_a_registry_row(
 ) -> None:
     """The loop signals the dispatcher once per reconcile period with no child row, also
     when a finer row makes it tick more often."""
-    rows = housekeeping(WorkerSettings(secret_gc_interval_seconds=finest))
+    finer = Sweep(
+        "finer",
+        timedelta(seconds=finest),
+        "finer",
+        Kind.OUTSIDE_SYSTEM,
+        "A second row, as fast as the case asks.",
+    )
+    rows = (*ALL_ROWS, finer)
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}
     request = reconcile_input(rows, "prod", 120.0, "job-dispatcher.prod")
     assert request.dispatcher_id == "job-dispatcher.prod"

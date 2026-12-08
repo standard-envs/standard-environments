@@ -42,6 +42,7 @@ from ge_api.services.endpoints import (
     set_model_sampling,
     update_endpoint,
 )
+from ge_api.services.gateway_cleanup import destroy_secret, start_gateway_cleanup
 from ge_api.services.studio_control import evict_job
 from ge_core.relay.connector_config import run_commands
 from ge_core.relay.release import pinned_frp_release
@@ -61,29 +62,18 @@ async def _commit(session) -> None:
 
 
 async def _destroy_material(session, store, endpoint: ModelEndpoint) -> None:
-    """After the revoked row committed, destroy its secrets and clear the refs.
-    A failed delete keeps the ref on the row as the pending-cleanup marker."""
+    """After the revoked row committed, destroy its secrets and clear the refs. A failed
+    delete keeps the ref on the row and goes to the gateway cleanup."""
     try:
         await destroy_endpoint_secrets(store, endpoint)
     except Exception:
         logger.exception(
-            "endpoint %s revoked; secret cleanup pending (refs kept for the sweep)",
-            endpoint.endpoint_id,
+            "endpoint %s revoked; secret cleanup pending", endpoint.endpoint_id
         )
+        refs = (endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref)
+        start_gateway_cleanup(ref for ref in refs if ref is not None)
         return
     await _commit(session)
-
-
-async def _destroy_refs(session, store, refs: list[str]) -> None:
-    """After the edited row committed, destroy a replaced secret ref.
-    A failed delete just orphans it in the store; nothing points at it."""
-    for ref in refs:
-        try:
-            await store.delete(ref)
-        except Exception:
-            logger.exception(
-                "endpoint token replace: secret cleanup pending for %s", ref
-            )
 
 
 async def _owned(session, endpoint_id: UUID, user_id: str) -> ModelEndpoint:
@@ -151,9 +141,9 @@ async def create_user_endpoint(
         await _commit(session)
     except BaseException:
         # The commit outcome is unknown here (the server may have committed),
-        # so the material is kept; an orphan is swept, a live row is not broken.
+        # so the material is kept: a worker's start deletes it if no row names it.
         logger.exception(
-            "endpoint %s create commit failed; secret refs %s kept for the sweep",
+            "endpoint %s create commit failed; secret refs %s kept",
             endpoint.endpoint_id,
             [endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref],
         )
@@ -215,7 +205,7 @@ async def update_user_endpoint(
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await _commit(session)
     if old_ref is not None:
-        await _destroy_refs(session, services.secrets, [old_ref])
+        await destroy_secret(services.secrets, old_ref)
     if not routing_changed:
         # A metadata-only edit never probes, dated catalog or not.
         return _read(endpoint)

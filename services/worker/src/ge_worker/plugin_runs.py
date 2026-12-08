@@ -46,6 +46,7 @@ from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
     claim_credential_use,
+    claimed_secret,
     credential_health,
     preflight_lead,
     publish_rotated_sign_in,
@@ -54,7 +55,7 @@ from ge_api.services.credentials import (
     resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
-from ge_api.services.gateway_cleanup import request_gateway_cleanup
+from ge_api.services.gateway_cleanup import discard_secret, request_gateway_cleanup
 from ge_api.services.gateway_login_models import ensure_login_model
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
@@ -614,15 +615,18 @@ class PluginRunActivities:
         launches = [
             replace(item, secret_ref=refs[item.credential_id]) for item in launches
         ]
+        handed = [await _role_secret(deps, item) for item in launches]
+        # A refreshed sign-in is handed back to the ref each role's secret came from.
+        launches = [item for item, _ in handed]
         versions = [
             await deps.secrets.ensure_secret(
                 _role_secret_id(analysis_id, None if index == 0 else item.role),
-                (await _role_secret(deps, item)).encode(),
+                secret.encode(),
                 accessor=deps.job_account,
                 labels={"ge-plugin-run": analysis_id},
                 allow_version_add=True,
             )
-            for index, item in enumerate(launches)
+            for index, (item, secret) in enumerate(handed)
         ]
         first, *later = launches
         extra_secrets = [_role_secret_id(analysis_id, item.role) for item in later]
@@ -925,6 +929,7 @@ async def activate_gateway(
             raise PluginRunUnavailable("the run's key is still live on another gateway")
         # No live key holds the route to its old gateway (a cutover since it was
         # frozen, or its last key lapsed), so its next key is minted on this one.
+        discard_secret(session, route.secret_ref)
         route.gateway_id = lifecycle.gateway_id
         route.secret_ref = lifecycle.secret_ref(route.route_id)
     if upstream is None:
@@ -1433,14 +1438,19 @@ async def _activate_role(
     )
 
 
-async def _role_secret(deps: PluginRunDeps, item: _RoleLaunch) -> str:
-    """What a role's CLI is handed: its run's gateway key, or the stored sign-in
-    without the refresh token a trial would not get either."""
+async def _role_secret(
+    deps: PluginRunDeps, item: _RoleLaunch
+) -> tuple[_RoleLaunch, str]:
+    """A role at the ref read, and what its CLI is handed: its run's gateway key, or the
+    stored sign-in without the refresh token a trial would not get either."""
     if item.runtime is not None:
         # The CLI holds the run's gateway key; the stored key stays at the gateway.
-        return item.runtime.key
-    stored = await deps.store.get(item.secret_ref)
-    return agent_secret(item.run, item.provider, item.kind, stored)
+        return item, item.runtime.key
+    ref, stored = await claimed_secret(
+        deps.sessions, deps.store, item.credential_id, item.secret_ref
+    )
+    secret = agent_secret(item.run, item.provider, item.kind, stored)
+    return replace(item, secret_ref=ref), secret
 
 
 #: Why an API key with no gateway route is not launched; a key reaches a CLI only so.

@@ -800,6 +800,10 @@ async def test_revoke_user_endpoint_refused_persists_partial_and_secret_error_lo
         "destroy_endpoint_secrets",
         lambda *a, **kw: _raise(RuntimeError("vault down")),
     )
+    revoked_row.connector_secret_ref = None
+    revoked_row.upstream_key_secret_ref = "up-left"
+    handed_over: list[str] = []
+    monkeypatch.setattr(endpoints, "start_gateway_cleanup", handed_over.extend)
 
     with caplog.at_level(logging.ERROR, logger=endpoints.logger.name):
         out = await endpoints.revoke_user_endpoint(
@@ -810,6 +814,7 @@ async def test_revoke_user_endpoint_refused_persists_partial_and_secret_error_lo
     assert out is reads[0][2]
     assert session_ok.events == ["commit"]
     assert "secret cleanup pending" in caplog.text
+    assert handed_over == ["up-left"]
 
 
 async def test_refresh_user_endpoint_success_and_refused(

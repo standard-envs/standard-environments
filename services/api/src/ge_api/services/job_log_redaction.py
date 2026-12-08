@@ -116,7 +116,7 @@ async def record_job_log_redaction_context(
         return previous
     if count == MAX_CONTEXTS:
         payload = json.dumps(_UNAVAILABLE_CONTEXT)
-    # A rolled-back insert leaves only an orphan; the serialized GC reclaims it.
+    # A rolled-back insert leaves only an orphan, deleted when a worker starts.
     ref = await secret_store.put(payload)
     context = JobLogRedactionContext(context_id=uuid4(), job_id=job_id, secret_ref=ref)
     session.add(context)

@@ -298,7 +298,11 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
         "failed with " + opaque + ' {"refresh_token":"rt-old"}'
     )
     credential = SimpleNamespace(
-        user_id="owner", secret_ref="bound", kind=CredentialKind.API_KEY
+        credential_id=credential_id,
+        user_id="owner",
+        secret_ref="bound",
+        kind=CredentialKind.API_KEY,
+        revoked_at=None,
     )
     job = SimpleNamespace(
         job_id=job_id,
@@ -317,6 +321,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
         get=AsyncMock(
             side_effect=lambda model, key: job if model is JobSubmission else credential
         ),
+        scalar=AsyncMock(return_value="bound"),
         scalars=AsyncMock(side_effect=[[], [credential]]),
         execute=_empty_execute(),
     )
@@ -651,6 +656,7 @@ async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
 
     job_id, credential_id = uuid4(), uuid4()
     credential = SimpleNamespace(
+        credential_id=credential_id,
         user_id=holder,
         kind=CredentialKind.API_KEY,
         secret_ref="bound-ref",
@@ -673,7 +679,9 @@ async def test_only_a_vault_or_capture_outage_stops_building_a_run_scrubber(
         """Fail as a lost blob or an unreachable vault does."""
         raise SecretNotFound(ref) if vault_error == "missing" else OSError("down")
 
-    session = SimpleNamespace(get=get, execute=_empty_execute())
+    session = SimpleNamespace(
+        get=get, scalar=AsyncMock(return_value="bound-ref"), execute=_empty_execute()
+    )
     store = SimpleNamespace(get=vault)
     monkeypatch.setattr(
         job_logs,

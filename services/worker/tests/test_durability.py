@@ -347,7 +347,9 @@ async def test_running_poll_serves_shape_scrubbed_preview_after_revocation(
     credential_id, job_id = uuid4(), uuid4()
     session = AsyncMock()
     session.get.return_value = SimpleNamespace(
-        user_id="dev-contributor", secret_ref="deleted-ref"
+        user_id="dev-contributor",
+        secret_ref="deleted-ref",
+        revoked_at=datetime(2026, 12, 7, tzinfo=UTC),
     )
     session.execute.return_value = SimpleNamespace(all=lambda: [])
     context = AsyncMock()

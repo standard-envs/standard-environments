@@ -119,6 +119,7 @@ async def test_probe_refusal_commits_revoked_display_on_independent_connection(
         "label": row.label,
         "expires_at": row.expires_at,
         "revoked_at": NOW,
+        "secret_ref": row.secret_ref,
     }
     connection = mocked_connection([None, returned, None], events)
     engine = MagicMock(spec=AsyncEngine)
@@ -166,6 +167,9 @@ async def test_probe_refusal_commits_revoked_display_on_independent_connection(
     assert row.display_next_at is None
     assert row.display_generation != original_generation
     session.flush.assert_awaited_once()
+    # `secret_ref` is returned by the revoking UPDATE, so only its winner hands it over.
+    assert "secret_ref" in str(statements[1]).partition("RETURNING")[2]
+    service.start_gateway_cleanup.assert_called_once_with([row.secret_ref])
 
 
 @pytest.mark.anyio
@@ -215,6 +219,7 @@ async def test_probe_refusal_does_not_write_stale_display_after_concurrent_revok
     assert row.display_next_at == NOW + timedelta(days=2)
     assert row.display_generation == original_generation
     session.flush.assert_awaited_once()
+    service.start_gateway_cleanup.assert_called_once_with([])
 
 
 @pytest.mark.anyio

@@ -108,11 +108,12 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialUnusable,
     TaskSecretMissing,
-    collect_orphaned_secrets,
     credential_health,
     live_secrets,
     lock_credential_admission_scope,
     lock_secret_registry,
+    orphaned_secrets,
+    read_current_secret,
     refresh_due_sign_ins,
     resolve_gateway_api_key,
     resolve_job_credentials,
@@ -337,7 +338,12 @@ from ge_core.models.model_shapes import (
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token
-from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupResult, CleanupVersion
+from ge_core.ports.gateway_cleanup import (
+    VAULT,
+    CleanupRequest,
+    CleanupResult,
+    CleanupVersion,
+)
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
@@ -510,8 +516,6 @@ _OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 _UNKNOWN_REQUEST_FEE = "request fee is unknown on the pre-deploy quote; resubmit"
 #: Marks a transaction as the owning workflow's, so `mark_look_at` sets no look.
 _MARK_LOOK_OWNER = sa.text("SELECT set_config('ge.look_owner', :owner, true)")
-#: Deletes per sweep pass: the registry lock it holds blocks every launch capture.
-SECRET_GC_BATCH = 500
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
@@ -6259,7 +6263,10 @@ class JobService:
             ):
                 continue
             with contextlib.suppress(SecretNotFound):
-                secrets.append(await self._services.secrets.get(credential.secret_ref))
+                _, secret = await read_current_secret(
+                    session, self._services.secrets, credential
+                )
+                secrets.append(secret)
         if job.submitted_by is not None:
             secrets.extend(
                 await live_secrets(
@@ -8676,6 +8683,9 @@ class JobService:
             refused_contexts,
         )
         if request is not None:
+            await self._delete_orphaned_secrets(
+                request.due, refused=refused_versions, successful=successful_versions
+            )
             requested = set(request.held) | set(request.due)
             known = (requested | set(refused_versions)) - successful_versions
             async with self._sessionmaker() as session:
@@ -8689,6 +8699,8 @@ class JobService:
                         else None,
                     )
                 )
+            # No row holds a secret's target, so it stays until a pass finishes it.
+            pending |= {v for v in known if v.kind in ("secret", "vault")}
             refused_versions = [
                 version for version in refused_versions if version in pending
             ]
@@ -8702,22 +8714,44 @@ class JobService:
             raise GatewayCleanupRefused(left)
         return done
 
-    async def collect_orphaned_secrets(self) -> int:
-        """One bounded pass of the vault orphan sweep; the next tick takes the rest."""
+    async def _delete_orphaned_secrets(
+        self,
+        due: Collection[CleanupVersion],
+        *,
+        refused: list[CleanupVersion],
+        successful: set[CleanupVersion],
+    ) -> None:
+        """Delete the due secrets that nothing names, or every such one in the vault; a
+        failed delete refuses its own target, or the vault's when it has none."""
         store = self._services.secrets
-        if not isinstance(store, EnumerableSecretStore):
-            return 0
-        async with self._sessionmaker() as session:
-            swept = await collect_orphaned_secrets(
-                session,
-                store,
-                keep=settings_secret_refs(self._services.settings),
-                limit=SECRET_GC_BATCH,
-            )
-            await session.commit()
-        if swept:
-            logger.info("secret gc deleted %d unreferenced vault objects", len(swept))
-        return len(swept)
+        targets = {
+            version.row_id: version for version in due if version.kind == "secret"
+        }
+        refs, failed = set(targets), set[CleanupVersion]()
+        if VAULT in due and isinstance(store, EnumerableSecretStore):
+            try:
+                refs.update([ref async for ref in store.iter_refs()])
+            except Exception:
+                logger.exception("the vault could not be listed")
+                failed.add(VAULT)
+        if refs:
+            # The registry lock blocks launches, so this ends before the deletes.
+            async with self._sessionmaker() as session:
+                orphaned = await orphaned_secrets(
+                    session,
+                    refs,
+                    self._services.gateway_route_lifecycle,
+                    keep=settings_secret_refs(self._services.settings),
+                )
+            for ref in orphaned:
+                try:
+                    await store.delete(ref)
+                except Exception:
+                    logger.exception("secret cleanup pending for %s", ref)
+                    failed.add(targets.get(ref, VAULT))
+        tried = {*targets.values(), *({VAULT} & set(due))}
+        refused.extend(failed)
+        successful |= tried - failed
 
     async def sync_harness_releases(
         self, harnesses: Collection[str] | None = None

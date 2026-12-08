@@ -36,6 +36,7 @@ async def lifecycle(monkeypatch, tmp_path):
         runner_work_dir=tmp_path,
         job_temporal=TemporalSettings().for_deployment("test"),
         deployment="test",
+        is_local_environment=True,
         identity=SimpleNamespace(workos_client_id=None),
         gcpbatch=GcpBatchSettings(),
     )

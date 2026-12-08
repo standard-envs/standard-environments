@@ -1346,7 +1346,7 @@ authorization and durable evidence rules.
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: its tick is its shortest row's period (300 s by default), and it
   starts the registry rows whose periods it crossed as `HousekeepingWorkflow` children
-  without awaiting them. The registry has one unconditional row and one settings-gated row.
+  without awaiting them. The registry has one unconditional row and no settings-gated row.
   `remote-lane-reconcile` is unconditional (default every 300 s) and runs `gateway-sync-asks`
   via `wake_gateway_sync_asks` first, followed sequentially by `workos_deletions` via
   `reconcile_workos_deletions`, `workos_revocations` via `reconcile_workos_revocations`
@@ -1367,7 +1367,6 @@ authorization and durable evidence rules.
   full `reconcile_campaigns`, `sync_workos_identities` and harness release sync passes asynchronously
   at startup (with failure-only backoff), and supervise `invitation_expiries` to delete expired
   `people_invitations` at their stored `expires_at` via `pg_notify('ge_worker_queues', 'queue:invitation-expiry')`.
-  Secret GC is enabled by default;
   `plugin-trigger-renew` moved to `ge_worker.plugin_triggers.trigger_renewals`, which runs one loop
   per plugin: it wakes at that plugin's stored `renew-at` deadline (`RENEW_AT_KEY`) or on its own
   `QUEUE_CHANNEL` subject (`trigger_renew_subject`). The 10 s

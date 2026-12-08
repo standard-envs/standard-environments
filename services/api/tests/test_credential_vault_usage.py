@@ -490,7 +490,6 @@ async def test_secret_for_read_rolls_back_on_refresh_failures(
         store,
         credential_id=uuid4(),
         user_id="owner",
-        secret_ref="vault://initial",
         http=AsyncMock(),
     )
 
@@ -522,7 +521,6 @@ async def test_secret_for_read_uses_refreshed_or_rotated_ref_and_handles_store_e
         store,
         credential_id=credential_id,
         user_id="owner",
-        secret_ref="vault://old",
         http=AsyncMock(),
     )
     assert loaded == "synth-refreshed-secret"
@@ -539,14 +537,19 @@ async def test_secret_for_read_uses_refreshed_or_rotated_ref_and_handles_store_e
     monkeypatch.setattr(
         usage,
         "read_credential",
-        AsyncMock(return_value=SimpleNamespace(secret_ref="vault://rotated")),
+        AsyncMock(
+            return_value=SimpleNamespace(
+                credential_id=credential_id,
+                secret_ref="vault://rotated",
+                revoked_at=None,
+            )
+        ),
     )
     loaded_rotated = await usage._secret_for_read(
         session_rotated,
         store_rotated,
         credential_id=credential_id,
         user_id="owner",
-        secret_ref="vault://old",
         http=AsyncMock(),
     )
     assert loaded_rotated == "synth-rotated-secret"
@@ -555,6 +558,7 @@ async def test_secret_for_read_uses_refreshed_or_rotated_ref_and_handles_store_e
 
     for store_error in (SecretNotFound("missing"), RuntimeError("kms down")):
         err_session = AsyncMock()
+        err_session.scalar.return_value = "vault://rotated"
         err_store = AsyncMock()
         err_store.get.side_effect = store_error
         err_result = await usage._secret_for_read(
@@ -562,7 +566,6 @@ async def test_secret_for_read_uses_refreshed_or_rotated_ref_and_handles_store_e
             err_store,
             credential_id=credential_id,
             user_id="owner",
-            secret_ref="vault://old",
             http=AsyncMock(),
         )
         assert err_result == UsageRead(

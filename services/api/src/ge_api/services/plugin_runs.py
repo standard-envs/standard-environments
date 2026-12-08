@@ -61,6 +61,7 @@ from ge_api.services.credentials import (
     lock_credential_admission_scope,
     preflight_lead,
     read_credential,
+    read_current_secret,
     refresh_subscription_credential_if_due,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -885,12 +886,8 @@ async def external_order(
     # written back here. The platform refreshes first, so the runner starts on a fresh
     # token; whether its CLI still rewrites the file is measured when the workflows
     # start asking, and the write-back ships with them (TM-36).
-    secret = agent_secret(
-        cli.run,
-        credential.provider,
-        credential.kind,
-        await store.get(credential.secret_ref),
-    )
+    _, stored = await read_current_secret(session, store, credential)
+    secret = agent_secret(cli.run, credential.provider, credential.kind, stored)
     env = {cli.run.signin_env: secret} if cli.run.signin_env else {}
     files = {} if env or cli.signin_file is None else {cli.signin_file: secret}
     return ExternalOrder(

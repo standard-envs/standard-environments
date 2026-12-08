@@ -16,7 +16,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Container, Iterable, Mapping, Sequence
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
@@ -62,6 +62,7 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
 from ge_core.plugin_trigger import TriggerEvent, lazy_worker_token
+from ge_core.ports.gateway_cleanup import VAULT, CleanupVersion
 from ge_core.process_logging import configure_process_logging, start_cpu_line
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_core.runner_contract import worker_runner_contract_digest
@@ -915,8 +916,9 @@ async def serve(settings: WorkerSettings) -> None:
             # Review (PR 04a, no serve() test of this call): as for the pass above,
             # Tests rule 8 rules it out; the API and orchestrator startup tests hold it.
             ask_waiting_beside(sessionmaker, score_leftovers)
-            # Clean up if a dead process lost its ask after a revoke or a key release.
-            ask_cleanup_beside()
+            # Clean up if a dead process lost its ask after a revoke, a key release or a
+            # replaced secret.
+            ask_cleanup_beside(*_start_cleanup_targets(queues))
             # Register rounds if a dead process lost its ask and a mark still waits.
             # Review (PR 2872, no serve() test of this call): as for the passes above,
             # Tests rule 8 rules it out; the same call is tested in the API lifespan and
@@ -1192,6 +1194,16 @@ async def wind_down(
         asyncio.gather(*consumers, return_exceptions=True), drain(workers)
     )
     return outcomes
+
+
+def _start_cleanup_targets(queues: Container[str]) -> tuple[CleanupVersion, ...]:
+    """The whole vault, on a control worker outside a local environment, whose database
+    may not name what a shared vault holds."""
+    # Review (a rolled-back write's secret waits for this) does not hold: nothing reads
+    # it, as after a crash, and a release starts a worker.
+    if "control" in queues and not get_settings().is_local_environment:
+        return (VAULT,)
+    return ()
 
 
 def served_queues(

@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import base64
 import json
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import UUID
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -24,6 +27,7 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
 from ge_worker.cli_model_listing import (
     ListingDeps,
+    _read_sign_in,
 )
 
 FIXTURES = (
@@ -173,6 +177,36 @@ async def _catalog(session, harness: str, version: str) -> None:
         )
     )
     await session.flush()
+
+
+async def test_a_listing_reads_what_replaced_the_sign_in_it_loaded(store) -> None:
+    """A sign-in replaced after its row was read is listed with what replaced it, and
+    the ref a rotated sign-in is published over is the one read."""
+    ref = await store.put("new")
+    session = MagicMock()
+    session.scalar = AsyncMock(
+        side_effect=[
+            SimpleNamespace(
+                credential_id=uuid4(), secret_ref="file:" + "0" * 32, revoked_at=None
+            ),
+            ref,
+        ]
+    )
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """The mocked session."""
+        yield session
+
+    started = await _read_sign_in(
+        sessions,  # type: ignore[arg-type]
+        store,
+        SimpleNamespace(user_id="lister"),  # type: ignore[arg-type]
+        uuid4(),
+    )
+
+    assert started is not None
+    assert (started.secret, started.secret_ref) == ("new", ref)
 
 
 def test_listing_requests_have_no_periodic_housekeeping_schedule() -> None:

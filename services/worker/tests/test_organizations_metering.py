@@ -445,7 +445,9 @@ async def test_plugin_run_launch_forwards_analysis_organization_id() -> None:
             "claim_credential_use",
             AsyncMock(return_value=role_launch.secret_ref),
         ),
-        patch.object(plugin_runs, "_role_secret", AsyncMock(return_value="{}")),
+        patch.object(
+            plugin_runs, "_role_secret", AsyncMock(return_value=(role_launch, "{}"))
+        ),
         patch.object(plugin_runs, "PluginOrder", MagicMock()),
         patch.object(plugin_runs, "_unset_fields", return_value=set()),
         patch.object(plugin_runs, "cloud_run_recorder", side_effect=fake_recorder),

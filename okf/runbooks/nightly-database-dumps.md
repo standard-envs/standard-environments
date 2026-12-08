@@ -242,6 +242,9 @@ three more steps:
 3. Delete Zero's replica (`/data/replica.db` in its container) so that zero-cache copies the
    restored tables from scratch when it starts.
 
+Before a worker starts on the restored database, do the vault check in
+[worker-loop.md](worker-loop.md#start-and-inspect): the start deletes the secrets its rows do not name.
+
 ## Independent Cloud SQL exports (STA-359)
 
 The nightly Mac copy and Cloud SQL's existing in-project backups/PITR stay as

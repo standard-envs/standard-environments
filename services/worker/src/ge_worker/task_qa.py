@@ -25,6 +25,7 @@ from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
     REFRESHABLE,
     claim_credential_use,
+    claimed_secret,
     preflight_lead,
     refresh_subscription_credential_if_due,
     refreshable_sign_in,
@@ -231,7 +232,9 @@ class TaskQaActivities:
             # The CLI holds the generation's gateway key; the stored key stays there.
             secret = runtime.key
         else:
-            stored = await deps.store.get(secret_ref)
+            secret_ref, stored = await claimed_secret(
+                deps.sessions, deps.store, credential_id, secret_ref
+            )
             secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(
             f"ge-task-qa-{session_id}-{generation}",

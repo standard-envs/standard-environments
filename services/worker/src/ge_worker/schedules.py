@@ -71,7 +71,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     if reconcile_seconds <= 0:
         reconcile_seconds = DEFAULT_RECONCILE_INTERVAL_SECONDS
     reconcile = timedelta(seconds=max(reconcile_seconds, 60))
-    rows = [
+    return (
         # Single bounded reconcile per deployment (Code rule 10); at interval 0 it keeps
         # running every 300 s for local and control recovery while skipping remote scans
         Sweep(
@@ -90,19 +90,7 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
             "folds Activity count deltas and prunes launch buckets, "
             "relaunches lost review runners, and catches lost end events.",
         ),
-    ]
-    if settings.secret_gc_interval_seconds > 0:
-        gc_every = timedelta(seconds=max(settings.secret_gc_interval_seconds, 60))
-        rows.append(
-            Sweep(
-                "secret-gc",
-                gc_every,
-                "collect_orphaned_secrets",
-                Kind.OUTSIDE_SYSTEM,
-                "A crash leaves unreferenced vault objects and sends no message.",
-            )
-        )
-    return tuple(rows)
+    )
 
 
 def tick(rows: tuple[Sweep, ...]) -> timedelta:

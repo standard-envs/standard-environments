@@ -21,6 +21,7 @@ from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
     publish_rotated_sign_in,
+    read_current_secret,
     refresh_lock_key,
     refresh_subscription_credential_if_due,
 )
@@ -557,13 +558,13 @@ async def _read_sign_in(
                 UserCredential.revoked_at.is_(None),
             )
         )
-    if credential is None:
-        return None
-    try:
-        secret = await store.get(credential.secret_ref)
-    except SecretNotFound:
-        return None
-    return _Started(secret=secret, secret_ref=credential.secret_ref)
+        if credential is None:
+            return None
+        try:
+            ref, secret = await read_current_secret(session, store, credential)
+        except SecretNotFound:
+            return None
+    return _Started(secret=secret, secret_ref=ref)
 
 
 async def _publish(
