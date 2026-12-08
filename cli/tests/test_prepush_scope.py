@@ -3683,3 +3683,23 @@ def test_changed_test_module_selects_package_relative_reader(tmp_path, monkeypat
     assert gate.touched_surfaces([source])[0] == [reader]
     assert set(_capture_test_targets(monkeypatch, [source])) == {source, reader}
     assert gate.touched_surfaces([decoy])[0] == []
+
+
+@pytest.mark.parametrize("deleted", [False, True], ids=["changed", "deleted"])
+def test_a_repository_qualified_import_selects_a_reader_in_another_suite(
+    tmp_path, monkeypatch, deleted
+):
+    """A full-path import resolves from any suite, so its reader runs too; a bare
+    import in that other suite is a different module."""
+    source = "services/api/tests/test_source.py"
+    reader = "packages/ge-core/tests/test_reader.py"
+    files = {
+        reader: "from services.api.tests.test_source import helper\n",
+        "packages/ge-core/tests/test_bare.py": "import test_source\n",
+    }
+    if not deleted:
+        files[source] = "def helper(): pass\n"
+    _fixture(monkeypatch, tmp_path, files, before={source: "def helper(): pass\n"})
+    changes = (("D" if deleted else "M", source),)
+    roots, web, unknown = gate.touched_surfaces([source], changes=changes, base="base")
+    assert roots == [reader] and not web and not unknown

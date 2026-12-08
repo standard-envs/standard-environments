@@ -559,8 +559,8 @@ testpath's imports, function-local ones included, and its `SHARED_GUARD_INPUTS` 
 a service test or `pyproject.toml` change, not a package or cli test, which would add a worker lane. Helpers both suites use live in `ge_api.testing`.
 
 A changed runnable Python test module also selects the runnable tests importing it
-(STA-668), through test helpers and other tests, with the same-root bare and qualified
-names resolved by the cached import graph. Deletion and rename keep surviving old-name
+(STA-668), through test helpers and other tests: a bare or suite-relative name within its
+own suite, a full path (`services.api.tests.test_x`) from any suite. Deletion and rename keep surviving old-name
 readers; a module with no importer selects no additional suite. The same rule supplies
 the gate's execution targets and pushed-head test evidence.
 An unknown renamed-away Python source can

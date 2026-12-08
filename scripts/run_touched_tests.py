@@ -1231,7 +1231,10 @@ def _importers(tree: str) -> dict[str, frozenset[str]]:
     helpers: dict[tuple[str, str], set[str]] = {}
     for path in imports:
         if test_kind(path) == "python":
-            for name in _test_import_names(path):
+            *local, qualified = _test_import_names(path)
+            # A full path resolves from any suite; the other names only in their own.
+            helpers.setdefault(("", qualified), set()).add(path)
+            for name in local:
                 helpers.setdefault((python_test_root(path), name), set()).add(path)
     importers: dict[str, set[str]] = {}
     plugin_importers = _pytest_plugin_importers(tree)
@@ -1246,6 +1249,7 @@ def _importers(tree: str) -> dict[str, frozenset[str]]:
                 prefix = ".".join(parts[:end])
                 targets.update(modules.get(prefix, ()))
                 targets.update(helpers.get((root, prefix), ()))
+                targets.update(helpers.get(("", prefix), ()))
             for target in targets - {path}:
                 importers.setdefault(target, set()).add(path)
     return {path: frozenset(found) for path, found in importers.items()}
@@ -1429,8 +1433,12 @@ def _importers_of_deleted(tree: str, path: str, *, stray: bool = False) -> set[s
     """The files still importing a module *path* deleted, by the name it had; *stray*
     also reads the tracked Python outside the test roots and `scripts/`."""
     gone = _dotted_names(path, tree)
-    local = _test_import_names(path) if python_test_role(path) == "runnable" else ()
-    root = python_test_root(path) if local else None
+    local: tuple[str, ...] = ()
+    root = None
+    if python_test_role(path) == "runnable":
+        *names, qualified = _test_import_names(path)
+        local, gone = tuple(names), [*gone, qualified]
+        root = python_test_root(path)
     imports = _import_names(tree) | (_stray_import_names(tree) if stray else {})
     return {
         file
