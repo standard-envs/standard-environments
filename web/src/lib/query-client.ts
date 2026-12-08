@@ -32,27 +32,17 @@ function dropRefusedRows(error: Error, query: Query<unknown, unknown, unknown>):
   }
 }
 
-/** One retry, but none of a *refused* read, so its rows go at once. */
-function retryUnless(refused: (error: unknown) => boolean) {
-  return /** Whether to send the read again. */ (failureCount: number, error: Error) => failureCount < 1 && !refused(error);
-}
-
 /** The tab's one query client: every page's reads share its cache and these defaults. */
 export function createQueryClient(): QueryClient {
-  const client = new QueryClient({
+  return new QueryClient({
     queryCache: new QueryCache({ onError: dropRefusedRows }),
     defaultOptions: {
       queries: {
         staleTime: 30_000,
         refetchOnWindowFocus: false,
-        retry: retryUnless(refusedAccess),
+        retry: /** One retry, but none after a 403, so a refused read's rows go at once. */ (failureCount, error) =>
+          failureCount < 1 && !refusedAccess(error),
       },
     },
   });
-  for (const root of RUN_ROOTS) {
-    /** Whether a read that had rows is running: its 404 drops them at once, while a first read's is sent again. */
-    const rereading = () => client.isFetching({ queryKey: [root], predicate: (query) => query.state.data !== undefined }) > 0;
-    client.setQueryDefaults([root], { retry: retryUnless((error) => refusedAccess(error) || (refusedRun(error) && rereading())) });
-  }
-  return client;
 }
