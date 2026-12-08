@@ -19,6 +19,7 @@ GCP_ALERTS_FILE = "evidence/gcp-alerts.json"
 ERROR_GROUPS_FILE = "evidence/error-groups.json"
 #: The state of the one row a policy seen in the window leaves there when it fired again after.
 AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
+GHSA_ID = re.compile(r"\bghsa(-[0-9a-z]{4}){3}\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ def check_locked_copies(markdown: str, scans: dict[str, list[dict[str, object]]]
             gaps.append(f"{path} {version} should read `vulnerable`")
         # OSV lacked grpcio's GHSA-2xm2-c8xx-p9vh (2026-12-08), so a copy it clears may still be vulnerable.
         elif not row["vulnerable"] and not any(
-            "not vulnerable" in line or ("vulnerable" in line and "ghsa-" in line) for line in lines
+            "not vulnerable" in line or ("vulnerable" in line and GHSA_ID.search(line)) for line in lines
         ):
             gaps.append(f"{path} {version} should read `not vulnerable`, or `vulnerable` with its GHSA ID")
     return Check(not gaps, "; ".join(gaps) or None)

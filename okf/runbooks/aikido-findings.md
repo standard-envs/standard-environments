@@ -44,7 +44,7 @@ Human sessions and the alert-triage bot follow them alike.
   The issue page on `app.aikido.dev` lists the advisories Aikido groups under the issue and the version it recommends.
   On the current Free plan the Aikido REST API refuses every read with HTTP 402, so the page is the source.
 - Take the advisory detail from the maintainer's advisories, GitHub advisories or OSV, and read each advisory's affected ranges per major line.
-  Always read the package's own repository advisories (`gh api 'repos/grpc/grpc/security-advisories?state=published'` for grpcio), because OSV and GitHub's global advisory API can both lack one: on 2026-12-08 neither had grpcio's GHSA-2xm2-c8xx-p9vh, which grpc/grpc lists.
+  Always read the package's own repository advisories (`gh api --paginate 'repos/grpc/grpc/security-advisories?state=published'` for grpcio), because OSV and GitHub's global advisory API can both lack one: on 2026-12-08 neither had grpcio's GHSA-2xm2-c8xx-p9vh, which grpc/grpc lists.
   Aikido's recommended version names one line. The fix covers every affected line (#1439: 7.30.1 for 7.x and 8.12.2 for 8.x).
 - The email text only points to the issue; the facts come from the issue page and the advisories.
 

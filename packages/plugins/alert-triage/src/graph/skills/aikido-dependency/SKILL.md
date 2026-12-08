@@ -18,8 +18,9 @@ write follows it.
    its source repository (grpcio's is grpc/grpc), with `state` `published`, `sort` `published` and
    `direction` `desc`. OSV and GitHub's global list can both lack one the maintainer published. A
    copy inside an affected range is `vulnerable` even where `locked_copies` says not, with the GHSA
-   ID on its line, and its floor is the version that clears both lists. When you cannot find its
-   repository or the call fails, say so in Confirmed Facts.
+   ID on its line, and its floor is the version that clears both lists. When you could not read the
+   whole list, say so in Confirmed Facts: no repository found, the call failed, or it returned 30,
+   the most one call gives.
 4. Look for earlier work: `search_pull_requests` for the issue ID and for the package, and
    `git_history` for the package. A merged fix makes it `already_fixed` only if every copy is clear
    in both lists. An open pull request for it makes it `duplicate`.
