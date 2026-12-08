@@ -1,5 +1,6 @@
 """One task ingest and the package parts the other ingest tests leave closed."""
 
+import ast
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -45,6 +46,7 @@ class _Stored:
     """The object storage answer: a digest and a size, nothing else."""
 
     def __init__(self, digest: str, size: int) -> None:
+        """Keep the digest and size a put returns."""
         self.digest = digest
         self.size_bytes = size
 
@@ -53,6 +55,7 @@ class _Storage:
     """Records each upload and the names in that directory."""
 
     def __init__(self) -> None:
+        """Start with no recorded uploads."""
         self.calls: list[tuple[str, Path, tuple[str, ...]]] = []
 
     async def put_dir(self, source: Path) -> _Stored:
@@ -70,6 +73,7 @@ class _Session:
     """A scalar lookup. It returns a task id only when the SQL names `match`."""
 
     def __init__(self, found: UUID | None = None, match: str = DIGEST) -> None:
+        """Answer *found* only when the SQL contains *match*."""
         self.found = found
         self.match = match
         self.statements: list[Any] = []
@@ -91,6 +95,7 @@ class _Task:
     """The row ingest_bundle would have created."""
 
     def __init__(self) -> None:
+        """A new task row with no provenance yet."""
         self.task_id = TASK_ID
         self.provenance: TaskProvenance | None = None
         self.state: ReviewState | None = None
@@ -100,6 +105,7 @@ class _Result:
     """ingest_bundle's answer, including whether this import created the row."""
 
     def __init__(self, *, created: bool) -> None:
+        """A bundle result, created or found, at a fixed size."""
         self.task = _Task()
         self.created = created
         self.size_bytes = 12
@@ -143,20 +149,24 @@ def _install(monkeypatch: Any, *, created: bool = True) -> dict[str, Any]:
     }
 
     async def bundle(*args: Any, **kwargs: Any) -> _Result:
+        """Record the bundle call and return a result of the planted created flag."""
         result = _Result(created=created)
         seen["bundle"].append((args, kwargs))
         seen["rows"].append(result)
         return result
 
     async def link(*args: Any, **kwargs: Any) -> None:
+        """Record the image-link arguments."""
         seen["link"].append(args)
 
     async def component(*_args: Any, **kwargs: Any) -> Any:
+        """Stamp the part with the planted component id and record the call."""
         kwargs["part"].component_id = COMPONENT
         seen["component"].append(kwargs)
         return kwargs["part"]
 
     def hashed(task_dir: Path) -> str:
+        """Record the hashed directory and return the planted digest."""
         seen["hash"].append(task_dir)
         return DIGEST
 
@@ -228,6 +238,7 @@ async def test_a_hash_failure_is_failed_and_not_stored(
     """An unreadable tree fails the task and does not look up or store it."""
 
     def broken(_task_dir: Path) -> str:
+        """Fail the hash the way an unreadable tree does."""
         raise OSError("disk")
 
     outcome, session, seen = await _task(tmp_path, monkeypatch, hash_with=broken)
@@ -268,6 +279,7 @@ async def test_a_mismatch_is_not_stored(tmp_path: Path, monkeypatch: Any) -> Non
     """A disagreed digest is refused before the lookup and the store."""
 
     def other(_task_dir: Path) -> str:
+        """Return a digest that is not the manifest's."""
         return OTHER
 
     outcome, session, seen = await _task(
@@ -285,6 +297,7 @@ async def test_an_allowed_mismatch_is_a_new_version(
     """With drift allowed, the lookup and the store use the computed digest."""
 
     def other(_task_dir: Path) -> str:
+        """Return a digest that is not the manifest's."""
         return OTHER
 
     outcome, session, seen = await _task(
@@ -334,6 +347,7 @@ async def test_a_dry_run_records_images_and_does_not_store(
     recorded: list[Path] = []
 
     def declare(task_dir: Path, _outcome: Any) -> None:
+        """Record the directory whose declared images were read."""
         recorded.append(task_dir)
 
     monkeypatch.setattr(ingest, "_record_declared_images", declare)
@@ -350,6 +364,7 @@ async def test_an_org_refusal_is_an_identity_conflict(
     """TaskOrgRefused keeps its own message and does not flush a row."""
 
     async def refused(*_args: Any, **_kwargs: Any) -> _Result:
+        """Refuse the bundle with the org guard's message."""
         raise TaskOrgRefused("org refused")
 
     outcome, session, _seen = await _task(tmp_path, monkeypatch, bundle_with=refused)
@@ -364,6 +379,7 @@ async def test_an_authoring_hold_names_the_fixed_reason(
     """An authoring hold uses the immutable-ingest sentence, not the exception text."""
 
     async def held(*_args: Any, **_kwargs: Any) -> _Result:
+        """Refuse the bundle because the identity is in authoring."""
         raise TaskIdentityInAuthoring("busy")
 
     outcome, _session, _seen = await _task(tmp_path, monkeypatch, bundle_with=held)
@@ -375,6 +391,7 @@ async def test_a_bundle_error_is_unparseable(tmp_path: Path, monkeypatch: Any) -
     """BundleError becomes unparseable and keeps the parser's message."""
 
     async def bad(*_args: Any, **_kwargs: Any) -> _Result:
+        """Refuse the bundle with the parser's message."""
         raise BundleError("bad instruction")
 
     outcome, _session, seen = await _task(tmp_path, monkeypatch, bundle_with=bad)
@@ -564,3 +581,20 @@ async def test_root_scripts_are_staged_and_stored_flat(
     assert report.parts[0].layered is False
     assert "build.sh" in seen["component"][0]["description"]
     assert "notes" not in seen["component"][0]["description"]
+
+
+def test_each_definition_in_this_file_has_a_docstring() -> None:
+    """Every function, method and class in this file has a docstring."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    missing = [
+        f"{node.lineno}:{node.name}"
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        and not (
+            node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        )
+    ]
+    assert missing == []
