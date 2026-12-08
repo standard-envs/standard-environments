@@ -124,6 +124,10 @@ notifies the job dispatcher in the same commit, so the conversion worker
 through an `UploadSessionKind` `TypeDecorator` over the text column. Repeat
 finalize returns HTTP 200 with the same `TraceGroupRead`.
 
+Shared upload-session lifecycle unit tests in `test_upload_session_decisions.py` check
+the selected row identities, staging cleanup and activity refresh using mocked sessions
+and keyed in-memory storage. They do not exercise real storage or database locking.
+
 ## Trace conversion
 
 When a `trace_groups` row commits as `uploaded`, its trigger's notice wakes
