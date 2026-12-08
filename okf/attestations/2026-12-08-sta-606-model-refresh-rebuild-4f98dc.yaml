@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/sta-606-model-refresh-rebuild"
+  at: "2026-12-08T08:52:09.329442Z"
+  kind: reread
+  status: pass
+  method: "Read the mark, rebuild and backfill paragraphs of analyze-board.md and its sources list against leaderboard_model_refresh.py after this PR; the rest of the note was not re-read."
+  details: "Added the rebuild test file to the sources and a sentence naming what it covers: the marks, build snapshot and definition digest, a rebuild that stores, discards or fails, held and cleared marks, and the start-up backfill."
+- note: "okf/architectures/campaigns.md"
+  by: "deepseek/sta-606-model-refresh-rebuild"
+  at: "2026-12-08T08:53:17.494869Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the analyze-board.md diff (one sources row and one sentence naming the rebuild test file) for any statement about campaigns; read no part of campaigns.md, since this PR adds tests and no production behavior."
+  details: "Only a test file and its coverage sentence were added; no service, route, schema or page changed."
