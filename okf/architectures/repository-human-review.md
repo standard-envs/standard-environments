@@ -163,6 +163,15 @@ outside any lock, then takes a transaction-scoped advisory lock on the scope and
 and records only if the inventory has not moved. Two concurrent preparers both finish
 and settle on the first committed row.
 
+The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
+output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
+takes its agent from the regraded run, and a regrade on a newer version compares the version its regraded
+trial ran. They hold the reason each unavailable slot records and which reasons make the cohort wait, that a
+launch under other settings or a replaced revision stays out as `contract_changed`, that Originals are
+compared per executed version, and what each stored document set and sample row holds. They check that the
+receipt-count read names the receipt column and every job of the cohort, but do not prove that SQL runs, the
+visibility read or that a storage write survives a failure.
+
 ## Presentations and decisions
 
 Each reviewer gets one presentation per round with randomized opaque labels, created

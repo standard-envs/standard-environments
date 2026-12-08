@@ -1,0 +1,7 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-615-human-review-preparation"
+  at: "2026-12-08T09:41:09.390242Z"
+  kind: reread
+  status: pass
+  method: "Read the preparation paragraphs (Originals per version, advisory lock, readiness) against human_review_preparation.py and the new test file and its mutant survey; the rest of the note was not re-read."
+  details: "Added what the database-free preparation tests hold and what they do not prove."
