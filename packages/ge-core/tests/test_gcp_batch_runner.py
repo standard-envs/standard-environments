@@ -5767,29 +5767,6 @@ async def test_an_explicit_cancel_during_budget_cancellation_wins(
     assert handle.failure_reason is None
 
 
-@pytest.fixture
-def provenance_contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Freeze only the unrelated checkout scan for the CORE-1 launch tests."""
-    labels = {
-        "ge.harbor.commit": "2" * 40,
-        "ge.requirements": "a" * 16,
-        "ge.bootstrap": "b" * 16,
-        "ge.recipe": "c" * 16,
-    }
-    monkeypatch.setattr(
-        "ge_core.gcp_batch.testing.current_labels", lambda: dict(labels)
-    )
-    monkeypatch.setattr(
-        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
-        lambda: "b7f4423fa649428e",
-    )
-    monkeypatch.setattr(
-        "ge_core.runner_images.worker_runner_contract_digest",
-        lambda: "b7f4423fa649428e",
-    )
-    monkeypatch.setenv("GE_SOURCE_COMMIT", "abc1234")
-
-
 class ProvenanceImages(FakeImages):
     """Resolve only the fixture's requested images, with metadata by digest."""
 
