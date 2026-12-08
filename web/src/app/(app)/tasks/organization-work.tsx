@@ -17,8 +17,9 @@ import { usePersonNames } from "@/data/person-names-hooks";
 export function OrganizationWork({ identity }: { identity: Identity }) {
   const mine = useBillingOrganizations(identity.userId, identity.email);
   if (!mine.data) return mine.isError ? <ReadFailure retry={() => void mine.refetch()} /> : null;
-  const shared = mine.data.organizations.some(/** One people are invited to. */ (each) => each.kind === "shared");
-  return shared ? <TeammatesWork userId={identity.userId} /> : null;
+  const shared = mine.data.organizations.find(/** One people are invited to. */ (each) => each.kind === "shared")?.organizationId;
+  // Keyed, so nothing read in one organization stays on screen in the next.
+  return shared ? <TeammatesWork key={shared} userId={identity.userId} organizationId={shared} /> : null;
 }
 
 /** Says the section could not be read, with a way to read it again. */
@@ -34,10 +35,10 @@ function ReadFailure({ retry }: { retry: () => void }) {
 }
 
 /** The section itself, once a teammate has made something. */
-function TeammatesWork({ userId }: { userId: string }) {
+function TeammatesWork({ userId, organizationId }: { userId: string; organizationId: string }) {
   const [offset, setOffset] = useState(0);
-  const benchmarks = useOrganizationBenchmarks(userId);
-  const tasks = useOrganizationTasks(userId, offset, 50);
+  const benchmarks = useOrganizationBenchmarks(userId, organizationId);
+  const tasks = useOrganizationTasks(userId, organizationId, offset, 50);
   const page = tasks.data;
   const people = usePersonNames(
     (page?.items ?? []).flatMap(/** Its maker and its org. */ (task) => [task.org, ...(task.contributorId ? [task.contributorId] : [])]),

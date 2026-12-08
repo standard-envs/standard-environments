@@ -961,10 +961,10 @@ export function useSharedBenchmarks(userId: string) {
   });
 }
 
-/** Private benchmarks other members made in the signed-in account's shared organization. */
-export function useOrganizationBenchmarks(userId: string) {
+/** Private benchmarks other members made in the signed-in account's shared organization, *organizationId*. */
+export function useOrganizationBenchmarks(userId: string, organizationId: string) {
   return useQuery({
-    queryKey: customBenchmarkKeys.organization(userId),
+    queryKey: customBenchmarkKeys.organization(userId, organizationId),
     queryFn: /** Read the whole list. */ ({ signal }) => fetchOrganizationBenchmarks(signal),
   });
 }

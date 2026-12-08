@@ -40,10 +40,10 @@ const READS = [
   ["task", queryKeys.previewWorkspace("task", "me")],
   ["task's files", queryKeys.taskManifest("task", "me")],
   ["launch task", queryKeys.launchTask("task", "me")],
-  ["task list", ["tasks", "me", "organization", 0, 50]],
+  ["task list", ["tasks", "me", "organization", "acme", 0, 50]],
   ["benchmark", customBenchmarkKeys.detail("me", "benchmark")],
   ["benchmark's tasks", customBenchmarkKeys.members("me", "benchmark")],
-  ["benchmark list", customBenchmarkKeys.organization("me")],
+  ["benchmark list", customBenchmarkKeys.organization("me", "acme")],
 ] as const;
 
 it.each(READS)("re-reads an open page's %s in place, keeping what was typed, when the viewer's access changes", async (_name, queryKey) => {

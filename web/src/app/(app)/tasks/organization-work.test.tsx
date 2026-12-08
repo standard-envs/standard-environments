@@ -106,3 +106,20 @@ it("says so when the organizations themselves could not be read, and reads them 
   expect(await screen.findByText("Task 0")).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+
+it("shows none of one organization's work to a member of another while that one's is still being read", async () => {
+  const client = renderWork("shared");
+  expect(await screen.findByText("Task 0")).toBeVisible();
+  expect(await screen.findByRole("link", { name: /Team benchmark/ })).toBeVisible();
+
+  vi.mocked(datasetApi.fetchOrganizationTaskPage).mockReturnValue(new Promise(() => undefined));
+  vi.mocked(customBenchmarksApi.fetchOrganizationBenchmarks).mockReturnValue(new Promise(() => undefined));
+  vi.mocked(organizationsApi.fetchBillingOrganizations).mockResolvedValue({
+    organizations: [{ organizationId: "another", name: "Another", kind: "shared", role: "member" }],
+    invitations: [],
+  });
+  void client.invalidateQueries();
+
+  await waitFor(() => expect(screen.queryByText("Task 0")).not.toBeInTheDocument());
+  expect(screen.queryByRole("link", { name: /Team benchmark/ })).not.toBeInTheDocument();
+});

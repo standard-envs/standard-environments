@@ -7,8 +7,9 @@ export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
   /** Query key for custom benchmarks shared with *userId*. */
   shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
-  /** Query key for the benchmarks of *userId*'s shared organization. */
-  organization: (userId: string) => ["custom-benchmarks", userId, "organization"] as const,
+  /** Query key for the benchmarks of *userId*'s shared organization *organizationId*. */
+  organization: (userId: string, organizationId: string) =>
+    ["custom-benchmarks", userId, "organization", organizationId] as const,
   /** Query key for community benchmarks filtered by *filters*. */
   community: (userId: string, filters: CommunityFilters = {}) =>
     [
