@@ -122,3 +122,5 @@ See [repository human review](repository-human-review.md) for the group workflow
 ## Lifecycle unit tests
 
 `test_repo_import_lifecycle.py` checks start, stale-import closure, folder read/index/trust ordering, gate document decisions, finish, Make current and the ordered detail read with synthetic inputs. It exercises the selected statement filters and requested locks, recording the lock and write calls in sequence; mocked sessions cannot prove PostgreSQL lock acquisition or concurrency. GitHub blob reads use in-memory chunks and record stream closure. No test connects to GitHub, a database or a content store.
+
+`test_repo_import_index_decisions.py` checks folder read/index short circuits, indexing decisions and review binding, benchmark linking and history reads. Its synthetic rows include unrelated sets, repositories and import states; selection applies the actual predicates, ordering and limits to them. Recorded lock arguments and call order show intent, not PostgreSQL lock acquisition.
