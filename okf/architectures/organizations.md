@@ -178,6 +178,9 @@ Two `BEFORE INSERT` triggers fill it, so no writer sets it:
 | `trg_tasks_fill_organization`, later version | What the version before it has, even if that is empty |
 | `trg_tasks_fill_organization`, catalog task (`benchmark_reference`, not a fork) | Nothing; the trigger does not run |
 
+`ge ingest` marks a task as catalog only after adding it, so the trigger does run there and a
+brand-new task gets its admin's `internal`. A dataset publish marks it as it adds it.
+
 A later version copies an empty value so that a private task from before its maker joined an
 organization does not move into it at the next push.
 

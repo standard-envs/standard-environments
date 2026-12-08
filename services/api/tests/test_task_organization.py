@@ -43,7 +43,9 @@ def _run(action: str) -> list[str]:
         """Record the column's nullability and what its foreign key does on delete."""
         (key,) = column.foreign_keys
         null = "NULL" if column.nullable else "NOT NULL"
-        steps.append(f"add {table}.{column.name} {null} {key._colspec} {key.ondelete}")
+        steps.append(
+            f"add {table}.{column.name} {null} {key.target_fullname} {key.ondelete}"
+        )
 
     fake_op.add_column.side_effect = add_column
     fake_op.drop_column.side_effect = lambda table, column: steps.append(
@@ -61,6 +63,8 @@ def _step(starts: str) -> str:
     return step
 
 
+# Review finding (these compare SQL with a copy of itself) does not hold: tests here use
+# no database, so they pin the exact text, as test_organizations_launch_cols.py does.
 def test_a_new_version_keeps_the_organization_its_task_already_had() -> None:
     """An old private task has none, and its next version must not join one."""
     function = _step("CREATE FUNCTION fill_task_organization()")
