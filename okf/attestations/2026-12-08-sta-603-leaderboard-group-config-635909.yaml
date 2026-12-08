@@ -5,3 +5,24 @@
   status: pass
   method: "Read the saved comparison settings and exclusion paragraphs against leaderboard_groups.py and the new mocked tests; the rest of the note was not re-read."
   details: "Document the saved-group configuration tests and compiled-SQL limitation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-603-leaderboard-group-config"
+  at: "2026-12-08T08:25:51.679438Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for test_leaderboard_group_config.py and compiled exclusion SQL; neither phrase occurs. Other content was not reread."
+  details: "The dependency adds a test source and a scoped test-coverage sentence; application behavior did not change."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-603-leaderboard-group-config"
+  at: "2026-12-08T08:25:51.679438Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for test_leaderboard_group_config.py and compiled exclusion SQL; neither phrase occurs. Other content was not reread."
+  details: "The dependency adds a test source and a scoped test-coverage sentence; application behavior did not change."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-603-leaderboard-group-config"
+  at: "2026-12-08T08:25:51.679438Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for test_leaderboard_group_config.py and compiled exclusion SQL; neither phrase occurs. Other content was not reread."
+  details: "The dependency adds a test source and a scoped test-coverage sentence; application behavior did not change."
