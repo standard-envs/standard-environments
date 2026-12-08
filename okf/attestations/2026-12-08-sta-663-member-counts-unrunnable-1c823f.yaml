@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-663-member-counts-unrunnable"
+  at: "2026-12-08T12:17:46.381476Z"
+  kind: reread
+  status: pass
+  method: "Re-read Membership against member_counts, CustomBenchmarkTaskCountsRequest and test_member_counts_with_no_task_ids_returns_benchmark_unrunnable_ids. The rest of the note was not re-read."
+  details: "STA-663: documents the internal empty-id member_counts behavior; the request still requires at least one task_id."
