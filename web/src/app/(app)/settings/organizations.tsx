@@ -36,7 +36,8 @@ export function Organizations() {
   const failure = [...new Set([...Object.values(changes).map((change) => change.error), organizations.error]
     .flatMap((error) => (error ? [error.message] : [])))]
     .join(" · ");
-  // A person can be in only one shared organization.
+  // A person can be in only one shared organization. Review finding (hide the form when the list read fails), left as is:
+  // someone in none can still create one then, and the API refuses a second with its reason.
   const mayCreate = !organizations.isLoading && !organizations.data?.organizations.some(({ kind }) => kind === "shared");
 
   return (

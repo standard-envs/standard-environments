@@ -345,9 +345,16 @@ async def test_only_a_verified_first_sign_in_joins(
     )
 
 
+def _refusal(sqlstate: str) -> IntegrityError:
+    """The error SQLAlchemy raises when PostgreSQL refuses a statement."""
+    refused = Exception("refused")
+    refused.sqlstate = sqlstate  # type: ignore[attr-defined]
+    return IntegrityError("INSERT", {}, refused)
+
+
 async def test_a_refused_join_does_not_stop_the_sign_in() -> None:
     """They joined another organization meanwhile; a savepoint undoes only the join."""
-    refused = IntegrityError("INSERT", {}, Exception("refused"))
+    refused = _refusal("23505")
 
     signed_in, session = await _first_sign_in(
         AsyncMock(side_effect=refused), [None, None, "ann"], email_verified=True
@@ -355,6 +362,16 @@ async def test_a_refused_join_does_not_stop_the_sign_in() -> None:
 
     assert signed_in == "ann"
     assert session.begin_nested.return_value.__aexit__.await_args.args[1] is refused
+
+
+async def test_another_database_refusal_stops_the_sign_in() -> None:
+    """Only a second shared organization is expected; hiding the rest hides a defect."""
+    with pytest.raises(IntegrityError):
+        await _first_sign_in(
+            AsyncMock(side_effect=_refusal("23503")),
+            [None, None, "ann"],
+            email_verified=True,
+        )
 
 
 def _workos_answer(session: AsyncMock, answer: object) -> AsyncMock:

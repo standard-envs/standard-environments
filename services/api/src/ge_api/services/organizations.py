@@ -28,7 +28,11 @@ from ge_api.schemas import (
     OrganizationsRead,
     ReceivedInvitationRead,
 )
-from ge_api.services.identity import can_sign_in, join_invited_organizations
+from ge_api.services.identity import (
+    can_sign_in,
+    join_invited_organizations,
+    joined_another,
+)
 from ge_core.ports.identity import OrganizationKind, OrganizationRole
 
 
@@ -179,8 +183,7 @@ def _joining() -> Iterator[None]:
     try:
         yield
     except IntegrityError as exc:
-        # 23505 is unique_violation, which only that trigger raises in a join.
-        if getattr(exc.orig, "sqlstate", None) != "23505":
+        if not joined_another(exc):
             raise
         raise OrganizationRefused("you can be in only one shared organization") from exc
 

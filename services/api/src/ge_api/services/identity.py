@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID, uuid4
@@ -192,6 +191,12 @@ async def join_invited_organizations(
             )
         )
     return [organization_id for organization_id, _ in invitations]
+
+
+def joined_another(refused: IntegrityError) -> bool:
+    """Whether a join was refused because the person is in a shared organization."""
+    # 23505 is unique_violation: in a join, only `one_shared_organization` raises it.
+    return getattr(refused.orig, "sqlstate", None) == "23505"
 
 
 async def _create_identity(
@@ -531,12 +536,15 @@ class DatabasePrincipalRepository:
                 # Review finding (join at a later sign-in when this lookup fails), left
                 # as is: only a new account joins by itself; others accept.
                 if created and profile.verified_email is not None:
-                    # Refused if they joined another meanwhile: the invitation waits.
-                    with suppress(IntegrityError):
+                    try:
                         async with session.begin_nested():
                             await join_invited_organizations(
                                 session, user_id, profile.verified_email
                             )
+                    except IntegrityError as exc:
+                        # They joined another meanwhile, so the invitation waits.
+                        if not joined_another(exc):
+                            raise
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(
                 session, user_id, session_revoked=revoked
