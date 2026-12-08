@@ -119,7 +119,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    list without a page-time provider call, including each OpenRouter key's
    account list (STA-230). Its public catalog remains in `platform_catalogs`;
    admission forces the caller's key live. The sweep uses the configured direct
-   gateway once per claim rather than its public catalog. Credential-list responses identify a
+   gateway once per claim rather than its public catalog; the credential
+   reference uses the row's derived health, so an expired key is not sent.
+   Credential-list responses identify a
    configured live account read separately from a stored or unknown source; this
    describes read mode, not whether a retry is queued. A later-issued successful live roster clears an older held failure and asks for the full account list once; a fresh full list stays available while that refresh runs. Reopening run setup also retries a live list. A newer roster request cancels an older in-flight credential read, while an older roster response cannot clear a newer credential result. An account model keeps the bare or qualified ID the roster already offered.
    No laptop or `mise` task installs a vendor CLI.

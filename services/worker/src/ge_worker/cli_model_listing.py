@@ -20,6 +20,7 @@ from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import (
     REFRESHABLE,
     CredentialUnusable,
+    credential_health,
     publish_rotated_sign_in,
     read_current_secret,
     refresh_lock_key,
@@ -58,6 +59,7 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshUnavailable,
 )
 from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
     CredentialHealth,
     CredentialKind,
     credential_source_for,
@@ -117,6 +119,7 @@ class _Started:
 
     secret: str
     secret_ref: str
+    health: CredentialHealth
 
 
 @dataclass(frozen=True)
@@ -555,7 +558,7 @@ async def _list(
                     provider=provider.credential_provider,
                     kind=kind,
                     secret_ref=started.secret_ref,
-                    health=CredentialHealth.VALID,
+                    health=started.health,
                     source=credential_source_for(kind),
                 ),
                 started.secret,
@@ -593,6 +596,7 @@ async def _list_gateway_account(
         reason=catalog.reason,
         cause=ListingCause.PROVIDER_REFUSED
         if catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        and ref.health in RUNNABLE_HEALTH
         else None,
     )
 
@@ -618,7 +622,11 @@ async def _read_sign_in(
             ref, secret = await read_current_secret(session, store, credential)
         except SecretNotFound:
             return None
-    return _Started(secret=secret, secret_ref=ref)
+        if ref != credential.secret_ref:
+            await session.refresh(credential)
+        return _Started(
+            secret=secret, secret_ref=ref, health=credential_health(credential)
+        )
 
 
 async def _publish(

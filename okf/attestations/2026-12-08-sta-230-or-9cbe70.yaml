@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Searched capacity-model.md for listing, OpenRouter, model catalog and control worker. Startup listing now includes already-tried public-provider keys, but no capacity, worker concurrency or deployment resource rule is changed; rest of note not read."
   details: "Dependency-only: temporal-orchestration listing start-pass text changed."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/sta-230-or"
+  at: "2026-12-08T08:16:30.976254Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0012 listing-path passage against worker _read_sign_in and _list, credential_health and DirectOpenRouterGateway.list_models; the mock expired-key regression exercises the existing gateway refusal."
+  details: "Pass derived credential health into the claim-local gateway, rather than assuming valid; reload the row when the secret ref changed."
