@@ -165,7 +165,7 @@ def test_a_members_run_is_scoped_to_the_organizations_live_benchmark() -> None:
     """The run's scope key names both ids, so it matches no key an account holds and
     opens nothing, and only a live benchmark of a shared organization gives it."""
     keys = _compile(run_list_rows._keys([UUID(int=1)]))
-    (member,) = [part for part in keys.split(" UNION ALL ") if "org_member:" in part]
+    (member,) = [part for part in keys.split(" UNION ALL ") if "cb:org_member:" in part]
     assert (
         "'cb:org_member:' || CAST(custom_benchmarks.organization_id AS TEXT) || ':' "
         "|| CAST(custom_benchmarks.benchmark_id AS TEXT)" in member

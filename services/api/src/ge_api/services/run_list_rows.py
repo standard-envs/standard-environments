@@ -460,14 +460,6 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "shown_task_ids",
         ),
     ),
-    (
-        "task_keys",
-        # Only a shared organization's run copies its task's keys (`member_key_kinds`).
-        """SELECT s.job_id FROM job_submissions s
-        JOIN organizations o ON o.organization_id = s.organization_id
-        WHERE s.task_id = {r}.task_id AND o.kind = 'shared'""",
-        (),
-    ),
 )
 
 
@@ -737,7 +729,7 @@ def _part_of(key: str) -> str:
 
 
 def _shares(job_id: UUID | None, keys: Mapping[UUID, set[str]], live: bool) -> set[str]:
-    """The keys that share *job_id* (`shared_job`): its benchmark keys, and its own
+    """The keys that share *job_id*: its benchmark and organization keys, and its own
     `live:` key when the share is answered per reader (`run_live_checks`)."""
     if job_id is None:
         return set()

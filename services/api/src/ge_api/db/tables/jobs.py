@@ -300,6 +300,8 @@ class JobProviderPhase(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="provider_phases")
 
 
+#: `JobSubmission.kind` of a run.
+HARBOR_RUN_KIND = "harbor_run"
 #: `JobSubmission.grading_purpose`: a regrade replaces the counted grade; an
 #: additional grading is another judge's grade kept beside it, never counted.
 REPLACE_GRADING = "replace"
@@ -429,7 +431,7 @@ class JobSubmission(Base):
     )
     #: Routing key, so adding a job kind touches the worker and nothing else.
     kind: Mapped[str] = mapped_column(
-        sa.Text, nullable=False, server_default="harbor_run"
+        sa.Text, nullable=False, server_default=HARBOR_RUN_KIND
     )
     submitted_by: Mapped[str | None] = mapped_column(
         sa.Text, sa.ForeignKey("users.user_id", ondelete="SET NULL"), index=True

@@ -238,7 +238,9 @@ export function Workbench({
     start();
   }, [start, taskRunRefusal]);
 
-  const runIsActive = run.job?.status === "pending" || run.job?.status === "running";
+  // A teammate's run, opened by its link, is not the viewer's to cancel or wait for.
+  const controlsRun = run.job?.submittedBy === identity.userId || capabilities.isAdmin;
+  const runIsActive = controlsRun && (run.job?.status === "pending" || run.job?.status === "running");
   useEffect(() => {
     const job = run.job;
     if (!job) {
@@ -575,7 +577,7 @@ export function Workbench({
           {/* A finished run of this task can be analyzed on its own. */}
           {run.job && sourceJobTerminal && !configuring ? (
             <div className="flex shrink-0 items-center justify-end border-b border-border-soft px-3 py-1">
-              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} launchable={run.job.submittedBy === identity.userId || capabilities.isAdmin} />
+              <AnalyzeControl target={{ kind: "jobs", jobIds: [run.job.id] }} launchable={controlsRun} />
             </div>
           ) : null}
           <div className="flex min-h-0 flex-1 flex-col min-w-0 overflow-clip">

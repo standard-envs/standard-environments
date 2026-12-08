@@ -15,7 +15,7 @@ from ge_api.db.tables import (
     Skill2EnvTaskOrigin,
     Task,
 )
-from ge_api.services.benchmark_access import shared_job
+from ge_api.services.benchmark_access import organization_run, shared_job
 from ge_api.services.run_visibility import (
     job_visible_to,
 )
@@ -78,6 +78,7 @@ def _old_job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
         sa.or_(
             own,
             shared_job(principal, JobSubmission.job_id),
+            organization_run(principal, JobSubmission.job_id),
             sa.and_(public_task, ~generated, ~draft),
         ),
     )

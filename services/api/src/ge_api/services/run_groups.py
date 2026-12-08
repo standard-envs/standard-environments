@@ -86,6 +86,7 @@ from ge_api.schemas import (
 from ge_api.services.benchmark_access import (
     benchmark_evaluation_access,
     launches_as_member,
+    organization_group,
     shared_group,
     slot_version_readable,
 )
@@ -255,7 +256,8 @@ async def _evidence_readable_groups(
     pending = {group.group_id for group in groups} - readable.keys()
     if pending:
         query = sa.select(RunGroup.group_id).where(
-            RunGroup.group_id.in_(pending), shared_group(principal)
+            RunGroup.group_id.in_(pending),
+            sa.or_(shared_group(principal), organization_group(principal)),
         )
         if trial_data:
             rows = await session.execute(

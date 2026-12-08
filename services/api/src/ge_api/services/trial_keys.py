@@ -82,8 +82,8 @@ def trial_keys(
         keyed(sa.literal(EVIDENCE_KEY), shown, open_job, of_a_job),
         keyed(sa.literal(SIGNED_IN_KEY), public_task_trial_clause(), of_a_job),
         keyed(sa.literal("user:") + Trial.submitted_by, *owned_by(Trial.submitted_by)),
-        # `shared_job`: the keys of the benchmark shares its run counts in, which only
-        # a run with no private evidence holds (`run_audience_keys`).
+        # `shared_job` and `organization_run`: the keys of the benchmarks and the
+        # organization that open its run, unless private (`run_audience_keys`).
         keyed(run_keys.c.key, shown, share).join(
             run_keys, run_keys.c.job_id == Trial.job_id
         ),

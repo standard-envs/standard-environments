@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -27,12 +27,15 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
     CustomBenchmarkTask,
 )
+from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.organization_access import own_organizations
+from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.task_access import (
     QueryViewer,
     is_published,
     public_benchmark,
+    public_task,
     visible_to,
 )
 from ge_api.services.task_access import (
@@ -230,7 +233,178 @@ def benchmark_evaluation_access(
     if principal.is_admin:
         return sa.true()
     return sa.or_(
-        group.submitted_by == principal.user_id, shared_group(principal, group)
+        group.submitted_by == principal.user_id,
+        shared_group(principal, group),
+        organization_group(principal, group),
+    )
+
+
+def _open_task(task_id: Any, organization_id: Any) -> sa.ColumnElement[bool]:
+    """Whether the members of *organization_id* may read runs of the task: it is their
+    organization's or public, and no security review holds it."""
+    return (
+        sa.exists()
+        .where(
+            Task.task_id == task_id,
+            sa.or_(Task.organization_id == organization_id, public_task()),
+            Task.generated_origin.is_distinct_from(GENERATED_ORIGIN_UNAPPROVED),
+        )
+        .correlate_except(Task)
+    )
+
+
+def _open_run(organization_id: Any) -> sa.ColumnElement[bool]:
+    """Whether the members of *organization_id* may read the selected run: it is of a
+    task open to them, and neither a draft nor a regrade of one."""
+    return sa.and_(
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        _open_task(JobSubmission.task_id, organization_id),
+        ~ran_a_draft(JobSubmission.job_id),
+        ~ran_a_draft(JobSubmission.source_agent_job_id),
+    )
+
+
+def _group_runs(group_ids: Any, job_ids: Any = None) -> sa.Subquery:
+    """`(group_id, job_id)` for each run of a group and each regrade whose grade
+    replaces one of theirs, in *group_ids* and, when given, among *job_ids*."""
+    held = group_job_membership(group_ids=group_ids, job_ids=job_ids)
+    replacing = (
+        sa.select(JobSubmission.job_id, Trial.job_id.label("graded_job_id"))
+        .join(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
+        .where(JobSubmission.replaces_grade)
+    )
+    if job_ids is not None:
+        replacing = replacing.where(JobSubmission.job_id.in_(job_ids))
+    regrades = replacing.subquery("replacing")
+    graded = group_job_membership(
+        group_ids=group_ids,
+        job_ids=None if job_ids is None else sa.select(regrades.c.graded_job_id),
+    )
+    return sa.union_all(
+        sa.select(held.c.group_id, held.c.job_id),
+        sa.select(graded.c.group_id, regrades.c.job_id).join(
+            regrades, regrades.c.graded_job_id == graded.c.job_id
+        ),
+    ).subquery("group_runs")
+
+
+def _in_no_group(job_id: Any) -> sa.ColumnElement[bool]:
+    """Whether the job is no group's run."""
+    return sa.and_(
+        *(
+            ~sa.exists().where(table.job_id == job_id).correlate_except(table)
+            for table in (RunGroupJob, RunGroupAttemptExecution)
+        )
+    )
+
+
+def organization_runs(
+    opens: Callable[[Any], sa.ColumnElement[bool]],
+    *,
+    candidate_job_ids: Any = None,
+) -> sa.Select[Any]:
+    """`(job_id, organization_id)` for each run open to the members of an organization
+    *opens* admits: its group's, or its own for a run in no group."""
+    # A run goes by its group's organization whoever retries or regrades it, so the
+    # organization keeps the group after its launcher leaves; who pays is unchanged.
+    groups = sa.select(RunGroup.group_id).where(opens(RunGroup.organization_id))
+    runs = _group_runs(groups, candidate_job_ids)
+    grouped = (
+        sa.select(runs.c.job_id, RunGroup.organization_id)
+        .join_from(runs, RunGroup, RunGroup.group_id == runs.c.group_id)
+        .where(RunGroup.owner_only.is_(False))
+    )
+    alone = (
+        sa.select(JobSubmission.job_id, JobSubmission.organization_id)
+        .outerjoin(
+            Trial,
+            sa.and_(
+                Trial.trial_id == JobSubmission.retry_of_trial_id,
+                JobSubmission.replaces_grade,
+            ),
+        )
+        .where(
+            opens(JobSubmission.organization_id),
+            _in_no_group(JobSubmission.job_id),
+            _in_no_group(Trial.job_id),
+        )
+    )
+    if candidate_job_ids is not None:
+        alone = alone.where(JobSubmission.job_id.in_(candidate_job_ids))
+    filed = sa.union_all(grouped, alone).subquery("filed")
+    return (
+        sa.select(filed.c.job_id, filed.c.organization_id)
+        .join(JobSubmission, JobSubmission.job_id == filed.c.job_id)
+        .where(_open_run(filed.c.organization_id))
+    )
+
+
+def organization_run(
+    principal: QueryViewer,
+    job_id: Any,
+    *,
+    candidate_job_ids: Sequence[Any] | None = None,
+) -> sa.ColumnElement[bool]:
+    """Whether a shared organization *principal* is in now opens the run to them; the
+    caller withholds private evidence, and *candidate_job_ids* anchors a keyed check."""
+    mine = own_organizations(principal.user_id)
+    held = organization_runs(
+        lambda column: column.in_(mine), candidate_job_ids=candidate_job_ids
+    ).cte()
+    return job_id.in_(sa.select(held.c.job_id))
+
+
+def open_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
+    """Whether the members of the group's organization may read it: nothing in it is
+    private or closed to them, and its benchmark is live and theirs, or public."""
+    # Named inside the union too: a join on the group alone read every group's runs.
+    runs = _group_runs(sa.select(group.group_id).correlate(group))
+    closed_run = (
+        sa.select(1)
+        .join_from(runs, JobSubmission, JobSubmission.job_id == runs.c.job_id)
+        .where(~_open_run(group.organization_id))
+        .correlate(group)
+        .exists()
+    )
+    closed_task = (
+        sa.select(1)
+        .where(
+            RunGroupTask.group_id == group.group_id,
+            ~_open_task(RunGroupTask.task_id, group.organization_id),
+        )
+        .correlate_except(RunGroupTask)
+        .exists()
+    )
+    benchmark = (
+        sa.exists()
+        .where(
+            CustomBenchmark.benchmark_id == group.custom_benchmark_id,
+            sa.or_(
+                public_benchmark(),
+                sa.and_(
+                    CustomBenchmark.organization_id == group.organization_id,
+                    CustomBenchmark.archived_at.is_(None),
+                    CustomBenchmark.deletion_started_at.is_(None),
+                ),
+            ),
+        )
+        .correlate_except(CustomBenchmark)
+    )
+    return sa.and_(
+        sa.or_(group.custom_benchmark_id.is_(None), benchmark),
+        ~private_group(group),
+        ~closed_task,
+        ~closed_run,
+    )
+
+
+def organization_group(
+    principal: QueryViewer, group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Whether a shared organization *principal* is in now opens the group to them."""
+    return sa.and_(
+        group.organization_id.in_(own_organizations(principal.user_id)),
+        open_group(group),
     )
 
 

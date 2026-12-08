@@ -365,7 +365,9 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
     session = AsyncMock()
     session.scalars.return_value = _scalars_result([])
     await canonical_task_counts._candidate_user_ids(session, [("o", "t")])
-    stmt_sql = str(session.scalars.await_args.args[0])
+    arms = [str(arm) for arm in session.scalars.await_args.args[0].selects]
+    # All but a teammate's run, which opens by whether an archive has closed its task.
+    stmt_sql = " ".join(arm for arm in arms if _TEAMMATES not in " ".join(arm.split()))
     assert "LEFT OUTER JOIN run_group_tasks" not in stmt_sql
     assert "LEFT OUTER JOIN run_group_jobs" not in stmt_sql
     assert "LEFT OUTER JOIN run_group_attempt_executions" not in stmt_sql
@@ -379,6 +381,10 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
 _MEMBERS = (
     "FROM organization_members JOIN tasks ON tasks.organization_id ="
     " organization_members.organization_id"
+)
+#: The join from an organization's members to the runs it opens to them.
+_TEAMMATES = (
+    "AS opened ON opened.organization_id = organization_members.organization_id"
 )
 
 
@@ -417,6 +423,33 @@ async def test_members_count_a_run_that_moved_to_their_version() -> None:
         assert "organizations.kind" in members
         assert "retry_of_trial_id" in members
         assert "IS DISTINCT FROM" in members or "IS NOT DISTINCT FROM" in members
+
+
+@pytest.mark.asyncio
+async def test_members_count_the_runs_their_organization_opens() -> None:
+    """Counting a task's runs reads its own runs for teammates, and counting one
+    account's reads every run its memberships open."""
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.return_value = SimpleNamespace(all=list)
+    await canonical_task_counts._candidate_user_ids(session, [("o", "t")])
+    await canonical_task_counts.refresh_user_canonical_task_counts(session, "u")
+    family, account = (
+        [
+            sql
+            for arm in call.await_args.args[0].selects
+            if _TEAMMATES in (sql := " ".join(str(arm).split()))
+        ]
+        for call in (session.scalars, session.execute)
+    )
+    ((family_sql,), (account_sql,)) = family, account
+    in_family = "WHERE job_submissions.task_id IN (SELECT family_task_ids.task_id"
+    # Each way a run is the organization's: in a group, regrading one's run, or alone.
+    grouped, alone = family_sql.split("AS group_runs", 1)
+    for runs in (*grouped.split(" UNION ALL "), alone):
+        assert in_family in runs
+    assert in_family not in account_sql
+    assert "organization_members.user_id = :user_id_1" in account_sql
 
 
 @pytest.mark.asyncio

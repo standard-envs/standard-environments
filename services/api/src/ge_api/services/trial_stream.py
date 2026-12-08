@@ -30,12 +30,15 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkTask
 from ge_api.services.authoring import AuthoringNotFound, get_draft
-from ge_api.services.benchmark_access import lineage_parent, shared_job
+from ge_api.services.benchmark_access import (
+    lineage_parent,
+    organization_run,
+    shared_job,
+)
 from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
 )
-from ge_api.services.organization_access import organization_run
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,

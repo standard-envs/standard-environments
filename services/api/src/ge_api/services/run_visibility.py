@@ -33,16 +33,20 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
+from ge_api.db.tables.jobs import HARBOR_RUN_KIND as HARBOR_RUN_KIND
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
     _shared_job_ids,
     lineage_parent,
+    organization_run,
+    organization_runs,
     private_group,
     same_task_step,
     shared_job,
     unapproved_group,
 )
+from ge_api.services.organization_access import shared_organization
 from ge_api.services.task_access import QueryViewer, public_benchmark, visible_to
 from ge_api.services.trial_policy import (
     authoritative_trial,
@@ -61,7 +65,6 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 
-HARBOR_RUN_KIND = "harbor_run"
 #: The key of every run a published benchmark shares; each active non-operator account's
 #: stored list holds it (`user_permissions`), so no list names such a benchmark.
 OPEN_BENCHMARK_KEY = "bench:open"
@@ -69,8 +72,9 @@ OPEN_BENCHMARK_KEY = "bench:open"
 EVIDENCE_KEY = "audience:evidence"
 #: The key of a shared organization's current members, before its id.
 MEMBER_KEY = "org_member:"
-#: The prefixes of the keys a benchmark share gives a run (`run_audience_keys`).
-SHARE_KEYS = ("bench:", "bench_owner:")
+#: The prefixes of the keys a benchmark or an organization gives a run
+#: (`run_audience_keys`).
+SHARE_KEYS = ("bench:", "bench_owner:", MEMBER_KEY)
 #: Stands for the task of a task-less job in `run_lineage`: no task has this id.
 _NO_TASK = UUID(int=0)
 
@@ -154,8 +158,8 @@ def viewer_audience(principal: Principal | None) -> Audience:
 def job_visible_to(
     principal: QueryViewer | None, *, benchmark_id: Any | None = None
 ) -> sa.ColumnElement[bool]:
-    """Jobs their audience reaches (`AUDIENCES`), their own, or shared with them through
-    a benchmark, in the statement shape the hot count and list reads were tuned on."""
+    """Jobs their audience reaches (`AUDIENCES`), their own, or shared by a benchmark or
+    organization, in the statement shape the hot count and list reads were tuned on."""
     if principal is None and benchmark_id is None:
         return _visitor_runs()
     evidence = job_evidence_allowed(principal)
@@ -167,7 +171,8 @@ def job_visible_to(
         # as `trial_readable_to` does for trials.
         return sa.and_(evidence, sa.or_(shared, _public_task_runs()))
     own = JobSubmission.submitted_by == principal.user_id
-    return sa.and_(evidence, sa.or_(own, shared, _public_task_runs()))
+    team = organization_run(principal, JobSubmission.job_id)
+    return sa.and_(evidence, sa.or_(own, shared, team, _public_task_runs()))
 
 
 def run_audience() -> sa.ColumnElement[str]:
@@ -231,8 +236,8 @@ def run_lineage() -> sa.CTE:
 
 
 def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
-    """Every job's keys, one row each: `audience:<name>`, `user:<submitter>`, and per
-    shared run `bench:<id>` (`bench_owner:<id>` unapproved), `bench:open` published."""
+    """Every job's keys, one row each: `audience:<name>`, `user:<submitter>`, per shared
+    run `bench:<id>` (or `bench_owner:`) and `bench:open`, and `org_member:<id>`."""
     # Review finding (pre-push, stored keys go stale) shown invalid: `store_runs` in
     # services/run_list_rows.py writes these keys to `run_list_keys`, and rewrites a
     # run's keys after any commit that changes a row or column its `ASK_TABLES` lists.
@@ -307,6 +312,7 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
     reached = sa.select(
         JobSubmission.job_id, run_audience().label("audience")
     ).subquery()
+    team = organization_runs(shared_organization).subquery("team")
     return sa.union(
         sa.select(
             reached.c.job_id,
@@ -323,6 +329,14 @@ def run_audience_keys(lineage: sa.CTE | None = None) -> sa.CTE:
             )
         ),
         shared(sa.literal(OPEN_BENCHMARK_KEY), ~unapproved_group(), published),
+        sa.select(
+            JobSubmission.job_id,
+            (sa.literal(MEMBER_KEY) + sa.cast(team.c.organization_id, sa.Text)).label(
+                "key"
+            ),
+        )
+        .join(team, team.c.job_id == JobSubmission.job_id)
+        .where(AUDIENCES["evidence"]()),
     ).cte()
 
 

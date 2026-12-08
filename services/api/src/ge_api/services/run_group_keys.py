@@ -14,8 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import RunGroup, RunGroupKey
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark
-from ge_api.services.benchmark_access import private_group, unapproved_group
-from ge_api.services.organization_access import member_group
+from ge_api.services.benchmark_access import (
+    open_group,
+    private_group,
+    unapproved_group,
+)
+from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
     MEMBER_KEY,
@@ -29,7 +33,7 @@ _LOCK_CLASS = 1527
 
 def group_keys() -> sa.CompoundSelect[Any]:
     """Every group's keys, one row each: its submitter's, the operators' unless
-    owner-only, and a shared group's benchmark key and, when published, `bench:open`."""
+    owner-only, and where shared its benchmark's, `bench:open` and its members'."""
     benchmark = sa.cast(RunGroup.custom_benchmark_id, sa.Text)
     published = (
         sa.exists()
@@ -62,10 +66,11 @@ def group_keys() -> sa.CompoundSelect[Any]:
         ),
         # Every active account that is not an operator holds this key.
         keyed(sa.literal(OPEN_BENCHMARK_KEY), *shared, ~unapproved_group(), published),
-        # A dataset group's only shared key, held by its organization's members.
+        # `organization_group`'s terms, for the key its organization's members hold.
         keyed(
             sa.literal(MEMBER_KEY) + sa.cast(RunGroup.organization_id, sa.Text),
-            member_group(),
+            shared_organization(RunGroup.organization_id),
+            open_group(),
         ),
     )
 
