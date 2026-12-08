@@ -89,6 +89,8 @@ class GatewayCleanupWorkflow:
         """Keep the secrets a commit gave up for the pass its `ask` starts."""
         # Storing is all it may do: a run an older worker left open issued no command
         # for it, and replays here.
+        # Review (`_run_legacy` loses these) does not hold: since 2026-11-23 a run
+        # leaves that loop at its first live look, and each worker start asks for one.
         self.discarded.extend(versions)
 
     @workflow.run

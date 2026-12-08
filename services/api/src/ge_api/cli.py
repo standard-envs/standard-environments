@@ -5441,15 +5441,21 @@ async def _run_credentials_gc(args: argparse.Namespace) -> int:
             keep=settings_secret_refs(settings),
         )
     orphaned = orphaned[: args.limit]
+    failed: set[str] = set()
     if not args.dry_run:
         for ref in orphaned:
-            await store.delete(ref)
+            try:
+                await store.delete(ref)
+            except Exception as exc:  # noqa: BLE001 -- the rest are still tried
+                failed.add(ref)
+                print(f"error: {ref} was not deleted: {exc}", file=sys.stderr)
+    swept = [ref for ref in orphaned if ref not in failed]
     verb = "would delete" if args.dry_run else "deleted"
     print(f"secret store      {settings.secrets.backend.value}")
-    print(f"{verb:<17} {len(orphaned)}")
-    for ref in orphaned:
+    print(f"{verb:<17} {len(swept)}")
+    for ref in swept:
         print(f"  {ref}")
-    return 0
+    return 1 if failed else 0
 
 
 async def _run_credentials_migrate_store(args: argparse.Namespace) -> int:

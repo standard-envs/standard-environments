@@ -1199,6 +1199,8 @@ async def wind_down(
 def _start_cleanup_targets(queues: Container[str]) -> tuple[CleanupVersion, ...]:
     """The whole vault, on a control worker outside a local environment, whose database
     may not name what a shared vault holds."""
+    # Review (a rolled-back write's secret waits for this) does not hold: nothing reads
+    # it, as after a crash, and a release starts a worker.
     if "control" in queues and not get_settings().is_local_environment:
         return (VAULT,)
     return ()

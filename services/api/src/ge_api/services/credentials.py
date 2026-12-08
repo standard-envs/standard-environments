@@ -2209,6 +2209,8 @@ async def _launching_key_refs(
 ) -> set[str]:
     """The refs a launch writes before it commits the row naming them: a plugin route's
     key on this gateway, and an unfinished job's own-key judge."""
+    # Review (a key on another gateway is missed) does not hold: only the worker mints
+    # keys, on its own gateway alone, and a release stops it before the next one starts.
     routes = await session.scalars(sa.select(PluginRunGatewayRoute.route_id))
     jobs = await session.scalars(
         sa.select(JobSubmission.job_id).where(

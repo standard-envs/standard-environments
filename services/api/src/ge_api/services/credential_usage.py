@@ -176,6 +176,8 @@ async def check_credential_usage(
             # The due check runs in this credential's read slot, not here.
             prepared.append((credential_id, provider, kind, None, None, secret_ref))
             continue
+        # Review (a key replaced mid-check is not read again) does not hold: replacing
+        # it changes its fingerprint, so the database drops this check's answer anyway.
         try:
             secret = await store.get(secret_ref)
         except SecretNotFound:

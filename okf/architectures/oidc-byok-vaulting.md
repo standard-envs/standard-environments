@@ -87,7 +87,8 @@ refuses only when a live row's material is missing; a revoked credential, a
 released route, a purged redaction context or a revoked endpoint had its
 material destroyed on purpose, and it never copies material only such a row
 names (a delete that failed must not revive a revoked secret). The orphan sweep (`credentials gc`) enumerates
-the store, so it works on either, and keeps the refs only settings hold
+the store, so it works on either. It tries every orphan, and when the store
+refuses one it names that ref and exits 1. It keeps the refs only settings hold
 (`settings_secret_refs`, empty since the Batch worker's key was retired for
 impersonation, so that key's vault copy is now swept as an orphan). It matches refs
 by their hex, not their backend prefix, so after a migration the file store's

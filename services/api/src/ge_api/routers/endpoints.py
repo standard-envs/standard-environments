@@ -141,9 +141,9 @@ async def create_user_endpoint(
         await _commit(session)
     except BaseException:
         # The commit outcome is unknown here (the server may have committed),
-        # so the material is kept; an orphan is swept, a live row is not broken.
+        # so the material is kept: a worker's start deletes it if no row names it.
         logger.exception(
-            "endpoint %s create commit failed; secret refs %s kept for the sweep",
+            "endpoint %s create commit failed; secret refs %s kept",
             endpoint.endpoint_id,
             [endpoint.connector_secret_ref, endpoint.upstream_key_secret_ref],
         )

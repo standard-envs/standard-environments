@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,6 +17,7 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 import ge_api.db.session  # noqa: F401 -- registers the commit hooks
+from ge_api import cli
 from ge_api.db import background
 from ge_api.db.tables import UserCredential
 from ge_api.routers import settings
@@ -324,3 +326,58 @@ async def test_a_job_that_finishes_during_the_check_keeps_its_judge_key(after) -
 
     assert await credentials.orphaned_secrets(database, [written], LIFECYCLE) == []
     assert database.reads == 9
+
+
+class RefusingVault:
+    """A vault of three secrets no row names, which refuses to delete *refused*."""
+
+    def __init__(self, refused: str | None) -> None:
+        """Hold the three secrets."""
+        self.held, self.refused = ["file:a", "file:b", "file:c"], refused
+
+    async def iter_refs(self) -> AsyncIterator[str]:
+        """Each ref held when the listing began."""
+        for ref in list(self.held):
+            yield ref
+
+    async def delete(self, ref: str) -> None:
+        """Forget *ref*, unless it is the refused one."""
+        if ref == self.refused:
+            raise PermissionError("the vault said no")
+        self.held.remove(ref)
+
+
+@pytest.mark.parametrize(
+    ("argv", "refused", "listed", "left", "code"),
+    [
+        ([], "file:a", ["file:b", "file:c"], ["file:a"], 1),
+        ([], None, ["file:a", "file:b", "file:c"], [], 0),
+        (["--dry-run"], "file:a", *[["file:a", "file:b", "file:c"]] * 2, 0),
+    ],
+)
+async def test_gc_tries_every_secret_and_reports_a_refused_one(
+    monkeypatch, capsys, argv, refused, listed, left, code
+) -> None:
+    """The first delete's refusal skips no other, is named, and fails the command."""
+    vault = RefusingVault(refused)
+
+    @asynccontextmanager
+    async def scope() -> AsyncIterator[Database]:
+        """A database that names no secret."""
+        yield Database()
+
+    monkeypatch.setattr(cli, "get_settings", Mock())
+    monkeypatch.setattr(cli, "build_secret_store", Mock(return_value=vault))
+    monkeypatch.setattr(
+        cli, "build_services", Mock(return_value=Mock(gateway_route_lifecycle=None))
+    )
+    monkeypatch.setattr(cli, "settings_secret_refs", Mock(return_value=()))
+    monkeypatch.setattr(cli, "session_scope", scope)
+    args = cli.build_parser().parse_args(["credentials", "gc", *argv])
+
+    assert await cli._run_credentials_gc(args) == code
+
+    assert vault.held == left
+    out, err = capsys.readouterr()
+    assert re.findall(r"^  (file:\w)$", out, re.MULTILINE) == listed
+    assert ("file:a" in err) is (code == 1)
