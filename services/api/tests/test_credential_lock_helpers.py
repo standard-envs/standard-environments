@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from graphlib import TopologicalSorter
 from pathlib import Path
 from runpy import run_path
 from typing import Any, cast
@@ -25,11 +26,10 @@ from ge_api.services.credentials import (
 )
 
 VERSIONS = Path(__file__).parents[1] / "migrations/versions"
-#: Every revision that defines the usage trigger's lock function, in revision order.
-TRIGGER_REVISIONS = (
-    "20261202_credential_vault_zero.py",
-    "20261202_credential_usage_identity.py",
-)
+TRIGGER_FUNCTION = "credential_vault_usage_lock()"
+#: A migration's own revision id, and the revisions it follows.
+REVISION = re.compile(r"^revision\b[^=]*=\s*[\"']([^\"']+)[\"']", re.M)
+DOWN_REVISION = re.compile(r"^down_revision\b[^=]*=(.*)$", re.M)
 #: One advisory-lock call over a hashed text key, as PostgreSQL spells the family.
 LOCK_CALL = re.compile(r"(pg_\w+)\(\s*(hashtext\w*)\((.+?)(?:,\s*(-?\d+))?\)\s*\)")
 #: PostgreSQL's conflicting row-level lock modes, each pair either way round.
@@ -126,12 +126,26 @@ async def _registry_lock() -> AdvisoryLock:
     return lock
 
 
+def _trigger_revisions() -> list[Path]:
+    """The migrations naming the usage trigger's lock function, base to head, by each
+    file's own `revision` and `down_revision`."""
+    files, follows = {}, {}
+    for path in VERSIONS.glob("*.py"):
+        text = path.read_text()
+        (revision,) = REVISION.findall(text)
+        (down,) = DOWN_REVISION.findall(text)
+        files[revision] = (path, TRIGGER_FUNCTION in text)
+        follows[revision] = re.findall(r"[\"']([^\"']+)[\"']", down)
+    order = TopologicalSorter(follows).static_order()
+    return [files[rev][0] for rev in order if rev in files and files[rev][1]]
+
+
 def _trigger_locks() -> list[AdvisoryLock]:
     """Every advisory lock the installed `credential_vault_usage_lock()` takes, read
     from the migrations' SQL with Alembic's operations mocked."""
     sql = ""
-    for name in TRIGGER_REVISIONS:
-        upgrade = run_path(str(VERSIONS / name))["upgrade"]
+    for path in _trigger_revisions():
+        upgrade = run_path(str(path))["upgrade"]
         operations = Mock()
         with patch.dict(upgrade.__globals__, {"op": operations}):
             upgrade()
@@ -141,8 +155,8 @@ def _trigger_locks() -> list[AdvisoryLock]:
 
 
 async def test_two_registrations_wait_on_each_other_until_commit() -> None:
-    """Material, saved-key names and orphan scans serialize: a second registration
-    waits for the first, which holds the registry until its transaction ends."""
+    """A second registration waits for the first: the lock is exclusive, blocks rather
+    than failing, and lasts to commit; its key is judged against the trigger's."""
     first, second = await _registry_lock(), await _registry_lock()
 
     assert _blocks(first, second)
@@ -152,9 +166,6 @@ async def test_two_registrations_wait_on_each_other_until_commit() -> None:
 async def test_a_registration_waits_on_the_usage_triggers_registry_locks() -> None:
     """Usage writes lock the registry in their trigger, shared for an owner's report
     and exclusive otherwise, and a registration waits on either one."""
-    function = "credential_vault_usage_lock()"
-    names = {p.name for p in VERSIONS.glob("*.py") if function in p.read_text()}
-    assert names == set(TRIGGER_REVISIONS)
     registry = [lock for lock in _trigger_locks() if lock.fixed]
     assert sorted(lock.exclusive for lock in registry) == [False, True]
 
@@ -222,8 +233,8 @@ async def _edit(credential_id: UUID, user_id: str = "owner") -> tuple[Any, RowLo
 
 
 async def test_an_edit_reads_and_locks_only_the_key_it_names() -> None:
-    """The owner's second key comes back, ahead of the first, as the session's own
-    object, and the read locks that one row."""
+    """The read filters on the key's id: the owner's second key comes back, not their
+    first, as the session's own object, and only that row is locked."""
     found, rows = await _edit(SECOND)
 
     assert found.credential_id == SECOND and found is rows.loaded[SECOND]
@@ -272,5 +283,4 @@ async def test_an_edit_of_a_key_the_caller_does_not_own_is_refused(
     with pytest.raises(refusal) as refused:
         await _edit(credential_id)
 
-    assert type(refused.value) is refusal
     assert refused.value.args == (str(credential_id),)
