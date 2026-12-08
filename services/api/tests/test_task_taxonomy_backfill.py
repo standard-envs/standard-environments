@@ -131,13 +131,23 @@ async def test_large_resume_exclusion_uses_one_postgres_array_bind(
     assert compiled.params["controlled_taxonomy_excluded_task_ids"] == list(excluded)
 
 
+@pytest.mark.parametrize("change", ["late", "renamed", "digest_changed", "removed"])
 async def test_apply_labels_only_the_tasks_its_lock_took(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
-    """A membership committed after the lock reaches the dataset read unlocked; the
-    backfill leaves that task for the next run and counts it as skipped."""
-    locked = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
-    late = SimpleNamespace(task_id=uuid4(), domain=None, category=None)
+    """Only the exact prepared membership may write, even for a locked task."""
+    locked = SimpleNamespace(
+        task_id=uuid4(), digest=_digest("a"), domain=None, category=None
+    )
+    late = SimpleNamespace(
+        task_id=uuid4(), digest=_digest("b"), domain=None, category=None
+    )
+    replaced = SimpleNamespace(
+        task_id=locked.task_id,
+        digest=_digest("replacement"),
+        domain=None,
+        category=None,
+    )
     definition = SimpleNamespace(
         catalog_dataset_id="d",
         manifest_path=PurePosixPath("d/dataset.toml"),
@@ -158,21 +168,45 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
         "extract_taxonomy",
         lambda *args: ExtractedTaxonomy(domain=found, category=found),
     )
-    monkeypatch.setattr(
-        task_taxonomy_backfill,
-        "resolve_taxonomy",
-        AsyncMock(return_value=ResolvedTaxonomy("math", "proof", ())),
-    )
+    resolve = AsyncMock(return_value=ResolvedTaxonomy("math", "proof", ()))
+    monkeypatch.setattr(task_taxonomy_backfill, "resolve_taxonomy", resolve)
     lock = AsyncMock()
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
-    rows = MagicMock()
-    rows.all.return_value = [
-        (SimpleNamespace(source_task_id="a"), locked),
-        (SimpleNamespace(source_task_id="b"), late),
-    ]
+    dataset_id = uuid4()
+    membership = SimpleNamespace(
+        dataset_id=dataset_id,
+        source_task_id="a",
+        task_id=locked.task_id,
+        task_digest=locked.digest,
+    )
+    late_membership = SimpleNamespace(
+        dataset_id=dataset_id,
+        source_task_id="b",
+        task_id=late.task_id,
+        task_digest=late.digest,
+    )
+    before, after = MagicMock(), MagicMock()
+    before.all.return_value = [(membership, locked)]
+    renamed = SimpleNamespace(
+        dataset_id=dataset_id,
+        source_task_id="renamed",
+        task_id=locked.task_id,
+        task_digest=membership.task_digest,
+    )
+    changed_digest = SimpleNamespace(
+        dataset_id=dataset_id,
+        source_task_id=membership.source_task_id,
+        task_id=replaced.task_id,
+        task_digest=replaced.digest,
+    )
+    after.all.return_value = {
+        "late": [(membership, locked), (late_membership, late)],
+        "renamed": [(renamed, locked)],
+        "digest_changed": [(changed_digest, replaced)],
+        "removed": [],
+    }[change]
     session = SimpleNamespace(
-        scalars=AsyncMock(return_value=[locked.task_id]),
-        execute=AsyncMock(return_value=rows),
+        execute=AsyncMock(side_effect=[before, after]),
         flush=AsyncMock(),
     )
     report = await task_taxonomy_backfill.backfill_task_taxonomy(
@@ -180,10 +214,193 @@ async def test_apply_labels_only_the_tasks_its_lock_took(
     )
     assert lock.await_args is not None
     assert set(lock.await_args.kwargs["tasks"]) == {locked.task_id}
-    assert (locked.domain, locked.category) == ("math", "proof")
+    assert (locked.domain, locked.category) == (
+        ("math", "proof") if change == "late" else (None, None)
+    )
     assert (late.domain, late.category) == (None, None)
-    assert (report.changed, report.skipped) == (2, 1)
-    assert report.to_dict()["skipped"] == 1
+    assert (replaced.domain, replaced.category) == (None, None)
+    if change != "late":
+        resolve.assert_not_awaited()
+    assert (report.changed, report.skipped) == {
+        "late": (2, 1),
+        "renamed": (0, 1),
+        "digest_changed": (0, 1),
+        "removed": (0, 0),
+    }[change]
+    assert report.to_dict()["skipped"] == (0 if change == "removed" else 1)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["race", "both_filled", "shared", "preview", "missing_file", "complete_member"],
+)
+async def test_catalog_evidence_precedes_lock_and_fresh_labels_win(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Prepare both datasets before one writer lock, then use fresh blank labels."""
+    events: list[str] = []
+    definitions = [
+        SimpleNamespace(
+            catalog_dataset_id=name,
+            manifest_path=PurePosixPath(f"{name}/dataset.toml"),
+            dataset_root=PurePosixPath(name),
+            tasks_path=PurePosixPath(f"{name}/tasks"),
+        )
+        for name in ("a", "b")
+    ]
+    tasks = [
+        SimpleNamespace(task_id=uuid4(), domain=None, category=None)
+        for _ in definitions
+    ]
+    if mode == "shared":
+        tasks[1] = tasks[0]
+    memberships = [
+        SimpleNamespace(
+            dataset_id=uuid4(),
+            source_task_id="t",
+            task_id=task.task_id,
+            task_digest=_digest(str(task.task_id)),
+        )
+        for task in tasks
+    ]
+    complete = SimpleNamespace(task_id=uuid4(), domain="math", category="proof")
+    complete_member = SimpleNamespace(
+        dataset_id=memberships[0].dataset_id,
+        source_task_id="complete",
+        task_id=complete.task_id,
+        task_digest=_digest("complete"),
+    )
+    found = SimpleNamespace(source="task.toml")
+    monkeypatch.setattr(
+        task_taxonomy_backfill,
+        "load_catalog_snapshot",
+        lambda root: SimpleNamespace(
+            entries=[SimpleNamespace(definition=d) for d in definitions]
+        ),
+    )
+    monkeypatch.setattr(task_taxonomy_backfill, "maintenance_blockers", lambda e: ())
+
+    def read_toml(path):
+        """Record descriptor reads."""
+        events.append("toml")
+        if mode == "missing_file" and path.name == "task.toml":
+            raise FileNotFoundError(path)
+        return {}
+
+    real_extract = task_taxonomy_backfill.extract_taxonomy
+
+    def read_texts(root, paths):
+        """Record README reads; supply explicit labels for the missing TOML case."""
+        events.append("texts")
+        if mode == "missing_file":
+            return {str(paths[0]): "| Domain | math |\n| Category | proof |"}
+        return {}
+
+    def extract(*args):
+        """Record extraction of both label axes."""
+        events.append("extract")
+        if mode == "missing_file":
+            return real_extract(*args)
+        return ExtractedTaxonomy(domain=found, category=found)
+
+    async def lock(session, *, tasks):
+        """Take one lock for both prepared tasks."""
+        events.append("lock")
+        assert set(tasks) == {task.task_id for task in outer_tasks}
+
+    async def execute(statement):
+        """Simulate the database seeing a concurrent committed label only on reload."""
+        i = 0 if "a" in statement.compile().params.values() else 1
+        if statement.get_execution_options().get("populate_existing"):
+            events.append("reload")
+            if mode in {"race", "both_filled", "missing_file"}:
+                tasks[0].domain = "concurrent"
+            if mode == "both_filled":
+                tasks[0].category = "existing"
+        else:
+            events.append("snapshot")
+        result = MagicMock()
+        rows = [(memberships[i], tasks[i])]
+        if mode == "complete_member" and i == 0:
+            if statement.get_execution_options().get("populate_existing"):
+                sql = str(statement.compile(dialect=postgresql.dialect()))
+                assert (
+                    "tasks.domain IS NULL OR tasks.category IS NULL "
+                    "OR tasks.task_id = ANY" in sql
+                )
+                ids = [
+                    v
+                    for v in statement.compile().params.values()
+                    if isinstance(v, list)
+                ]
+                assert len(ids) == 1 and set(ids[0]) == {task.task_id for task in tasks}
+                assert complete.task_id not in ids[0]
+            else:
+                rows.append((complete_member, complete))
+        result.all.return_value = rows
+        return result
+
+    async def resolve(session, unresolved, **kwargs):
+        """Resolve only the axes that are blank on the fresh row."""
+        events.append("resolve")
+        assert kwargs["persist"]
+        return ResolvedTaxonomy(
+            "math" if unresolved.domain else None,
+            "proof" if unresolved.category else None,
+            (),
+        )
+
+    outer_tasks = tasks
+    preview = SimpleNamespace(is_active=True, rollback=AsyncMock())
+    monkeypatch.setattr(task_taxonomy_backfill, "_read_toml", read_toml)
+    monkeypatch.setattr(task_taxonomy_backfill, "_read_texts", read_texts)
+    monkeypatch.setattr(task_taxonomy_backfill, "extract_taxonomy", extract)
+    monkeypatch.setattr(task_taxonomy_backfill, "resolve_taxonomy", resolve)
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock)
+    session = SimpleNamespace(
+        execute=execute,
+        flush=AsyncMock(),
+        begin_nested=AsyncMock(return_value=preview),
+    )
+    report = await task_taxonomy_backfill.backfill_task_taxonomy(
+        session, catalog_root=tmp_path, apply=mode != "preview"
+    )
+    if mode == "preview":
+        assert "lock" not in events and "reload" not in events
+        preview.rollback.assert_awaited_once()
+        assert (report.changed, report.unchanged, report.skipped) == (4, 0, 0)
+        assert all(task.domain is None and task.category is None for task in tasks)
+        return
+    assert events.count("lock") == 1
+    assert events.count("extract") == 2
+    assert events.count("reload") == 2
+    assert max(
+        i for i, event in enumerate(events) if event in {"toml", "texts", "extract"}
+    ) < events.index("lock")
+    assert events.index("lock") < events.index("reload") < events.index("resolve")
+    assert max(i for i, event in enumerate(events) if event == "reload") < events.index(
+        "resolve"
+    )
+    assert [(task.domain, task.category) for task in tasks] == {
+        "race": [("concurrent", "proof"), ("math", "proof")],
+        "missing_file": [("concurrent", "proof"), ("math", "proof")],
+        "both_filled": [("concurrent", "existing"), ("math", "proof")],
+        "shared": [("math", "proof"), ("math", "proof")],
+        "complete_member": [("math", "proof"), ("math", "proof")],
+    }[mode]
+    assert (report.changed, report.unchanged, report.skipped) == (
+        (4, 2, 0)
+        if mode == "complete_member"
+        else (2, 2, 0)
+        if mode in {"both_filled", "shared"}
+        else (3, 1, 0)
+    )
+    if mode == "complete_member":
+        assert [
+            (audit.catalog_dataset_id, audit.task_count) for audit in report.datasets
+        ] == [("a", 2), ("b", 1)]
+    assert len(report.errors) == (2 if mode == "missing_file" else 0)
+    assert events.count("resolve") == (1 if mode in {"both_filled", "shared"} else 2)
 
 
 def _reloading(task: SimpleNamespace, stored: tuple[str, str], events: list[str]):

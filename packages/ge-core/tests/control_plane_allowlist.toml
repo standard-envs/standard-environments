@@ -130,6 +130,12 @@ host = "EH"
 reason = "materialise_bundle and its cache serve the local Docker lane"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/harbor/ge_docker_backend.py"
+names = ["tempfile"]
+host = "EH"
+reason = "GeTeamEnvironment registers this backend in Harbor on the Batch VM or local Docker lane; _build's BuildKit image ID directory is removed when the build returns"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/harbor/local_image_staging.py"
 names = ["tempfile"]
 host = "EH"

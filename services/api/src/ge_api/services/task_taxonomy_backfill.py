@@ -11,7 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import text_array
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -124,6 +124,62 @@ async def backfill_task_taxonomy(
             await preview.rollback()
 
 
+type _EvidenceKey = tuple[str, UUID, str, UUID, str]
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedEvidence:
+    """Local evidence read before taking writer locks."""
+
+    extracted: ExtractedTaxonomy
+    task_document: dict[str, object]
+    dataset_document: dict[str, object]
+    readmes: dict[str, str]
+    checked_paths: tuple[str, ...]
+
+
+def _evidence_key(
+    name: str, membership: CanonicalDatasetTask, task: Task
+) -> _EvidenceKey:
+    """Pin evidence to the exact catalog membership and task version."""
+    return (
+        name,
+        membership.dataset_id,
+        membership.source_task_id,
+        task.task_id,
+        membership.task_digest,
+    )
+
+
+async def _catalog_rows(
+    session: AsyncSession, name: str, *, locked: set[UUID] | None = None
+) -> list[tuple[CanonicalDatasetTask, Task]]:
+    """Read eligible members in source order, refreshing ORM rows after locking."""
+    statement = (
+        sa.select(CanonicalDatasetTask, Task)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+        .where(
+            CanonicalDatasetPublication.name == name,
+            Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
+        )
+        .order_by(CanonicalDatasetTask.source_task_id, CanonicalDatasetTask.dataset_id)
+    )
+    if locked is not None:
+        statement = statement.where(
+            sa.or_(
+                Task.domain.is_(None),
+                Task.category.is_(None),
+                Task.task_id == sa.any_(uuid_array(sorted(locked))),
+            )
+        ).execution_options(populate_existing=True)
+    rows = await session.execute(statement)
+    return [(membership, task) for membership, task in rows.all()]
+
+
 async def _backfill_task_taxonomy(
     session: AsyncSession,
     *,
@@ -132,31 +188,6 @@ async def _backfill_task_taxonomy(
 ) -> TaxonomyBackfillReport:
     """Run one deterministic pass, with preview writes isolated by the caller."""
     snapshot = load_catalog_snapshot(catalog_root)
-    locked: set[UUID] = set()
-    if apply:
-        from ge_api.services.canonical_task_counts import lock_task_writes
-
-        # Every task it may label locks first, in one call (`lock_order.py`).
-        names = text_array(e.definition.catalog_dataset_id for e in snapshot.entries)
-        locked = set(
-            await session.scalars(
-                sa.select(Task.task_id)
-                .join(
-                    CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
-                )
-                .join(
-                    CanonicalDatasetPublication,
-                    CanonicalDatasetPublication.dataset_id
-                    == CanonicalDatasetTask.dataset_id,
-                )
-                .where(
-                    CanonicalDatasetPublication.name == sa.any_(names),
-                    Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
-                    sa.or_(Task.domain.is_(None), Task.category.is_(None)),
-                )
-            )
-        )
-        await lock_task_writes(session, tasks=locked)
     datasets: list[TaxonomyDatasetAudit] = []
     decisions: list[TaxonomyBackfillDecision] = []
     missing: list[TaxonomyMissingEvidence] = []
@@ -167,51 +198,33 @@ async def _backfill_task_taxonomy(
     skipped = 0
     changed_rows = 0
 
+    prepared: dict[_EvidenceKey, _PreparedEvidence | None] = {}
+    dataset_errors: dict[str, TaxonomyBackfillError] = {}
+    member_errors: dict[_EvidenceKey, TaxonomyBackfillError] = {}
+    rows_by_dataset: dict[str, list[tuple[CanonicalDatasetTask, Task]]] = {}
     for entry in sorted(
         snapshot.entries, key=lambda item: item.definition.catalog_dataset_id
     ):
         definition = entry.definition
         if maintenance_blockers(entry):
             continue
-        rows = list(
-            (
-                await session.execute(
-                    sa.select(CanonicalDatasetTask, Task)
-                    .join(
-                        CanonicalDatasetPublication,
-                        CanonicalDatasetPublication.dataset_id
-                        == CanonicalDatasetTask.dataset_id,
-                    )
-                    .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-                    .where(
-                        CanonicalDatasetPublication.name
-                        == definition.catalog_dataset_id,
-                        Task.provenance == TaskProvenance.BENCHMARK_REFERENCE,
-                    )
-                    .order_by(
-                        CanonicalDatasetTask.source_task_id,
-                        CanonicalDatasetTask.dataset_id,
-                    )
-                )
-            ).all()
-        )
-        if not rows:
-            continue
-        datasets.append(TaxonomyDatasetAudit(definition.catalog_dataset_id, len(rows)))
-        pending_rows = []
-        for membership, task in rows:
-            if task.domain is not None and task.category is not None:
-                unchanged += len(_KINDS)
-            elif apply and task.task_id not in locked:
-                # A membership committed after the lock is read here unlocked: next run.
-                # Review (2026-12-06, pre-push): this counts memberships, while
-                # `unchanged` counts label values. A task labelled before the lock
-                # reads as labelled.
-                skipped += 1
-            else:
-                pending_rows.append((membership, task))
+        name = definition.catalog_dataset_id
+        rows = await _catalog_rows(session, name)
+        # Review (2026-12-07, #3682): audits describe the first read; late blanks count
+        # as skipped. A full post-lock read would extend writer lock time (STA-514).
+        if rows:
+            datasets.append(TaxonomyDatasetAudit(name, len(rows)))
+        pending_rows = [
+            (membership, task)
+            for membership, task in rows
+            if task.domain is None or task.category is None
+        ]
+        unchanged += (len(rows) - len(pending_rows)) * len(_KINDS)
+        rows_by_dataset[name] = pending_rows
         if not pending_rows:
             continue
+        for membership, task in pending_rows:
+            prepared[_evidence_key(name, membership, task)] = None
 
         checked_dataset_paths = (
             definition.manifest_path.as_posix(),
@@ -223,13 +236,8 @@ async def _backfill_task_taxonomy(
                 _catalog_path(catalog_root, definition.manifest_path)
             )
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-            errors.append(
-                TaxonomyBackfillError(
-                    definition.catalog_dataset_id,
-                    None,
-                    "dataset_descriptor_unreadable",
-                    str(exc),
-                )
+            dataset_errors[name] = TaxonomyBackfillError(
+                name, None, "dataset_descriptor_unreadable", str(exc)
             )
             continue
         dataset_readmes = _read_texts(
@@ -241,16 +249,15 @@ async def _backfill_task_taxonomy(
         )
 
         for membership, task in pending_rows:
+            key = _evidence_key(name, membership, task)
             try:
                 source_path = _safe_relative(membership.source_task_id)
             except ValueError as exc:
-                errors.append(
-                    TaxonomyBackfillError(
-                        definition.catalog_dataset_id,
-                        membership.source_task_id,
-                        "catalog_member_unreadable",
-                        str(exc),
-                    )
+                member_errors[key] = TaxonomyBackfillError(
+                    name,
+                    membership.source_task_id,
+                    "catalog_member_unreadable",
+                    str(exc),
                 )
                 continue
             task_root_relative = definition.tasks_path / source_path
@@ -260,23 +267,19 @@ async def _backfill_task_taxonomy(
                     _catalog_path(catalog_root, task_toml_relative)
                 )
             except FileNotFoundError as exc:
-                errors.append(
-                    TaxonomyBackfillError(
-                        definition.catalog_dataset_id,
-                        membership.source_task_id,
-                        "catalog_member_unreadable",
-                        str(exc),
-                    )
+                member_errors[key] = TaxonomyBackfillError(
+                    name,
+                    membership.source_task_id,
+                    "catalog_member_unreadable",
+                    str(exc),
                 )
                 task_document = {}
             except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-                errors.append(
-                    TaxonomyBackfillError(
-                        definition.catalog_dataset_id,
-                        membership.source_task_id,
-                        "catalog_member_unreadable",
-                        str(exc),
-                    )
+                member_errors[key] = TaxonomyBackfillError(
+                    name,
+                    membership.source_task_id,
+                    "catalog_member_unreadable",
+                    str(exc),
                 )
                 continue
 
@@ -300,6 +303,39 @@ async def _backfill_task_taxonomy(
                 readmes,
                 definition.catalog_dataset_id,
             )
+            prepared[key] = _PreparedEvidence(
+                extracted, task_document, dataset_document, readmes, checked_paths
+            )
+
+    if apply:
+        from ge_api.services.canonical_task_counts import lock_task_writes
+
+        locked = {key[3] for key in prepared}
+        await lock_task_writes(session, tasks=locked)
+        # Refresh all candidates before writes, including tasks shared across datasets.
+        rows_by_dataset = {
+            name: await _catalog_rows(session, name, locked=locked)
+            for name in rows_by_dataset
+        }
+
+    for name, rows in rows_by_dataset.items():
+        for membership, task in rows:
+            key = _evidence_key(name, membership, task)
+            if task.domain is not None and task.category is not None:
+                if key in prepared:
+                    unchanged += len(_KINDS)
+                continue
+            if key not in prepared:
+                skipped += 1
+                continue
+            if name in dataset_errors:
+                errors.append(dataset_errors.pop(name))
+            if key in member_errors:
+                errors.append(member_errors[key])
+            evidence = prepared[key]
+            if evidence is None:
+                continue
+            extracted = evidence.extracted
             unresolved = ExtractedTaxonomy(
                 domain=extracted.domain if task.domain is None else None,
                 category=extracted.category if task.category is None else None,
@@ -307,7 +343,7 @@ async def _backfill_task_taxonomy(
             resolved = await resolve_taxonomy(
                 session,
                 unresolved,
-                catalog_dataset_id=definition.catalog_dataset_id,
+                catalog_dataset_id=name,
                 source_task_id=membership.source_task_id,
                 persist=True,
             )
@@ -322,29 +358,29 @@ async def _backfill_task_taxonomy(
                 if proposed is None or candidate is None:
                     missing.append(
                         TaxonomyMissingEvidence(
-                            definition.catalog_dataset_id,
+                            name,
                             membership.source_task_id,
                             str(task.task_id),
                             kind,
-                            checked_paths,
+                            evidence.checked_paths,
                         )
                     )
                     suggestions.extend(
                         await _prose_suggestions(
                             session,
                             kind=kind,
-                            catalog_dataset_id=definition.catalog_dataset_id,
+                            catalog_dataset_id=name,
                             source_task_id=membership.source_task_id,
-                            task_document=task_document,
-                            dataset_document=dataset_document,
-                            readmes=readmes,
+                            task_document=evidence.task_document,
+                            dataset_document=evidence.dataset_document,
+                            readmes=evidence.readmes,
                             apply=apply,
                         )
                     )
                     continue
                 decisions.append(
                     TaxonomyBackfillDecision(
-                        definition.catalog_dataset_id,
+                        name,
                         membership.source_task_id,
                         str(task.task_id),
                         kind,
@@ -360,7 +396,7 @@ async def _backfill_task_taxonomy(
 
             suggestions.extend(
                 TaxonomyBackfillSuggestion(
-                    definition.catalog_dataset_id,
+                    name,
                     membership.source_task_id,
                     item.kind,
                     item.raw_value,
