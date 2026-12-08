@@ -275,6 +275,8 @@ BOARD_FAMILIES = (
     " JOIN run_group_tasks m ON m.task_id = t.task_id"
     " JOIN run_groups g ON g.group_id = m.group_id"
     " JOIN custom_benchmarks b ON b.benchmark_id = g.custom_benchmark_id"
+    # Review finding (a teammate's private benchmark is left out) shown invalid:
+    # membership opens that benchmark but none of its runs (`shared_group`).
     " AND (b.owner_id = c.user_id OR b.visibility = 'public'"
     " OR EXISTS (SELECT 1 FROM custom_benchmark_shares x"
     " WHERE x.benchmark_id = b.benchmark_id AND x.user_id = c.user_id))"

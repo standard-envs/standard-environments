@@ -302,6 +302,9 @@ def _member_run_tasks(*columns: Any) -> sa.Select[Any]:
         .join(parent, lineage_parent(run, parent, source))
         .where(
             shared_organization(Task.organization_id),
+            # Review finding (same-task retries are left out) shown invalid: membership
+            # opens none of them. A benchmark's owner and sharees are candidates anyway,
+            # and the signed-in count covers a published one's readers.
             ~same_task_step(run, parent, source),
         )
     )

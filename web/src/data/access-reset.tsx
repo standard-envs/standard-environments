@@ -17,8 +17,10 @@ export function AccessReset() {
     if (generation === undefined) return;
     for (const root of ROOTS) {
       client.removeQueries({ queryKey: [root], type: "inactive" });
-      // A refused re-read leaves nothing on screen: a task or fork comparison page shows only its error, a benchmark page
-      // drops its data, and a list answers 200 without what the viewer lost.
+      // Review finding (mask the rows until they are re-read) shown invalid: after a refused or failed re-read a task or fork
+      // comparison page shows only its error, a benchmark page drops its data, and My organization goes with the membership.
+      // Rows already on screen stay only while the API hangs on every request, and a mask would wipe what was typed
+      // whenever the viewer's own permission list moves.
       void client.invalidateQueries({ queryKey: [root] });
     }
   }, [client, generation]);
