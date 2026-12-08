@@ -593,15 +593,15 @@ export const queries = defineQueries({
         .related('facetPairs', /** Stored domain and capability facet pairs for each publication. */ pairs => pairs)
         .related('facetCounts', /** Stored single-domain, single-capability, and pair task counts for each publication. */ counts => counts)
         .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
-        .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)),
-    // Single-row taxonomy stamps confirming `benchmark_facet_pairs` and `benchmark_facet_counts` match the bundled taxonomy version.
-    facetState: defineQuery(viewerArgs, /** Stored facet taxonomy version stamps from `site_counts`. */ () =>
+        .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)
+        .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),
+    // Single-row taxonomy and readiness stamps confirming stored facet tables are built for the bundled taxonomy version.
+    facetState: defineQuery(viewerArgs, /** Stored facet taxonomy and readiness stamps from `site_counts`. */ () =>
       zql.siteCounts.one()),
-    // Count viewer-visible non-benchmark members on current publications (0 in production; >0 falls back to REST).
-    viewerOnlyFacetMemberCount: defineQuery(viewerArgs, /** Count viewer-readable non-benchmark members on current publications. */ ({ctx}) => {
-      const rows = zql.canonicalDatasetTaskMembers.where('visibility', '!=', 'benchmark')
-        .whereExists('publication', /** Restrict members to current publications. */ pub => pub.where('isCurrent', true));
-      return (ctx.keys ? rows.whereExists('keys', /** Keep only tasks the viewer's keys open. */ held => held.where('key', 'IN', ctx.keys!)) : rows).count();
+    // Count stored viewer-only facet count rows matching the viewer's keys (0 in production; >0 falls back to REST).
+    viewerOnlyFacetMemberCount: defineQuery(viewerArgs, /** Count stored viewer-only facet count rows matching the viewer's keys. */ ({ctx}) => {
+      const rows = zql.benchmarkFacetViewerOnlyCounts;
+      return (ctx.keys ? rows.where('key', 'IN', ctx.keys) : rows).count();
     }),
   },
   customBenchmarks: {

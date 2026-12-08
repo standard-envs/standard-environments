@@ -1,0 +1,63 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:36.295427Z"
+  kind: reread
+  status: pass
+  method: "Read updated Benchmark Library facets passages in zero-display-sync.md, live-events.md, and dataset-taxonomy-publication.md against migration b4e9c1a7f206, dataset_facets.py, schema.ts, queries.ts, publication.json, and zero-dataset-facets.ts; rest of each note not re-read."
+  details: "STA-465: store per-key viewer-only facet counts in benchmark_facet_viewer_only_counts with stale marks and site_counts.viewer_only_facet_counts_ready, rebuilt by rebuild_benchmark_facets and read directly by datasets.viewerOnlyFacetMemberCount without scanning canonical_dataset_task_members or task_keys."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:36.295427Z"
+  kind: reread
+  status: pass
+  method: "Read updated Benchmark Library facets passages in zero-display-sync.md, live-events.md, and dataset-taxonomy-publication.md against migration b4e9c1a7f206, dataset_facets.py, schema.ts, queries.ts, publication.json, and zero-dataset-facets.ts; rest of each note not re-read."
+  details: "STA-465: store per-key viewer-only facet counts in benchmark_facet_viewer_only_counts with stale marks and site_counts.viewer_only_facet_counts_ready, rebuilt by rebuild_benchmark_facets and read directly by datasets.viewerOnlyFacetMemberCount without scanning canonical_dataset_task_members or task_keys."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:36.295427Z"
+  kind: reread
+  status: pass
+  method: "Read updated Benchmark Library facets passages in zero-display-sync.md, live-events.md, and dataset-taxonomy-publication.md against migration b4e9c1a7f206, dataset_facets.py, schema.ts, queries.ts, publication.json, and zero-dataset-facets.ts; rest of each note not re-read."
+  details: "STA-465: store per-key viewer-only facet counts in benchmark_facet_viewer_only_counts with stale marks and site_counts.viewer_only_facet_counts_ready, rebuilt by rebuild_benchmark_facets and read directly by datasets.viewerOnlyFacetMemberCount without scanning canonical_dataset_task_members or task_keys."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:37.356345Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with git grep for benchmark_facet|viewerOnly|site_counts|db/tables/__init__|schema.ts; only metadata/historical hits matched, no body claims affected. Bodies not re-read."
+  details: "Dependency-only: named only via shared db/tables/__init__.py exports or services/zero/src/schema.ts."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:37.356345Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with git grep for benchmark_facet|viewerOnly|site_counts|db/tables/__init__|schema.ts; only metadata/historical hits matched, no body claims affected. Bodies not re-read."
+  details: "Dependency-only: named only via shared db/tables/__init__.py exports or services/zero/src/schema.ts."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:37.356345Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with git grep for benchmark_facet|viewerOnly|site_counts|db/tables/__init__|schema.ts; only metadata/historical hits matched, no body claims affected. Bodies not re-read."
+  details: "Dependency-only: named only via shared db/tables/__init__.py exports or services/zero/src/schema.ts."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:26:37.356345Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes with git grep for benchmark_facet|viewerOnly|site_counts|db/tables/__init__|schema.ts; only metadata/historical hits matched, no body claims affected. Bodies not re-read."
+  details: "Dependency-only: named only via shared db/tables/__init__.py exports or services/zero/src/schema.ts."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:27:28.844875Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md and zero-comparison-2026-10-20.md with git grep for benchmark_facet|viewerOnly|site_counts|datasets.facets (0 hits in either note). Bodies not re-read."
+  details: "Dependency-only: named only because okf/architectures/zero-display-sync.md changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-465-viewer-only-facet-count"
+  at: "2026-12-06T07:27:28.844875Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md and zero-comparison-2026-10-20.md with git grep for benchmark_facet|viewerOnly|site_counts|datasets.facets (0 hits in either note). Bodies not re-read."
+  details: "Dependency-only: named only because okf/architectures/zero-display-sync.md changed."

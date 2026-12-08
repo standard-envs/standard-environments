@@ -97,7 +97,14 @@ test('datasets.facets, facetState, and viewerOnlyFacetMemberCount constrain curr
   assert.equal(facetsAst.table, 'canonical_dataset_publications');
   requireScalar(facetsAst, 'is_current', '=', true);
   const relatedTables = (facetsAst.related ?? []).map(/** Extract related table names from the atomic snapshot query. */ rel => rel.subquery.table).sort();
-  assert.deepEqual(relatedTables, ['benchmark_facet_count_stale', 'benchmark_facet_counts', 'benchmark_facet_pairs', 'benchmark_facet_stale', 'datasets']);
+  assert.deepEqual(relatedTables, [
+    'benchmark_facet_count_stale',
+    'benchmark_facet_counts',
+    'benchmark_facet_pairs',
+    'benchmark_facet_stale',
+    'benchmark_facet_viewer_only_stale',
+    'datasets',
+  ]);
   assert.equal((await handleRequest(request('datasets.facets', {extra: true}))).status, 400);
   assert.equal((await handleRequest(request('datasets.facets', {}, ''))).status, 401);
   assert.equal((await handleRequest(request('datasets.facets', {}, TOKEN), access([]))).status, 401);
@@ -110,23 +117,17 @@ test('datasets.facets, facetState, and viewerOnlyFacetMemberCount constrain curr
   assert.equal((await handleRequest(request('datasets.facetState', {extra: true}))).status, 400);
   assert.equal((await handleRequest(request('datasets.facetState', {}, ''))).status, 401);
 
-  const viewerRes = await handleRequest(request('datasets.viewerOnlyFacetMemberCount', {}));
+  const viewerKeys = ['audience:signed_in', 'user:viewer-1'];
+  const viewerRes = await handleRequest(request('datasets.viewerOnlyFacetMemberCount', {}), access(viewerKeys));
   assert.equal(viewerRes.status, 200);
   const viewerAst: QueryAST = (await viewerRes.json()).queries[0].ast;
-  assert.equal(viewerAst.table, 'canonical_dataset_task_members');
+  assert.equal(viewerAst.table, 'benchmark_facet_viewer_only_counts');
   assert.equal(viewerAst.aggregate?.fn, 'count');
-  requireScalar(viewerAst, 'visibility', '!=', 'benchmark');
-  const pubExists = conjuncts(viewerAst.where).find(
-    /** Locate the current-publication EXISTS subquery. */ condition =>
-      condition.type === 'correlatedSubquery' && condition.related?.subquery.table === 'canonical_dataset_publications',
+  requireScalar(viewerAst, 'key', 'IN', viewerKeys);
+  assert.equal(
+    conjuncts(viewerAst.where).some(/** Ensure no correlated subquery or join to large tables remains. */ condition => condition.type === 'correlatedSubquery'),
+    false,
   );
-  assert.ok(pubExists, 'viewerOnlyFacetMemberCount must constrain current publications');
-  requireScalar(pubExists.related!.subquery, 'is_current', '=', true);
-  const keyExists = conjuncts(viewerAst.where).find(
-    /** Locate the task_keys EXISTS subquery. */ condition =>
-      condition.type === 'correlatedSubquery' && condition.related?.subquery.table === 'task_keys',
-  );
-  assert.ok(keyExists, 'viewerOnlyFacetMemberCount must gate non-benchmark members through task_keys');
   assert.equal((await handleRequest(request('datasets.viewerOnlyFacetMemberCount', {extra: true}))).status, 400);
   assert.equal((await handleRequest(request('datasets.viewerOnlyFacetMemberCount', {}, TOKEN), access([]))).status, 401);
 });

@@ -17,12 +17,15 @@ from ge_api.db.tables import BenchmarkFacetCount as Count
 from ge_api.db.tables import BenchmarkFacetCountStale as CountStale
 from ge_api.db.tables import BenchmarkFacetPair as Pair
 from ge_api.db.tables import BenchmarkFacetStale as Stale
+from ge_api.db.tables import BenchmarkFacetViewerOnlyCount as ViewerOnlyCount
+from ge_api.db.tables import BenchmarkFacetViewerOnlyStale as ViewerOnlyStale
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import (
     Dataset,
     SiteCounts,
     Task,
+    TaskKey,
     TaskTaxonomyAssignment,
     TaskTaxonomyRegistryTerm,
 )
@@ -200,6 +203,42 @@ _STORED_COUNTS = (
     Count.capability_key,
     Count.task_count,
 )
+_STORED_VIEWER_ONLY = (
+    ViewerOnlyCount.key,
+    ViewerOnlyCount.dataset_id,
+    ViewerOnlyCount.member_count,
+)
+
+
+def viewer_only_facet_counts(
+    dataset_ids: Sequence[UUID] | set[UUID] | None = None,
+) -> sa.Select[tuple[str, UUID, int]]:
+    """Per-key non-benchmark current member counts by publication."""
+    query = (
+        sa.select(
+            TaskKey.key,
+            Membership.dataset_id,
+            sa.func.count().label("member_count"),
+        )
+        .select_from(Task)
+        .join(Membership, member_task_join())
+        .join(
+            Publication,
+            sa.and_(
+                Publication.dataset_id == Membership.dataset_id,
+                Publication.is_current.is_(True),
+            ),
+        )
+        .join(TaskKey, TaskKey.task_id == Task.task_id)
+        .where(Task.visibility.in_(NOT_STORED))
+        .group_by(TaskKey.key, Membership.dataset_id)
+    )
+    if dataset_ids is not None:
+        ids = sa.bindparam(
+            "marked_viewer_only", list(dataset_ids), type_=ARRAY(sa.Uuid)
+        )
+        query = query.where(Membership.dataset_id == sa.any_(ids))
+    return query
 
 
 def _registered(version: str) -> sa.ScalarSelect[datetime]:
@@ -225,8 +264,8 @@ async def _has_newer_stamp(session: AsyncSession, *stamps: str | None) -> bool:
 
 
 async def rebuild_benchmark_facets(session: AsyncSession) -> None:
-    """Rebuild marked publications' facet pairs and counts, or all when either stamp
-    lags this taxonomy version; the caller commits marks and tables together."""
+    """Rebuild marked publications' facet pairs, counts, and viewer-only counts, or
+    all when a stamp lags; the caller commits marks and tables together."""
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(REBUILD_LOCK)))
     )
@@ -235,11 +274,14 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
             sa.select(
                 SiteCounts.facets_taxonomy_version,
                 SiteCounts.facet_counts_taxonomy_version,
+                SiteCounts.viewer_only_facet_counts_ready,
             )
         )
     ).first()
-    built, counts_built = (
-        (stamp_row[0], stamp_row[1]) if stamp_row is not None else (None, None)
+    built, counts_built, viewer_only_ready = (
+        (stamp_row[0], stamp_row[1], bool(stamp_row[2]))
+        if stamp_row is not None
+        else (None, None, False)
     )
     if await _has_newer_stamp(session, built, counts_built):
         # A release overlap: the newer release's process rebuilds these pairs and marks.
@@ -265,10 +307,20 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
             )
         ).all()
     )
+    unheld_viewer_only = sa.select(ViewerOnlyStale.mark_id).with_for_update(
+        skip_locked=True
+    )
+    marked_viewer_only = set(
+        (
+            await session.scalars(
+                sa.delete(ViewerOnlyStale)
+                .where(ViewerOnlyStale.mark_id.in_(unheld_viewer_only))
+                .returning(ViewerOnlyStale.dataset_id)
+            )
+        ).all()
+    )
     benchmark = Task.visibility == TaskVisibility.BENCHMARK
     if built == TAXONOMY_REGISTRY.version and counts_built == TAXONOMY_REGISTRY.version:
-        if not marked_pairs and not marked_counts:
-            return
         if marked_pairs:
             pair_ids = sa.bindparam(
                 "marked_pairs", list(marked_pairs), type_=ARRAY(sa.Uuid)
@@ -299,9 +351,39 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
                     _STORED_COUNTS, facet_counts(count_members)
                 )
             )
+        if not viewer_only_ready:
+            await session.execute(sa.delete(ViewerOnlyCount))
+            await session.execute(
+                sa.insert(ViewerOnlyCount).from_select(
+                    _STORED_VIEWER_ONLY, viewer_only_facet_counts()
+                )
+            )
+            await session.execute(
+                sa.update(SiteCounts).values(viewer_only_facet_counts_ready=True)
+            )
+            return
+        viewer_only_to_rebuild = marked_pairs | marked_counts | marked_viewer_only
+        if viewer_only_to_rebuild:
+            vo_ids = sa.bindparam(
+                "marked_viewer_only_delete",
+                list(viewer_only_to_rebuild),
+                type_=ARRAY(sa.Uuid),
+            )
+            await session.execute(
+                sa.delete(ViewerOnlyCount).where(
+                    ViewerOnlyCount.dataset_id == sa.any_(vo_ids)
+                )
+            )
+            await session.execute(
+                sa.insert(ViewerOnlyCount).from_select(
+                    _STORED_VIEWER_ONLY,
+                    viewer_only_facet_counts(viewer_only_to_rebuild),
+                )
+            )
         return
     await session.execute(sa.delete(Pair))
     await session.execute(sa.delete(Count))
+    await session.execute(sa.delete(ViewerOnlyCount))
     all_members = _members(benchmark)
     await session.execute(
         sa.insert(Pair).from_select(_STORED, facet_pairs(all_members))
@@ -310,9 +392,15 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
         sa.insert(Count).from_select(_STORED_COUNTS, facet_counts(all_members))
     )
     await session.execute(
+        sa.insert(ViewerOnlyCount).from_select(
+            _STORED_VIEWER_ONLY, viewer_only_facet_counts()
+        )
+    )
+    await session.execute(
         sa.update(SiteCounts).values(
             facets_taxonomy_version=TAXONOMY_REGISTRY.version,
             facet_counts_taxonomy_version=TAXONOMY_REGISTRY.version,
+            viewer_only_facet_counts_ready=True,
         )
     )
 

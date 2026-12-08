@@ -502,20 +502,26 @@ shows, stored at each API start by `harness_library_count`: the roster and the m
 catalog only change with a deploy, so no notification feeds it, and the same test checks
 it against that route.
 
-The same pass rebuilds the stored facet pairs (2026-11-14) and single-select task
-counts (2026-12-03, STA-226). `benchmark_facet_pairs` holds, for every publication with
+The same pass rebuilds the stored facet pairs (2026-11-14), single-select task
+counts (2026-12-03, STA-226), and per-key viewer-only counts (2026-12-06, STA-465). `benchmark_facet_pairs` holds, for every publication with
 members, each distinct domain and capability pair its `benchmark`-visible member tasks
-carry (`services/dataset_facets.py`), and `benchmark_facet_counts` (migration
+carry (`services/dataset_facets.py`), `benchmark_facet_counts` (migration
 `20261203_benchmark_facet_counts`, stamped by `site_counts.facet_counts_taxonomy_version`)
 holds distinct member ordinal counts per publication for each single domain, single
-capability, and `(domain, capability)` pair, rebuilt in the same transaction under
-`REBUILD_LOCK` whenever stale marks appear or either taxonomy stamp lags. Statement triggers
+capability, and `(domain, capability)` pair, and `benchmark_facet_viewer_only_counts`
+(migration `20261206_benchmark_facet_viewer_only_counts`, revision `b4e9c1a7f206`,
+stamped by `site_counts.viewer_only_facet_counts_ready`) holds per-`task_keys.key` counts
+of non-benchmark members on current publications, rebuilt in the same transaction under
+`REBUILD_LOCK` whenever stale marks appear or a stamp lags (event-driven only, with no
+timer). Statement triggers
 on `canonical_dataset_tasks` and `task_taxonomy_assignments`, and a row trigger when a
 task's `domain` or `category` changes or its `visibility` moves into or out of
-`benchmark`, add the affected publication ids to `benchmark_facet_stale` and
-`benchmark_facet_count_stale` (so an older API process draining `benchmark_facet_stale`
-during a rolling deploy never clears count staleness) in the writer's
-transaction and send `site_counts` when they name one. A task in no publication marks
+`benchmark`, add the affected publication ids to `benchmark_facet_stale`,
+`benchmark_facet_count_stale`, and `benchmark_facet_viewer_only_stale` (so an older API
+process draining earlier marks during a rolling deploy never clears newer staleness) in
+the writer's transaction and send `site_counts` when they name one; statement triggers on
+`canonical_dataset_publications` (`is_current` changes) and `task_keys` (filtered to
+non-benchmark current canonical members) mark `benchmark_facet_viewer_only_stale` alone. A task in no publication marks
 nothing; a TRUNCATE of either table marks every publication with stored pairs. Since
 2026-11-15 until STA-107 deleted them, `tests/test_benchmark_facets.py` held one post-build
 case per trigger, each checking the write marks its publication and the counts move. The index plans of the
@@ -1097,8 +1103,9 @@ cards (`useDatasets`), single-select taxonomy Library cards (at most one domain 
 capability, with optional metadata `q`, backed by `benchmark_facet_counts`,
 `benchmark_facet_count_stale`, and `site_counts.facet_counts_taxonomy_version`), non-task-search Library facets
 (`useDatasetFacets`, reusing stored `benchmark_facet_pairs`, `benchmark_facet_stale`,
-and `site_counts.facets_taxonomy_version` alongside a `viewerOnlyFacetMemberCount`
-guard), and canonical detail headers (`useDataset`) read `datasets.list`
+and `site_counts.facets_taxonomy_version` alongside stored `benchmark_facet_viewer_only_counts`,
+`benchmark_facet_viewer_only_stale`, and `site_counts.viewer_only_facet_counts_ready` via
+`viewerOnlyFacetMemberCount`), and canonical detail headers (`useDataset`) read `datasets.list`
 (`is_current = true`), `datasets.facets`/`facetState`/`viewerOnlyFacetMemberCount`,
 and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filters
 (`domains.length > 1 || capabilities.length > 1`), non-benchmark viewer-visible canonical

@@ -98,3 +98,34 @@ class BenchmarkFacetCountStale(Base):
         sa.BigInteger, sa.Identity(always=True), primary_key=True
     )
     dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)
+
+
+class BenchmarkFacetViewerOnlyCount(Base):
+    """Per-key non-benchmark current member count by publication, letting Zero check
+    viewer-only facet fallback via a PK lookup (migration `b4e9c1a7f206`)."""
+
+    __tablename__ = "benchmark_facet_viewer_only_counts"
+    __table_args__ = (
+        sa.CheckConstraint("member_count > 0", name="member_count_positive"),
+    )
+
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    dataset_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    member_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
+class BenchmarkFacetViewerOnlyStale(Base):
+    """Stale mark for `benchmark_facet_viewer_only_counts`; survives older-API drains
+    of pair/count marks and covers `task_keys` and publication `is_current` writes."""
+
+    __tablename__ = "benchmark_facet_viewer_only_stale"
+
+    mark_id: Mapped[int] = mapped_column(
+        sa.BigInteger, sa.Identity(always=True), primary_key=True
+    )
+    dataset_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False, index=True)

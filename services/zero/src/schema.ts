@@ -393,10 +393,19 @@ const benchmarkFacetStale = table('benchmarkFacetStale').from('benchmark_facet_s
 const benchmarkFacetCountStale = table('benchmarkFacetCountStale').from('benchmark_facet_count_stale').columns({
   markId: number().from('mark_id'), datasetId: string().from('dataset_id'),
 }).primaryKey('markId');
-// One-row catalog taxonomy stamps confirming stored facet pairs and counts match the bundled taxonomy version.
+// Stored per-key counts of non-benchmark current canonical members; lets Zero check viewer-only fallback without scanning all members.
+const benchmarkFacetViewerOnlyCounts = table('benchmarkFacetViewerOnlyCounts').from('benchmark_facet_viewer_only_counts').columns({
+  key: string(), datasetId: string().from('dataset_id'), memberCount: number().from('member_count'),
+}).primaryKey('key', 'datasetId');
+// Stale publication marks dedicated to `benchmark_facet_viewer_only_counts`; survives old-API drains and covers `task_keys` / `is_current` writes.
+const benchmarkFacetViewerOnlyStale = table('benchmarkFacetViewerOnlyStale').from('benchmark_facet_viewer_only_stale').columns({
+  markId: number().from('mark_id'), datasetId: string().from('dataset_id'),
+}).primaryKey('markId');
+// One-row catalog taxonomy stamps confirming stored facet pairs, counts, and viewer-only counts are built.
 const siteCounts = table('siteCounts').from('site_counts').columns({
   id: boolean(), facetsTaxonomyVersion: string().from('facets_taxonomy_version').optional(),
   facetCountsTaxonomyVersion: string().from('facet_counts_taxonomy_version').optional(),
+  viewerOnlyFacetCountsReady: boolean().from('viewer_only_facet_counts_ready'),
 }).primaryKey('id');
 // One viewer's board facts on one campaign; the relation is expanded only inside a keyed campaign.
 const campaignViewers = table('campaignViewers').from('campaign_viewers').columns({
@@ -576,6 +585,7 @@ const canonicalDatasetPublicationRelations = relationships(canonicalDatasetPubli
   facetCounts: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetCounts}),
   staleMarks: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetStale}),
   countStaleMarks: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetCountStale}),
+  viewerOnlyStaleMarks: many({sourceField: ['datasetId'], destField: ['datasetId'], destSchema: benchmarkFacetViewerOnlyStale}),
 }));
 const customBenchmarkRelations = relationships(customBenchmarks, /** A custom benchmark's read keys and header metadata links. */ ({many, one}) => ({
   keys: many({sourceField: ['benchmarkId'], destField: ['benchmarkId'], destSchema: customBenchmarkKeys}),
@@ -593,7 +603,7 @@ const customBenchmarkTaskMemberRelations = relationships(customBenchmarkTaskMemb
   forkFacts: one({sourceField: ['taskId'], destField: ['taskId'], destSchema: benchmarkMemberForkFacts}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, billingOrganizationInvitations, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [agentVerdictViewers, agentVerdicts, agentPickCards, datasetPipelineDefinitions, datasetPipelineRuns, scrubOwners, accountProfile, peopleDirectory, peopleInvitations, peopleDirectoryState, activityInFlightCounts, activityInFlightDeltas, activityLaunchBuckets, computeUsageViewState, computeUsageMonthViews, computeUsageMarkupViews, computeUsageMonthAsks, computeUsageViewAsks, computeUsageAttemptViews, apiKeys, userCredentials, credentialVaultOptions, vaultEndpoints, pluginCards, pluginSourceDisplays, pluginSettings, pluginRoleSettings, userPluginPicks, pluginHistoryRuns, pluginHistoryConversations, repoSources, repoImports, repoImportTasks, orgs, orgMembers, githubInstallationGrants, billingOrganizations, billingOrganizationMembers, billingOrganizationInvitations, datasets, canonicalDatasetPublications, benchmarkFacetPairs, benchmarkFacetCounts, benchmarkFacetStale, benchmarkFacetCountStale, benchmarkFacetViewerOnlyCounts, benchmarkFacetViewerOnlyStale, siteCounts, repoBenchmarks, customBenchmarks, campaignViewers, customBenchmarkKeys, customBenchmarkShares, customBenchmarkUnapprovedCounts, publicBenchmarks, customBenchmarkBehindForks, customBenchmarkTaskMembers, taskDisplay, canonicalDatasetTaskMembers, canonicalTaskViewerCounts, benchmarkMemberForkFacts, benchmarkMemberForkOrigins, taskKeys, taskRunKeys, trialDisplay, trialKeys, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analyzeBoardParts, analyzeBoardKeys, analyzePageKeys, campaigns, campaignTasks, campaignComparisons, campaignKeys, runGroups, runGroupSummaries, runGroupKeys, runList, runListKeys, runListParts, publicBenchmarkParts],
   relationships: [agentVerdictViewerRelations, taskDisplayRelations, canonicalDatasetTaskMemberRelations, customBenchmarkTaskMemberRelations, benchmarkMemberForkFactRelations, benchmarkMemberForkOriginRelations, trialDisplayRelations, analyzeBoardPartRelations, leaderboardPageRelations, datasetLeaderboardPageRelations, modelLeaderboardPageRelations, datasetModelLeaderboardPageRelations, campaignRelations, campaignTaskRelations, campaignComparisonRelations, runListRelations, jobRelations, runGroupRelations, runGroupSummaryRelations, runGroupReviewEventRelations, repoSourcesRelations, repoImportsRelations, orgRelations, orgMemberRelations, githubInstallationGrantRelations, billingOrganizationRelations, billingOrganizationMemberRelations, billingOrganizationInvitationRelations, repoBenchmarkRelations, canonicalDatasetPublicationRelations, customBenchmarkRelations]});
 export type Schema = typeof schema;
 /** `keys` is the viewer's stored permission list (`users.permissions`); a client evaluating a query has none.

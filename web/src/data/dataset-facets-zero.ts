@@ -189,7 +189,9 @@ export function datasetFacetsFromZero(
   filters: DatasetFilters = {},
 ): DatasetFacets | undefined {
   if (snapshot.taxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version) return undefined;
-  if (snapshot.hasStaleMarks || snapshot.viewerOnlyMemberCount > 0) return undefined;
+  if (!snapshot.viewerOnlyReady || snapshot.hasStaleMarks || snapshot.hasViewerOnlyStaleMarks || snapshot.viewerOnlyMemberCount > 0) {
+    return undefined;
+  }
   const words = splitSearchWords(filters.q ?? "");
   const allowedDatasetIds = new Set<string>();
   for (const publication of snapshot.publications) {

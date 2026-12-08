@@ -1686,6 +1686,7 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         # publication commits; deleting a publication cascades to its pairs and counts.
         "benchmark_facet_counts",
         "benchmark_facet_pairs",
+        "benchmark_facet_viewer_only_counts",
         "campaigns",
         "cli_job_imports",
         "completed_rounds",
