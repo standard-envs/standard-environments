@@ -361,23 +361,24 @@ is, which only runs one more test. Since 2026-11-26 a test that names a changed 
 trailing slash (`services/api/src/ge_api/docs_seed/`, read whole by the guide checks in
 `docs-code.test.ts` and `docs-context.test.tsx`) is also selected. Those two tests also name the
 manifest `services/api/src/ge_api/docs_seed.json` by path, so a push that only lists a new guide runs
-them. `cli/tests/test_seed_guide_readers.py` fails when a web test names the manifest or a guide
-(from `docs_seed` on) and an edit to that file would not select it, as the Analyze board test did
-while it split the guide's path in two. It finds those tests with `git ls-files` (untracked files
-included) rather than the selector's own `web/src` and `web/scripts` scan, so a selector that stops
-scanning a folder fails it too, and it always counts those two guide tests as readers of the
-manifest and of every guide, so one that stops spelling the manifest or the `docs_seed/` folder
-out still fails it. A `SHARED_GUARD_INPUTS` row (`web/*.test.*`
-and `services/api/tests/test_*.py`) runs it whenever a web or API test changes, because no other
-suite names that test; the selector reads those rows for test files and OKF notes too, which no row
-matched before. Since 2026-11-27 it also fails when an API test that calls `load_seed_guides()` or
-names the manifest or a guide (from `docs_seed` on) is not selected by an edit to that file. A
-Python test outside `services/api/tests` that reads a guide is not checked, so a test edit in
-another package does not run the guard's `tools` shard (`test_ci_gate.py`). Before then, an
-edit to a guide alone ran none of its Python checks. The three tests that load every guide
-(`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the manifest and
-`docs_seed/*.json` (`GUIDE_FILES`). STA-107 deleted `test_credentials.py`, which spelled its
-guide's path whole, and `test_docs_seed.py`, whose row also matched `docs_seed/media/*`, so an
+them. The deleted `cli/tests/test_seed_guide_readers.py` guard checked that a web test naming the
+manifest or a guide (from `docs_seed` on) is selected by an edit to that file, and it caught the
+Analyze board test when it split the guide's path in two. It found readers with `git ls-files`
+(including untracked files), rather than the selector's own `web/src` and `web/scripts` scan, and
+counted the two guide tests as readers of the manifest and every guide. Its API checks also required
+selection of tests that name the manifest or a guide, or call `load_seed_guides()`. STA-662 deletes
+this 93-line file under Tests rule 9 after its warm mean measured 8.6 s/test; STA-490 owns restoring
+these web and API reader-selection checks as mocked tests under one second. Until then, these checks
+have no dedicated test. Before STA-662, a `SHARED_GUARD_INPUTS` row (`web/*.test.*` and
+`services/api/tests/test_*.py`) ran the guard whenever a web or API test changed; STA-662 removes
+that row with the guard, and STA-490 will restore the checks. The selector reads shared-guard rows
+for test files and OKF notes too, which no row matched before. A Python test outside
+`services/api/tests` that reads a guide is not covered by the
+deleted guard, so a test edit in another package does not run the guard's `tools` shard
+(`test_ci_gate.py`). Before then, an edit to a guide alone ran none of its Python checks. The three
+tests that load every guide (`GUIDE_READERS`) now run from one `SHARED_GUARD_INPUTS` row matching the
+manifest and `docs_seed/*.json` (`GUIDE_FILES`). STA-107 deleted `test_credentials.py`, which spelled
+its guide's path whole, and `test_docs_seed.py`, whose row also matched `docs_seed/media/*`, so an
 edit to a guide video or image now selects no test. A guard row selects its test but, as for source files, does not take
 the path off the hook's `no test surface` line. Only the file's own folder counts,
 not a folder above it, so `docs_seed/sub/x.json` would select a test naming `docs_seed/sub/` and not

@@ -142,12 +142,6 @@ SHARED_GUARD_INPUTS = {
     # A new revision is named by no test, and the head constant is written by hand.
     # The timeout guard reads every workflow, and no workflow change names it.
     "cli/tests/test_ci_timeout_guard.py": (".github/workflows/*",),
-    # Reads every web and API test for the seed files that test reads, so a new or
-    # edited reader, which no suite names, still runs the guard.
-    "cli/tests/test_seed_guide_readers.py": (
-        "web/*.test.*",
-        "services/api/tests/test_*.py",
-    ),
     # Reads every testpath for imports; a service test or `testpaths` edit runs it, and
     # a package or cli test edit does not, so it adds no worker lane to those.
     "services/worker/tests/test_suite_sibling_imports.py": (
