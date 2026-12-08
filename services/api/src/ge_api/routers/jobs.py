@@ -460,6 +460,7 @@ async def create_job(
             compaction=body.compaction,
             skill_overlay=skill_overlay,
             model_admission=admission,
+            team=body.team,
         )
     except SkillOverlayNotFound as exc:
         raise HTTPException(

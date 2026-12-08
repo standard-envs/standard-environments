@@ -391,3 +391,265 @@ def test_jobs_never_imports_the_sandbox_service() -> None:
         if isinstance(node, ast.ImportFrom) and node.module
     }
     assert "ge_api.services.sandbox" not in imported
+
+
+@pytest.mark.parametrize(
+    ("inner_harness", "expected_protocol", "expected_harbor_model"),
+    [
+        (
+            "codex",
+            "openai_compatible",
+            "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+        ),
+        (
+            "claude-code",
+            "anthropic_compatible",
+            "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        ),
+    ],
+)
+async def test_submit_task_job_accepts_team_agent_on_litellm_gateway(
+    inner_harness: str,
+    expected_protocol: str,
+    expected_harbor_model: str,
+) -> None:
+    """`submit_task_job` admits `team-agent` on `gateway=litellm` (codex & claude)."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.schemas import TeamLaunchConfig
+    from ge_api.services.jobs import submit_task_job
+    from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+    from ge_core.harbor.provider_support import KeyResolution, gateway_channel_for
+    from ge_core.models.agent_roster import (
+        HarnessRoutingClass,
+        HarnessRoutingMechanism,
+    )
+    from ge_core.ports.gateway_route import GatewayProtocol
+
+    model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    registry = HarnessRegistryView(
+        rows=(
+            HarnessRegistryRow(
+                name="codex",
+                classification=HarnessRoutingClass.SUBSCRIPTION_CLI,
+                routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
+                accepted_providers=("openai",),
+                model_name_separator="/",
+                credential_channel=KeyResolution.MODEL_CONNECTION,
+                source_sha256="a" * 64,
+                gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+                gateway_blocker=None,
+                gateway_smoke_proven=True,
+                gateway_smoke_model=model,
+                external_cli=True,
+                gateway_channel=gateway_channel_for("codex"),
+            ),
+            HarnessRegistryRow(
+                name="claude-code",
+                classification=HarnessRoutingClass.SUBSCRIPTION_CLI,
+                routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
+                accepted_providers=("anthropic",),
+                model_name_separator="/",
+                credential_channel=KeyResolution.MODEL_CONNECTION,
+                source_sha256="b" * 64,
+                gateway_protocol=GatewayProtocol.ANTHROPIC_COMPATIBLE,
+                gateway_blocker=None,
+                gateway_smoke_proven=True,
+                gateway_smoke_model=model,
+                external_cli=True,
+                gateway_channel=gateway_channel_for("claude-code"),
+            ),
+        ),
+        freshness="fresh",
+        generated_at=datetime.now(UTC),
+    )
+    added: list[object] = []
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        scalar=AsyncMock(return_value=None),
+        scalars=AsyncMock(return_value=[]),
+        execute=AsyncMock(return_value=SimpleNamespace()),
+        add=added.append,
+        flush=AsyncMock(return_value=None),
+    )
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:" + "a" * 64,
+        digest="sha256:" + "b" * 64,
+        org="dev-admin",
+    )
+    job = await submit_task_job(
+        session,  # type: ignore[arg-type]
+        task,  # type: ignore[arg-type]
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=10.0)),
+        model_catalogs=(),
+        agents=["team-agent"],
+        models=[model],
+        platform_gateway=_RecordingGatewayRouteLifecycle(),  # type: ignore[arg-type]
+        harness_registry=registry,
+        agent_options={"harness": inner_harness, "orchestration": "fixed"},
+        team=TeamLaunchConfig(
+            n_agents=2,
+            budget_usd=1.25,
+            agent_budget_usd=0.5,
+            hub_cpus=2,
+            hub_memory_mb=4096,
+        ),
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        may_spend_owner_keys=True,
+    )
+
+    assert job.estimated_usd >= 1.25
+    assert job.harbor_job_config["agents"] == [
+        {
+            "name": "team-agent",
+            "model_name": expected_harbor_model,
+            "kwargs": {"harness": inner_harness, "orchestration": "fixed"},
+        }
+    ]
+    assert job.harbor_job_config["environment"]["kwargs"] == {
+        "n_agents": 2,
+        "budget_usd": 1.25,
+        "agent_budget_usd": 0.5,
+        "hub_cpus": 2,
+        "hub_memory_mb": 4096,
+    }
+    assert job.gateway_route is not None
+    assert job.gateway_route.model == model
+    assert job.gateway_route.protocol == expected_protocol
+
+
+async def test_submit_task_job_team_budget_scales_and_clears_compaction() -> None:
+    """`team.budget_usd` scales by `n_attempts` and clears gateway compaction."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.schemas import TeamLaunchConfig
+    from ge_api.services.jobs import _platform_gateway_intent, submit_task_job
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+    from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+    from ge_core.harbor.provider_support import KeyResolution, gateway_channel_for
+    from ge_core.models.agent_roster import (
+        HarnessRoutingClass,
+        HarnessRoutingMechanism,
+    )
+    from ge_core.ports.gateway_route import GatewayProtocol
+
+    now = datetime.now(UTC)
+    registry = HarnessRegistryView(
+        rows=(
+            HarnessRegistryRow(
+                name="codex",
+                classification=HarnessRoutingClass.SUBSCRIPTION_CLI,
+                routing_mechanism=HarnessRoutingMechanism.EXTERNAL_CLI,
+                accepted_providers=("openai",),
+                model_name_separator="/",
+                credential_channel=KeyResolution.MODEL_CONNECTION,
+                source_sha256="a" * 64,
+                gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+                gateway_blocker=None,
+                gateway_smoke_proven=True,
+                gateway_smoke_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+                self_hosted_smoke_proven=True,
+                external_cli=True,
+                gateway_channel=gateway_channel_for("codex"),
+            ),
+        ),
+        freshness="fresh",
+        generated_at=now,
+    )
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    intent = _platform_gateway_intent(
+        lifecycle,  # type: ignore[arg-type]
+        registry=registry,
+        targets=(),
+        agents=["team-agent"],
+        models=["sh-1234abcd-demo-model"],
+        submitted_by="dev-contributor",
+        credential_id=None,
+        litellm_key=None,
+        self_hosted={
+            "sh-1234abcd-demo-model": SimpleNamespace(
+                requires_quantization=False,
+                copied_over_budget=False,
+                has_lanes=True,
+                worker_loadable=True,
+                endpoint_label="gpu-1",
+                quantization="fp16",
+                context_length=131072,
+                load_settings=None,
+                parallel_slots=1,
+                supports_reasoning=False,
+                default_reasoning_effort=None,
+                model_id="demo/model",
+                sampling=None,
+            )
+        },
+        agent_options={"harness": "codex"},
+    )
+    assert intent is not None
+    assert intent.compaction == ()
+
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=None),
+        scalar=AsyncMock(return_value=None),
+        scalars=AsyncMock(return_value=[]),
+        execute=AsyncMock(return_value=SimpleNamespace()),
+        add=lambda _obj: None,
+        flush=AsyncMock(return_value=None),
+    )
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:" + "a" * 64,
+        digest="sha256:" + "b" * 64,
+        org="dev-admin",
+    )
+    job = await submit_task_job(
+        session,  # type: ignore[arg-type]
+        task,  # type: ignore[arg-type]
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=100.0)),
+        model_catalogs=(),
+        agents=["team-agent"],
+        models=["openrouter/inclusionai/ling-3.0-flash-fin:free"],
+        n_attempts=3,
+        platform_gateway=lifecycle,  # type: ignore[arg-type]
+        harness_registry=registry,
+        agent_options={"harness": "codex"},
+        team=TeamLaunchConfig(n_agents=2, budget_usd=10.0),
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        may_spend_owner_keys=True,
+    )
+    assert job.estimated_usd >= 30.0
+    assert "gateway_compaction" not in job.harbor_job_config
+
+    # Omitting team.budget_usd still reserves upstream's $5/trial default at submit,
+    # including when duplicate `team-agent` entries multiply `trial_count`.
+    from ge_core.ports.meter import SpendRefused
+
+    for dup_agents, attempts in (
+        (["team-agent"], 2),
+        (["team-agent", "team-agent"], 1),
+    ):
+        with pytest.raises(SpendRefused):
+            await submit_task_job(
+                session,  # type: ignore[arg-type]
+                task,  # type: ignore[arg-type]
+                meter=NoopCostMeter(MeterSettings(default_max_job_usd=8.0)),
+                model_catalogs=(),
+                agents=dup_agents,
+                models=["openrouter/inclusionai/ling-3.0-flash-fin:free"],
+                n_attempts=attempts,
+                platform_gateway=lifecycle,  # type: ignore[arg-type]
+                harness_registry=registry,
+                submitted_by="dev-contributor",
+                environment="gcpbatch",
+                may_spend_owner_keys=True,
+            )

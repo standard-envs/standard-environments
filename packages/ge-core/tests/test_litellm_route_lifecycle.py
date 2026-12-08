@@ -935,3 +935,103 @@ def test_a_login_registration_refuses_a_negative_price() -> None:
             input_cost_per_token=-1.0,
             output_cost_per_token=0.0,
         )
+
+
+@pytest.mark.parametrize(
+    ("model", "deployment_alias", "aliases", "expected_models", "expected_aliases"),
+    [
+        (
+            "openrouter/inclusionai/ling-3.0-flash-fin:free",
+            None,
+            {
+                "ling-3.0-flash-fin:free": (
+                    "openrouter/inclusionai/ling-3.0-flash-fin:free"
+                )
+            },
+            [
+                "openrouter/inclusionai/ling-3.0-flash-fin:free",
+                "ling-3.0-flash-fin:free",
+            ],
+            {
+                "ling-3.0-flash-fin:free": (
+                    "openrouter/inclusionai/ling-3.0-flash-fin:free"
+                )
+            },
+        ),
+        (
+            REAL_MODEL,
+            LOGIN_ENTRY,
+            {"gpt-4.1-nano": LOGIN_ENTRY},
+            [REAL_MODEL, "gpt-4.1-nano"],
+            {REAL_MODEL: LOGIN_ENTRY, "gpt-4.1-nano": LOGIN_ENTRY},
+        ),
+    ],
+)
+async def test_prepare_forwards_team_short_model_alias_and_allowlist(
+    tmp_path: Path,
+    model: str,
+    deployment_alias: str | None,
+    aliases: dict[str, str],
+    expected_models: list[str],
+    expected_aliases: dict[str, str],
+) -> None:
+    """Team routes alias `short_model` onto the admitted model in `/key/generate`."""
+    generate_payloads: list[dict[str, object]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record `/key/generate` payloads and answer stub LiteLLM responses."""
+        if request.url.path == "/key/list":
+            return key_list(KEY_ALIAS)
+        if request.url.path == "/key/generate":
+            generate_payloads.append(json.loads(request.read()))
+            return httpx.Response(
+                200, json={"key": "sk-team-secret", "token_id": "tok-team-1"}
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.prepare(
+            GatewayRouteRequest(
+                job_id=JOB_ID,
+                user_id="contributor-7",
+                model=model,
+                deployment_alias=deployment_alias,
+                aliases=aliases,
+            )
+        )
+
+    assert len(generate_payloads) == 1
+    assert generate_payloads[0]["models"] == expected_models
+    assert generate_payloads[0]["aliases"] == expected_aliases
+
+
+@pytest.mark.parametrize(
+    "reserved",
+    ["all-proxy-models", "ALL-TEAM-MODELS", "no-default-models", "*"],
+)
+async def test_reserved_litellm_wildcards_are_rejected_as_route_aliases(
+    reserved: str,
+) -> None:
+    """Reserved LiteLLM wildcard names cannot enter scoped virtual-key models."""
+    with pytest.raises(ValueError, match="reserved LiteLLM wildcard"):
+        GatewayRouteRequest(
+            job_id=JOB_ID,
+            user_id="contributor-7",
+            model=f"self-hosted/{reserved}",
+            aliases={reserved: f"self-hosted/{reserved}"},
+        )
+    proxy = LiteLlmProxyClient(base_url="https://gateway.test", master_key="sk-master")
+    with pytest.raises(ValueError, match="reserved model"):
+        await proxy.mint_scoped_key(
+            alias=KEY_ALIAS,
+            models=("self-hosted/model", reserved),
+            max_budget_usd=None,
+            duration="1h",
+            metadata={"job_id": str(JOB_ID)},
+        )

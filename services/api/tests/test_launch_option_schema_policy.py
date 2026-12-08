@@ -61,3 +61,69 @@ def test_gateway_schema_follows_registered_option_names(schema, monkeypatch):
     if schema is JobSubmitRequest:
         body["task_id"] = uuid4()
     schema.model_validate(body)
+
+
+def test_job_submit_request_accepts_team_agent_and_team_config() -> None:
+    """`JobSubmitRequest` admits `team-agent` options and `team` sizing without caps."""
+    req = JobSubmitRequest.model_validate(
+        {
+            "task_id": uuid4(),
+            "agents": ["team-agent"],
+            "gateway": "litellm",
+            "models": ["openrouter/inclusionai/ling-3.0-flash-fin:free"],
+            "agent_options": {"harness": "codex", "orchestration": "fixed"},
+            "team": {
+                "n_agents": 16,
+                "budget_usd": 0.10,
+                "agent_budget_usd": 0.25,
+                "hub_cpus": 64,
+                "hub_memory_mb": 262144,
+            },
+            "sandbox": {"provider": "gcpbatch"},
+        }
+    )
+    assert req.team is not None
+    assert req.team.n_agents == 16
+    assert req.team.budget_usd == 0.10
+    assert req.team.agent_budget_usd == 0.25
+    assert req.team.hub_cpus == 64
+    assert req.team.hub_memory_mb == 262144
+
+
+def test_job_submit_request_rejects_invalid_team_config() -> None:
+    """`team` requires `team-agent` and valid positive bounds."""
+    with pytest.raises(ValidationError, match="team"):
+        JobSubmitRequest.model_validate(
+            {
+                "task_id": uuid4(),
+                "agents": ["codex"],
+                "team": {"n_agents": 2},
+            }
+        )
+    for bad_team in (
+        {"n_agents": 0},
+        {"budget_usd": 0},
+        {"agent_budget_usd": -1},
+        {"hub_cpus": 0},
+        {"hub_memory_mb": 256},
+    ):
+        with pytest.raises(ValidationError):
+            JobSubmitRequest.model_validate(
+                {
+                    "task_id": uuid4(),
+                    "agents": ["team-agent"],
+                    "team": bad_team,
+                }
+            )
+    with pytest.raises(
+        ValidationError, match="gateway routes accept registered options only"
+    ):
+        RunGroupLaunchRequest.model_validate(
+            {
+                "agents": ["team-agent"],
+                "models": ["openrouter/openai/gpt-5.4"],
+                "gateway": "litellm",
+                "agent_options": {"harness": "codex"},
+                "sandbox": {"provider": "gcpbatch"},
+            }
+        )

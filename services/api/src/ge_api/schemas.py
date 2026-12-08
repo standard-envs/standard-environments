@@ -76,6 +76,11 @@ from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
+from ge_core.harbor.team_environment import (
+    DEFAULT_TEAM_AGENTS,
+    TEAM_AGENT_ADMITTED_KWARGS,
+    TEAM_AGENT_NAME,
+)
 from ge_core.human_review import MachineResultRole
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -848,6 +853,32 @@ class SandboxSelection(BaseModel):
         return out
 
 
+class TeamLaunchConfig(BaseModel):
+    """Per-job team runner sizing and hub proxy dollar caps (`TeamEnvironment`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n_agents: int = Field(default=DEFAULT_TEAM_AGENTS, ge=1)
+    budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    agent_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    hub_cpus: int | None = Field(default=None, ge=1)
+    # Upstream minimum in `multi_agent_harness/harbor/environment.py:236`.
+    hub_memory_mb: int | None = Field(default=None, ge=512)
+
+    def as_env_kwargs(self) -> dict[str, Any]:
+        """Return non-null `TeamEnvironment` kwargs for `harbor_job_config`."""
+        out: dict[str, Any] = {"n_agents": self.n_agents}
+        if self.budget_usd is not None:
+            out["budget_usd"] = self.budget_usd
+        if self.agent_budget_usd is not None:
+            out["agent_budget_usd"] = self.agent_budget_usd
+        if self.hub_cpus is not None:
+            out["hub_cpus"] = self.hub_cpus
+        if self.hub_memory_mb is not None:
+            out["hub_memory_mb"] = self.hub_memory_mb
+        return out
+
+
 class JobSubmitRequest(BaseModel):
     """Ask for one Harbor run against one stored task version (SPEC 8.7).
 
@@ -909,6 +940,8 @@ class JobSubmitRequest(BaseModel):
     sandbox: SandboxSelection | None = None
     #: Skill folders every agent runs with in place of the task image's own.
     skill_overlay_id: UUID | None = None
+    #: Team runner sizing and hub proxy dollar caps (`agents=["team-agent"]` only).
+    team: TeamLaunchConfig | None = None
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
@@ -930,6 +963,8 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
+        if self.team is not None and self.agents != [TEAM_AGENT_NAME]:
+            raise ValueError("team options apply only to agents=['team-agent']")
         require_valid_launch_options(self)
         return self
 
@@ -1400,17 +1435,17 @@ def require_valid_launch_options(
     request: JobSubmitRequest | RunGroupLaunchRequest,
 ) -> None:
     """Apply one route and target-selection policy to both launch request kinds."""
+    gateway_allowed = {
+        name for name, providers in GATEWAY_OPTION_PROVIDERS.items() if providers
+    }
+    if isinstance(request, JobSubmitRequest) and request.agents == [TEAM_AGENT_NAME]:
+        gateway_allowed |= TEAM_AGENT_ADMITTED_KWARGS
     if (request.model_effort is not None or request.agent_options) and (
         (
             request.gateway is not None
             and (
                 request.model_effort is not None
-                or set(request.agent_options)
-                - {
-                    name
-                    for name, providers in GATEWAY_OPTION_PROVIDERS.items()
-                    if providers
-                }
+                or set(request.agent_options) - gateway_allowed
             )
         )
         or (

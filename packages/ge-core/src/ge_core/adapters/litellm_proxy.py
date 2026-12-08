@@ -27,7 +27,12 @@ from ge_core.models.platform_gateway_providers import (
     PlatformGatewayProvider,
 )
 from ge_core.models.sampling import SamplingValues, gateway_defaults
-from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage, ProviderUsage
+from ge_core.ports.gateway_route import (
+    RESERVED_LITELLM_MODEL_ALIASES,
+    GatewayRuntime,
+    GatewayUsage,
+    ProviderUsage,
+)
 from ge_core.ports.model_gateway import (
     CatalogModel,
     CatalogUnavailableReason,
@@ -332,6 +337,8 @@ def _provider_usage(rows: Sequence[Mapping[str, Any]]) -> tuple[ProviderUsage, .
 
 
 class LiteLlmProxyClient:
+    """Async client for the LiteLLM proxy control plane and virtual-key APIs."""
+
     def __init__(
         self,
         *,
@@ -361,6 +368,7 @@ class LiteLlmProxyClient:
         return response.status_code == 200
 
     async def mint_virtual_key(self, request: VirtualKeyRequest) -> VirtualKeyGrant:
+        """Mint one job-scoped virtual key for `request.model` and its aliases."""
         alias = f"ge-job-{request.job_id}"
         if request.trial_id is not None:
             alias += f"-trial-{request.trial_id}"
@@ -369,7 +377,7 @@ class LiteLlmProxyClient:
             metadata["trial_id"] = str(request.trial_id)
         return await self.mint_scoped_key(
             alias=alias,
-            models=(request.model,),
+            models=(request.model, *request.aliases.keys()),
             max_budget_usd=None,
             duration=request.duration,
             metadata=metadata,
@@ -390,6 +398,11 @@ class LiteLlmProxyClient:
     ) -> VirtualKeyGrant:
         """Create a key limited to `models`, its text `key` or else LiteLLM's choice.
         A `blocked` key refuses every call until `unblock_virtual_key`."""
+        for model_name in models:
+            if model_name.strip().lower() in RESERVED_LITELLM_MODEL_ALIASES:
+                raise ValueError(
+                    f"scoped virtual key cannot allow reserved model {model_name!r}"
+                )
         payload: dict[str, Any] = {
             "key_alias": alias,
             "models": list(dict.fromkeys(models)),

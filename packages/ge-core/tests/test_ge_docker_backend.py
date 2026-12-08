@@ -691,15 +691,33 @@ def test_team_environment_helpers_and_delegation(
         "backend": "ge-docker",
         "hub_size_at": "start",
     }
-    assert admit_team_agent_kwargs({"harness": "codex", "orchestration": "lead"}) == {
+    assert admit_team_agent_kwargs(
+        {
+            "harness": "codex",
+            "orchestration": "lead",
+            "agent_names": "alice,bob",
+            "max_turns": 20,
+        }
+    ) == {
         "harness": "codex",
         "orchestration": "lead",
+        "agent_names": "alice,bob",
+        "max_turns": 20,
     }
     with pytest.raises(ValueError, match="not admitted"):
         admit_team_agent_kwargs({"unknown_flag": "x"})
     for bad_orch in ("../evil.py", "local.py", "/abs/path.py"):
         with pytest.raises(ValueError, match="bundled strategy"):
             admit_team_agent_kwargs({"orchestration": bad_orch})
+    for bad_harness in ("antigravity", "", 123, True):
+        with pytest.raises(ValueError, match="harness"):
+            admit_team_agent_kwargs({"harness": bad_harness})
+    for bad_names in (1, "", "  ", "alice,", ",bob", True):
+        with pytest.raises(ValueError, match="agent_names"):
+            admit_team_agent_kwargs({"agent_names": bad_names})
+    for bad_turns in (-1, 0, True, "5", 1.5):
+        with pytest.raises(ValueError, match="max_turns"):
+            admit_team_agent_kwargs({"max_turns": bad_turns})
 
 
 def test_failed_hub_attach_detaches_and_removes_link_network(

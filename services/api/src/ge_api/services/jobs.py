@@ -74,7 +74,12 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
-from ge_api.schemas import JobSubmitRequest, JudgeSelectorsRead, RunGroupLaunchRequest
+from ge_api.schemas import (
+    JobSubmitRequest,
+    JudgeSelectorsRead,
+    RunGroupLaunchRequest,
+    TeamLaunchConfig,
+)
 from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
     ContinuationPlan,
@@ -189,6 +194,12 @@ from ge_core.harbor.regrade_policy import (
     source_agent_refusal,
 )
 from ge_core.harbor.sampling_kwargs import run_sampling_kwargs
+from ge_core.harbor.team_environment import (
+    DEFAULT_TEAM_BUDGET_USD,
+    TEAM_AGENT_NAME,
+    admit_team_agent_kwargs,
+    team_inner_harness,
+)
 from ge_core.lanes import RUNNER_IMAGE_LANES
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
@@ -928,6 +939,24 @@ async def _with_catalog_reasoning(
     )
 
 
+def _is_team_agents(agents: Sequence[str]) -> bool:
+    """Whether *agents* names `team-agent` exclusively (including duplicates)."""
+    return bool(agents) and set(agents) == {TEAM_AGENT_NAME}
+
+
+def _gateway_harnesses(
+    agents: Sequence[str],
+    targets: Sequence[ModelTarget],
+    agent_options: Mapping[str, Any] | None = None,
+) -> tuple[str, ...]:
+    """Resolve harnesses for gateway route planning (inner harness for `team-agent`)."""
+    if targets:
+        return tuple(dict.fromkeys(target.harness for target in targets))
+    if _is_team_agents(agents):
+        return (team_inner_harness({"kwargs": agent_options or {}}),)
+    return tuple(dict.fromkeys(agents))
+
+
 def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
@@ -942,6 +971,7 @@ def _platform_gateway_intent(
     judge_selector: str | None = None,
     judge_credential_id: UUID | None = None,
     compaction: Mapping[str, bool] | None = None,
+    agent_options: Mapping[str, Any] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Validate explicit platform routing and bind its durable intent."""
     if lifecycle is None:
@@ -984,9 +1014,7 @@ def _platform_gateway_intent(
             "one platform gateway job must use one exact provider model"
         )
     model = next(iter(requested))
-    harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
-        dict.fromkeys(agents)
-    )
+    harnesses = _gateway_harnesses(agents, targets, agent_options)
     if any(harness in ZERO_COST_NATIVE_AGENTS for harness in harnesses):
         raise JobSubmissionRefused(
             "zero-cost harnesses do not use the platform model gateway"
@@ -1065,7 +1093,9 @@ def _platform_gateway_intent(
         # setting lands on 90% of the window the route froze. A name this launch does
         # not run is not refused: on is the default, so a stray key switches nothing
         # off, and a new refusal needs the owner's yes (review, 2026-10-07).
-        compaction=tuple(
+        compaction=()
+        if _is_team_agents(agents)
+        else tuple(
             sorted(
                 harness
                 for harness in set(harnesses)
@@ -1259,6 +1289,7 @@ async def _litellm_byok_intent(
     judge_credential_id: UUID | None,
     admission: ModelAdmission | None = None,
     replay_route: JobGatewayRoute | None = None,
+    agent_options: Mapping[str, Any] | None = None,
 ) -> PlatformGatewayIntent | None:
     """Freeze a user-funded route on the credential's own-key row (460): priced by
     its listing, else the row, else OpenRouter's price for the same model."""
@@ -1298,9 +1329,7 @@ async def _litellm_byok_intent(
     prefix = f"{row.harbor_model_prefix}/"
     model_id = named_model.removeprefix(prefix)
     upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
-    harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
-        dict.fromkeys(agents)
-    )
+    harnesses = _gateway_harnesses(agents, targets, agent_options)
     canonical_model = f"{prefix}{model_id}"
     try:
         proof = registry.platform_litellm_plan(harnesses, canonical_model)
@@ -3930,6 +3959,13 @@ def launch_option_kwargs(
     if admission is not LaunchOptionAdmission.CURRENT and catalog_models:
         raise ValueError("only the current-catalog admission carries catalog_models")
     options: dict[str, Any] = dict(agent_options)
+    if agent == TEAM_AGENT_NAME:
+        if model_effort is not None:
+            raise JobSubmissionRefused(f"{agent} does not accept a model effort")
+        try:
+            return admit_team_agent_kwargs(options)
+        except ValueError as exc:
+            raise JobSubmissionRefused(str(exc)) from exc
     if model_effort is not None:
         if row is None or row.effort_agent_kwarg is None:
             raise JobSubmissionRefused(f"{agent} does not accept a model effort")
@@ -4484,6 +4520,7 @@ def task_job_config(
     continuation: ContinuationPlan | None = None,
     model_sampling: SamplingValues | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
+    team_environment_kwargs: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -4559,6 +4596,8 @@ def task_job_config(
         }
     if continuation is not None and (record := continuation.record()) is not None:
         config[CONTINUATION_CONFIG_KEY] = record
+    if team_environment_kwargs:
+        config["environment"] = {"kwargs": dict(team_environment_kwargs)}
     return config
 
 
@@ -4673,6 +4712,7 @@ async def submit_task_job(
     task_continuation: TaskContinuation | None = None,
     compaction: Mapping[str, bool] | None = None,
     skill_overlay: Mapping[str, Any] | None = None,
+    team: TeamLaunchConfig | None = None,
     flush: bool = True,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
@@ -4827,6 +4867,7 @@ async def submit_task_job(
                 replay_route=(
                     replay_active.gateway_route if replay_active is not None else None
                 ),
+                agent_options=agent_options,
             )
         except JobSubmissionRefused:
             if not redirected:
@@ -4887,6 +4928,7 @@ async def submit_task_job(
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
             compaction=compaction,
+            agent_options=agent_options,
         )
     if (
         not may_spend_owner_keys
@@ -4933,6 +4975,15 @@ async def submit_task_job(
         trial_count=trial_count,
         judge_selector=judge_selector,
     )
+    if _is_team_agents(effective_agents):
+        per_trial_budget = (
+            team.budget_usd
+            if team is not None and team.budget_usd is not None
+            else DEFAULT_TEAM_BUDGET_USD
+        )
+        team_budget_total = per_trial_budget * trial_count
+        base_estimated_usd = max(base_estimated_usd, team_budget_total)
+        estimated_usd = max(estimated_usd, team_budget_total + additional_estimated_usd)
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
@@ -5054,7 +5105,7 @@ async def submit_task_job(
         )
         served_models = served_row.models if served_row is not None else ()
         gateway_provider = None
-        if gateway_model is not None:
+        if gateway_model is not None and effective_agents[0] != TEAM_AGENT_NAME:
             gateway_provider, _, _ = gateway_model.partition("/")
             served_models = await gateway_option_models(
                 catalogs,
@@ -5253,6 +5304,7 @@ async def submit_task_job(
             judge_credential_id=judge_credential_id,
             admission=model_admission,
             replay_route=active.gateway_route if active is not None else None,
+            agent_options=agent_options,
         )
         assert gateway_intent is not None
         gateway_model = gateway_intent.plan.gateway_model
@@ -5283,6 +5335,7 @@ async def submit_task_job(
     except HarnessVersionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     launched_agents = effective_agents if gateway_model is not None else agents
+    is_team_launch = _is_team_agents(launched_agents)
     config = task_job_config(
         task,
         agents=launched_agents,
@@ -5291,11 +5344,15 @@ async def submit_task_job(
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
         # Frozen only for an agent the route applies compaction to; off sends nothing.
-        gateway_compaction={
-            harness: setting
-            for harness in (gateway_intent.compaction if gateway_intent else ())
-            if (setting := compaction_setting_for(harness)) is not None
-        },
+        gateway_compaction=(
+            {}
+            if is_team_launch
+            else {
+                harness: setting
+                for harness in (gateway_intent.compaction if gateway_intent else ())
+                if (setting := compaction_setting_for(harness)) is not None
+            }
+        ),
         agent_kwargs=agent_kwargs,
         model_sampling=gateway_intent.model_sampling if gateway_intent else None,
         harness_versions=harness_versions,
@@ -5305,6 +5362,9 @@ async def submit_task_job(
             [target.harness for target in normalized_targets] or launched_agents,
         ),
         skill_overlay=skill_overlay,
+        team_environment_kwargs=(
+            team.as_env_kwargs() if team is not None and is_team_launch else None
+        ),
     )
     # Review finding declined: Harbor's JobConfig ignores extra fields; the worker
     # reads this submit-time duration before passing the config to either runner.
@@ -5324,7 +5384,17 @@ async def submit_task_job(
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:
-        config["environment"] = source
+        existing_env = config.get("environment")
+        if isinstance(existing_env, dict) and isinstance(
+            existing_env.get("kwargs"), dict
+        ):
+            config["environment"] = {
+                **existing_env,
+                **source,
+                "kwargs": {**existing_env["kwargs"], **source["kwargs"]},
+            }
+        else:
+            config["environment"] = source
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,

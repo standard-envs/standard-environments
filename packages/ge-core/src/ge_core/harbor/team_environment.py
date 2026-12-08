@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import re
 from collections.abc import Mapping
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
 from harbor.environments.base import BaseEnvironment
 from harbor.environments.capabilities import EnvironmentResourceCapabilities
 
-#: Source-build and frozen-image kwargs forwarded by `LocalHarborRunner`.
+#: Source-build, frozen-image, and gateway-file kwargs forwarded by `LocalHarborRunner`.
 _SOURCE_BUILD_KWARGS = frozenset(
     {
         "frozen_images",
@@ -21,8 +24,22 @@ _SOURCE_BUILD_KWARGS = frozenset(
         "source_build_registry_hosts",
         "source_build_gcp_registry_host",
         "source_build_registry_token_path",
+        "ge_gateway_file",
     }
 )
+#: Private `0600` file carrying hub-only `GatewayRuntime` into `GeTeamEnvironment`.
+GE_GATEWAY_FILE_KWARG = "ge_gateway_file"
+#: Default inner harness when `team-agent` omits `kwargs.harness` (`agent.py:382`).
+DEFAULT_TEAM_HARNESS = "codex"
+#: Inner harnesses supported on GE's OpenAI/Anthropic gateway (`provider_support.py`).
+TEAM_ADMITTED_HARNESSES = frozenset({"codex", "claude-code"})
+#: Upstream `TeamEnvironment` default per-trial proxy cap (`environment.py:207`).
+DEFAULT_TEAM_BUDGET_USD = 5.0
+#: Coroutine-scoped hub gateway keys for `upstream.resolve` (zero `os.environ` writes).
+_GATEWAY_ENV_CTX: ContextVar[dict[str, str] | None] = ContextVar(
+    "_ge_team_gateway_env", default=None
+)
+_PROXY_KEY_VARS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")
 
 #: Registered `bespokelabs-sandbox` backend name for GE's isolated Docker runner.
 GE_DOCKER_BACKEND_NAME = "ge-docker"
@@ -94,14 +111,111 @@ def admit_team_agent_kwargs(kwargs: Mapping[str, Any]) -> dict[str, Any]:
     for key, value in kwargs.items():
         if key not in TEAM_AGENT_ADMITTED_KWARGS:
             raise ValueError(f"team-agent launch option {key!r} is not admitted")
-        if key == "orchestration" and (
-            not isinstance(value, str) or not _BUNDLED_STRATEGY_RE.fullmatch(value)
+        if key == "harness":
+            if not isinstance(value, str) or value not in TEAM_ADMITTED_HARNESSES:
+                allowed = ", ".join(sorted(TEAM_ADMITTED_HARNESSES))
+                raise ValueError(f"team-agent harness must be one of: {allowed}")
+        elif key == "orchestration":
+            if not isinstance(value, str) or not _BUNDLED_STRATEGY_RE.fullmatch(value):
+                raise ValueError(
+                    "team-agent orchestration must name a bundled strategy, not a path"
+                )
+        elif key == "agent_names":
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or not all(part.strip() for part in value.split(","))
+            ):
+                raise ValueError(
+                    "team-agent agent_names must be a non-empty comma-separated string"
+                )
+        elif key == "max_turns" and (
+            not isinstance(value, int) or isinstance(value, bool) or value < 1
         ):
-            raise ValueError(
-                "team-agent orchestration must name a bundled strategy, not a path"
-            )
+            raise ValueError("team-agent max_turns must be a positive integer")
         admitted[key] = value
     return admitted
+
+
+def team_inner_harness(agent_entry: Mapping[str, Any] | None) -> str:
+    """Return the inner CLI harness for a `team-agent` entry (default `codex`)."""
+    if isinstance(agent_entry, Mapping):
+        kwargs = agent_entry.get("kwargs")
+        if isinstance(kwargs, Mapping):
+            harness = kwargs.get("harness")
+            if isinstance(harness, str) and harness.strip():
+                return harness.strip()
+    return DEFAULT_TEAM_HARNESS
+
+
+def _read_gateway_file(raw_path: str) -> dict[str, Any]:
+    """Read a hub-only gateway JSON file via `O_NOFOLLOW` without unlinking.
+
+    Harbor constructs one environment per trial, so `discard_secrets` wipes it.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(Path(raw_path), flags)
+    try:
+        handle = os.fdopen(fd, "r", encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        data = json.load(handle)
+    if not isinstance(data, dict):
+        raise ValueError("team gateway file payload must be a JSON object")
+    return data
+
+
+def _install_upstream_resolve_hook() -> None:
+    """Wrap `multi_agent_harness.harbor.upstream.resolve` with `_GATEWAY_ENV_CTX`."""
+    import multi_agent_harness.harbor.upstream as upstream_mod
+
+    if getattr(upstream_mod, "_ge_resolve_hooked", False):
+        return
+    orig_resolve = upstream_mod.resolve
+
+    def _ge_resolve(
+        mode: str, environ: Any, session_id: str, harness: Any = None
+    ) -> Any:
+        """Supply GE hub-only gateway keys from `_GATEWAY_ENV_CTX` when active."""
+        ctx_env = _GATEWAY_ENV_CTX.get()
+        if ctx_env is not None:
+            return orig_resolve(mode, ctx_env, session_id, harness=harness)
+        return orig_resolve(mode, environ, session_id, harness=harness)
+
+    upstream_mod.resolve = _ge_resolve
+    upstream_mod._ge_resolve_hooked = True
+
+
+def _merged_proxy_pricing(
+    model: str | None, pricing: Mapping[str, float]
+) -> dict[str, Any]:
+    """Overlay GE's admitted model pricing onto upstream `proxy/pricing.json`."""
+    from multi_agent_harness.proxy.metering import Pricing
+
+    base_table = Pricing.load().table
+    merged: dict[str, Any] = {
+        k: (dict(v) if isinstance(v, Mapping) else v) for k, v in base_table.items()
+    }
+    entry = {str(k): float(v) for k, v in pricing.items()}
+    names = [model] if model else []
+    if model and "/" in model:
+        short = model.split("/")[-1]
+        if short and short not in names:
+            names.append(short)
+    is_free_route = entry.get("input") == 0.0 and entry.get("output") == 0.0
+    for provider in ("openai", "anthropic", "gemini"):
+        bucket = dict(merged.get(provider) or {})
+        for name in names:
+            existing = bucket.get(name)
+            if isinstance(existing, Mapping) and not is_free_route:
+                # Preserve upstream-only tiers (e.g. cache_write_1h, long_context).
+                bucket[name] = {**existing, **entry}
+            else:
+                bucket[name] = dict(entry)
+        merged[provider] = bucket
+    return merged
 
 
 def team_environment_kwargs(env_kwargs: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -179,7 +293,51 @@ def _source_aware_env_class(
                 "source_build_registry_token_path", None
             )
             self._ge_source_builder: Any = None
+            raw_gateway_file = kwargs.pop(GE_GATEWAY_FILE_KWARG, None)
+            self._ge_gateway_key: str | None = None
+            self._ge_gateway_model: str | None = None
+            self._ge_gateway_pricing: dict[str, float] | None = None
+            if unwrap_team_policies and raw_gateway_file:
+                gw = _read_gateway_file(str(raw_gateway_file))
+                key = gw.get("key")
+                base_url = gw.get("base_url")
+                if (
+                    not isinstance(key, str)
+                    or not key
+                    or not isinstance(base_url, str)
+                    or not base_url
+                ):
+                    raise ValueError("team gateway file missing key or base_url")
+                self._ge_gateway_key = key
+                model = gw.get("model")
+                self._ge_gateway_model = (
+                    str(model) if isinstance(model, str) and model else None
+                )
+                raw_pricing = gw.get("model_pricing")
+                if isinstance(raw_pricing, Mapping) and raw_pricing:
+                    self._ge_gateway_pricing = {
+                        str(k): float(v) for k, v in raw_pricing.items()
+                    }
+                kwargs["model_upstream"] = base_url
+                if gw.get("budget_usd") is not None:
+                    kwargs["budget_usd"] = float(gw["budget_usd"])
+                if gw.get("agent_budget_usd") is not None:
+                    kwargs["agent_budget_usd"] = float(gw["agent_budget_usd"])
             super().__init__(*args, **kwargs)
+
+        async def _start_with_gateway_ctx(self, force_build: bool) -> None:
+            """Run `super().start` under `_GATEWAY_ENV_CTX` when a hub key is held."""
+            if not self._ge_gateway_key:
+                await super().start(force_build=force_build)
+                return
+            _install_upstream_resolve_hook()
+            token = _GATEWAY_ENV_CTX.set(
+                dict.fromkeys(_PROXY_KEY_VARS, self._ge_gateway_key)
+            )
+            try:
+                await super().start(force_build=force_build)
+            finally:
+                _GATEWAY_ENV_CTX.reset(token)
 
         async def start(self, force_build: bool) -> None:
             """Build `on_demand` recipes via `TaskImageBuilder` before start."""
@@ -238,7 +396,7 @@ def _source_aware_env_class(
                             images = await builder.build(clock)
                             if "main" in images:
                                 _propagate_built_image(self, images["main"])
-                            await super().start(force_build=False)
+                            await self._start_with_gateway_ctx(force_build=False)
                             return
                         except BaseException:
                             try:
@@ -253,7 +411,7 @@ def _source_aware_env_class(
                 image = getattr(task_cfg, "docker_image", None)
                 if image in self._ge_frozen_images:
                     _propagate_built_image(self, self._ge_frozen_images[image])
-            await super().start(force_build=force_build)
+            await self._start_with_gateway_ctx(force_build=force_build)
 
         async def stop(self, delete: bool) -> None:
             """Stop the environment and close any active `TaskImageBuilder`."""
@@ -276,8 +434,31 @@ def _source_aware_env_class(
             res = super(_GeSourceAwareEnvironment, self).hub_policy(policy)
             return getattr(res, "policy", res)
 
+        async def _start_services(self: Any) -> None:
+            """Overlay GE model pricing and enforce `0600 root:root` on hub secrets."""
+            import multi_agent_harness.harbor.environment as env_mod
+
+            state_dir = getattr(env_mod, "STATE_DIR", "/var/lib/multi-agent-harness")
+            secret_dir = getattr(env_mod, "SECRET_DIR", "/run/multi-agent-harness")
+            if self._ge_gateway_pricing is not None:
+                merged = _merged_proxy_pricing(
+                    self._ge_gateway_model, self._ge_gateway_pricing
+                )
+                pricing_path = f"{state_dir}/pricing.json"
+                await self.hub.upload_bytes(
+                    json.dumps(merged, indent=1).encode("utf-8"), pricing_path
+                )
+                self.service_limits["PROXY_PRICING"] = pricing_path
+            await super(_GeSourceAwareEnvironment, self)._start_services()
+            await self.hub.check(
+                f"chown 0:0 {secret_dir} {secret_dir}/* "
+                f"&& chmod 700 {secret_dir} && chmod 600 {secret_dir}/*",
+                "lock hub secrets to root:root 0600",
+            )
+
         _GeSourceAwareEnvironment.agent_policy = _agent_policy
         _GeSourceAwareEnvironment.hub_policy = _hub_policy
+        _GeSourceAwareEnvironment._start_services = _start_services
 
     _SUBCLASS_CACHE[cache_key] = _GeSourceAwareEnvironment
     return _GeSourceAwareEnvironment
@@ -301,7 +482,9 @@ class GeTeamEnvironment(BaseEnvironment):
                 cleaned.get("environment_dir"), cleaned.get("session_id")
             )
         ):
-            team_only = set(getattr(env_mod, "TEAM_KWARGS", ()))
+            team_only = set(getattr(env_mod, "TEAM_KWARGS", ())) | {
+                GE_GATEWAY_FILE_KWARG
+            }
             member_kwargs = {k: v for k, v in cleaned.items() if k not in team_only}
             wrapped_member = _source_aware_env_class(
                 member_cls, unwrap_team_policies=False
@@ -344,7 +527,9 @@ class GeTeamEnvironment(BaseEnvironment):
 
 __all__ = [
     "DEFAULT_TEAM_AGENTS",
+    "DEFAULT_TEAM_HARNESS",
     "GE_DOCKER_BACKEND_NAME",
+    "GE_GATEWAY_FILE_KWARG",
     "GeTeamEnvironment",
     "TEAM_AGENT_ADMITTED_KWARGS",
     "TEAM_AGENT_IMPORT_PATH",
@@ -353,5 +538,6 @@ __all__ = [
     "admit_team_agent_kwargs",
     "is_team_job_config",
     "team_environment_kwargs",
+    "team_inner_harness",
     "team_sizing_inputs",
 ]

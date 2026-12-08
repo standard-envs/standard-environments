@@ -935,3 +935,349 @@ def test_prime_docker_nft_tables_uses_unique_name_and_skips_rm_on_create_failure
     err = capsys.readouterr().err
     assert "failed to create nft prime network" in err
     assert "exists" in err
+
+
+@pytest.mark.parametrize(
+    ("inner_harness", "protocol", "harbor_model", "gateway_model"),
+    [
+        (
+            "codex",
+            "openai_compatible",
+            "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+            "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        ),
+        (
+            "claude-code",
+            "anthropic_compatible",
+            "openrouter/inclusionai/ling-3.0-flash-fin:free",
+            "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        ),
+    ],
+)
+def test_local_runner_writes_hub_only_gateway_file_for_team_job(
+    tmp_path: Path,
+    inner_harness: str,
+    protocol: str,
+    harbor_model: str,
+    gateway_model: str,
+) -> None:
+    """Team gateway runs keep the gateway key out of agent/child env and job.yaml."""
+    import stat
+
+    from ge_core.harbor.provider_support import gateway_channel_for
+    from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
+
+    sentinel = "sk-ge-team-hub-only-sentinel-9876543210"
+    runner = LocalHarborRunner(work_dir=tmp_path)
+    channel = gateway_channel_for(inner_harness)
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    spec = JobSpec(
+        job_id=job_id,
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": TEAM_AGENT_NAME,
+                    "model_name": harbor_model,
+                    "kwargs": {"harness": inner_harness, "orchestration": "fixed"},
+                }
+            ],
+            "gateway_channel": channel.as_mapping(),
+            "tasks": [{"path": str(tmp_path / "hello-team")}],
+            "environment": {
+                "kwargs": {"n_agents": 2, "budget_usd": 1.25, "agent_budget_usd": 0.5}
+            },
+        },
+        environment="docker",
+        gateway_runtime=GatewayRuntime(
+            key=sentinel,
+            base_url="https://gateway.test",
+            protocol=GatewayProtocol(protocol),
+            budget_usd=1.25,
+            agent_budget_usd=0.5,
+            model_pricing={"input": 0.0, "output": 0.0},
+        ),
+    )
+
+    rendered = runner._render_config(spec)
+    agent_ch, verifier_ch = runner._credential_channels(spec, job_dir)
+    child_env = runner._child_env(spec, job_dir)
+
+    assert sentinel not in json.dumps(rendered)
+    assert sentinel not in json.dumps(agent_ch.to_payload())
+    assert sentinel not in json.dumps(verifier_ch.to_payload())
+    assert sentinel not in json.dumps(child_env)
+    assert "extra_allowed_hosts" not in rendered["agents"][0]
+    assert "OPENAI_API_KEY" not in agent_ch.env
+    assert "ANTHROPIC_API_KEY" not in agent_ch.env
+    assert "GEMINI_API_KEY" not in agent_ch.env
+
+    from ge_core.gcp_batch.manifest import SecretPayload
+
+    rt = SecretPayload.model_validate_json(
+        SecretPayload(gateway_runtime=spec.gateway_runtime).model_dump_json()
+    ).gateway_runtime
+    assert rt is not None
+    assert rt.budget_usd == 1.25
+    assert rt.agent_budget_usd == 0.5
+    assert rt.model_pricing == {"input": 0.0, "output": 0.0}
+
+    gw_path = Path(rendered["environment"]["kwargs"]["ge_gateway_file"])
+    assert gw_path.is_file()
+    assert stat.S_IMODE(gw_path.stat().st_mode) == 0o600
+    payload = json.loads(gw_path.read_text(encoding="utf-8"))
+    assert payload["key"] == sentinel
+    assert payload["base_url"] == "https://gateway.test"
+    assert payload["model"] == gateway_model
+    assert payload["budget_usd"] == 1.25
+    assert payload["agent_budget_usd"] == 0.5
+    assert payload["model_pricing"] == {"input": 0.0, "output": 0.0}
+
+
+async def test_ge_team_environment_bridges_gateway_file_without_os_environ(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`GeTeamEnvironment` feeds hub proxy via ContextVar without os.environ writes."""
+    import os
+    import types as pytypes
+
+    from harbor.models.task.config import EnvironmentConfig
+    from test_ge_docker_backend import _install_fake_bespokelabs
+
+    from ge_core.harbor.team_environment import GeTeamEnvironment
+
+    _install_fake_bespokelabs(monkeypatch)
+    sentinel = "sk-ge-team-contextvar-sentinel-11223344"
+    gw_file = tmp_path / "team-gateway.json"
+    gw_file.write_text(
+        json.dumps(
+            {
+                "key": sentinel,
+                "base_url": "https://gateway.test",
+                "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+                "budget_usd": 0.25,
+                "agent_budget_usd": 0.1,
+                "model_pricing": {"input": 0.0, "output": 0.0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    os.chmod(gw_file, 0o600)
+
+    observed: dict[str, Any] = {"uploads": {}, "root_cmds": []}
+
+    class _FakeUpstreamObj:
+        """Minimal upstream descriptor returned by `_fake_resolve`."""
+
+        def __init__(self, mode: str, urls: dict[str, str], keys: dict[str, str]):
+            """Store resolved mode, URLs, and API keys."""
+            self.mode = mode
+            self.urls = urls
+            self.keys = keys
+            self.secrets = list(keys.values())
+            self.hosts = ["gateway.test"]
+            self.probe_urls = list(urls.values())
+            self.agent_hosts: list[str] = []
+            self.claude_subscription = False
+            self.model_map = None
+            self.logins: list[bytes] = []
+
+        def proxy_env(self) -> dict[str, str]:
+            """Return OpenAI key and upstream env values for the hub proxy."""
+            return {
+                "OPENAI_API_KEY": self.keys.get("openai", ""),
+                "PROXY_OPENAI_UPSTREAM": self.urls.get("openai", ""),
+            }
+
+    def _fake_resolve(
+        mode: str, environ: Any, session_id: str, harness: Any = None
+    ) -> _FakeUpstreamObj:
+        """Record resolved keys from *environ* and build a `_FakeUpstreamObj`."""
+        del session_id, harness
+        observed["os_environ_has_sentinel"] = sentinel in os.environ.values()
+        observed["resolve_mode"] = mode
+        observed["resolve_openai_key"] = environ.get("OPENAI_API_KEY")
+        observed["resolve_anthropic_key"] = environ.get("ANTHROPIC_API_KEY")
+        keys = {
+            p: environ[k]
+            for p, k in (
+                ("openai", "OPENAI_API_KEY"),
+                ("anthropic", "ANTHROPIC_API_KEY"),
+                ("gemini", "GEMINI_API_KEY"),
+            )
+            if environ.get(k)
+        }
+        return _FakeUpstreamObj("custom", {p: mode for p in keys}, keys)
+
+    class _FakeHub:
+        """Minimal hub container stub recording uploaded files and root commands."""
+
+        def __init__(self) -> None:
+            """Initialize default task environment config."""
+            self.task_env_config = EnvironmentConfig()
+
+        async def upload_bytes(self, data: bytes, path: str) -> None:
+            """Capture uploaded bytes keyed by target path."""
+            observed["uploads"][path] = data
+
+        async def check(self, cmd: str, what: str, timeout: int = 60) -> str:
+            """Record executed root command text."""
+            del what, timeout
+            observed["root_cmds"].append(cmd)
+            return ""
+
+    class _FakeTeamEnv:
+        """Minimal upstream `TeamEnvironment` stub for ContextVar bridge tests."""
+
+        def __init__(
+            self,
+            *,
+            model_upstream: str = "direct",
+            budget_usd: float = 5.0,
+            agent_budget_usd: float | None = None,
+            **kwargs: Any,
+        ) -> None:
+            """Record init args and attach `_FakeHub`."""
+            observed["init_model_upstream"] = model_upstream
+            observed["init_budget_usd"] = budget_usd
+            observed["init_agent_budget_usd"] = agent_budget_usd
+            self.model_upstream = model_upstream
+            self.budget_usd = budget_usd
+            self.agent_budget_usd = agent_budget_usd
+            self.service_limits: dict[str, str] = {}
+            self.hub = _FakeHub()
+            self.agents: dict[str, Any] = {}
+            self.task_env_config = EnvironmentConfig()
+            self.init_kwargs = kwargs
+
+        async def start(self, force_build: bool) -> None:
+            """Resolve upstream from hooked module and start services."""
+            del force_build
+            import multi_agent_harness.harbor.upstream as up_mod
+
+            self._upstream = up_mod.resolve(
+                self.model_upstream, os.environ, "sess-1", harness={"codex"}
+            )
+            await self._start_services()
+
+        async def _start_services(self) -> None:
+            """Snapshot service limits observed at hub service start."""
+            observed["service_limits_at_start"] = dict(self.service_limits)
+
+    fake_mah = pytypes.ModuleType("multi_agent_harness")
+    fake_harbor = pytypes.ModuleType("multi_agent_harness.harbor")
+    fake_env = pytypes.ModuleType("multi_agent_harness.harbor.environment")
+    fake_up = pytypes.ModuleType("multi_agent_harness.harbor.upstream")
+    fake_proxy = pytypes.ModuleType("multi_agent_harness.proxy")
+    fake_metering = pytypes.ModuleType("multi_agent_harness.proxy.metering")
+    fake_env.TeamEnvironment = _FakeTeamEnv  # type: ignore[attr-defined]
+    fake_env.SECRET_DIR = "/run/multi-agent-harness"  # type: ignore[attr-defined]
+    fake_env.STATE_DIR = "/var/lib/multi-agent-harness"  # type: ignore[attr-defined]
+    fake_up.resolve = _fake_resolve  # type: ignore[attr-defined]
+
+    class _FakePricing:
+        """Minimal upstream `Pricing` stub exposing a base pricing table."""
+
+        @staticmethod
+        def load(_path: Any = None) -> Any:
+            """Return a small base pricing table for overlay tests."""
+            return pytypes.SimpleNamespace(
+                table={
+                    "openai": {
+                        "gpt-5.4": {
+                            "input": 2.5,
+                            "output": 15.0,
+                            "cache_write_1h": 6.0,
+                        }
+                    },
+                    "anthropic": {},
+                    "gemini": {},
+                }
+            )
+
+    fake_metering.Pricing = _FakePricing  # type: ignore[attr-defined]
+    for name, module in (
+        ("multi_agent_harness", fake_mah),
+        ("multi_agent_harness.harbor", fake_harbor),
+        ("multi_agent_harness.harbor.environment", fake_env),
+        ("multi_agent_harness.harbor.upstream", fake_up),
+        ("multi_agent_harness.proxy", fake_proxy),
+        ("multi_agent_harness.proxy.metering", fake_metering),
+    ):
+        monkeypatch.setitem(sys.modules, name, module)
+
+    env: Any = GeTeamEnvironment(n_agents=2, ge_gateway_file=str(gw_file))
+    # Multi-trial jobs construct one environment per trial; discard_secrets wipes it.
+    assert gw_file.exists()
+    env_trial_2: Any = GeTeamEnvironment(n_agents=2, ge_gateway_file=str(gw_file))
+    assert env_trial_2 is not None
+    assert observed["init_model_upstream"] == "https://gateway.test"
+    assert observed["init_budget_usd"] == 0.25
+    assert observed["init_agent_budget_usd"] == 0.1
+    assert sentinel not in os.environ.values()
+
+    await env.start(force_build=False)
+
+    assert observed["os_environ_has_sentinel"] is False
+    assert sentinel not in os.environ.values()
+    assert observed["resolve_openai_key"] == sentinel
+    assert observed["resolve_anthropic_key"] == sentinel
+    pricing_path = "/var/lib/multi-agent-harness/pricing.json"
+    assert pricing_path in observed["uploads"]
+    merged_pricing = json.loads(observed["uploads"][pricing_path].decode("utf-8"))
+    assert merged_pricing["openai"]["ling-3.0-flash-fin:free"] == {
+        "input": 0.0,
+        "output": 0.0,
+    }
+    assert merged_pricing["anthropic"]["ling-3.0-flash-fin:free"] == {
+        "input": 0.0,
+        "output": 0.0,
+    }
+    assert observed["service_limits_at_start"].get("PROXY_PRICING") == pricing_path
+    assert any(
+        "chown 0:0" in cmd and "chmod 600" in cmd for cmd in observed["root_cmds"]
+    )
+    from ge_core.harbor.team_environment import _merged_proxy_pricing
+
+    paid_overlay = _merged_proxy_pricing(
+        "openrouter/openai/gpt-5.4", {"input": 3.0, "output": 16.0}
+    )
+    assert paid_overlay["openai"]["gpt-5.4"] == {
+        "input": 3.0,
+        "output": 16.0,
+        "cache_write_1h": 6.0,
+    }
+
+
+def test_local_runner_default_team_harness_includes_codex_setup_hosts(
+    tmp_path: Path,
+) -> None:
+    """Omitting `kwargs.harness` on `team-agent` still adds Codex setup hosts."""
+    from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
+
+    runner = LocalHarborRunner(tmp_path / "work")
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "team-agent",
+                    "model_name": "openai/openrouter/openai/gpt-5.4",
+                    "kwargs": {"orchestration": "fixed"},
+                }
+            ],
+            "environment": {"type": "docker", "kwargs": {"n_agents": 2}},
+            "tasks": [{"path": str(tmp_path / "task")}],
+        },
+        gateway_runtime=GatewayRuntime(
+            key="sk-ge-team-default-harness-key",
+            base_url="https://gateway.test",
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        ),
+    )
+    rendered = runner._render_config(spec)
+    env_hosts = set(rendered["environment"].get("extra_allowed_hosts") or ())
+    assert "registry.npmjs.org" in env_hosts
+    agent_hosts = set(rendered["agents"][0].get("extra_allowed_hosts") or ())
+    assert "gateway.test" not in agent_hosts
