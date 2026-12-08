@@ -186,10 +186,10 @@ async def test_disabled_picks_never_refresh(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.asyncio
-async def test_failed_registry_is_logged_without_raising(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+async def test_failed_registry_reports_its_harness(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed feed leaves the subsequent ordinary catalog refusal in charge."""
+    """A failed feed reports its harness instead of pretending it was a miss."""
     from types import SimpleNamespace
 
     report = harness_releases.HarnessSyncReport(
@@ -198,8 +198,12 @@ async def test_failed_registry_is_logged_without_raising(
     monkeypatch.setattr(
         harness_releases, "sync_harness_releases", AsyncMock(return_value=report)
     )
-    await harness_releases.refresh_harness_on_miss(SimpleNamespace(bind=None), "codex")
-    assert "registry offline" in caplog.text
+    with pytest.raises(harness_releases.HarnessCatalogUnavailable) as failed:
+        await harness_releases.refresh_harness_on_miss(
+            SimpleNamespace(bind=None), "codex"
+        )
+    assert failed.value.failed == ("codex",)
+    assert "registry offline" in str(failed.value)
 
 
 @pytest.mark.asyncio

@@ -4769,9 +4769,9 @@ describe("usePickerRoster", () => {
       Object.entries(row(name)).filter(([key]) => key !== "modelCatalog"),
     ) as unknown as AgentVerdict;
 
-  it("tries a versioned 422 once and a 502 twice in both card reads", async () => {
+  it("tries a versioned 422 once and a 502 or 503 twice in both card reads", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
-    for (const [status, expected] of [[422, 1], [502, 2]] as const) {
+    for (const [status, expected] of [[422, 1], [502, 2], [503, 2]] as const) {
       const refusal = new api.ApiRequestError("listing refused", status);
       const models = vi.spyOn(api, "fetchAgentModels").mockRejectedValue(refusal);
       const client = createQueryClient();

@@ -201,3 +201,17 @@
   status: pass
   method: "Read the launch-pick and refresh passage against selected_launch_picks, freeze_launch_versions, all five launch routes and the mocked regression test; other passages were not checked."
   details: "Refresh only selected launch harnesses while retaining the refusal for any extra version pick."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T02:10:46.604880Z"
+  kind: reread
+  status: pass
+  method: "Read the missing-pick, outage, response and retry passages against refresh_missing_picks, the API exception handler, roster and job routes, picker retry policy and focused tests; other passages were not checked."
+  details: "Failed feeds return retryable 503 for uncataloged picks, while known picks and confirmed refusals retain their existing behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T02:10:46.604880Z"
+  kind: reread
+  status: pass
+  method: "Read the missing-pick, outage, response and retry passages against refresh_missing_picks, the API exception handler, roster and job routes, picker retry policy and focused tests; other passages were not checked."
+  details: "Failed feeds return retryable 503 for uncataloged picks, while known picks and confirmed refusals retain their existing behavior."

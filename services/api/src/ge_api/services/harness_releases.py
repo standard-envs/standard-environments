@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -28,8 +27,6 @@ from ge_core.harbor.harness_releases import (
 
 if TYPE_CHECKING:
     from ge_api.schemas import JobSubmitRequest, RunGroupLaunchRequest
-
-logger = logging.getLogger(__name__)
 
 __all__ = [
     "HarnessVersionRefused",
@@ -69,6 +66,7 @@ class HarnessCatalogUnavailable(RuntimeError):
 
     def __init__(self, report: HarnessSyncReport) -> None:
         """Retain failures so a start pass retries only those feeds."""
+        self.report = report
         self.failed = report.failed
         super().__init__(
             "; ".join(
@@ -339,11 +337,8 @@ async def refresh_harness_on_miss(session: AsyncSession, harness: str) -> None:
     """Refresh one harness in a separate transaction before rechecking a pick."""
     sessions = async_sessionmaker(session.bind, expire_on_commit=False)
     report = await sync_harness_releases(sessions, harnesses=(harness,))
-    for outcome in report.outcomes:
-        if outcome.error is not None:
-            logger.warning(
-                "harness release refresh failed for %s: %s", harness, outcome.error
-            )
+    if report.failed:
+        raise HarnessCatalogUnavailable(report)
 
 
 async def refresh_missing_picks(
@@ -371,12 +366,22 @@ async def refresh_missing_picks(
         # Review finding shown invalid (2026-12-07): Code rule 12 forbids a cap
         # without a measured incident. Shared in-flight syncs allow one per harness
         # per process (six harnesses); npm feeds measured 21.9, 2.4 and 1.7 MB.
-        await asyncio.gather(
+        # A miss cache or cooldown would also violate Code rules 12 and 13.
+        results = await asyncio.gather(
             *(
                 refresh_harness_on_miss(session, harness)
                 for harness in sorted(attempted)
-            )
+            ),
+            return_exceptions=True,
         )
+        failures: list[HarnessSyncOutcome] = []
+        for result in results:
+            if isinstance(result, HarnessCatalogUnavailable):
+                failures.extend(result.report.outcomes)
+            elif isinstance(result, BaseException):
+                raise result
+        if failures:
+            raise HarnessCatalogUnavailable(HarnessSyncReport(tuple(failures)))
 
 
 def _launch_harnesses(targets: Sequence[str], agents: Sequence[str]) -> Sequence[str]:

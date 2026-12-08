@@ -146,7 +146,10 @@ from ge_api.services.gateway_cleanup import (
     ask_cleanup_beside,
     set_gateway_cleanup_starter,
 )
-from ge_api.services.harness_releases import cancel_inflight_harness_syncs
+from ge_api.services.harness_releases import (
+    HarnessCatalogUnavailable,
+    cancel_inflight_harness_syncs,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import (
     LANE_READINESS_SUBJECT,
@@ -674,6 +677,18 @@ async def _private_cache_boundary(
     return _apply_private_cache_boundary(request, response)
 
 
+async def _harness_catalog_unavailable(request: Request, exc: Exception) -> Response:
+    """A failed release feed is retryable and never exposes its upstream error."""
+    assert isinstance(exc, HarnessCatalogUnavailable)
+    logger.warning("harness release refresh failed: %s", exc)
+    harnesses = ", ".join(exc.failed)
+    response = JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": f"Release catalog unavailable for {harnesses}; try again."},
+    )
+    return _apply_private_cache_boundary(request, response)
+
+
 async def _lane_output_unavailable(request: Request, exc: Exception) -> Response:
     """A run's stored tree could not be read: an outage (503), never a miss (445)."""
     response = JSONResponse(
@@ -759,6 +774,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
     app.add_exception_handler(Exception, _unhandled_error_response)
     app.add_exception_handler(LaneOutputUnavailable, _lane_output_unavailable)
+    app.add_exception_handler(HarnessCatalogUnavailable, _harness_catalog_unavailable)
     app.add_exception_handler(TaskStorageUnreachable, _task_storage_unreachable)
     app.add_exception_handler(
         run_groups.HarnessVersionConflict, run_groups.harness_version_conflict_response
