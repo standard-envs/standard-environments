@@ -159,3 +159,10 @@
   status: pass
   method: "Read the edited sentences against RUN_ROOTS, dropRefusedRows and createQueryClient in query-client.ts, and timed a removed member's open trial page on local servers. The rest was not re-read."
   details: "A run's 404 is retried once before its rows are dropped, like any other 404."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T15:12:36.553755Z"
+  kind: reread
+  status: pass
+  method: "Read the trial header paragraph's first sentence against loadError in trial-review.tsx, useTrialAssociation's key and dropRefusedRows in query-client.ts. The rest was not re-read."
+  details: "A 403 or 404 ends the trial page on its load failure; any other failed re-read keeps it."
