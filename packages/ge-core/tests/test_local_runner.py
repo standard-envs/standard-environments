@@ -66,6 +66,7 @@ from ge_core.ports.model_gateway import (
     ProviderRuntimeRoute,
 )
 from ge_core.ports.runner import JobRunner, JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.pytest_isolation import await_terminal as _await_terminal
 
 #: Every CLI's update switch; the runner gives the verifier all of them.
 _JUDGE_SWITCHES = {
@@ -542,16 +543,6 @@ def test_an_agy_pin_without_admissible_digests_is_refused(
 
     with pytest.raises(UnsafeModelRoute, match=match):
         runner._render_config(_unrouted_spec(_agy(kwargs)))
-
-
-async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float = 10.0):
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        handle = await runner.status(handle)
-        if handle.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
-            return handle
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"job never finished; last status {handle.status}")
 
 
 def _pid_alive_for_test(pid: int) -> bool:

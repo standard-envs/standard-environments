@@ -41,7 +41,6 @@ topology gate did not divert" as evidence of anything.
 from __future__ import annotations
 
 import ast
-import asyncio
 import base64
 import copy
 import inspect
@@ -67,6 +66,7 @@ from ge_core.harbor import provider_liveness
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.provider_liveness import DOCKER_CLIENT_ENV_NAMES
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.pytest_isolation import await_terminal as _await_terminal
 
 FIXTURE = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 AUTHORITY_KEY = "_ge_evidence_authority"
@@ -311,18 +311,6 @@ def _write_capturing_harbor(
     return path
 
 
-async def _await_terminal(
-    runner: LocalHarborRunner, handle: RunHandle, *, timeout: float = 30.0
-) -> RunHandle:
-    deadline = asyncio.get_running_loop().time() + timeout
-    while asyncio.get_running_loop().time() < deadline:
-        handle = await runner.status(handle)
-        if handle.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
-            return handle
-        await asyncio.sleep(0.05)
-    raise AssertionError(f"job never finished; last status {handle.status}")
-
-
 def _exposed_surface(job_dir: Path, state: Path, capture: dict[str, Any]) -> bytes:
     """Everything a local reader can see that is not the private state file."""
     parts = [
@@ -358,7 +346,7 @@ async def test_r24a_hmac_key_never_leaves_its_owner_only_state_file(
         environment="docker",
     )
 
-    handle = await _await_terminal(runner, await runner.submit(spec))
+    handle = await _await_terminal(runner, await runner.submit(spec), timeout=30.0)
 
     assert handle.status is RunStatus.SUCCEEDED
     capture = json.loads((captures / f"{spec.job_id}.json").read_text())
@@ -424,7 +412,7 @@ async def test_r24a_launched_boundary_advertises_no_fault_selector(
         environment="docker",
     )
 
-    handle = await _await_terminal(runner, await runner.submit(spec))
+    handle = await _await_terminal(runner, await runner.submit(spec), timeout=30.0)
 
     assert handle.status is RunStatus.SUCCEEDED
     capture = json.loads((captures / f"{spec.job_id}.json").read_text())

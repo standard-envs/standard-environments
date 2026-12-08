@@ -1505,11 +1505,10 @@ authorization and durable evidence rules.
 
 ### Test polling families
 
-The local-runner `_await_terminal` helpers in `packages/ge-core/tests/test_local_runner.py`,
-`packages/ge-core/tests/test_harbor_shim_boundary.py` and
-`services/worker/tests/test_harbor_preactivation_boundary.py` read runner status every
-50 ms despite `on_supervisor_exit`. The local runner's cancel-race case is the exception:
-it awaits `on_supervisor_exit` under a one-shot deadline before its one status read.
+The local-runner terminal helper shared by the runner, shim boundary and worker boundary
+tests waits for `on_supervisor_exit`, adopting restarted jobs and honoring each launch
+intent deadline once before rechecking status. The local runner's cancel-race case awaits
+`on_supervisor_exit` under a one-shot deadline before its one status read.
 Several concurrency tests also loop over an existing
 event and task state, including `services/api/tests/test_harbor_dataset_import.py`;
 plugin workflow tests inspect a fake's call list in a loop. PostgreSQL lock helpers still
