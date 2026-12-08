@@ -55,7 +55,11 @@ const AUTH_INTERVALS = ['ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS', 'ZERO_AUTH_RETR
 // Review note: Code rule 12 requires the incident date beside this cap (2026-12-01 STA-165: 1,205 ms and 1,046 ms startup lag on ge-dev-zero).
 const STARTUP_LAG_READINESS_THRESHOLD_MS = '5000';
 
-/** Resume the lone Recreate replica immediately and count its startup lag report as ready unless overridden. */
+// Zero takes over when its serving copy connects or this delay ends. At the 15 s default the delay ended first, and three
+// standbys purged rows their 27-31 s copies needed and exited (2026-12-08, STA-683). 600 s is set-zero-release.sh's limit.
+const TAKEOVER_DELAY_MS = '600000';
+
+/** Resume the lone Recreate replica immediately, count its startup lag report as ready and let its copy start the takeover, unless overridden. */
 export function swapEnvironment(environment: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   // An empty operator value falls back to Zero's defaults, matching transportEnvironment.
   // 0 ms grace assumes one Recreate container; a multi-replica setup needs the upstream default.
@@ -64,6 +68,7 @@ export function swapEnvironment(environment: NodeJS.ProcessEnv = process.env): N
       environment.ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS ?? '0',
     ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS:
       environment.ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS ?? STARTUP_LAG_READINESS_THRESHOLD_MS,
+    ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS: environment.ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS ?? TAKEOVER_DELAY_MS,
   };
 }
 

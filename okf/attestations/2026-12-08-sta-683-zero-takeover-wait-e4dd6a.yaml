@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-683-zero-takeover-wait"
+  at: "2026-12-08T17:00:41.487217Z"
+  kind: reread
+  status: pass
+  method: "Read the Release swaps section against services/zero/src/config.ts, services/zero/tests/config.test.ts, infra/zero/README.md and Zero 1.12.0's change-streamer-http.js, change-streamer-service.js, storer.js, server/main.js and server/replicator.js; the rest of the note was not re-read."
+  details: "Added that swapEnvironment sets ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS=600000 so the serving copy starts the takeover, why the 15 s default made standbys exit, and that the remaining gap is not measured."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-683-zero-takeover-wait"
+  at: "2026-12-08T17:00:42.594146Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for STARTUP_DELAY, startupDelayMs, swapEnvironment, WatermarkTooOld, Release swaps and ge-zero-release (0 matches); neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-683-zero-takeover-wait"
+  at: "2026-12-08T17:00:42.594146Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for STARTUP_DELAY, startupDelayMs, swapEnvironment, WatermarkTooOld, Release swaps and ge-zero-release (0 matches); neither note was re-read."
