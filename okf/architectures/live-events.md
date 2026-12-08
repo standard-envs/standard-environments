@@ -1508,7 +1508,9 @@ authorization and durable evidence rules.
 The local-runner `_await_terminal` helpers in `packages/ge-core/tests/test_local_runner.py`,
 `packages/ge-core/tests/test_harbor_shim_boundary.py` and
 `services/worker/tests/test_harbor_preactivation_boundary.py` read runner status every
-50 ms despite `on_supervisor_exit`. Several concurrency tests also loop over an existing
+50 ms despite `on_supervisor_exit`. The local runner's cancel-race case is the exception:
+it awaits `on_supervisor_exit` under a one-shot deadline before its one status read.
+Several concurrency tests also loop over an existing
 event and task state, including `services/api/tests/test_harbor_dataset_import.py`;
 plugin workflow tests inspect a fake's call list in a loop. PostgreSQL lock helpers still
 query `pg_stat_activity` every 10 ms. A `before_cursor_execute` hook only shows that a
