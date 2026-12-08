@@ -1252,6 +1252,9 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   useEffect(/** Cache each stored card as its pick's GET would be, unless a newer row is there. */ () => {
     if (!storedCards || revoked) return;
     for (const { queryKey, card } of reads) {
+      // Review (an older card lands over a newer GET), shown invalid: it doesn't stay. Whatever made the GET newer
+      // also marks the account, so a rebuilt card follows, unless the rebuild matches this card and it wasn't old.
+      // Only `synced_at` and the OpenRouter list's times change with no mark, and a plugin pick shows neither.
       if (!card || (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) >= storedCards.arrivedAt) continue;
       // A GET still running may hold an older answer, and nothing would re-read over it; whoever awaits it gets the card.
       void queryClient.cancelQueries({ queryKey, exact: true });
