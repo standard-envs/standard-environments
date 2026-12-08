@@ -216,8 +216,8 @@ async def test_a_cards_only_mark_leaves_the_verdicts_alone(monkeypatch) -> None:
 
 
 async def test_a_card_mark_during_a_rebuild_outlives_it(monkeypatch) -> None:
-    """The verdicts are still written; the cards and their mark wait for the next
-    pass, which reads what the mark was for."""
+    """The card mark waits for the next pass, and the built cards replace the stored
+    ones: those may name a key whose revoke is what this rebuild clears."""
     key = _sign_in(1, "picked")
     _roster(monkeypatch, [key])
     version = uuid4()
@@ -227,12 +227,22 @@ async def test_a_card_mark_during_a_rebuild_outlives_it(monkeypatch) -> None:
         [],
         held_cards=uuid4(),
         picks=[("codex", key.credential_id)],
+        cards=[
+            (harness, {"credential_ids": ["revoked"]})
+            for harness in ("codex", "grok-build")
+        ],
     )
 
     assert await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
 
     assert _marker_update(session) == {"dirty_version": None, "next_at": None}
-    assert _written_tables(session) == {"agent_verdicts", "agent_verdict_viewers"}
+    built = {
+        harness: card["credential_ids"] for harness, card in _cards(session).items()
+    }
+    assert built == {"codex": [str(key.credential_id)]}
+    assert _written(session, sa.Delete) == [
+        {"user_id_1": "viewer", "harness_1": ["grok-build"]}
+    ]
 
 
 @pytest.mark.parametrize("landed", ["cards", "verdicts"])

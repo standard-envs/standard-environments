@@ -198,6 +198,7 @@ test('activity tables publish only owner-scoped aggregate counts, never per-row 
 test('verdicts publish only the owner marker and deferred roster fields', /** Pin the private roster publication allowlist. */ () => {
   assert.deepEqual(columnsOf('agent_verdict_viewers'), ['dirty_version', 'user_id']);
   assert.deepEqual(columnsOf('agent_verdicts'), ['context', 'harness', 'position', 'reprobe_due', 'user_id', 'verdict']);
+  assert.deepEqual(columnsOf('agent_pick_cards'), ['card', 'harness', 'user_id']);
   assert.equal(columnsOf('agent_verdict_inputs'), undefined);
 });
 

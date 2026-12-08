@@ -1,0 +1,103 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:07.632697Z"
+  kind: reread
+  status: pass
+  method: "Wrote the read half of 'Stored plugin-pick cards', its rebuild sentence and the one sentence on usePickerRoster against services/agent_verdict_rows.py rebuild_viewer, services/agent_pick_cards.py, services/zero/src/queries.ts, web/src/data/hooks.ts usePickerRoster, web/src/data/client.ts agentPickCardFromWire, web/src/lib/harness-versions.ts cardCovers and web/src/lib/zero-reads.tsx useZeroAgentPickCards. No page, Zero or database was run. The other sections were not re-read."
+  details: "Settings \u203a Plugins reads saved picks' stored cards through Zero, and a rebuild that clears dirty_version without new cards deletes the old ones."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:08.697691Z"
+  kind: reread
+  status: pass
+  method: "Rewrote the end of the agent verdicts paragraph against the agentPickCards.own query, useZeroAgentPickCards and usePickerRoster. Zero was not run. The other sections were not re-read."
+  details: "agentPickCards.own serves plugin-pick cards while the account's marker is clean."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:09.806826Z"
+  kind: reread
+  status: pass
+  method: "Changed the one clause in the Settings \u2192 Plugins passage that says what its pickers read, against usePickerRoster in web/src/data/hooks.ts. The rest was not re-read."
+  details: "A saved plugin pick reads its stored card, or else GET /agents."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:10.876859Z"
+  kind: reread
+  status: pass
+  method: "Changed the one sentence in 'What a picker offers' that says how a picker reads the roster, against usePickerRoster and useAgentRoster in web/src/data/hooks.ts. The rest was not re-read."
+  details: "A plugin picker reads the stored roster through Zero, or the GET."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:40:11.956806Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:50:29.857290Z"
+  kind: reread
+  status: pass
+  method: "Added the sentence on a cards_version mark to 'Stored plugin-pick cards' after re-reading agentPickCards.own in services/zero/src/queries.ts and the marks in migration b6d41f9c27ae. Nothing was run. The other sections were not re-read."
+  details: "A cards_version mark hides no card: the one from before the change shows until the rebuild."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T10:40:22.576626Z"
+  kind: reread
+  status: pass
+  method: "Rewrote the sentences of 'Stored plugin-pick cards' on a card mark that lands during a verdict rebuild, against rebuild_viewer in services/agent_verdict_rows.py and write_cards in services/agent_pick_cards.py. Nothing was run on a database. The other sections were not re-read."
+  details: "A verdict rebuild writes the cards it built even when a card mark landed meanwhile; it no longer deletes the account's cards then."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T11:46:31.244195Z"
+  kind: reread
+  status: pass
+  method: "Added the sentence on a card that arrives during its pick's GET to 'Stored plugin-pick cards', read against usePickerRoster in web/src/data/hooks.ts and its test. Not run in a browser. The other sections were not re-read."
+  details: "A stored card that arrives while its pick's GET is running cancels that GET instead of being overwritten by it."

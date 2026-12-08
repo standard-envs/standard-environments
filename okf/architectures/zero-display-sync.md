@@ -195,10 +195,14 @@ events invalidate any cached REST roster without starting a GET. The first stale
 verdict asks once for an endpoint re-probe;
 a newly stale harness asks again, while an unchanged stale flag does not. Failed
 requests retry with failure-only backoff, and a later verdict change can ask again
-after retries are exhausted. The full picked-card model read remains on REST
-(STA-230) and is invalidated by credential, endpoint and platform-model events.
-REST and the deferred verdict rebuild share the `viewer_roster` builder (STA-230 A);
-the published rows and read behavior are unchanged.
+after retries are exhausted. REST and the deferred verdict rebuild share the
+`viewer_roster` builder (STA-230).
+A saved plugin pick's full row is its stored card, read through `agentPickCards.own`:
+the owner marker with its cards, only while the marker is clean. A dirty marker answers
+no row, which is pending until the shared deadline, then REST answers. A row already
+shown stays meanwhile. The run launcher's picked-card read, and a plugin pick's that no
+card covers ([agent roster](../schemas/agent-roster.md)), stay on REST and are
+invalidated by credential, endpoint and platform-model events.
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an

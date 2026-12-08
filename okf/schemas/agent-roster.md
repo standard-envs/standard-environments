@@ -307,7 +307,8 @@ It reads the roster twice, both through `GET /agents` and one assembly
 
 The web client (`usePickerRoster` in `web/src/data/hooks.ts`) renders the
 deferred list and fetches `agent=<name>` on every pick, with no client-side
-reuse. The selector adds the target only once that row arrives, so a default
+reuse; a saved plugin pick reads its stored card instead (see "Stored plugin-pick
+cards" below). The selector adds the target only once that row arrives, so a default
 model always comes from a full row. The selector enables deferred options that
 depend on model data and runs those checks when the option is picked.
 Each card row's read names the native sign-in or own API key of each card on it
@@ -520,11 +521,10 @@ built under unknown inputs. Measured locally on 2026-12-04 against a seeded view
 and a relay endpoint with ten models each, the real 58-harness registry): 116 rows, and
 one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
 
-## Stored plugin-pick cards (2026-12-08, STA-230 B)
+## Stored plugin-pick cards (2026-12-08, STA-230)
 
 The card a saved plugin pick opens on is stored too, one `agent_pick_cards` row per account
-and harness. No page reads it yet: the settings page still calls `GET /agents`, and Zero does
-not publish the table. `card` holds `row`, the item that
+and harness, and Settings › Plugins reads it through Zero. `card` holds `row`, the item that
 `GET /agents?agent=<harness>&plugin_picks=true&compact_models=true&credential=<keys>` returns;
 `shared_models`, that page's table of repeated model lists; and `credential_ids`, the
 account's own keys its picks name for that harness, whose model lists the row holds.
@@ -558,8 +558,10 @@ A card mark only updates a marker that exists, since a marker without a `dirty_v
 as a built, empty roster. The worker's pass takes either mark. A rebuild for `cards_version`
 alone builds no verdict and leaves `dirty_version`, `next_at` and the verdict rows as they are.
 The two marks are checked separately under the marker's lock. A card mark that lands during a
-verdict rebuild leaves the cards and that mark to the next pass, and the verdicts are still
-written; either mark landing during a cards-only rebuild leaves all of it to the next pass.
+verdict rebuild stays set for the next pass. That rebuild still writes its verdicts and cards
+and clears `dirty_version`. Its cards replace the stored ones, which may name a key whose revoke
+set `dirty_version`; until the next pass they may lack the change behind the card mark. Either
+mark landing during a cards-only rebuild leaves all of it to the next pass.
 
 Card marks lock the markers in `user_id` order, as the verdict marks do. A listing sweep
 (`claim_listings`) and the worker's start pass (`request_unlisted_groups`) each write several
@@ -570,6 +572,25 @@ pick saved meanwhile is either seen or marks its owner after that commit.
 
 A card's `harness_versions.synced_at` and its lists' and prices' `observed_at` are as of its
 last rebuild: a release sync that finds nothing new marks no one.
+
+Zero publishes a card's `user_id`, `harness` and `card`. The query `agentPickCards.own` gives an
+account its own cards, and only while its marker's `dirty_version` is null, so a card from
+before a key was revoked, replaced or used does not reach the page while the rebuild is due.
+A `cards_version` mark hides nothing: until its rebuild the page shows the card from before the
+pick, list or release changed.
+`usePickerRoster` puts each card under the query key of its pick's `GET /agents` and does not
+send that GET. It sends the GET when:
+
+- the pick names a release;
+- the account has no card for the harness, or this web build cannot read the one it has;
+- the pick is on one of the account's keys whose list the card does not hold, as after an
+  unsaved switch to another key (`cardCovers` in `web/src/lib/harness-versions.ts`). A key the
+  card offers nowhere is another account's, and a GET would add nothing for it;
+- Zero is off or disconnected, its read was revoked, or it shows no clean marker by its deadline.
+
+A row already on the page stays until a card or a GET replaces it, and of the two the later
+arrival shows. A card that arrives while its pick's GET is running cancels that GET, whose answer
+may be older. A revoked Zero read removes the row before the GET. The run launcher reads no card.
 
 ## Credential Choices (2026-09-14)
 

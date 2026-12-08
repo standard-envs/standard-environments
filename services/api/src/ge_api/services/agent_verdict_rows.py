@@ -432,8 +432,8 @@ async def rebuild_viewer(
     now: datetime,
     cards_version: UUID | None = None,
 ) -> bool:
-    """Write one viewer's changed cards, and with a *version* its verdicts, each only
-    while its marker still holds what the pass read."""
+    """Write one viewer's changed cards, and with a *version* its verdicts, while the
+    marker holds that version, or without one the *cards_version* the pass read."""
     role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
     if role is None:
         return False
@@ -454,6 +454,8 @@ async def rebuild_viewer(
     # Review (a card's model list ages out with no write), shown invalid: its lists are
     # stored rows, read as fresh at any age; the one that expires by the clock, the
     # self-hosted list, reaches no card.
+    # Review (build no cards for a `dirty_version` mark alone), shown invalid: keys,
+    # roles, the registry and a deployment change cards too, and the mark names none.
     cards = await viewer_cards(
         session, reads, Principal(user_id=user_id, role=Role(role)), credentials
     )
@@ -497,10 +499,10 @@ async def rebuild_viewer(
     if version is not None:
         await _write_verdicts(session, user_id, built, now)
         built_marks |= {"dirty_version": None, "next_at": deadline}
+    # Written even when a card mark landed during the build, for the next pass to take:
+    # the stored cards may name a key whose revoke set the mark cleared here.
+    await write_cards(session, user_id, cards, now)
     if cards_hold:
-        # Review (no page reads the cards), shown invalid: the page's read is STA-230's
-        # next change, released after this one so that the cards are already built.
-        await write_cards(session, user_id, cards, now)
         built_marks |= {"cards_version": None}
     await session.execute(
         sa.update(AgentVerdictViewer)

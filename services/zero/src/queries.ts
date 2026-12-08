@@ -253,7 +253,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'viewer.profile': viewerArgs, 'apiKeys.own': viewerArgs, 'repoSources.own': viewerArgs, 'repoSources.imports': repoImportsArgs, 'campaigns.list': viewerArgs, 'organizations.named': viewerArgs, 'organizations.github': viewerArgs, 'githubOrganizations.own': viewerArgs,
   'billingOrganizations.usable': viewerArgs, 'billingOrganizations.detail': billingOrganizationArgs, 'billingOrganizations.received': viewerArgs,
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
-  'agentVerdicts.list': agentVerdictArgs,
+  'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
   'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
   'plugins.runs': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
@@ -651,6 +651,13 @@ export const queries = defineQueries({
     list: defineQuery(agentVerdictArgs, /** Read the viewer's marker and one ordered verdict context together. */ ({ctx, args}) =>
       zql.agentVerdictViewers.where('userId', ctx.userId).related('verdicts', /** Select one context in roster order. */ rows => rows
         .where('context', args.plugin ? 'plugin' : 'trial').orderBy('position', 'asc').orderBy('harness', 'asc'))),
+  },
+  agentPickCards: {
+    // A query of its own: joined to `agentVerdicts.list`, the cards would reach an open page whose schema lacks them.
+    // Review (hide cards while `cards_version` is set too), shown invalid: that mark is a changed pick, list or release, never
+    // a revoked key, so the card from before it shows until the rebuild, and hiding it would send a GET for each one.
+    own: defineQuery(viewerArgs, /** Read the viewer's cards while their marker is clean; revoking a key dirties it in the same commit. */ ({ctx}) =>
+      zql.agentVerdictViewers.where('userId', ctx.userId).where('dirtyVersion', 'IS', null).related('cards')),
   },
   vault: {
     endpoints: defineQuery(viewerArgs, /** Read the verified owner's live endpoints in REST order. */ ({ctx}) => zql.vaultEndpoints.where('userId', ctx.userId).where('revokedAt', 'IS', null)

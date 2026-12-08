@@ -4990,7 +4990,8 @@ run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` ro
 
 Settings → Plugins is where a CLI, model and credential are picked, and the launch switch says
 whose pick a run spends (2026-11-08, `plugin_runs.launch_picks`). Its pickers pass
-`pluginPicks` to `useTargetPick`, so they read `GET /agents?plugin_picks=true` under their own
+`pluginPicks` to `useTargetPick`, so they read each saved pick's stored card, or else
+`GET /agents?plugin_picks=true`, under their own
 query keys and offer what a plugin run admits; the run form reads the trial roster as before
 (2026-11-12, `okf/schemas/agent-roster.md`). On Everyone each person saves
 their own, in `user_plugin_picks`, from their own credentials, and a launch runs on the launcher's;
