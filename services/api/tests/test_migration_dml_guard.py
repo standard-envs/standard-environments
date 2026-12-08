@@ -521,6 +521,43 @@ _SAFE_ALIAS_AND_SCOPE_CASES: list[tuple[str, str]] = [
         "        op.execute(s)\n",
     ),
     (
+        "comp_values_read_only_dict_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    print([v for v in stmts.values()])\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "comp_items_read_only_dict_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    print([k for k, v in stmts.items()])\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "dictcomp_items_read_only_dict_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    print({k: v for k, v in stmts.items()})\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "comp_values_listed_dict_safe",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    vals = [v for v in stmts.values()]\n"
+        "    print(vals)\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
         "lambda_comp_shadow_container_safe",
         "from alembic import op\n"
         "def upgrade():\n"
@@ -956,6 +993,80 @@ _CONTAINER_ESCAPE_CASES: list[tuple[str, str]] = [
         "            mutate(stmts)\n"
         "    for s in stmts:\n"
         "        op.execute(s)\n",
+    ),
+    (
+        "comp_values_element_executed_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": "DELETE FROM t"}\n'
+        "    [op.execute(v) for v in stmts.values()]\n",
+    ),
+    (
+        "comp_items_value_executed_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": "DELETE FROM t"}\n'
+        "    [op.execute(v) for k, v in stmts.items()]\n",
+    ),
+    (
+        "comp_items_swapped_executed_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": "DELETE FROM t"}\n'
+        "    [op.execute(k) for v, k in stmts.items()]\n",
+    ),
+    (
+        "dictcomp_items_swapped_keys_executed_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": "DELETE FROM t"}\n'
+        "    swapped = {v: k for k, v in stmts.items()}\n"
+        "    for sql in swapped:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "genexp_items_swapped_dict_executed_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": "DELETE FROM t"}\n'
+        "    swapped = dict((v, k) for k, v in stmts.items())\n"
+        "    for sql in swapped:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "comp_values_listed_then_executed_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": "DELETE FROM t"}\n'
+        "    vals = [v for v in stmts.values()]\n"
+        "    op.execute(vals[0])\n",
+    ),
+    (
+        "comp_iter_popitem_mutation_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    print([k for k in stmts.popitem()])\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "comp_element_clear_mutation_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    [stmts.clear() for v in stmts.values()]\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
+    ),
+    (
+        "comp_element_passes_dict_dml",
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    stmts = {"SELECT 1": 1}\n'
+        "    [print(stmts) for v in stmts.values()]\n"
+        "    for sql in stmts:\n"
+        "        op.execute(sql)\n",
     ),
 ]
 

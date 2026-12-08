@@ -228,8 +228,6 @@ def _iter_container_source(
     it: ast.AST,
     tracked: frozenset[str],
     shadowed: frozenset[str],
-    *,
-    allow_dict_values: bool = True,
 ) -> str | None:
     """Return tracked container name if `it` is a read-only iteration source."""
     if isinstance(it, ast.Name) and it.id in tracked:
@@ -239,10 +237,7 @@ def _iter_container_source(
         and not it.args
         and not it.keywords
         and isinstance(it.func, ast.Attribute)
-        and (
-            it.func.attr == "keys"
-            or (allow_dict_values and it.func.attr in _FOR_ITER_CONTAINER_METHODS)
-        )
+        and it.func.attr in _FOR_ITER_CONTAINER_METHODS
         and isinstance(it.func.value, ast.Name)
         and it.func.value.id in tracked
     ):
@@ -402,10 +397,7 @@ def _scan_container_escapes(
             cur_sh = (
                 shadowed if idx == 0 else shadowed | (comp_locals & CONTAINER_BUILTINS)
             )
-            if cur_t and (
-                _iter_container_source(gen.iter, cur_t, cur_sh, allow_dict_values=False)
-                is None
-            ):
+            if cur_t and _iter_container_source(gen.iter, cur_t, cur_sh) is None:
                 _scan_container_escapes(gen.iter, cur_t, out, cur_dk, cur_sh)
             _scan_target_writes(gen.target, cur_t, out, cur_dk, cur_sh)
             comp_locals.update(_sql.target_names(gen.target))
