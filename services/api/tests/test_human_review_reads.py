@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from human_review_session_support import (
@@ -67,15 +67,36 @@ def _decision(revision=1, outcome="favorite"):
     )
 
 
-def _job_row(status, *, retries=0):
+def _group(submitted_by=REVIEWER.user_id, *, group_id=GROUP_ID, retries=0):
+    """Build a run group of two models, the reviewer's own unless told otherwise."""
+    return RunGroup(
+        group_id=group_id,
+        submitted_by=submitted_by,
+        target_count=2,
+        retry_max_retries=retries,
+    )
+
+
+def _slots(*held):
+    """Answer which run group holds each coverage entry's slot."""
+    return [(UUID(entry["slot_id"]), group) for entry, group in held]
+
+
+def _entry(state, reason=None):
+    """Build the coverage a round stores for one slot."""
+    return {"slot_id": str(uuid4()), "state": state, "reason": reason}
+
+
+def _job_row(status, *, retries=0, group=None):
     """Build an inventory row joined as production joins it: every slot present."""
     slot_id, job_id = uuid4(), uuid4()
+    group = group or _group(retries=retries)
     fields: dict[str, Any] = dict(
-        group=RunGroup(group_id=GROUP_ID, target_count=2, retry_max_retries=retries),
-        task=RunGroupTask(group_id=GROUP_ID, task_id=TASK_ID),
+        group=group,
+        task=RunGroupTask(group_id=group.group_id, task_id=TASK_ID),
         slot=RunGroupAttemptSlot(
             slot_id=slot_id,
-            group_id=GROUP_ID,
+            group_id=group.group_id,
             task_id=TASK_ID,
             target_ordinal=0,
             sample_ordinal=0,
@@ -86,13 +107,13 @@ def _job_row(status, *, retries=0):
         execution=RunGroupAttemptExecution(
             slot_id=slot_id,
             attempt_number=1,
-            group_id=GROUP_ID,
+            group_id=group.group_id,
             task_id=TASK_ID,
             job_id=job_id,
             automatic_retry_decision=None,
         ),
         job=JobSubmission(job_id=job_id, task_id=TASK_ID, status=status),
-        target=RunGroupTarget(group_id=GROUP_ID, ordinal=0, harness="harbor"),
+        target=RunGroupTarget(group_id=group.group_id, ordinal=0, harness="harbor"),
         version=Task(
             task_id=TASK_ID,
             org="org",
@@ -197,6 +218,51 @@ async def test_a_failed_run_with_an_automatic_retry_pending_stays_collecting(
     assert (result.state, result.intended_count) == ("collecting_runs", 2)
 
 
+async def test_before_a_round_only_the_groups_the_reader_can_open_are_counted(
+    monkeypatch, world
+):
+    """A run group closed to the reader adds neither a count nor a finished run."""
+    shared, closed = (_group("teammate", group_id=uuid4()) for _ in range(2))
+    rows = [
+        _job_row(RunStatus.SUCCEEDED),
+        _job_row(RunStatus.RUNNING, group=shared),
+        _job_row(RunStatus.SUCCEEDED, group=closed),
+    ]
+    monkeypatch.setattr(reads, "_collection", _returning(None))
+    monkeypatch.setattr(reads, "_inventory", _returning((None, None, rows, None)))
+    session = _session(scalars=[[shared.group_id]])
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    assert (result.state, result.intended_count) == ("collecting_runs", 4)
+
+
+async def test_a_round_counts_only_the_groups_the_reader_can_open(monkeypatch, world):
+    """A round's counts leave out the slots of a run group closed to the reader."""
+    closed = _group("teammate", group_id=uuid4())
+    coverage = [
+        _entry("eligible"),
+        _entry("eligible"),
+        _entry("unavailable", "runner_crashed"),
+    ]
+    mine, *theirs = coverage
+    monkeypatch.setattr(
+        reads,
+        "_collection",
+        _returning(_collection(state="collecting_runs", coverage=coverage)),
+    )
+    session = _session(
+        executes=[_slots((mine, _group()), *((entry, closed) for entry in theirs))],
+        scalars=[_visible(world), []],
+        scalar=[None],
+    )
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    assert (
+        result.intended_count,
+        result.eligible_count,
+        result.unavailable_count,
+    ) == (1, 1, 0)
+    assert result.coverage == [{"state": "eligible", "reason": None, "count": 1}]
+
+
 @pytest.mark.parametrize(
     ("state", "eligible"),
     [
@@ -210,14 +276,15 @@ async def test_eligible_count_is_every_sample_once_ready_and_coverage_before(
     monkeypatch, world, state, eligible
 ):
     """Ready counts every sample; an unfinished round counts eligible coverage."""
-    coverage = [
-        {"state": "eligible", "reason": None},
-        {"state": "unavailable", "reason": "missing_artifacts"},
-    ]
+    coverage = [_entry("eligible"), _entry("unavailable", "missing_artifacts")]
     monkeypatch.setattr(
         reads, "_collection", _returning(_collection(state=state, coverage=coverage))
     )
-    session = _session(scalars=[_visible(world)], scalar=[None])
+    session = _session(
+        executes=[_slots(*((entry, _group()) for entry in coverage))],
+        scalars=[_visible(world)],
+        scalar=[None],
+    )
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert result.eligible_count == eligible
 
@@ -227,13 +294,17 @@ async def test_unavailable_count_leaves_out_only_the_waiting_reasons(
 ):
     """A failed run counts as unavailable; one awaiting artifacts does not."""
     coverage = [
-        {"state": "unavailable", "reason": "runner_crashed"},
-        {"state": "unavailable", "reason": "missing_artifacts"},
+        _entry("unavailable", "runner_crashed"),
+        _entry("unavailable", "missing_artifacts"),
     ]
     monkeypatch.setattr(
         reads, "_collection", _returning(_collection(coverage=coverage))
     )
-    session = _session(scalars=[_visible(world)], scalar=[None])
+    session = _session(
+        executes=[_slots(*((entry, _group()) for entry in coverage))],
+        scalars=[_visible(world)],
+        scalar=[None],
+    )
     result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     assert result.unavailable_count == 1
     assert {"state": "unavailable", "reason": "runner_crashed", "count": 1} in (
@@ -516,9 +587,12 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
     ]
     monkeypatch.setattr(reads, "read_human_review", revealed)
     monkeypatch.setattr("ge_api.services.runs.trial_reward_summaries", trial_summaries)
+    mine = {**_entry("eligible"), "slot_id": str(first.slot_id)}
+    theirs = _entry("unavailable", "not_visible")
     session = _session(
-        get=_collection(),
-        scalars=[rewards, [_decision(revision=1, outcome="none")]],
+        get=_collection(coverage=[mine, theirs]),
+        executes=[_slots((theirs, _group("teammate", group_id=uuid4())))],
+        scalars=[rewards, [_decision(revision=1, outcome="none")], []],
     )
     export = await reads.export_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
     first_measure, second_measure = export["machine_measures"]
@@ -537,6 +611,8 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
         None,
     )
     assert [item["outcome"] for item in export["revisions"]] == ["none"]
+    # The run group closed to this reader is left out; a sample's own slot stays.
+    assert export["coverage"] == [mine]
 
 
 async def test_run_outside_any_group_is_not_found(monkeypatch, world):

@@ -399,7 +399,10 @@ has no page text, Redline shows the frozen text redline instead and says so.
 Before a task has a round, the task read (which the run read returns) takes its state
 from the inventory: fewer than two finished successful runs while others still run
 report `collecting_runs`, and two finished successes (or every slot final) report
-`awaiting_preparation`. `intended_count` sums the in-scope groups' targets. A launch the
+`awaiting_preparation`. `intended_count` sums the in-scope groups' targets. On every
+lane, the read and the export count only run groups the reader can open, so a member of a
+shared organization sees no launch of a teammate's private task; a round's own samples
+always count, since nobody reads a round without access to each of them. A launch the
 inventory refuses (no captured contract, or repeat attempts) reads `unsupported`, while
 preparing and opening it still answer 409. A ready round counts its samples and a
 non-ready one counts eligible coverage entries.

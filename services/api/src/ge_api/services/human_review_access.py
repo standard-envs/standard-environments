@@ -38,7 +38,10 @@ from ge_api.services.human_review_contract import (
     WAITING_ARTIFACT_CODES as _WAITING_ARTIFACT_CODES,
 )
 from ge_api.services.job_deployment import launch_deployment
-from ge_api.services.run_groups import can_see_run_group
+from ge_api.services.run_groups import (
+    can_see_run_group,
+    evidence_readable_group_ids,
+)
 from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
@@ -553,6 +556,41 @@ async def _inventory(
         ]
     )
     return scope, contract, rows, identity
+
+
+async def _open_rows(
+    session: AsyncSession, principal: Principal, rows: list[_InventoryRow]
+) -> list[_InventoryRow]:
+    """Keep the slots of the run groups the caller can open."""
+    opened = await evidence_readable_group_ids(
+        session, [row.group for row in rows], principal
+    )
+    return [row for row in rows if row.group.group_id in opened]
+
+
+async def _open_coverage(
+    session: AsyncSession,
+    principal: Principal,
+    coverage: list[dict[str, Any]],
+    samples: list[HumanReviewSample],
+) -> list[dict[str, Any]]:
+    """Keep a round's coverage of its *samples*, which every reader of it can open, and
+    of the run groups the caller can open."""
+    opened = {sample.slot_id for sample in samples}
+    others = {UUID(item["slot_id"]) for item in coverage} - opened
+    if others:
+        slots = (
+            await session.execute(
+                sa.select(RunGroupAttemptSlot.slot_id, RunGroup)
+                .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+                .where(RunGroupAttemptSlot.slot_id.in_(others))
+            )
+        ).all()
+        groups = await evidence_readable_group_ids(
+            session, [group for _, group in slots], principal
+        )
+        opened |= {slot_id for slot_id, group in slots if group.group_id in groups}
+    return [item for item in coverage if UUID(item["slot_id"]) in opened]
 
 
 def _blind_coverage(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:

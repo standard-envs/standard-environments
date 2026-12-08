@@ -117,3 +117,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for run_list_keys, run_group_keys, trial_keys and query-client; no hit. The note was not read."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:08:36.218761Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Readiness paragraph against read_human_review, export_human_review, _open_rows and _open_coverage, with three tests that fail without the filter. The rest was not re-read."
+  details: "A review's counts and export leave out run groups the reader cannot open."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:08:37.251308Z"
+  kind: reread
+  status: pass
+  method: "Re-read What stays closed in Runs members see against read_human_review after its counts changed. Other sections were not re-read."
+  details: "Drops the sentence saying a review counts launches the member cannot open."

@@ -270,8 +270,7 @@ included, goes by its own. This holds whoever starts the run and whoever pays:
 **What stays closed.** A member cannot cancel, retry or delete a teammate's run, open its raw
 run folder or read a private analysis report. They can add a judge to a group, as anyone who
 can read it can. Human review is read-only to them, and a round opens only to someone who can
-open every run in it. Before a task's first round, the review counts every launch it would
-compare, including ones the member cannot open.
+open every run in it.
 
 **Leaderboards and counts.** A member's leaderboard counts the groups they can open, and their
 task run counts include the runs they can open.

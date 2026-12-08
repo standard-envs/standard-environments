@@ -29,6 +29,8 @@ from ge_api.services.human_review_access import (
     _collection,
     _intended,
     _inventory,
+    _open_coverage,
+    _open_rows,
     _rounds_in,
     _rounds_of,
     _samples,
@@ -75,6 +77,7 @@ async def read_human_review(
                 unavailable_count=0,
                 can_review=writable,
             )
+        rows = await _open_rows(session, principal, rows)
         return HumanReviewRead(
             group_id=group_id,
             task_id=task_id,
@@ -86,6 +89,7 @@ async def read_human_review(
         )
     samples = await _samples(session, collection.collection_id)
     await _samples_allowed(session, principal, samples)
+    coverage = await _open_coverage(session, principal, collection.coverage, samples)
     presentation = await session.scalar(
         sa.select(HumanReviewPresentation).where(
             HumanReviewPresentation.collection_id == collection.collection_id,
@@ -98,12 +102,13 @@ async def read_human_review(
         state=collection.state,
         collection_id=collection.collection_id,
         round_number=collection.round_number,
-        intended_count=collection.intended_count,
+        intended_count=collection.intended_count
+        - (len(collection.coverage) - len(coverage)),
         eligible_count=len(samples)
         if collection.state == "ready"
-        else sum(item["state"] == "eligible" for item in collection.coverage),
-        unavailable_count=_unavailable_count(collection.coverage),
-        coverage=_blind_coverage(collection.coverage),
+        else sum(item["state"] == "eligible" for item in coverage),
+        unavailable_count=_unavailable_count(coverage),
+        coverage=_blind_coverage(coverage),
         can_review=writable,
     )
     if presentation is None:
@@ -304,7 +309,7 @@ async def export_human_review(
         contract_digest=collection.contract_digest,
         membership_digest=collection.membership_digest,
         machine_measures=machine_measures,
-        coverage=collection.coverage,
+        coverage=await _open_coverage(session, principal, collection.coverage, samples),
         presentation=current.model_dump(mode="json"),
         revisions=[
             HumanReviewDecisionRead.model_validate(row).model_dump(mode="json")
