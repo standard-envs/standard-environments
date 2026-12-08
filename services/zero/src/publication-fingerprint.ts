@@ -2,9 +2,10 @@ import {createHash} from 'node:crypto';
 import {mkdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 import postgres from 'postgres';
+import {FINGERPRINT_FILE, planReplica} from './publication-lifecycle.ts';
+export {FINGERPRINT_FILE} from './publication-lifecycle.ts';
 
 export type PublicationRow = {tablename: string; attnames: string[]};
-export const FINGERPRINT_FILE = 'published.fingerprint';
 export const PUBLICATION_CHANNEL = 'ge_zero_publication_changed';
 export type PublicationOptions = postgres.Options<{}> & {url?: string};
 
@@ -102,14 +103,33 @@ export function watchPublication(name: string, sql: postgres.Sql, changed: () =>
   };
 }
 
+export type ReplicaOperations = {
+  read(path: string): Promise<string>;
+  remove(path: string): Promise<unknown>;
+  mkdir(path: string): Promise<unknown>;
+  write(path: string, contents: string): Promise<unknown>;
+};
+
+const replicaOperations: ReplicaOperations = {
+  /** Read the existing fingerprint marker. */
+  read: path => readFile(path, 'utf8'),
+  /** Remove a stale replica file if it exists. */
+  remove: path => rm(path, {force: true}),
+  /** Create the directory for the new marker. */
+  mkdir: directory => mkdir(directory, {recursive: true}),
+  /** Store the selected publication marker. */
+  write: (path, contents) => writeFile(path, contents),
+};
+
 /** Delete the replica when the published tables changed since it was built. Every writer moves the generation with them,
  *  and that new epoch makes zero-cache copy afresh. */
-export async function reconcileReplica(replicaFile: string, current: string): Promise<'kept' | 'reset'> {
+export async function reconcileReplica(replicaFile: string, current: string, ops: ReplicaOperations = replicaOperations): Promise<'kept' | 'reset'> {
   const marker = join(dirname(replicaFile), FINGERPRINT_FILE);
-  const recorded = await readFile(marker, 'utf8').then(text => text.trim(), () => undefined);
-  if (recorded === current) return 'kept';
-  await Promise.all(['', '-wal', '-shm'].map(suffix => rm(replicaFile + suffix, {force: true})));
-  await mkdir(dirname(replicaFile), {recursive: true});
-  await writeFile(marker, current + '\n');
+  const recorded = await ops.read(marker).then(/** Trim the saved marker. */ text => text.trim(), /** Treat any read error as an absent marker. */ () => undefined);
+  const plan = planReplica(replicaFile, recorded, current);
+  if (!plan) return 'kept';
+  await Promise.all(plan.remove.map(/** Remove one stale replica file. */ file => ops.remove(file)));
+  await ops.mkdir(plan.directory);
+  await ops.write(plan.marker, plan.contents);
   return 'reset';
 }
