@@ -4141,7 +4141,8 @@ two custom benchmark contexts, `trial_visible_to` also adds `_unpurged`, so a so
 whose job was purged is unreadable and withholds its benchmark group's whole shared row, on
 every lane. The dataset operator context is an admin and skips that purge check, unless the
 group's shared organization opens it to members, who read no purged run
-(`_purged_for_members`, 2026-12-08). A private
+(`_purged_for_members`, 2026-12-08). That is a read of its own, and it asks who can open a
+group only when the group holds a purged run. A private
 benchmark share reaches only its current members and shared run lineage. If any
 trial is unreadable in that context, the one shared row sets
 `trial_data_visible: false` and drops all trial-derived values from `summary` and `detail`:

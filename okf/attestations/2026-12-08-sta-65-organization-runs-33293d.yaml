@@ -173,3 +173,10 @@
   status: pass
   method: "Read the edited export sentence and Readiness paragraph against export_human_review and read_human_review in human_review_reads.py, _open_slots, _open_rows and _open_coverage in human_review_access.py, and _round_fields in human_review_preparation.py, with tests that fail without the change. The rest was not re-read."
   details: "A review counts a slot only when the reader can open its current run; an export leaves out a contract from a version closed to its reader."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T17:04:30.972615Z"
+  kind: reread
+  status: pass
+  method: "Read the purge-check sentences of the shared-row paragraph against _purged_for_members and its two callers in run_group_visibility.py. The rest was not re-read."
+  details: "The purge check is now its own read, and asks the members' rule only of a group that holds a purged run."

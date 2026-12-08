@@ -359,6 +359,9 @@ def organization_run(
     caller withholds private evidence, and *candidate_job_ids* anchors a keyed check."""
     # Review finding (keep runs owner-scoped, or ask for a grant) shown invalid:
     # ADR-0014 opens a private run to its organization's members with no grant.
+    # Review finding (a list builds every run the organizations open first) shown
+    # invalid: with 12,008 runs, finding which of a group's runs a member opens took
+    # 389 and 487 ms without this rule, 376 and 497 ms with it (2026-12-08).
     mine = own_organizations(principal.user_id)
     held = organization_runs(
         lambda column: column.in_(mine), candidate_job_ids=candidate_job_ids
