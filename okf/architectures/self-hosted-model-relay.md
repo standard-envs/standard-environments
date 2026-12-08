@@ -68,6 +68,7 @@ covers:
   - "services/api/src/ge_api/services/endpoints.py"
   - "services/api/src/ge_api/services/relay*.py"
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
+  - "services/api/tests/test_endpoint_lifecycle_decisions.py"
 ---
 
 # Self-Hosted Model Relay Architecture
@@ -547,6 +548,10 @@ rows are never rewritten.
    (`ge_core/harbor/lane_reservation.py` `strip_lane_reservation`), so the
    worker's own claim-time stamp can never make an identical retry read as
    changed intent or hand a reduced concurrency down to a new physical job.
+
+### Lifecycle decision unit tests
+
+`test_endpoint_lifecycle_decisions.py` covers create/read/edit/revoke and detach decisions, synthetic resolver and probe results, re-probe claim/merge/failure handling, and frozen-route refusal messages. It records the exact requested owner, row, statement and lock calls, and session closure before probing. It uses local fakes only; it does not establish PostgreSQL locking or actual gateway or network behavior.
 
 ## Run path
 
