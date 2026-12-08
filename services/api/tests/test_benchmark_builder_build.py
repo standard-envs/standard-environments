@@ -20,14 +20,17 @@ from benchmark_builder_tools_support import (
     _Identity,
     _list_args,
     _ListRow,
+    _Member,
     _member,
     _Named,
+    _Result,
     _Session,
     _Store,
     _stored_list,
     _task,
 )
 from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import ge_api.services.benchmark_builder_tools as builder
@@ -884,3 +887,75 @@ async def test_a_build_lock_refuses_a_malformed_list_id() -> None:
             {"list_id": "not-a-uuid"},
         )
     assert refused.value.status_code == 422
+
+
+class _Reads(_Session):
+    """A session that keeps each statement it is given as SQL and answers a member read
+    only when that SQL names the benchmark and orders by member position."""
+
+    def __init__(self, *, built: UUID | None = None, rows: Iterable[Any] = ()) -> None:
+        """Answer the chat's benchmark read with *built*, a member read with *rows*."""
+        super().__init__(scalar=[built])
+        self.sql: list[str] = []
+        self.members = list(rows)
+        self.benchmark_id = built
+
+    async def execute(self, statement: Any) -> _Result:
+        """Keep the compiled statement, and answer it as the member read does."""
+        text = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        self.sql.append(text)
+        by_position = "ORDER BY custom_benchmark_tasks.ordinal" in text
+        named = self.benchmark_id is not None and str(self.benchmark_id) in text
+        return _Result(self.members if by_position and named else [])
+
+
+async def test_a_chat_with_a_built_benchmark_locks_that_benchmark_row() -> None:
+    """The chat's benchmark is read again FOR UPDATE, so a parallel build waits."""
+    built = uuid4()
+    session = _Reads(built=built)
+
+    held = await lock_built_benchmark(
+        cast(AsyncSession, session),
+        OWNER,
+        cast(ObjectStorage, object()),
+        _conversation(),
+        "show_picks",
+        {},
+    )
+
+    assert held is None
+    [statement] = session.sql
+    assert "FOR UPDATE" in statement
+    assert f"custom_benchmarks.benchmark_id = '{built}'" in statement
+
+
+async def test_a_chat_with_no_built_benchmark_locks_no_benchmark_row() -> None:
+    """With no benchmark built yet there is nothing to lock beyond the parents."""
+    session = _Reads()
+
+    await lock_built_benchmark(
+        cast(AsyncSession, session),
+        OWNER,
+        cast(ObjectStorage, object()),
+        _conversation(),
+        "show_picks",
+        {},
+    )
+
+    assert session.sql == []
+
+
+async def test_live_members_are_read_per_benchmark_keyed_in_position_order() -> None:
+    """Each member of the named benchmark is keyed by its task id, in member order."""
+    benchmark_id = uuid4()
+    first = _Member(uuid4(), "acme/first", None, 1)
+    second = _Member(uuid4(), "acme/second", "sha256:" + "a" * 64, 2)
+    session = _Reads(built=benchmark_id, rows=[first, second])
+
+    live = await builder._member_rows(cast(AsyncSession, session), benchmark_id)
+
+    assert list(live.items()) == [(first.task_id, first), (second.task_id, second)]
