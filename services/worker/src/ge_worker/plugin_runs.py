@@ -26,6 +26,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
+    AnalysisSource,
     DeletedAnalysisRun,
     PluginRunGatewayRoute,
     UserCredential,
@@ -477,9 +478,52 @@ class PluginRunActivities:
                 if not self._owns(analysis):
                     return ""
                 bind_recorded_round(analysis, recorded)
-                analysis.owner_only = analysis.owner_only or await owner_only_inputs(
-                    session, recorded
-                )
+                was_owner_only = analysis.owner_only
+                if analysis.target_kind == AnalysisTarget.COMPARISON:
+                    analysis.owner_only = analysis.owner_only or bool(
+                        await session.scalar(
+                            sa.select(
+                                sa.select(sa.literal(1))
+                                .select_from(AnalysisSource)
+                                .join(
+                                    Analysis,
+                                    Analysis.analysis_id
+                                    == AnalysisSource.source_analysis_id,
+                                )
+                                .where(
+                                    AnalysisSource.analysis_id == analysis.analysis_id,
+                                    # Matches plugin_history_run_sync's owner-scoped
+                                    # predicate; comparisons cannot nest (analyses.py).
+                                    sa.or_(
+                                        Analysis.owner_only,
+                                        Analysis.target_kind
+                                        == AnalysisTarget.REFINEMENT,
+                                        Analysis.skill_overlay_id.is_not(None),
+                                    ),
+                                )
+                                .exists()
+                            )
+                        )
+                    )
+                else:
+                    analysis.owner_only = (
+                        analysis.owner_only
+                        or await owner_only_inputs(session, recorded)
+                    )
+                    if analysis.owner_only and not was_owner_only:
+                        await session.execute(
+                            sa.update(Analysis)
+                            .where(
+                                Analysis.analysis_id.in_(
+                                    sa.select(AnalysisSource.analysis_id).where(
+                                        AnalysisSource.source_analysis_id
+                                        == analysis.analysis_id
+                                    )
+                                ),
+                                Analysis.owner_only.is_(False),
+                            )
+                            .values(owner_only=True)
+                        )
                 if analysis.target_kind == AnalysisTarget.ROUND:
                     analysis.public_inputs = (
                         analysis.public_inputs

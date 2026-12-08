@@ -858,8 +858,32 @@ export function useZeroPluginSources(plugin: string, enabled: boolean) {
     ZeroPluginSources | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
 }
 
-/** The exact timestamp and id before a conversation history page. */
-export interface PluginConversationAfter { readonly createdAt: string; readonly id: string }
+/** The exact timestamp and id before a plugin history page. */
+export interface PluginHistoryAfter { readonly createdAt: string; readonly id: string }
+
+/** Safe plugin run summary; files and reports are read separately through authorized REST routes. */
+export interface ZeroPluginRun {
+  readonly analysisId: string;
+  readonly plugin: string;
+  readonly createdAt: string;
+  readonly targetKind: string;
+  readonly status: string;
+  readonly producer: string;
+  readonly model: string | null;
+  readonly ownerId: string | null;
+}
+
+/** Materialize one exclusive keyset page of plugin runs without reducing its timestamp precision. */
+const openPluginRuns = (zero: Zero<Schema>, id: string) => {
+  const [plugin, after] = JSON.parse(id) as [string, PluginHistoryAfter | undefined];
+  return zero.materialize(queries.plugins.runs({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
+};
+
+/** An admin's live plugin run index; a complete empty page is an answer. */
+export function useZeroPluginRuns(plugin: string, after: PluginHistoryAfter | undefined, enabled: boolean) {
+  return useZeroRows<ZeroPluginRun>(JSON.stringify([plugin, after]), openPluginRuns, pickPluginRow, enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.runs" });
+}
 
 /** Safe conversation metadata; the trace index contains paths and sizes, never file bytes. */
 export interface ZeroPluginConversation {
@@ -875,12 +899,12 @@ export interface ZeroPluginConversation {
 
 /** Materialize one exclusive keyset page without reducing its timestamp precision. */
 const openPluginConversations = (zero: Zero<Schema>, id: string) => {
-  const [plugin, after] = JSON.parse(id) as [string, PluginConversationAfter | undefined];
+  const [plugin, after] = JSON.parse(id) as [string, PluginHistoryAfter | undefined];
   return zero.materialize(queries.plugins.conversations({ plugin, ...(after ? { after } : {}) }), { ttl: 60 }) as FileView;
 };
 
 /** An admin's live conversation index; a complete empty page is an answer. */
-export function useZeroPluginConversations(plugin: string, after: PluginConversationAfter | undefined, enabled: boolean) {
+export function useZeroPluginConversations(plugin: string, after: PluginHistoryAfter | undefined, enabled: boolean) {
   return useZeroRows<ZeroPluginConversation>(JSON.stringify([plugin, after]), openPluginConversations, pickPluginRow, enabled,
     { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "plugins.conversations" });
 }
