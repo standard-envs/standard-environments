@@ -70,7 +70,8 @@ def test_nonmatching_checkout_uses_and_cleans_the_pushed_tree(
             "-z",
             "--untracked-files=all",
         ]
-        return b" M probe.py\0"
+        # A different HEAD is clean, so only the HEAD check can force a detached tree.
+        return b"" if reason == "different-head" else b" M probe.py\0"
 
     def use_temp() -> Path:
         """Keep the gate scope under this test's private root."""
