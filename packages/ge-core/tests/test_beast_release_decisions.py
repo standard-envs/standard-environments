@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -44,22 +45,20 @@ temporal() {
       if (( n <= ${TEST_LIST_FAILS:-0} )); then
         printf 'listing unavailable\n' >&2; return 1
       fi
+      local clause='TaskQueue="ge-dataset-publish" AND ExecutionStatus="Running"'
+      local types=' AND WorkflowType IN ('
       case "$*" in
-        *"\"${TEST_WORKFLOW:-none}\""*) printf 'open\n' ;; *) printf 'empty\n' ;;
+        *"$clause$types"*"\"${TEST_WORKFLOW:-none}\""*)
+          printf '[{"execution":{"workflowId":"job-1","runId":"run-1"}}]\n' ;;
+        *) printf '[]\n' ;;
       esac ;;
     'workflow result') return "${TEST_RESULT_EXIT:-0}" ;;
-    'workflow describe') printf 'status\n' ;;
+    'workflow describe')
+      printf '{"workflowExecutionInfo":{"status":"%s"}}\n' "${TEST_STATUS:-RUNNING}" ;;
     *) printf 'unexpected temporal call\n' >&2; return 1 ;;
   esac
 }
-jq() {
-  local listing; IFS= read -r listing || :
-  if [[ "$listing" == status ]]; then
-    printf '%s\n' "${TEST_STATUS:-RUNNING}"; return
-  fi
-  case " ${4:-} " in *' run-1 '*) return ;; esac
-  [[ "$listing" != open ]] || printf 'job-1\trun-1\n'
-}
+jq() { "$TEST_JQ" "$@"; }
 systemctl() {
   printf 'systemctl <%s>\n' "$*" >>"$TEST_LOG"
   case "$*" in
@@ -72,8 +71,8 @@ systemctl() {
   esac
 }
 systemd-run() { printf 'systemd-run <%s>\n' "$*" >>"$TEST_LOG"; }
-cp() { : >"$2"; }
-mv() { local line; IFS= read -r line <"$1" || :; printf '%s\n' "$line" >"$2"; }
+cp() { /bin/cp "$@"; }
+mv() { /bin/mv "$@"; }
 cut() { while IFS=$'\t' read -r first rest; do printf '%s\n' "$first"; done; }
 tr() { while IFS= read -r line; do printf '%s' "$line"; done; }
 git() { printf 'git <%s>\n' "$*" >>"$TEST_LOG"; }
@@ -85,10 +84,7 @@ cat() {
   while IFS= read -r line; do printf '%s\n' "$line"; done <"$1"
 }
 tailscale() { printf 'tailscale <%s>\n' "$*" >>"$TEST_LOG"; }
-rm() {
-  [[ "${1:-}" != -f ]] || shift
-  for path in "$@"; do [[ ! -f "$path" ]] || : >"$path"; done
-}
+rm() { /bin/rm "$@"; }
 printf -v script_name '%q' "$TEST_SCRIPT"
 eval "function ${script_name}() { ( source \"\$TEST_SCRIPT\" \"\$@\" ); }"
 """
@@ -104,6 +100,8 @@ def release_box(tmp_path: Path):
     envfile = tmp_path / "mocks.sh"
     envfile.write_text(MOCKS)
     log = tmp_path / "calls"
+    jq = shutil.which("jq")
+    assert jq is not None
     env = {
         "HOME": str(home),
         "PATH": "/nonexistent",
@@ -114,10 +112,12 @@ def release_box(tmp_path: Path):
         "TEST_LOG": str(log),
         "TEST_COUNT": str(tmp_path / "count"),
         "TEST_SCRIPT": str(SCRIPT),
+        "TEST_JQ": jq,
     }
 
     def run(workflow: str, *, apply: bool = False, **overrides: str):
         """Execute the real release with the chosen visibility result."""
+        # Review note: no observed timeout supports extending this deadline.
         return subprocess.run(
             ["/bin/bash", str(SCRIPT), "--apply" if apply else COMMIT],
             env={**env, "TEST_WORKFLOW": workflow, **overrides},
@@ -197,7 +197,7 @@ def test_apply_waits_then_restarts_the_pending_commit(release_box) -> None:
     )
     assert f"checkout --quiet --detach {COMMIT}" in calls
     assert "systemctl <--user restart ge-dataset-orchestrator>" in calls
-    assert not (state / "release-pending").read_text().strip()
+    assert not (state / "release-pending").exists()
 
 
 def test_apply_listing_failure_preserves_pending_for_systemd_retry(release_box) -> None:
