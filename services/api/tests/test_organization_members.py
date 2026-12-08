@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
+from datetime import UTC, datetime
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from types import SimpleNamespace
@@ -377,6 +378,87 @@ async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> No
     assert f"invitation_id = '{INVITATION}'" in _sql(claim)
     assert f"VALUES ('{ORGANIZATION}', 'ann', 'owner')" in _sql(insert)
     assert _sql(insert).endswith("ON CONFLICT (organization_id, user_id) DO NOTHING")
+
+
+def _owner_session() -> AsyncMock:
+    """Ann's session as an owner of a shared organization; it finds no invitation."""
+    session = AsyncMock()
+    found = {"kind": OrganizationKind.SHARED, "role": OWNER}
+
+    def scalar(statement: Any) -> Any:
+        """Ann's organization and role, or the invitation an insert returns."""
+        if isinstance(statement, sa.Select):
+            return found.get(statement.column_descriptions[0]["name"])
+        return OrganizationInvitation(
+            invitation_id=INVITATION,
+            email="eve@example.com",
+            role=MEMBER,
+            created_at=datetime.now(UTC),
+        )
+
+    session.scalar.side_effect = scalar
+    for read in (session.scalars, session.execute):
+        read.return_value = MagicMock(all=lambda: [])
+    return session
+
+
+def _on_invitations(session: AsyncMock) -> list[Any]:
+    """The statements a session ran on invitations, in order."""
+    ran = (each.args[0] for each in session.method_calls if each.args)
+    return [each for each in ran if "organization_invitations" in str(each)]
+
+
+_SEVEN_DAYS_AGO = "now() - make_interval(secs=>604800.0)"
+_USES: dict[str, Change] = {
+    "joining at sign-in": lambda session: join_invited_organizations(
+        session, "ann", "ann@example.com"
+    ),
+    "accepting": lambda session: join_invited_organizations(
+        session, "ann", "ann@example.com", invitation_id=INVITATION
+    ),
+    "the check before accepting": lambda session: organizations.check_invitation(
+        session, "ann", INVITATION
+    ),
+    "the person's list": lambda session: organizations.list_organizations(
+        session, "ann", internal=False
+    ),
+    "the members' list": lambda session: organizations.list_members(
+        session, "ann", ORGANIZATION
+    ),
+    "the check before inviting": lambda session: organizations.check_invite(
+        session, "ann", ORGANIZATION, "eve@example.com"
+    ),
+}
+
+
+@pytest.mark.parametrize("use", _USES.values(), ids=_USES)
+async def test_an_invitation_counts_for_seven_days(use: Change) -> None:
+    """Every read of one, and the claim that joins, leaves out an expired one."""
+    session = _owner_session()
+
+    with suppress(organizations.OrganizationNotFound):
+        await use(session)
+
+    statements = [_sql(each) for each in _on_invitations(session)]
+    assert statements
+    for sql in statements:
+        assert f"organization_invitations.created_at > {_SEVEN_DAYS_AGO}" in sql
+
+
+async def test_inviting_again_replaces_only_an_expired_invitation() -> None:
+    """The old row would refuse the new invitation, and a live one still has to."""
+    session = _owner_session()
+
+    await organizations.invite(session, "ann", ORGANIZATION, "eve@example.com", MEMBER)
+
+    cleared, invited = _on_invitations(session)
+    assert _sql(cleared) == (
+        "DELETE FROM organization_invitations"
+        f" WHERE organization_invitations.organization_id = '{ORGANIZATION}'"
+        " AND organization_invitations.email = 'eve@example.com'"
+        f" AND organization_invitations.created_at <= {_SEVEN_DAYS_AGO}"
+    )
+    assert isinstance(invited, sa.Insert)
 
 
 async def _first_sign_in(

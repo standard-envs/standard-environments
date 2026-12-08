@@ -90,7 +90,8 @@ and a person has to know which without choosing it at every launch.
    or leaves. A retry or rerun stays with its source's organization while its submitter may
    still use it, so a rerun of a run from before joining stays personal.
 5. **A first sign-in joins only when one invitation waits.** With several it joins none, and
-   the person accepts one in Settings → Organizations.
+   the person accepts one in Settings → Organizations. An invitation waits 7 days and then
+   expires (STA-64); an owner can send another.
 6. **A task or benchmark belongs to the organization it was made in.** The database fills its
    `organization_id` when the row is added, by the rule launches use. Joining, leaving and
    editing never change it. A new version keeps its task's organization, and a fork gets its
