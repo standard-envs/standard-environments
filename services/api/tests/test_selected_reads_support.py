@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -113,3 +114,23 @@ def test_passes_reads_an_any_filter_from_its_list_and_the_rest_by_evaluation() -
         Campaign(campaign_id=listed, status=None),
         sa.select(Campaign).where(Campaign.status != "open"),
     )
+
+
+@pytest.mark.parametrize(
+    ("compare", "aggregate"),
+    [(operator.ne, sa.any_), (operator.eq, sa.all_), (operator.ne, sa.all_)],
+    ids=["!= ANY", "= ALL", "!= ALL"],
+)
+def test_passes_fails_on_any_list_comparison_but_equal_any(
+    compare: Callable[[Any, Any], Any], aggregate: Callable[[Any], Any]
+) -> None:
+    """Only `= ANY(array)` reads as membership of its list: another operator or `ALL`
+    fails the test instead of passing rows by membership, listed or not."""
+    listed = uuid4()
+    statement = sa.select(Campaign).where(
+        compare(Campaign.campaign_id, aggregate(uuid_array([listed])))
+    )
+
+    for row in (Campaign(campaign_id=listed), Campaign(campaign_id=uuid4())):
+        with pytest.raises(AssertionError, match="= ANY"):
+            passes(row, statement)
