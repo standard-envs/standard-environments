@@ -141,30 +141,55 @@ async def test_leftovers_are_gone_before_any_notice_can_start_a_load(tmp_path) -
 
 
 async def test_a_slow_first_load_cannot_replace_a_newer_version(parts) -> None:
-    """A ready notice during the first download must leave the newest one served."""
+    """A ready notice during the first download must leave the newest one served.
+
+    The newer download does not start while the older one is still open.
+    """
     holder, sessions, storage, _ = parts
     storage.version("sha256:old", 1)
     storage.version("sha256:new", 2)
     sessions.digest = "sha256:old"
     arrived, release = asyncio.Event(), asyncio.Event()
+    newer_waiting = asyncio.Event()
+    current = 0
+    peak = 0
     extract = storage.extract_dir
+    real_acquire = holder._loading.acquire
+
+    async def acquire() -> bool:
+        """The second load reaches the lock while the first download is open."""
+        if holder._loading.locked():
+            newer_waiting.set()
+        return await real_acquire()
+
+    holder._loading.acquire = acquire
 
     async def slow_old_version(digest: str, target: Path) -> None:
-        """Hold the old version's download open until the newer one has had its turn."""
-        if digest == "sha256:old":
-            arrived.set()
-            await release.wait()
-        await extract(digest, target)
+        """Hold the old download open and count a second one that starts with it."""
+        nonlocal current, peak
+        current += 1
+        peak = max(peak, current)
+        try:
+            if current > 1:
+                newer_waiting.set()
+            if digest == "sha256:old":
+                arrived.set()
+                await release.wait()
+            await extract(digest, target)
+        finally:
+            current -= 1
 
     storage.extract_dir = slow_old_version
     starting = asyncio.create_task(holder.start())
     await arrived.wait()
     sessions.digest = "sha256:new"
     holder.receive_ready(None, 0, "", "")
+    await newer_waiting.wait()
     release.set()
     await starting
     await _settled(holder)
 
+    assert peak == 1
     assert holder.index.digest == "sha256:new"
 
 
