@@ -62,6 +62,14 @@
       ]
     },
     {
+      "table": "agent_pick_cards",
+      "columns": [
+        "card",
+        "harness",
+        "user_id"
+      ]
+    },
+    {
       "table": "agent_verdict_viewers",
       "columns": [
         "dirty_version",

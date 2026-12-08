@@ -754,6 +754,23 @@ export function useZeroAgentVerdicts(userId: string, plugin: boolean, enabled = 
   return waiting ? pending : rows;
 }
 
+/** An account's clean marker with its plugin-pick cards; `arrivedAt` is when this tab received them. */
+export type ZeroAgentPickCards = Row<typeof schema.tables.agentVerdictViewers> & {
+  readonly cards: readonly Row<typeof schema.tables.agentPickCards>[]; readonly arrivedAt: number };
+
+/** Open the account's clean marker with its plugin-pick cards as one replica view. */
+const openPickCards = (zero: Zero<Schema>) => zero.materialize(queries.agentPickCards.own({}), { ttl: 60 }) as FileView;
+/** Copy the cards while the view is live, dated as they land. */
+const pickPickCards = (row: ZeroAgentPickCards): ZeroAgentPickCards => ({ ...row, cards: [...(row.cards ?? [])], arrivedAt: Date.now() });
+/** The account's plugin-pick cards. A mark hides them until its rebuild, so an empty answer is pending until the deadline, never a revocation. */
+export function useZeroAgentPickCards(userId: string, enabled: boolean) {
+  const rows = useZeroRows(userId, openPickCards, pickPickCards, !!userId && enabled,
+    { emptyIsAnswer: true, fallbackOnDisconnect: true, read: "agentPickCards.own" });
+  const marked = Array.isArray(rows) && rows.length === 0;
+  const pending = useZeroPendingDeadline(marked ? ZERO_PENDING : undefined, `agent-pick-cards:${userId}`, false, "agentPickCards.own");
+  return marked ? pending : rows;
+}
+
 /** Open the signed-in account's live credential rows. */
 const openVaultCredentials = (zero: Zero<Schema>) =>
   zero.materialize(queries.vault.credentials({}), { ttl: 60 }) as FileView;

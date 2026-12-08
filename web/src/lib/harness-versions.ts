@@ -1,5 +1,5 @@
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
-import type { HarnessVersionRefusal } from "@/data/client";
+import type { HarnessVersionRefusal, StoredPickCard } from "@/data/client";
 
 /** Versions one comparison holds; POST /run-groups/comparisons refuses more. */
 export const MAX_COMPARED_VERSIONS = 4;
@@ -37,6 +37,15 @@ export function rowCredentials(picks: readonly CardPick[], key: string): string 
     }),
   );
   return [...ids].sort().join(",");
+}
+
+/** Whether a stored card holds the model list of each key in `credentials` (`rowCredentials`).
+ *  A key it offers nowhere is another account's, and a GET would add nothing for it. */
+export function cardCovers({ row, credentialIds }: StoredPickCard, credentials: string): boolean {
+  const offered = new Set<string | undefined>(
+    [...(row.credentialChoices ?? []), ...(row.modelRoutes ?? [])].map((own) => own.credentialId),
+  );
+  return credentials.split(",").every((id) => credentialIds.includes(id) || !offered.has(id));
 }
 
 /** The key a full row is held under: the release it was read at. */

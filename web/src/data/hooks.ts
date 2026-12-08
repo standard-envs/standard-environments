@@ -1,6 +1,6 @@
 "use client";
 
-import { isZeroRevoked, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
@@ -56,6 +56,7 @@ import {
   redactArtifact,
 } from "@/lib/atif";
 import {
+  cardCovers,
   type CardPick,
   cardRowKey,
   LISTING_DEADLINE_MS,
@@ -1150,6 +1151,8 @@ export interface PickedAgentRows {
   readonly rowErrors: ReadonlyMap<string, Error>;
 }
 
+const NO_PICKED_ROWS: PickedAgentRows = { rows: new Map(), rowErrors: new Map() };
+
 /** One card's full row at its release, stamped with its wait on the main VM; a read
  *  that fails past the deadline still marks that wait stalled, then rethrows. */
 async function readCardRow(
@@ -1195,11 +1198,21 @@ async function readCardRow(
   }
 }
 
-/** The picker's roster: verdicts for options and each picked card's full row at its release,
- *  re-read as listings land; `pluginPicks` reads the roster a plugin's pick is judged by. */
+/** The picker's roster: verdicts for options and each picked card's full row at its release, re-read
+ *  as listings land; `pluginPicks` reads a plugin's roster, each pick from its stored card first. */
 export function usePickerRoster(devUserId: string, picks: readonly CardPick[], pluginPicks = false) {
   const list = useAgentRoster(devUserId, pluginPicks);
   const queryClient = useQueryClient();
+  const stored = useZeroAgentPickCards(devUserId, pluginPicks);
+  const storedCards = Array.isArray(stored) ? stored[0] : undefined;
+  const cardsPending = stored === ZERO_PENDING;
+  // Once the Zero read is revoked, every plugin row is cleared, shown or cached, before a GET re-reads it.
+  const pluginRows = ["agents", devUserId, "models", "plugin-picks"];
+  const revoked = useZeroRevocationReset(pluginRows, isZeroRevoked(stored) ? stored.zeroReadRevokedAt : undefined, {
+    scopeKey: pluginRows,
+    match: /** Whether a key holds one of this viewer's plugin rows. */ (key) =>
+      key[0] === "agents" && key[1] === devUserId && key[2] === "models" && key.at(-1) === "plugin-picks",
+  }) && pluginPicks;
   // The REST roster subscription already invalidates model rows under the same prefix.
   useLiveSubjects([!list.fallbackEvents && liveSubject.credentials(devUserId), !list.fallbackEvents && liveSubject.endpoints(devUserId),
     !list.fallbackEvents && liveSubject.platformModels],
@@ -1222,16 +1235,34 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     },
     [keys],
   );
-  const picked = useQueries({
-    queries: keys.map((key) => {
-      const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? {
-        harness: key,
-      };
-      const credentials = rowCredentials(picks, key);
-      const queryKey = queryKeys.agentModels(
-        devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
+  const reads = useMemo(() => keys.map((key) => {
+    const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? {
+      harness: key,
+    };
+    const credentials = rowCredentials(picks, key);
+    const queryKey = queryKeys.agentModels(
+      devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
+    // A plugin pick that names no release opens on its stored card.
+    const opensOnCard = pluginPicks && !pick.harnessVersion;
+    const wire = opensOnCard ? storedCards?.cards.find((row) => row.harness === pick.harness) : undefined;
+    const card = wire && api.agentPickCardFromWire(pick.harness, wire.card);
+    const covered = card && cardCovers(card, credentials) ? card.row : undefined;
+    return { pick, credentials, queryKey, card: covered, held: Boolean(covered) || (opensOnCard && cardsPending) };
+  }), [cardsPending, devUserId, keys, picks, pluginPicks, storedCards]);
+  useEffect(/** Cache each stored card as its pick's GET would be, unless a newer row is there. */ () => {
+    if (!storedCards || revoked) return;
+    for (const { queryKey, card } of reads) {
+      if (!card || (queryClient.getQueryState(queryKey)?.dataUpdatedAt ?? 0) >= storedCards.arrivedAt) continue;
+      const row = withListingWait(card, queryClient.getQueryData(queryKey), Date.now());
+      queryClient.setQueryData(queryKey, row, { updatedAt: storedCards.arrivedAt });
+    }
+  }, [queryClient, reads, revoked, storedCards]);
+  const read = useQueries({
+    queries: reads.map(({ pick, credentials, queryKey, held }) => {
       return {
         queryKey,
+        // While off, the read keeps the row it shows: a card's, or the last one while Zero is pending.
+        enabled: !held && !revoked,
         queryFn: ({ signal }: { signal: AbortSignal }) =>
           readCardRow(queryClient, devUserId, pick, credentials, signal, pluginPicks),
         retry: (failures: number, error: Error) => retryCardRead(queryClient, queryKey, pick.harnessVersion, failures, error),
@@ -1244,6 +1275,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     }),
     combine,
   });
+  const picked = revoked ? NO_PICKED_ROWS : read;
   const waits = [...picked.rows.values()].flatMap((row) =>
     row.listingWait && !row.listingWait.stalled ? [row.listingWait.since] : []);
   // A card waiting on a listing re-reads when the sign-in's listing is stored.

@@ -548,6 +548,9 @@ const agentRosterWireSchema = agentVerdictWireSchema.extend({
     )
     .default([]),
 });
+const sharedModelsWireSchema = z
+  .record(z.string(), z.array(agentCatalogModelWireSchema))
+  .default(() => ({}));
 // Rows are parsed one by one, so one row a newer API shapes differently costs
 // that agent, never the whole list.
 const agentRosterPageWireSchema = z.object({
@@ -555,9 +558,14 @@ const agentRosterPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
-  shared_models: z
-    .record(z.string(), z.array(agentCatalogModelWireSchema))
-    .default(() => ({})),
+  shared_models: sharedModelsWireSchema,
+});
+// A saved plugin pick's stored card: the row its `GET /agents` sends, and the
+// viewer's own keys that read named.
+const agentPickCardWireSchema = z.object({
+  row: agentRosterWireSchema,
+  shared_models: sharedModelsWireSchema,
+  credential_ids: z.array(z.string()),
 });
 
 // Not strict: a tab on an older bundle must survive a key a newer API adds (442).
@@ -1306,6 +1314,24 @@ export async function fetchAgentModels(
   }
   const entry = agentRosterEntryFromWire(parsed.data, sharedModels);
   return version ? { ...entry, listedVersion: version } : entry;
+}
+
+/** A saved plugin pick's stored card: the row its GET gives, and the keys whose model lists that row holds. */
+export interface StoredPickCard {
+  readonly row: AgentRosterEntry;
+  readonly credentialIds: readonly string[];
+}
+
+/** `name`'s stored card, or undefined when this build cannot read it, so the page sends the GET. */
+export function agentPickCardFromWire(name: string, card: unknown): StoredPickCard | undefined {
+  const parsed = agentPickCardWireSchema.safeParse(card);
+  if (!parsed.success || parsed.data.row.name !== name) return undefined;
+  const { row, shared_models: sharedModels, credential_ids: credentialIds } = parsed.data;
+  try {
+    return { row: agentRosterEntryFromWire(row, sharedModels), credentialIds };
+  } catch {
+    return undefined; // A model list the card names but does not hold.
+  }
 }
 
 type AgentVerdictWire = z.infer<typeof agentVerdictWireSchema>;

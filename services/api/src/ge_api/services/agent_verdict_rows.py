@@ -497,10 +497,10 @@ async def rebuild_viewer(
     if version is not None:
         await _write_verdicts(session, user_id, built, now)
         built_marks |= {"dirty_version": None, "next_at": deadline}
+    # A card mark that landed during the build leaves the cards to the next pass. The
+    # stored ones go: they predate the mark cleared here, which may be a revoked key's.
+    await write_cards(session, user_id, cards if cards_hold else {}, now)
     if cards_hold:
-        # Review (no page reads the cards), shown invalid: the page's read is STA-230's
-        # next change, released after this one so that the cards are already built.
-        await write_cards(session, user_id, cards, now)
         built_marks |= {"cards_version": None}
     await session.execute(
         sa.update(AgentVerdictViewer)
