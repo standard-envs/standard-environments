@@ -35,13 +35,12 @@ def test_migration_dml_allowlist_is_dated(filename: str) -> None:
     )
 
 
-def test_migrations_require_bounded_dml() -> None:
+@pytest.mark.parametrize(
+    "filename", sorted(_MIGRATIONS.keys() - _DATED_MIGRATION_DML_ALLOWLIST.keys())
+)
+def test_migrations_require_bounded_dml(filename: str) -> None:
     """New migrations forbid `while` loops and require `# bounded: <why>` on DML."""
-    violations: list[str] = []
-    for path in sorted((API_ROOT / "migrations" / "versions").glob("*.py")):
-        if path.name in _DATED_MIGRATION_DML_ALLOWLIST:
-            continue
-        violations.extend(migration_dml_violations(path.read_text(), path.name))
+    violations = migration_dml_violations(_MIGRATIONS[filename].read_text(), filename)
     assert not violations, "\n".join(violations)
 
 
