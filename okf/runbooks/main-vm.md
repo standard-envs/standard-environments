@@ -30,6 +30,8 @@ sources:
   - resource: "infra/main-vm/startup.sh"
   - resource: "infra/main-vm/ge-release.sh"
   - resource: "infra/main-vm/set-release.sh"
+  - resource: "infra/beast/release.sh"
+  - resource: "packages/ge-core/tests/test_beast_release_decisions.py"
   - resource: "infra/beast/ge-dataset-orchestrator.service"
   - resource: "infra/beast/env.example"
   - resource: "infra/beast/ge-release-healer.service"
@@ -1074,8 +1076,7 @@ exits 0 with a `Worker restart deferred` notice. The unit waits on each open wor
 runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
 60 s, a failed release ends the unit (systemd unloads it; the error is in `journalctl --user -u ge-release-apply`) with the commit still pending, and the next deploy
 warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
-an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. STA-454
-tracks replacement tests for the release's workflow classification. While a release waits here, the API already runs the new commit, so
+an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. `test_beast_release_decisions.py` checks the release branches, protected workflow query, wait outcomes, pending-commit handoff, retries and CLI arguments with mocked shell boundaries and real jq and temporary file operations. It does not exercise real env parsing, systemd chains, the cross-process release race, or a failed recursive apply: sourcing the script in a subshell under `||` suppresses Bash's error exit. While a release waits here, the API already runs the new commit, so
 an execution a dataset-run cancel starts may begin `prepare` on the old worker before the cancel lands;
 the cancel still reaches it through Temporal and the run ends cancelled ([dataset loading pipeline](../architectures/dataset-loading-pipeline.md)).
 

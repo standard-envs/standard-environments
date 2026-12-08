@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-454-release-fast-tests"
+  at: "2026-12-08T07:37:11.502040Z"
+  kind: reread
+  status: pass
+  method: "Read the beast release paragraph against infra/beast/release.sh and test_beast_release_decisions.py, including the real jq, temporary file operations and sourced recursion gap; the rest of the runbook was not re-read."
+  details: "Document fast mocked release tests and their remaining integration gaps."
