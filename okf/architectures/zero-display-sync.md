@@ -273,12 +273,15 @@ to offer Load more. A ready replica answers without a history GET. REST
 answers when the replica cannot. File and archive downloads remain explicit.
 The projection treats a legacy non-array `artifacts` value as an empty file list.
 
-`plugin_history_runs` publishes only runs that require no per-viewer source
-authorization in the REST list. It excludes owner-only, comparison and
-refinement runs and runs with a skill overlay. Recent runs keeps reading REST,
-which includes allowed scoped results, until the replica can apply those
-source grants. Neither display publishes raw artifacts, file contents,
-conversation messages, credentials or execution data.
+`plugin_history_runs` carries a nullable `owner_id` (`NULL` on every row until the
+follow-up migration updates `plugin_history_run_sync` and drops the four exclusions),
+and `plugins.runs` restricts rows to stored roles `admin` and `dev` with
+`owner_id IS NULL OR owner_id = ctx.userId` (STA-573). While this schema and query
+filter roll out ahead of the trigger update, the existing source trigger keeps
+excluding owner-only, comparison, refinement and skill-overlay runs so an older Zero
+container cannot expose owner-only rows before the filter is live; Recent runs keeps
+reading REST until the page switches to Zero. Neither display publishes raw artifacts,
+file contents, conversation messages, credentials or execution data.
 
 Since 2026-12-02 (STA-219), Dataset imports reads its existing pipeline definitions
 and runs through Zero, publishing only the display fields from their existing

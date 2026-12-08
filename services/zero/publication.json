@@ -703,6 +703,7 @@
         "analysis_id",
         "created_at",
         "model",
+        "owner_id",
         "plugin",
         "producer",
         "status",

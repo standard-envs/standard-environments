@@ -255,7 +255,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'vault.credentials': viewerArgs, 'vault.options': viewerArgs, 'vault.endpoints': viewerArgs,
   'agentVerdicts.list': agentVerdictArgs,
   'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
-  'plugins.sharedRuns': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
+  'plugins.runs': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -668,8 +668,11 @@ export const queries = defineQueries({
       ? zql.pluginSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginSettings),
     roleSettings: defineQuery(viewerArgs, /** The shared role picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
       ? zql.pluginRoleSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginRoleSettings),
-    sharedRuns: defineQuery(pluginHistoryArgs, /** Shared summaries for admins, with source-scoped diagnostics left to REST. */ ({args, ctx}) => {
-      let rows = zql.pluginHistoryRuns.where('plugin', args.plugin).orderBy('createdAt', 'desc').orderBy('analysisId', 'desc').limit(PLUGIN_HISTORY_WINDOW);
+    runs: defineQuery(pluginHistoryArgs, /** Run summaries for admins: shared runs (`ownerId` NULL) plus the viewer's own owner-only runs. */ ({args, ctx}) => {
+      let rows = zql.pluginHistoryRuns.where('plugin', args.plugin)
+        .where(/** Keep shared runs and runs owned by the signed-in viewer. */ ({cmp, or}) =>
+          or(cmp('ownerId', 'IS', null), cmp('ownerId', '=', ctx.userId)))
+        .orderBy('createdAt', 'desc').orderBy('analysisId', 'desc').limit(PLUGIN_HISTORY_WINDOW);
       if (mayReadAdminRows(ctx) === false) rows = rows.where(/** Deny every non-admin stored role. */ ({or}) => or());
       return args.after ? rows.start({createdAt: args.after.createdAt, analysisId: args.after.id}, {inclusive: false}) : rows;
     }),

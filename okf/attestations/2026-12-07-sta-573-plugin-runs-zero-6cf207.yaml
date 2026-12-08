@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-573-plugin-runs-zero"
+  at: "2026-12-07T23:21:37.307775Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin_history_runs paragraph against services/api/migrations/versions/20261207_plugin_history_runs_owner_id.py, services/api/src/ge_api/db/tables/plugin_history.py, services/zero/src/schema.ts, queries.ts, and publication.json. Unrelated sections were not re-read."
+  details: "Documented STA-573 schema and query rollout: nullable owner_id (NULL on existing rows until the follow-up trigger update) and plugins.runs owner_id filter while keeping the existing trigger and four exclusions intact."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-573-plugin-runs-zero"
+  at: "2026-12-07T23:21:38.368982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for plugin_history_runs, sharedRuns, and plugins.runs (0 matches). The notes were not re-read."
+  details: "Dependency notes untouched by STA-573."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-573-plugin-runs-zero"
+  at: "2026-12-07T23:21:38.368982Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for plugin_history_runs, sharedRuns, and plugins.runs (0 matches). The notes were not re-read."
+  details: "Dependency notes untouched by STA-573."

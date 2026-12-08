@@ -129,10 +129,11 @@ const pluginRoleSettings = table('pluginRoleSettings').from('plugin_role_setting
   .columns({plugin: string(), role: string(), ...pickColumns}).primaryKey('plugin', 'role');
 const userPluginPicks = table('userPluginPicks').from('user_plugin_picks')
   .columns({userId: string().from('user_id'), plugin: string(), role: string(), ...pickColumns}).primaryKey('userId', 'plugin', 'role');
-// Shared history summaries exclude source-scoped runs; string timestamps preserve PostgreSQL microseconds.
+// Plugin run history summaries; `ownerId` is NULL for shared runs and the submitter for owner-only runs.
 const pluginHistoryRuns = table('pluginHistoryRuns').from('plugin_history_runs').columns({
   analysisId: string().from('analysis_id'), plugin: string(), createdAt: string().from('created_at'),
   targetKind: string().from('target_kind'), status: string(), producer: string(), model: string().optional(),
+  ownerId: string().from('owner_id').optional(),
 }).primaryKey('analysisId');
 /** The safe file metadata the REST conversation list returns, with its original field names. */
 type PluginConversationFile = {index: number; path: string; format: string; atif_status: string | null; size_bytes: number};
