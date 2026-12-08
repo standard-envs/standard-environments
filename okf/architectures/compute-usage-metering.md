@@ -306,10 +306,12 @@ Compute Engine minimum landed are kept as written), bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
 each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk`, `address` (page label
-"Public address") or `other`. No attempt records an address part, so those lines split by machine size as `other` ones do. A
-part's dollars go to the attempts that used it, weighted by GPU-seconds of that model or by
-vCPU-, GiB- or disk-GiB-seconds. A part no attempt used, and `other`, are split by seconds
-weighted by machine size. Each allocated row records its part, and a billed row takes its
+"Public address") or `other`. `gcpbatch.external_ip` is one switch for every VM, so `part_uses`
+gives each VM attempt one address and an address line splits by seconds alone, whatever the
+machine size; a Cloud Run execution holds none. A part's dollars go to the attempts that used it,
+weighted by GPU-seconds of that model or by vCPU-, GiB- or disk-GiB-seconds. A part no attempt
+used, and `other`, are split by seconds weighted by machine size. Open months' splits are
+rewritten on the next daily pass and closed months are not. Each allocated row records its part, and a billed row takes its
 part from its bill line. The page lists each attempt's billed and allocated amounts by part
 and each person's GPU dollars, so a GPU charge is shown as GPU (principal, Q12, 2026-10-18). Cloud Run executions are never billed per run; they carry an
 estimate and an allocated share. Since the daily pool is split only across executions

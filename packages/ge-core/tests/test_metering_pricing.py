@@ -322,7 +322,7 @@ def test_a100_80gb_offering_names_the_priced_sku() -> None:
 
 
 def test_an_attempt_uses_each_part_it_ran_on() -> None:
-    """Per second: its vCPUs, GiB of RAM, boot disk GiB and GPUs by model."""
+    """Per second: its vCPUs, GiB of RAM, disk GiB, GPUs by model and one address."""
     from ge_core.metering.pricing import part_uses
 
     shape = _batch(machine_type="g2-standard-4", gpu_type="L4", gpu_count=1)
@@ -330,8 +330,20 @@ def test_an_attempt_uses_each_part_it_ran_on() -> None:
         "cpu": Decimal(4),
         "memory": Decimal(16),
         "disk": Decimal(50),
+        "address": Decimal(1),
         "gpu:Nvidia L4 GPU": Decimal(1),
     }
+
+
+def test_a_vm_uses_one_address_whatever_its_size_and_cloud_run_none() -> None:
+    """A small and a large VM each hold one address; Cloud Run executions hold none."""
+    from ge_core.metering.pricing import part_uses
+
+    small = part_uses(_batch())
+    large = part_uses(_batch(vcpus=Decimal(32), memory_mib=131072))
+    cloud_run = part_uses(_batch(lane="cloudrun", machine_type=None))
+    assert small["address"] == large["address"] == Decimal(1)
+    assert "address" not in cloud_run
 
 
 def test_compute_engine_minimum_bills_60s_and_matches_rate_micros() -> None:

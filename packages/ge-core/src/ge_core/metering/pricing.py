@@ -199,12 +199,16 @@ def is_gpu_part(part: str | None) -> bool:
 
 def part_uses(shape: AttemptShape) -> dict[str, Decimal]:
     """How much of each part *shape* holds while it runs: vCPUs, GiB of RAM, boot disk
-    GiB and GPUs by model, keyed by the names `part_of` gives bill lines."""
+    GiB, GPUs by model and one address on a VM, keyed by the names `part_of` gives."""
     uses = {
         CPU_PART: shape.vcpus or Decimal(0),
         MEMORY_PART: Decimal(shape.memory_mib or 0) / 1024,
         DISK_PART: Decimal(shape.boot_disk_gib or 0),
     }
+    if shape.lane != CLOUD_RUN_LANE:
+        # `gcpbatch.external_ip` is one switch for every VM, so on a day Google bills
+        # addresses each VM attempt held one (a day the switch changes aside).
+        uses[ADDRESS_PART] = Decimal(1)
     if shape.gpu_count and shape.gpu_type:
         model = GPU_SKU.get(shape.gpu_type, shape.gpu_type)
         uses[GPU_PART.format(model=model)] = Decimal(shape.gpu_count)
