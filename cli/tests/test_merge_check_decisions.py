@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
+import tempfile
+import types
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -316,6 +321,9 @@ def test_same_repository_pr_is_checked_on_the_branch_github_names(
 
     def run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         """Return a same-repository PR for the GitHub query."""
+        # Review finding shown invalid: this is the shape `gh pr view --json` writes,
+        # so a `_base_branch` that ignores it or reads another field fails here, and
+        # the fork test above covers `isCrossRepository`.
         answer = {"baseRefName": "release", "isCrossRepository": False}
         return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
 
@@ -344,24 +352,34 @@ def test_cli_checks_the_named_pr_on_the_named_remote(
     assert seen == [(17, remote)]
 
 
-@pytest.mark.parametrize("error", ["missing", "command"])
+@pytest.mark.parametrize(
+    "failure,printed",
+    [
+        (FileNotFoundError("missing gh"), ["missing gh"]),
+        (
+            subprocess.CalledProcessError(7, ["git", "fetch"], stderr="denied"),
+            ["git fetch exited 7", "denied"],
+        ),
+    ],
+    ids=["cannot-start", "exits-nonzero"],
+)
 def test_cli_reports_external_errors_as_exit_two(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: str
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+    printed: list[str],
 ) -> None:
     """A command that fails or cannot start is not reported as a conflict."""
     monkeypatch.setattr(sys, "argv", ["merge_check.py", "17"])
 
     def check(_pr: int, _remote: str) -> int:
         """Raise the external failure without invoking a command."""
-        if error == "missing":
-            raise FileNotFoundError("missing gh")
-        raise subprocess.CalledProcessError(7, ["git", "fetch"], stderr="denied")
+        raise failure
 
     monkeypatch.setattr(merge, "check", check)
     assert merge.main() == 2
-    assert (
-        "missing gh" if error == "missing" else "git fetch exited 7"
-    ) in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert all(text in out for text in printed)
 
 
 class TierHarness:
@@ -442,12 +460,6 @@ class RunnerHarness:
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         """Isolate process-global imports, stdin and temp state for the runner."""
-        import importlib.util
-        import io
-        import sys
-        import tempfile
-        import types
-
         self.launcher = tmp_path / "launcher-scripts"
         self.merged = tmp_path / "merged"
         self.merged.mkdir()
@@ -484,8 +496,6 @@ class RunnerHarness:
 
     def spec(self, name: str, path: Path) -> Any:
         """Locate only the merged gate, with a configurable absent result."""
-        from types import SimpleNamespace
-
         self.requests.append(("spec", name, path))
         if self.missing_gate:
             return None
@@ -504,9 +514,6 @@ class RunnerHarness:
 
     def add_launcher_module(self) -> None:
         """Pretend a dependency came from the launching checkout."""
-        import sys
-        import types
-
         module = types.ModuleType("sta453_fake_launcher_dependency")
         module.__file__ = str(self.launcher / "dependency.py")
         sys.modules[module.__name__] = module
@@ -547,8 +554,6 @@ def test_runner_uses_merged_gate_and_forwards_only_renames(
     runner: RunnerHarness,
 ) -> None:
     """The merged module sees the requested paths, range and rename pairs."""
-    import tempfile
-
     runner.execute()
     assert runner.requests == [
         ("spec", "run_touched_tests", runner.merged / "scripts/run_touched_tests.py"),
@@ -650,8 +655,6 @@ def test_real_surface_selector_passes_renamed_target_to_map(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The mapping receives rename targets, and no deletion, for a changed test file."""
-    from types import SimpleNamespace
-
     calls: list[Any] = []
 
     def pick(root: Path, base: str | None, paths: list[str], renamed: list[str]) -> Any:
