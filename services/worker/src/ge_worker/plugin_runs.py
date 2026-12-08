@@ -492,6 +492,8 @@ class PluginRunActivities:
                                 )
                                 .where(
                                     AnalysisSource.analysis_id == analysis.analysis_id,
+                                    # Matches plugin_history_run_sync's owner-scoped
+                                    # predicate; comparisons cannot nest (analyses.py).
                                     sa.or_(
                                         Analysis.owner_only,
                                         Analysis.target_kind
