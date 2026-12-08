@@ -40,6 +40,8 @@ covers:
   - "packages/ge-core/src/ge_core/ports/secrets.py"
   - "packages/ge-core/src/ge_core/gcp_batch/credentials.py"
   - "services/api/src/ge_api/services/credential*.py"
+  - "services/api/tests/credential_vault_support.py"
+  - "services/api/tests/test_credential_refresh_decisions.py"
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/db/tables/credentials.py"
   - "web/src/modules/credential-vault/manifest.ts"
@@ -383,6 +385,8 @@ Readers, in `packages/ge-core/src/ge_core/credentials/usage.py`: an Anthropic OA
 **Entered balance (2026-11-11).** `user_credentials.stated_balance` (NUMERIC, USD) and `stated_balance_on` (DATE) hold a balance the owner copied from the provider's billing page, because OpenAI answers `GET /v1/dashboard/billing/credit_grants` only to a browser session key and refuses admin and project keys alike (403, "key type: secret"). Create and PATCH take both together (422 for one alone or a negative amount; both null clear it), and only a credential with a `SPEND_SINCE_READERS` row (the OpenAI admin key) may hold one; any other gets 422. Each `credential_usage_reads` row also records the balance and day its estimate used, and `stored_usage_reports` returns a row only while they still match the credential's, the way `fingerprint` ties a read to its secret. So an edit hides the old answer, including one a check already in flight writes after the edit commits. During a click, `read_usage` gets the credential's `StatedBalance`. When the usage read is OK, the spend-since reader sums `GET /v1/organization/costs` from the UTC start of the day after `stated_balance_on`, at `limit=180`, following `next_page` as `page` while `has_more` (a 75-day window came back as one page at that limit). OpenAI refuses a start more than a year back (400 "Usage and cost data are available for the past year", probed 2026-11-11), so `_OPENAI_COST_HISTORY` (365 days) answers an older balance with a sentence asking for a newer one instead of calling, a read is at most three pages, and a cursor already followed ends the read, and skips the call when that day is still ahead. The form sends the owner's local date, so a read-on day one past UTC today is accepted (east of UTC that is today); a later day gets "has not come yet" in place of an estimate, with no call. `stated_balance_read` sets the balance chip to `max(0, amount - spend)` rounded down, labelled "estimated left", and adds a sentence; a failed spend read keeps the month read and says the estimate failed. A test holds that every `admin_key` reader has a spend-since row, which is why the web offers the balance on every admin key.
 
 ## Refresh and known limits
+
+`test_credential_refresh_decisions.py` exercises refresh staging/publication, independent transaction and preflight decisions using synthetic row metadata and modeled provider verdicts. The shared Vault fake returns requested single-column projections from its committed rows, using the same statement filters as entity reads. The tests record lock, reread and publication order; they do not establish actual PostgreSQL locking, provider authentication or credential-store behavior.
 
 [ADR-0008](../adrs/adr-0008-platform-owned-subscription-refresh.md) records the
 platform-owned refresh decision (Codex and, since 2026-10-19, Grok, each a
