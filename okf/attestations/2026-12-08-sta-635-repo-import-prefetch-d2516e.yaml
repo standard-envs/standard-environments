@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "agent8/sta-635-repo-import-prefetch"
+  at: "2026-12-08T11:32:28.052242Z"
+  kind: reread
+  status: pass
+  method: "Read the new Lifecycle sentence against pending_paths, selected_reads_support.passes, and trust_folder's get with_for_update in test_repo_import_prefetch.py. The covers entry names that file. The rest of the note was not re-read."
+  details: "Covers the prefetch, scan, legacy, trust, copy and hold tests. The pending-path statement is filtered with passes over decoys; the trust lock is recorded as the get argument only."

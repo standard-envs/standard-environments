@@ -58,6 +58,7 @@ covers:
   - "services/api/migrations/versions/20261014_eval_sets.py"
   - "services/api/tests/test_repo_imports_api.py"
   - "services/api/tests/test_repo_import_lifecycle.py"
+  - "services/api/tests/test_repo_import_prefetch.py"
   - "services/api/tests/repo_import_pointer_support.py"
   - "services/api/tests/test_repo_imports_pointer_ownership.py"
   - "services/api/tests/test_repo_import_pointers_query.py"
@@ -122,5 +123,7 @@ See [repository human review](repository-human-review.md) for the group workflow
 ## Lifecycle unit tests
 
 `test_repo_import_lifecycle.py` checks start, stale-import closure, folder read/index/trust ordering, gate document decisions, finish, Make current and the ordered detail read with synthetic inputs. It exercises the selected statement filters and requested locks, recording the lock and write calls in sequence; mocked sessions cannot prove PostgreSQL lock acquisition or concurrency. GitHub blob reads use in-memory chunks and record stream closure. No test connects to GitHub, a database or a content store.
+
+`test_repo_import_prefetch.py` checks prefetch, pointed-file scan, legacy naming, folder trust, blob copy and benchmark hold on synthetic rows: the pending-path statement is filtered with `passes` over decoys, and the trust lock is the get's `with_for_update` argument, which a mock cannot prove PostgreSQL acquired.
 
 `test_repo_import_index_decisions.py` checks folder read/index short circuits, indexing decisions and review binding, benchmark linking and history reads. Its synthetic rows include unrelated sets, repositories and import states; selection applies the actual predicates, ordering and limits to them. Recorded lock arguments and call order show intent, not PostgreSQL lock acquisition.
