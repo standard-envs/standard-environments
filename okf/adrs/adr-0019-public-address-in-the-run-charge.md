@@ -26,7 +26,7 @@ depends_on:
 
 ## Status
 
-Accepted. The address part is built in STA-66 (part of it). The database decision needs no code.
+Accepted. STA-66 builds the address part. The database decision needs no code.
 
 ## Date
 
@@ -35,31 +35,36 @@ Accepted. The address part is built in STA-66 (part of it). The database decisio
 ## Context
 
 A run's estimate priced cores, memory, disk and GPUs. Run machines have used their own public
-addresses since 2026-11-10 (`gcpbatch.external_ip`), and Google bills each address by the hour:
-$12.42 from 2026-11-11 to 2026-12-05, labelled by run, so it can be tied to a user. The database
-($189.58 a month) cannot be tied to a user the same way: only API requests record who made them,
-most page reads come from Zero's own copy, and the worker's use is not tied to a user.
+addresses since 2026-11-10 (`gcpbatch.external_ip`). Google bills each address by the hour: our
+cost was $12.42 from 2026-11-11 to 2026-12-05, labelled by run, so each charge can be tied to a
+user.
+
+The database cost $189.58 on the bill for 2026-11-06 to 2026-12-05, and it can be tied to a user
+only in part. Only API requests record who made them. Most page reads come from Zero's own copy of
+the data, and the worker's database use is not tied to a user.
 
 ## Decision
 
 1. **A public address is one more priced part of a run's charge.** A machine launched with one is
-   estimated at Google's list price for it, $0.005 an hour, or $0.0025 on Spot. The Catalog's first
-   744 free hours a month are not passed on: we charge the list price.
+   estimated at the Catalog's list price: $0.005 an hour, or $0.0025 on Spot. Google's first 744
+   free hours a month are not passed on, so the price applies from the first hour.
 2. **An address is charged only once the daily price sync has stored its price.** With no stored
    price the run is estimated without it and stays priced. The address is the one optional part;
    a missing core, memory, disk or GPU price still leaves a run unpriced.
 3. **Past estimates do not change.** The rate is fixed at launch, so only machines launched after
    this ships carry the address.
-4. **The database gets no charge of its own.** It stays in the 1.25 markup. Services like ours
-   (Modal, E2B, Daytona) list no database charge, we cannot measure it per user fairly, and we pay
-   for a fixed-size machine, so one user's extra reads do not change the bill. If a full month at
-   1.25 shows the markup does not cover it, the next step to propose is a one-time charge when a
-   run finishes, based on how much data it saved.
+4. **The database gets no charge of its own.** It stays in the 1.25 markup.
+   - Modal, E2B and Daytona list no database charge.
+   - We cannot measure database use per user fairly.
+   - We pay for a fixed-size database machine, so one user's extra reads do not change the bill.
+   - No full month has run at 1.25 yet. If one shows the markup does not cover the database, the
+     next step to propose is a one-time charge when a run finishes, based on how much data it saved.
 5. **Nothing else is charged yet.** Cloud NAT is not a run cost now that machines use their own
-   addresses, a pushed task costs nothing, and pulls and outbound traffic stay in the markup.
+   addresses. A pushed task costs nothing. Pulls are not charged for now, and outbound traffic
+   stays in the markup.
 
 ## Consequences
 
 Users see only what they are charged; our cost and the markup stay owner-only. Attempts priced
-after the fact from their stored shape (`write_estimates`) and the history backfill have no
-record of an address and stay as they were.
+after the fact from their stored shape (`write_estimates`) and the history backfill have no record
+of an address, so they price without it.
