@@ -1101,8 +1101,8 @@ async def member_counts(
     plus optional benchmark-wide unrunnable ids when `include_unrunnable` is set."""
     await load_owned(session, principal, benchmark_id, edit=False)
     wanted = set(task_ids)
-    if not wanted:
-        return {}, [] if include_unrunnable else None
+    if not wanted and not include_unrunnable:
+        return {}, None
     stmt = member_rows_query(benchmark_id, principal).add_columns(
         runnable_to(principal)
     )
