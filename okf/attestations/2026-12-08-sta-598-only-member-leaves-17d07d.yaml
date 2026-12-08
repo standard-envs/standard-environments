@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-598-only-member-leaves"
+  at: "2026-12-08T05:19:36.546304Z"
+  kind: reread
+  status: pass
+  method: "Read the consequences and decision 2 against remove_member, _is_alone, _keep_an_owner, accept_invitation and join_invited_organizations; ran leaving alone, both orders of accepting and of a first sign-in, and 300 randomly timed rounds on a throwaway local database, and walked Settings, Organizations in a browser on local servers. Decisions 3 to 5 were not re-read against the code."
+  details: "An only member may now leave; the organization's row stays and nobody can join it again."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-598-only-member-leaves"
+  at: "2026-12-08T05:19:37.625915Z"
+  kind: reread
+  status: pass
+  method: "Read Members and invitations against services/organizations.py and join_invited_organizations in services/identity.py, and Settings, Organizations against organizations.tsx; ran both on a throwaway local database with Zero and a browser. Launch attribution, usage and the later sections were not re-read."
+  details: "Leaving as the only member, and how it keeps a join from ending ownerless."

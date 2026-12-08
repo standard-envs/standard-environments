@@ -147,6 +147,23 @@ async def _keep_an_owner(
         raise OrganizationRefused("the organization needs at least one owner")
 
 
+async def _is_alone(session: AsyncSession, organization_id: UUID, user_id: str) -> bool:
+    """Whether the user is the organization's only member; keeps anyone from joining.
+
+    A join deletes its invitation first, so locking those waits for one under way."""
+    await session.execute(
+        sa.select(OrganizationInvitation.invitation_id)
+        .where(OrganizationInvitation.organization_id == organization_id)
+        .with_for_update()
+    )
+    # A separate statement, so under READ COMMITTED it sees who joined during the wait.
+    other = sa.exists().where(
+        OrganizationMember.organization_id == organization_id,
+        OrganizationMember.user_id != user_id,
+    )
+    return not await session.scalar(sa.select(other))
+
+
 async def list_organizations(
     session: AsyncSession, user_id: str, *, internal: bool
 ) -> OrganizationsRead:
@@ -382,7 +399,9 @@ async def set_member_role(
 async def remove_member(
     session: AsyncSession, user_id: str, organization_id: UUID, member_id: str
 ) -> None:
-    """Remove a member, an owner's act, or leave when the caller names themself."""
+    """Remove a member, an owner's act, or leave when the caller names themself.
+
+    An only member may leave; invitations go too, or a newcomer would have no owner."""
     role = await _shared_role(session, user_id, organization_id)
     if member_id != user_id and role is not OrganizationRole.OWNER:
         raise OrganizationRefused("only an owner of the organization can do that")
@@ -390,7 +409,14 @@ async def remove_member(
     if removed is None:
         raise OrganizationNotFound("no such member")
     if removed is OrganizationRole.OWNER:
-        await _keep_an_owner(session, organization_id, member_id)
+        if await _is_alone(session, organization_id, member_id):
+            await session.execute(
+                sa.delete(OrganizationInvitation).where(
+                    OrganizationInvitation.organization_id == organization_id
+                )
+            )
+        else:
+            await _keep_an_owner(session, organization_id, member_id)
     await session.execute(
         sa.delete(OrganizationMember).where(*_membership(organization_id, member_id))
     )
