@@ -21,6 +21,7 @@ import sys
 import textwrap
 import threading
 import time
+import traceback
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -1309,6 +1310,9 @@ def _submit_from_a_launcher_killed_at_handoff(
             runner = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
             runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)  # type: ignore[method-assign]
             runner._submit_sync(spec)
+        except Exception:
+            traceback.print_exc()
+            sys.stderr.flush()
         finally:
             os._exit(1)
     # A threaded process's fork can deadlock its child: fail at a deadline, not hang.
@@ -4973,6 +4977,7 @@ class _Clock:
     """The runner's monotonic clock, moved only by the waits that run out on it."""
 
     def __init__(self) -> None:
+        """Start at zero seconds spent."""
         self.now = 0.0
 
     def monotonic(self) -> float:
@@ -4983,11 +4988,16 @@ class _Clock:
         """Spend *seconds* at once, as a sleep that ran to its end."""
         self.now += seconds
 
+    def __getattr__(self, name: str) -> Any:
+        """Every other `time` function, unchanged, for the module this replaces."""
+        return getattr(time, name)
+
 
 class _NoReceipt:
     """A native tree watcher that admits no change: each wait runs out its timeout."""
 
     def __init__(self, clock: _Clock) -> None:
+        """Spend each wait's timeout on *clock*."""
         self.clock = clock
 
     def wait(self, timeout: float | None = None) -> set[Path]:
