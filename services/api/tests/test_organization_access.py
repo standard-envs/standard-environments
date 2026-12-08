@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmark, Task, TaskShare
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
-from ge_api.services import custom_benchmark_keys
+from ge_api.routers import custom_benchmarks, tasks
+from ge_api.services import (
+    custom_benchmark_keys,
+    round_completion,
+    run_list_rows,
+)
 from ge_api.services.benchmark_access import (
     benchmark_access,
     launch_access,
@@ -147,3 +156,164 @@ def test_a_live_benchmark_carries_its_shared_organizations_key() -> None:
         "WHERE o.organization_id = b.organization_id AND o.kind = 'shared' "
         "AND b.archived_at IS NULL AND b.deletion_started_at IS NULL ) held(key)"
     ) in rows
+
+
+def test_a_members_run_is_scoped_to_the_organizations_live_benchmark() -> None:
+    """The run's scope key names both ids, so it matches no key an account holds and
+    opens nothing, and only a live benchmark of a shared organization gives it."""
+    keys = _compile(run_list_rows._keys([UUID(int=1)]))
+    (member,) = [part for part in keys.split(" UNION ALL ") if "org_member:" in part]
+    assert (
+        "'cb:org_member:' || CAST(custom_benchmarks.organization_id AS TEXT) || ':' "
+        "|| CAST(custom_benchmarks.benchmark_id AS TEXT)" in member
+    )
+    assert (
+        "(EXISTS (SELECT * FROM organizations WHERE organizations.organization_id = "
+        "custom_benchmarks.organization_id AND organizations.kind = 'shared'))"
+    ) in member
+    assert "custom_benchmarks.archived_at IS NULL" in member
+    assert "custom_benchmarks.deletion_started_at IS NULL" in member
+
+
+#: Work already open to everyone, which the organization's lists leave out.
+PUBLIC_TASK = [
+    "tasks.visibility != 'benchmark'",
+    "NOT (tasks.visibility = 'listed' AND tasks.state = 'accepted')",
+]
+
+
+async def test_the_organization_task_list_is_other_members_private_work() -> None:
+    """The list and its total hold tasks another member made in a shared organization
+    the caller is in, none of them already open to everyone."""
+    session = AsyncMock()
+    session.scalar.return_value = 0
+    session.scalars.return_value = iter([])
+
+    await tasks.list_tasks(
+        MEMBER, session, SimpleNamespace(max_page_size=500), organization=True
+    )
+
+    counted = session.scalar.await_args.args[0]
+    listed = session.scalars.await_args.args[0]
+    assert _compile(counted.whereclause) == _compile(listed.whereclause)
+    clauses = [_compile(part) for part in _flat(listed.whereclause)]
+    assert f"tasks.organization_id IN {OWN}" in clauses
+    assert "tasks.contributor_id != 'member-1'" in clauses
+    assert set(PUBLIC_TASK) < set(clauses)
+    assert any(part.startswith("(tasks.task_id NOT IN") for part in clauses)
+
+
+async def test_the_task_list_adds_no_organization_filter_unasked() -> None:
+    """Every other task list keeps the rows it had."""
+    session = AsyncMock()
+    session.scalar.return_value = 0
+    session.scalars.return_value = iter([])
+
+    await tasks.list_tasks(MEMBER, session, SimpleNamespace(max_page_size=500))
+
+    clauses = [
+        _compile(p) for p in _flat(session.scalars.await_args.args[0].whereclause)
+    ]
+    assert f"tasks.organization_id IN {OWN}" not in clauses
+    assert "tasks.contributor_id != 'member-1'" not in clauses
+
+
+async def test_the_organization_benchmark_list_is_other_members_private_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The list holds live private benchmarks another member made in a shared
+    organization the caller is in."""
+    read = AsyncMock(return_value=([], 0))
+    monkeypatch.setattr("ge_api.services.custom_benchmarks._benchmark_page", read)
+
+    await custom_benchmarks.list_custom_benchmarks(
+        MEMBER, AsyncMock(), SimpleNamespace(max_page_size=500), organization=True
+    )
+
+    where = [_compile(part) for part in _flat(sa.and_(*read.await_args.args[2]))]
+    assert [part for part in where if part not in MEMBER_BENCHMARK] == [
+        "custom_benchmarks.owner_id != 'member-1'",
+        "custom_benchmarks.visibility = 'private'",
+    ]
+    assert " AND ".join(where[:3]) == MEMBER_BENCHMARK
+
+
+@pytest.mark.parametrize("other", ["shared", "public"])
+async def test_a_benchmark_list_takes_one_audience(other: str) -> None:
+    """The organization's list is refused beside another audience's."""
+    with pytest.raises(HTTPException) as error:
+        await custom_benchmarks.list_custom_benchmarks(
+            MEMBER,
+            AsyncMock(),
+            SimpleNamespace(max_page_size=500),
+            organization=True,
+            **{other: True},
+        )
+
+    assert error.value.status_code == 422
+
+
+def _flat(clause: Any) -> list[Any]:
+    """The conditions *clause* requires, with nested ANDs opened."""
+    if getattr(clause, "operator", None) is sa.sql.operators.and_:
+        return [part for nested in clause.clauses for part in _flat(nested)]
+    return [clause]
+
+
+@pytest.mark.parametrize(
+    ("readable", "refusal"),
+    [
+        (
+            True,
+            "old-task is no longer in this benchmark, so the round cannot be filled",
+        ),
+        (False, "this round has a task you cannot open, so you cannot fill it"),
+    ],
+)
+async def test_a_round_names_no_task_hidden_from_the_member(
+    readable: bool, refusal: str
+) -> None:
+    """A round missing a task the member cannot read is refused without naming it; one
+    the member reads, gone from the benchmark, is still named."""
+    ran, old = (
+        SimpleNamespace(task_id=uuid4(), org="org", name=name, version=1)
+        for name in ("ran-task", "old-task")
+    )
+    keyed: list[str] = []
+
+    async def execute(statement: Any) -> Any:
+        """The benchmark's members the member reads, or the round's own tasks."""
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        if "JOIN custom_benchmark_tasks" in sql:
+            return SimpleNamespace(all=lambda: [(ran, ran.name)])
+        keyed.append(sql)
+        return SimpleNamespace(all=lambda: [(ran, True), (old, readable)])
+
+    row = SimpleNamespace(
+        completed_rounds=0,
+        evidence=[SimpleNamespace(round_number=1, task_key=str(ran.task_id))],
+    )
+    session: Any = SimpleNamespace(
+        execute=execute, scalars=AsyncMock(return_value=[ran, old])
+    )
+    page: Any = SimpleNamespace(
+        scored_rows=[row], task_keys=[str(ran.task_id), str(old.task_id)]
+    )
+
+    with pytest.raises(round_completion.RoundCompletionRefused) as refused:
+        await round_completion._row_gap(
+            session,
+            page,
+            lambda _row: True,
+            1,
+            round_completion.TaskSource(custom_benchmark_id=uuid4()),
+            principal=MEMBER,
+            admitted=None,
+            task_range=None,
+            row_key="",
+            missing_limit=50,
+            missing_offset=0,
+        )
+
+    assert str(refused.value) == refusal
+    assert ["organization_members" in sql for sql in keyed] == [True]

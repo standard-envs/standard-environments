@@ -120,6 +120,21 @@ def member_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
     )
 
 
+def teammates_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
+    """Whether the task is another member's work in *principal*'s shared organization
+    and open to no one outside it but the people it is shared with."""
+    return sa.and_(
+        member_task(principal),
+        Task.contributor_id != principal.user_id,
+        Task.visibility != TaskVisibility.BENCHMARK,
+        ~sa.and_(
+            Task.visibility == TaskVisibility.LISTED,
+            Task.state == ReviewState.ACCEPTED,
+        ),
+        ~public_member(),
+    )
+
+
 def edits_through_shares(principal: QueryViewer) -> bool:
     """Whether an edit share gives *principal* a benchmark's edit rights: contributors
     and operators, the roles `task_run_keys` grants `bench_edit:` keys to."""

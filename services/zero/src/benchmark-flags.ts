@@ -4,6 +4,9 @@ export type BenchmarkVisibility = 'private' | 'public';
 /** Closed set of caller roles accepted by `benchmarkFlags`. */
 export type BenchmarkViewerRole = 'public' | 'lab' | 'contributor' | 'admin' | 'dev';
 
+/** Starts the key a shared organization's members and its private rows hold (`MEMBER_KEY` in `run_visibility.py`). */
+export const MEMBER_KEY = 'org_member:';
+
 /** Input fields needed to compute a benchmark's viewer-scoped capability flags. */
 export interface BenchmarkFlagInput {
   readonly ownerId: string;
@@ -13,6 +16,8 @@ export interface BenchmarkFlagInput {
   readonly viewerUserId: string;
   readonly viewerRole: BenchmarkViewerRole;
   readonly shareCanEdit: boolean;
+  /** Whether the viewer is in the benchmark's shared organization. */
+  readonly member: boolean;
 }
 
 /** Derived capability and lock flags matching `custom_benchmark_reads.benchmark_read`. */
@@ -42,7 +47,7 @@ export function benchmarkFlags(input: BenchmarkFlagInput): BenchmarkFlags {
   return {
     canEdit,
     canShare,
-    canLaunch: live && (canShare || canEdit || published),
+    canLaunch: live && (canShare || canEdit || input.member || published),
     canPublish: isAdmin && (live || published),
     locked: published && !isAdmin,
   };

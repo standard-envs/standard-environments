@@ -7,6 +7,7 @@ import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTaskPage } from "@/data/dataset-client";
+import * as organizationsApi from "@/data/organizations-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
@@ -1644,6 +1645,22 @@ it("offers a recipient no Share on a benchmark shared with them", async () => {
   renderPage();
   const section = await screen.findByRole("region", { name: "Shared with me" });
   await within(section).findByRole("link", { name: /Team benchmark/ });
+  expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();
+});
+
+it("shows a member of a shared organization what its other members made", async () => {
+  mockPageDefaults();
+  mockTaskLists(() => EMPTY_PAGE);
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.mocked(organizationsApi.fetchBillingOrganizations).mockResolvedValue({
+    organizations: [{ organizationId: "acme", name: "Acme", kind: "shared", role: "member" }],
+    invitations: [],
+  });
+  vi.spyOn(customBenchmarksApi, "fetchOrganizationBenchmarks").mockResolvedValue([customBenchmark({ name: "Team benchmark", ownerId: "another-account", canShare: false })]);
+  vi.spyOn(datasetApi, "fetchOrganizationTaskPage").mockResolvedValue(EMPTY_PAGE);
+  renderPage();
+  const section = await screen.findByRole("region", { name: "My organization" });
+  expect(within(section).getByRole("link", { name: /Team benchmark/ })).toBeVisible();
   expect(within(section).queryByRole("button", { name: /Actions/ })).not.toBeInTheDocument();
 });
 

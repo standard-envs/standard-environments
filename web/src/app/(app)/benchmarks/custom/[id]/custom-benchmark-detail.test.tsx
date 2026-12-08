@@ -616,6 +616,18 @@ it("launches a custom source over the chosen tasks, and waits on an unsaved orde
   expect(screen.getByText("Save or discard the order before launching.")).toBeInTheDocument();
 });
 
+it("launches the tasks an organization's member ticked by id, since one hidden from them refuses a whole run", async () => {
+  serve([member(1), member(2)]);
+  vi.mocked(customBenchmarksApi.fetchCustomBenchmark).mockResolvedValue(
+    customBenchmark({ ownerId: "owner-1", taskCount: 2, canEdit: false, canShare: false, canLaunch: true }));
+  renderDetail();
+  await userEvent.setup().click(await screen.findByRole("checkbox", { name: "Select every task" }));
+  expect(JSON.parse((await screen.findByTestId("launch")).textContent ?? "{}")).toMatchObject({
+    selection: { mode: "subset", taskIds: [member(1).task.id, member(2).task.id] },
+    count: "2/2",
+  });
+});
+
 it("keeps the configured launcher mounted through an order edit or an empty selection", async () => {
   serve([member(1), member(2)]);
   const user = userEvent.setup();

@@ -1,6 +1,6 @@
 import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
 import {z} from 'zod';
-import {isAdminRole} from './benchmark-flags.ts';
+import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
 import {zql, type Schema, type SyncContext} from './schema.ts';
 
@@ -287,12 +287,16 @@ export const RUN_WINDOW = 51;
 // refresh the token; zero-cache retains its own 300-second check (`config.ts` and `zero-display-sync.md`).
 // Review finding (public benchmark keys do not match the viewer) is invalid: custom_benchmark_keys.py uses
 // OPEN_BENCHMARK_KEY (`bench:open`), which user_permissions.py grants signed-in viewers.
+/** The keys a viewer holds as a member of a shared organization. */
+const memberKeys = (keys: readonly string[]) => keys.filter(key => key.startsWith(MEMBER_KEY));
 /** Scope benchmark rows and their access metadata identically for lists and detail. */
 function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: SyncContext | undefined) {
   const keys = ctx?.keys;
   const userId = ctx?.userId;
   const isAdmin = keys?.includes('audience:evidence') ?? false;
   if (keys) rows = rows.whereExists('keys', /** Keep rows open to the viewer. */ held => held.where('key', 'IN', keys));
+  rows = rows.related('keys', /** Say which of the viewer's organizations opens the row. */ held =>
+    keys ? held.where('key', 'IN', memberKeys(keys)) : held.where('key', 'LIKE', `${MEMBER_KEY}%`));
   const countKeys = isAdmin ? ['audience:evidence'] : keys;
   rows = rows.related('unapprovedCounts', /** Limit counts to the viewer's keys. */ counts =>
     countKeys ? counts.where('key', 'IN', countKeys) : counts);
@@ -333,13 +337,15 @@ function withRunOutcomes(rows: RunRows, ctx: SyncContext) {
     return ctx.keys ? outcomes.where('key', 'IN', ctx.keys) : outcomes;
   });
 }
-/** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, which
- *  only a published benchmark's runs hold, so a scope tells no one else which runs a private benchmark's tasks have. */
+/** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, held only
+ *  by a published one's runs, or its organization's own key, so a scope tells no one else which runs a private benchmark's tasks have. */
 function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext): RunRows {
-  const member = `cb:${id}`, open = `cb:open:${id}`;
-  // A client has no keys and keeps what the server synced under either key.
-  if (!ctx.keys) return rows.whereExists('keys', held => held.where('key', 'IN', [member, open]));
-  return keyed(rows, ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence') ? member : open);
+  const own = `cb:${id}`, open = `cb:open:${id}`;
+  // A client has no keys and keeps what the server synced under any of these keys.
+  if (!ctx.keys) return rows.whereExists('keys', held => held.where(({or, cmp}) => or(cmp('key', 'IN', [own, open]), cmp('key', 'LIKE', `cb:${MEMBER_KEY}%:${id}`))));
+  if (ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence')) return keyed(rows, own);
+  const organization = memberKeys(ctx.keys).map(key => `cb:${key}:${id}`);
+  return organization.length === 0 ? keyed(rows, open) : rows.whereExists('keys', held => held.where('key', 'IN', [open, ...organization]));
 }
 /** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {

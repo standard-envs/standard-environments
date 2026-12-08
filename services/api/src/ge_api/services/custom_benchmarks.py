@@ -333,18 +333,23 @@ async def list_owned(
     limit: int,
     offset: int,
     shared: bool = False,
+    organization: bool = False,
 ) -> tuple[list[OwnedBenchmark], int]:
-    """One page of the caller's live benchmarks, most recently changed first,
-    and how many there are."""
-    live = (
-        (
+    """One page of the caller's live benchmarks, or of those shared with them or private
+    to their organization, most recently changed first, and how many there are."""
+    live = _live_owned(principal)
+    if shared:
+        live = (
             benchmark_grant(principal, CustomBenchmark.benchmark_id),
             CustomBenchmark.owner_id != principal.user_id,
             CustomBenchmark.archived_at.is_(None),
         )
-        if shared
-        else _live_owned(principal)
-    )
+    elif organization:
+        live = (
+            member_benchmark(principal),
+            CustomBenchmark.owner_id != principal.user_id,
+            CustomBenchmark.visibility == "private",
+        )
     return await _benchmark_page(
         session,
         principal,

@@ -5,12 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
 import { IdentityProvider } from "@/lib/identity";
 
-const fake = vi.hoisted(/** Hold the fixture spies for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn() }));
+const fake = vi.hoisted(/** Hold the fixture spies for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn(), listMovedTo: undefined as number | undefined }));
 vi.mock("@/lib/zero-reads", /** Observe the actual composition's Zero lifecycle. */ () => ({
   ZeroReadProvider: /** Track Zero provider mount and cleanup. */ ({ children }: { children: ReactNode }) => {
     useEffect(/** Connect until the account-scoped provider unmounts. */ () => { fake.zeroMount(); return /** Disconnect Zero. */ () => fake.zeroClose(); }, []);
     return children;
   },
+  useZeroListChange: /** The viewer's list generation. */ () => fake.listMovedTo,
 }));
 vi.mock("@/lib/live-events", /** Observe the actual composition's live-stream lifecycle. */ () => ({
   LiveEventsProvider: /** Track live provider mount and cleanup. */ ({ children }: { children: ReactNode }) => {
@@ -36,7 +37,7 @@ class TestChannel {
 }
 
 beforeEach(/** Prepare delayed cache and cross-tab fixtures. */ () => {
-  localStorage.clear(); fake.zeroMount.mockReset(); fake.zeroClose.mockReset(); fake.liveMount.mockReset(); fake.liveClose.mockReset(); TestChannel.current = undefined;
+  localStorage.clear(); fake.zeroMount.mockReset(); fake.zeroClose.mockReset(); fake.liveMount.mockReset(); fake.liveClose.mockReset(); fake.listMovedTo = undefined; TestChannel.current = undefined;
   vi.stubGlobal("Worker", /** Enable the persistent cache path. */ class {}); vi.stubGlobal("BroadcastChannel", TestChannel);
   Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
 });
@@ -60,4 +61,16 @@ it("shows navigation and private content immediately, then hides it on account c
   expect(screen.queryByRole("button", { name: /documentation/i })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Open command palette" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Review" })).not.toBeInTheDocument();
+});
+
+it("forgets a task read before the account's access changed", () => {
+  const client = new QueryClient();
+  client.setQueryData(["task-preview-workspace", "task", "member"], "a teammate's task");
+  /** The app open at any page. */
+  const app = () => <QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "member", role: "contributor", displayName: "Member", canReview: false }}><AccountScopedShell><p>Any page</p></AccountScopedShell></IdentityProvider></QueryClientProvider>;
+  const view = render(app());
+  expect(client.getQueryData(["task-preview-workspace", "task", "member"])).toBe("a teammate's task");
+  fake.listMovedTo = 5;
+  view.rerender(app());
+  expect(client.getQueryData(["task-preview-workspace", "task", "member"])).toBeUndefined();
 });

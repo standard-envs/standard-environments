@@ -3,7 +3,7 @@ import { accessFailure, ownAccessFailure, useBenchmarkQuery } from "@/lib/benchm
 import { type QueryClient, type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { benchmarkFlags, isAdminRole } from "../../../services/zero/src/benchmark-flags";
+import { benchmarkFlags, isAdminRole, MEMBER_KEY } from "../../../services/zero/src/benchmark-flags";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -11,6 +11,7 @@ import {
   isZeroRevoked,
   useZeroCommunityBenchmarks,
   useZeroCustomBenchmark,
+  useZeroCustomMemberPage,
   type ZeroCustomBenchmark,
 } from "@/lib/zero-reads";
 
@@ -21,6 +22,7 @@ import {
   fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarks,
+  fetchOrganizationBenchmarks,
   fetchSharedCustomBenchmarks,
   type CommunityFilters,
   type CustomBenchmark,
@@ -48,6 +50,36 @@ export function useTaxonomyRegistry() {
   };
 }
 
+/** Whether the viewer is in the shared organization the benchmark belongs to. */
+function isMember(row: ZeroCustomBenchmark): boolean {
+  return [...(row.keys ?? [])].some(/** A key of the viewer's own organization. */ (held) => held.key.startsWith(MEMBER_KEY));
+}
+
+/** Whether only the organization opens the row to the viewer, who may then not read every task in it. */
+function readsAsMember(row: ZeroCustomBenchmark, viewerUserId: string, viewerRole: Role): boolean {
+  const shared = [...(row.viewerShare ?? [])].some(/** A grant to the viewer by name. */ (share) => share.userId === viewerUserId);
+  return isMember(row) && row.visibility === "private" && row.ownerId !== viewerUserId && !shared && !isAdminRole(viewerRole);
+}
+
+/** The replicated header, which counts for a member only the tasks open to them, once the replica has counted those. */
+function useZeroHeader(benchmarkId: string, viewerUserId: string, viewerRole: Role): ReturnType<typeof useZeroCustomBenchmark> {
+  const header = useZeroCustomBenchmark(benchmarkId, true);
+  const asMember =
+    header !== undefined && header !== ZERO_PENDING && !isZeroRevoked(header) && readsAsMember(header, viewerUserId, viewerRole)
+      ? header
+      : undefined;
+  const open = useZeroCustomMemberPage(asMember && { benchmarkId: asMember.benchmarkId, limit: 1 }, asMember !== undefined);
+  return useMemo(
+    /** Replace a member's stored counts with the total their own keys open. */
+    () => {
+      if (asMember === undefined) return header;
+      if (open === undefined || open === ZERO_PENDING || isZeroRevoked(open)) return open;
+      return { ...asMember, approvedTaskCount: open.total, unapprovedCounts: [] };
+    },
+    [asMember, header, open],
+  );
+}
+
 /** Map a replicated custom benchmark row into `CustomBenchmark` using viewer flags and name cache. */
 function customBenchmarkFromZero(
   row: ZeroCustomBenchmark,
@@ -68,6 +100,7 @@ function customBenchmarkFromZero(
     viewerUserId,
     viewerRole,
     shareCanEdit,
+    member: isMember(row),
   });
   const unapprovedCounts = [...(row.unapprovedCounts ?? [])];
   const isAdmin = isAdminRole(viewerRole);
@@ -151,6 +184,7 @@ function zeroBenchmarkAccessKey(
     row.deletionStartedAt ?? "",
     viewerRole,
     shareKey,
+    String(isMember(row)),
   ].join("|");
 }
 
@@ -753,7 +787,7 @@ function useCustomBenchmarkRestFallback({
  *  `freshAfter` refetches), falling back to REST across `readEpoch` boundaries when Zero is absent. */
 export function useCustomBenchmark(devUserId: string, benchmarkId: string, readEpoch = 0) {
   const { identity } = useIdentity();
-  const zeroRaw = useZeroCustomBenchmark(benchmarkId, true);
+  const zeroRaw = useZeroHeader(benchmarkId, devUserId, identity.role);
   const zeroPending = zeroRaw === ZERO_PENDING;
   const zeroRevoked = isZeroRevoked(zeroRaw);
   const revokedAt = zeroRevoked ? zeroRaw.zeroReadRevokedAt : 0;
@@ -924,6 +958,14 @@ export function useSharedBenchmarks(userId: string) {
   return useQuery({
     queryKey: customBenchmarkKeys.shared(userId),
     queryFn: ({ signal }) => fetchSharedCustomBenchmarks(signal),
+  });
+}
+
+/** Private benchmarks other members made in the signed-in account's shared organization. */
+export function useOrganizationBenchmarks(userId: string) {
+  return useQuery({
+    queryKey: customBenchmarkKeys.organization(userId),
+    queryFn: /** Read the whole list. */ ({ signal }) => fetchOrganizationBenchmarks(signal),
   });
 }
 
