@@ -17,6 +17,7 @@ from ge_core.plugin_trigger import (
     TriggerContext,
     TriggerMessage,
     load_intake,
+    load_refused,
     load_renew,
     load_slack_action,
     load_sources,
@@ -205,6 +206,14 @@ def test_a_trigger_with_no_renew_has_none(tmp_path: Path) -> None:
     _triggered(tmp_path)
 
     assert load_renew(plugin("alerts", tmp_path)) is None
+
+
+def test_a_trigger_with_no_refused_hook_has_none(tmp_path: Path) -> None:
+    """A trigger naming no `refused` hook loads as None, so the worker builds its
+    consumer and tells no one of a refused launch."""
+    _triggered(tmp_path)
+
+    assert load_refused(plugin("alerts", tmp_path)) is None
 
 
 SLACK = '\n[slack]\nallowed_users = ["U0ABCDE12"]\naction = "src/intake:on_slack"\n'

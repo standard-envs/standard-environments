@@ -8,6 +8,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -19,16 +20,25 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.tables import Analysis
 from ge_api.services import plugin_events, plugin_runs
 from ge_api.services.plugin_events import trigger_renew_subject
+from ge_api.services.plugin_runs import PluginRunRefused
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_api.testing import (
     write_triggered_plugin,
 )
-from ge_core.plugin_trigger import RENEW_AT_KEY, RenewResult, StateEntry
+from ge_core.plugin_trigger import (
+    RENEW_AT_KEY,
+    RenewResult,
+    StateEntry,
+    TriggerBatch,
+    TriggerEvent,
+)
 from ge_core.run_plugins import Plugin, plugin
 from ge_worker import plugin_triggers
 from ge_worker.batch_events import Received
 from ge_worker.plugin_triggers import (
     LAST_RENEW_BACKOFF_SECONDS,
+    Trigger,
+    TriggerConsumer,
     _renew_step,
     renew_triggers,
     trigger_renewals,
@@ -549,3 +559,237 @@ async def test_a_renewal_that_fails_again_unmoved_writes_nothing_and_backs_off(
 
     assert (len(tries), waits) == (2, [1.0, 2.0])
     assert row.written == [tries[1]]
+
+
+UNUSABLE = PluginRunRefused(
+    "the analysis credential is not usable; an admin must replace it",
+    code="credential_unusable",
+    detail="credential 'anthropic_2_api_key' was revoked (picked for triage)",
+)
+SWITCHED_OFF = PluginRunRefused("event-demo may not start a run: off", code="off")
+#: What the hook hears for each refusal above: the launcher's words, then the detail.
+TOLD = {
+    "unusable": "the analysis credential is not usable; an admin must replace it"
+    " (credential 'anthropic_2_api_key' was revoked (picked for triage))",
+    "off": "event-demo may not start a run: off",
+}
+#: An outcome for a read that finds no mail, as a Gmail quota stop returns.
+NO_MAIL = PluginRunRefused("unused", code="unused")
+#: An outcome for an event whose run an earlier read queued, which `launch_event`
+#: returns before any credential check.
+EXISTING = "existing"
+#: The state namespace the consumer keeps its told refusal in, apart from the intake's.
+CONSUMER = f"{PLUGIN}/consumer"
+EVENT = TriggerEvent("gmail:1a185c8971a79804", VERDICT, "issue-1")
+
+
+def _mocked(monkeypatch, outcomes, refused):  # noqa: ANN001, ANN202
+    """A consumer whose reads launch one event per outcome (None queues its run,
+    EXISTING returns an older one, NO_MAIL reads nothing), over state dicts by name."""
+    rows: dict[str, dict[str, StateEntry]] = {}
+
+    async def answer(value):  # noqa: ANN001, ANN202
+        """An awaitable stand-in returning *value*."""
+        return value
+
+    async def load(_session, name):  # noqa: ANN001, ANN202
+        """The rows stored under *name*, as one read sees them."""
+        return dict(rows.get(name, {}))
+
+    async def store(_session, name, values):  # noqa: ANN001, ANN202
+        """Upsert each value under *name*, as `store_trigger_state` does."""
+        now = datetime.now(UTC)
+        rows.setdefault(name, {}).update(
+            {k: StateEntry(v, now) for k, v in values.items()}
+        )
+
+    async def launch(_session, _name, _event):  # noqa: ANN001, ANN202
+        """Queue the run or return the older one, or raise this call's refusal."""
+        outcome = outcomes.pop(0)
+        if outcome is not None and outcome is not EXISTING:
+            raise outcome
+        return SimpleNamespace(fresh=outcome is None)
+
+    @asynccontextmanager
+    async def sessions():  # noqa: ANN202
+        """A session nothing reads but commit."""
+        yield AsyncMock()
+
+    monkeypatch.setattr(plugin_triggers, "event_launcher", lambda *_: answer((1, None)))
+    monkeypatch.setattr(plugin_triggers, "load_issue_records", lambda *_: answer({}))
+    monkeypatch.setattr(plugin_triggers, "load_trigger_state", load)
+    monkeypatch.setattr(plugin_triggers, "store_trigger_state", store)
+    monkeypatch.setattr(
+        plugin_triggers, "launched_now", lambda _s, run: answer(run.fresh)
+    )
+
+    def intake(*_):  # noqa: ANN002, ANN202
+        """One event per read, or none for a NO_MAIL outcome."""
+        if outcomes[0] is NO_MAIL:
+            outcomes.pop(0)
+            return TriggerBatch((), {"cursor": "2"})
+        return TriggerBatch((EVENT,), {"cursor": "2"})
+
+    subscription = SimpleNamespace(ack=AsyncMock(), nack=AsyncMock())
+    trigger = Trigger(PLUGIN, intake, subscription, refused)
+    return TriggerConsumer(sessions, launch, "p", lambda: "t", [trigger]), trigger, rows
+
+
+async def test_a_refusal_with_no_hook_to_tell_is_acked(monkeypatch) -> None:  # noqa: ANN001
+    """A plugin that names no `refused` hook keeps its state and loses no message."""
+    consumer, trigger, rows = _mocked(monkeypatch, [UNUSABLE], None)
+
+    await consumer.handle(trigger, [Received("ack-1", {}, b"")])
+
+    trigger.subscription.ack.assert_awaited_once_with(["ack-1"])
+    trigger.subscription.nack.assert_not_awaited()
+    assert rows == {}
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "told"),
+    [
+        ([UNUSABLE, UNUSABLE, SWITCHED_OFF], ["unusable", "off"]),
+        ([UNUSABLE, None, UNUSABLE], ["unusable", "unusable"]),
+        ([UNUSABLE, NO_MAIL, UNUSABLE], ["unusable"]),
+        ([UNUSABLE, EXISTING, UNUSABLE], ["unusable"]),
+    ],
+    ids=[
+        "same-reason-once-new-reason-again",
+        "told-again-after-a-launch",
+        "a-read-with-no-mail-launches-nothing",
+        "a-run-queued-before-proves-nothing",
+    ],
+)
+async def test_a_refused_launch_is_told_once_until_its_reason_changes_or_one_launches(
+    monkeypatch, outcomes, told
+) -> None:  # noqa: ANN001
+    """STA-446: alert-triage's credential was refused for 8 days, nobody told; the
+    hook hears each new reason once, and again after a read that queues a new run."""
+    heard: list[str] = []
+    read = None in outcomes or NO_MAIL in outcomes or EXISTING in outcomes
+    consumer, trigger, rows = _mocked(
+        monkeypatch, list(outcomes), lambda _context, reason: heard.append(reason)
+    )
+    for _ in outcomes:
+        await consumer.handle(trigger, _batch("a"))
+    assert heard == [TOLD[key] for key in told]
+    assert ("cursor" in rows.get(PLUGIN, {})) is read
+
+
+async def test_a_refusal_notice_that_fails_fails_its_batch_so_it_is_told_again(
+    monkeypatch,
+) -> None:  # noqa: ANN001
+    """STA-446 review: a hook that raises nacks the batch, so its redelivery tells it
+    again with no new mail; the reason is stored only after the hook succeeds."""
+    heard: list[str] = []
+
+    def flaky(_context, reason):  # noqa: ANN001, ANN202
+        """Fail the first notice, then take it."""
+        heard.append(reason)
+        if len(heard) == 1:
+            raise RuntimeError("slack is down")
+
+    consumer, trigger, rows = _mocked(monkeypatch, [UNUSABLE] * 3, flaky)
+    with pytest.raises(RuntimeError, match="slack is down"):
+        await consumer.handle(trigger, _batch("a"))
+    trigger.subscription.nack.assert_awaited_once_with(["a"])
+    assert "trigger-refused" not in rows.get(CONSUMER, {})
+    for _ in range(2):
+        await consumer.handle(trigger, _batch("a"))
+    assert heard == [TOLD["unusable"], TOLD["unusable"]]
+    assert rows[CONSUMER]["trigger-refused"].value == TOLD["unusable"]
+
+
+async def test_a_new_run_clears_the_told_refusal_though_the_read_then_fails(
+    monkeypatch,
+) -> None:  # noqa: ANN001
+    """STA-446 review: the read's state write failed after its new run, so redelivery
+    found only that older run; the refusal after it is still told again."""
+    heard: list[str] = []
+    consumer, trigger, _rows = _mocked(
+        monkeypatch,
+        [UNUSABLE, None, EXISTING, UNUSABLE],
+        lambda _context, reason: heard.append(reason),
+    )
+    store = plugin_triggers.store_trigger_state
+    lost: list[str] = []
+
+    async def flaky(session, name, values):  # noqa: ANN001, ANN202
+        """Lose the first cursor write, as a dropped connection would."""
+        if "cursor" in values and not lost:
+            lost.append(name)
+            raise RuntimeError("connection lost")
+        await store(session, name, values)
+
+    monkeypatch.setattr(plugin_triggers, "store_trigger_state", flaky)
+    await consumer.handle(trigger, _batch("a"))
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await consumer.handle(trigger, _batch("a"))
+    for _ in range(2):
+        await consumer.handle(trigger, _batch("a"))
+    assert heard == [TOLD["unusable"], TOLD["unusable"]]
+
+
+async def test_a_read_with_no_refusal_told_makes_no_new_run_query(
+    monkeypatch,
+) -> None:  # noqa: ANN001
+    """STA-446 review: `launched_now` is a query per event, so it runs only while a
+    refusal is told, and not after a new run clears it."""
+    checked: list[bool] = []
+    consumer, trigger, _rows = _mocked(
+        monkeypatch, [None, UNUSABLE, None, None], lambda *_: None
+    )
+
+    async def counted(_session, run):  # noqa: ANN001, ANN202
+        """Answer from the run, recording each query."""
+        checked.append(run.fresh)
+        return run.fresh
+
+    monkeypatch.setattr(plugin_triggers, "launched_now", counted)
+    for _ in range(4):
+        await consumer.handle(trigger, _batch("a"))
+    assert checked == [True]
+
+
+async def test_a_refusal_after_a_new_run_in_the_same_read_is_told_again(
+    monkeypatch,
+) -> None:  # noqa: ANN001
+    """STA-446 review: one read's first event queues a new run and its second is
+    refused; that refusal is told again though it came in the same read."""
+    heard: list[str] = []
+    consumer, trigger, _rows = _mocked(
+        monkeypatch,
+        [UNUSABLE, None, UNUSABLE],
+        lambda _context, reason: heard.append(reason),
+    )
+    await consumer.handle(trigger, _batch("a"))
+    two = replace(trigger, intake=lambda *_: TriggerBatch((EVENT, EVENT), {}))
+    await consumer.handle(two, _batch("b"))
+    assert heard == [TOLD["unusable"], TOLD["unusable"]]
+
+
+async def test_an_intake_neither_sees_nor_overwrites_the_told_refusal(
+    monkeypatch,
+) -> None:  # noqa: ANN001
+    """STA-446 review: the told refusal shared the intake's own keys, so an intake
+    keeping `trigger-refused` lost its value to the notice and was shown the notice."""
+    heard: list[str] = []
+    shown: list[dict[str, str]] = []
+    consumer, trigger, rows = _mocked(
+        monkeypatch,
+        [UNUSABLE, UNUSABLE],
+        lambda _context, reason: heard.append(reason),
+    )
+    rows[PLUGIN] = {"trigger-refused": StateEntry("cursor-7", datetime.now(UTC))}
+
+    def intake(context, _messages):  # noqa: ANN001, ANN202
+        """Record the state this intake is shown, then read one event."""
+        shown.append({key: entry.value for key, entry in context.state.items()})
+        return TriggerBatch((EVENT,), {})
+
+    for _ in range(2):
+        await consumer.handle(replace(trigger, intake=intake), _batch("a"))
+    assert heard == [TOLD["unusable"]]
+    assert shown == [{"trigger-refused": "cursor-7"}] * 2
+    assert rows[PLUGIN]["trigger-refused"].value == "cursor-7"

@@ -11,7 +11,7 @@ from at_support import GRAPH, PLUGIN, plugin_root
 
 from ge_core.pinned_clis import plugin_harnesses, plugin_harnesses_for
 from ge_core.plugin_step import load_step
-from ge_core.plugin_trigger import load_intake
+from ge_core.plugin_trigger import load_intake, load_refused
 from ge_core.run_plugins import load_plugins, plugin, published_skill_files
 
 
@@ -59,6 +59,14 @@ def test_an_email_starts_runs_through_the_existing_intake(found):
     assert found.manifest.targets == ("event",)
     assert found.manifest.trigger.subscription == "alert-triage-gmail"
     assert callable(load_intake(found))
+
+
+def test_a_refused_launch_is_told_through_the_hook_the_manifest_names(found):
+    """STA-446 review: `[trigger] refused` loads `on_refused` as the worker's
+    `build_trigger_consumer` does, so a wrong path or name fails here."""
+    hook = load_refused(found)
+    assert hook is not None and hook.__name__ == "on_refused"
+    assert hook.__module__.endswith(".refusal")
 
 
 def test_both_step_functions_load(found):

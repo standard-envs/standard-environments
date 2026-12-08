@@ -53,6 +53,8 @@ subscription = "alert-triage-gmail"
 intake = "src/intake:ingest"
 # Gmail's watch lasts 7 days; the worker renews it before its stored deadline.
 renew = "src/intake:renew"
+# Called once for each new reason why the worker cannot launch the alerts it read (STA-446).
+refused = "src/intake:on_refused"
 
 # "Run again" and "Close as no action" on a Needs-you message; only these Slack users may press.
 [slack]

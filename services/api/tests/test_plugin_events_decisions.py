@@ -6,16 +6,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import AnalysisStatus, PluginLaunch
+from ge_api.db.tables import Analysis
 from ge_api.services import plugin_events
 from ge_api.services.plugin_events import (
     checked_renewal,
     event_launcher,
     launch_event,
+    launched_now,
     load_issue_records,
     load_trigger_state,
     store_trigger_state,
@@ -291,3 +294,27 @@ async def test_an_event_is_launched_or_refused_with_its_code(monkeypatch):
         "review",
         catalogs,
     )
+
+
+@pytest.mark.parametrize(
+    ("answer", "fresh"),
+    [(True, True), (False, False), (None, False)],
+    ids=["queued-here", "older-run", "run-gone"],
+)
+async def test_launched_now_is_true_only_for_a_run_created_in_this_transaction(
+    answer: bool | None, fresh: bool
+) -> None:
+    """STA-446 review: a run is new only when its server-set `created_at` equals this
+    transaction's `now()`; an older run, or a run no longer there, is not."""
+    run = Analysis(analysis_id=uuid4())
+    session = AsyncMock()
+    session.scalar.return_value = answer
+
+    assert await launched_now(session, run) is fresh
+
+    compiled = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "analyses.created_at = now()" in str(compiled)
+    assert "WHERE analyses.analysis_id = %(analysis_id_1)s" in str(compiled)
+    assert compiled.params["analysis_id_1"] == run.analysis_id
+    created = Analysis.__table__.c.created_at.server_default
+    assert str(created.arg) == "now()"

@@ -63,6 +63,7 @@ from ge_api.services.credentials import (
     read_credential,
     read_current_secret,
     refresh_subscription_credential_if_due,
+    unusable_reason,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
@@ -140,10 +141,12 @@ PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API
 class PluginRunRefused(RuntimeError):
     """The launch cannot run; `code` is what a launch control shows."""
 
-    def __init__(self, message: str, *, code: str) -> None:
-        """A refusal saying *message*, with the *code* the control maps to a repair."""
+    def __init__(self, message: str, *, code: str, detail: str | None = None) -> None:
+        """A refusal saying *message*, with the *code* the control maps to a repair and
+        the *detail* only an admin's notice names (which credential and why)."""
         super().__init__(message)
         self.code = code
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -303,6 +306,21 @@ async def parties_active(session: AsyncSession, *user_ids: str | None) -> bool:
         if await DatabasePrincipalRepository.read_principal(session, user_id) is None:
             return False
     return True
+
+
+def _picked_for(
+    picks: Mapping[str, PluginPick],
+    credential: UserCredential | None,
+    reason: str,
+) -> str:
+    """*reason* with the roles whose pick holds *credential*, for an admin's notice;
+    it names the credential by label and never reads its material."""
+    roles = [
+        role
+        for role, pick in picks.items()
+        if credential is not None and pick.credential_id == credential.credential_id
+    ]
+    return f"{reason} (picked for {', '.join(roles)})" if roles else reason
 
 
 async def _override_credential_refusal(
@@ -1022,11 +1040,22 @@ async def launch_plugin_run(
         credential = await session.get(UserCredential, saved.credential_id)
         if credential is None:
             code = "not_picked" if own else "not_set_up"
-            raise PluginRunRefused(_REFUSALS[code], code=code)
+            raise PluginRunRefused(
+                _REFUSALS[code],
+                code=code,
+                detail=f"the credential picked for {role} no longer exists",
+            )
         _check_route(saved.agent, credential, skill_files=published_skill_files(found))
         _check_role(found, role, saved.agent)
         if not await parties_active(session, credential.user_id):
-            raise PluginRunRefused(unusable, code="credential_unusable")
+            owner = (
+                f"the account that owns credential {credential.label!r} is not active"
+            )
+            raise PluginRunRefused(
+                unusable,
+                code="credential_unusable",
+                detail=_picked_for(picks, credential, owner),
+            )
         credentials[role] = credential
     previous = (
         await session.get(Analysis, previous_analysis_id)
@@ -1084,11 +1113,13 @@ async def launch_plugin_run(
     gateway_routes: list[PluginRunGatewayRoute] = []
     analysis_id = uuid4()
     distinct = {item.credential_id: item for item in credentials.values()}
+    checked: UserCredential | None = None
     try:
         for item in distinct.values():
+            checked = item
             health = credential_health(item)
             if health not in RUNNABLE_HEALTH:
-                raise CredentialUnusable(f"the plugin's credential is {health.value}")
+                raise CredentialUnusable(unusable_reason(item, health))
             await CredentialPreflight(
                 session,
                 services.secrets,
@@ -1096,6 +1127,7 @@ async def launch_plugin_run(
                 enabled=services.settings.secrets.live_probe,
             )([item.credential_id])
         for role, saved in picks.items():
+            checked = credentials[role]
             admitted[role], frozen = await _admit_role(
                 session,
                 services,
@@ -1109,21 +1141,42 @@ async def launch_plugin_run(
             if frozen is not None:
                 gateway_routes.append(frozen)
     except (CredentialUnusable, JobSubmissionRefused) as exc:
-        # The launcher may not own the credential: a fixed message, the detail logged.
+        # The launcher may not own the credential, so it gets a fixed message; the
+        # detail is logged and carried for an admin's notice.
         logger.warning("plugin run credential check refused: %s", exc)
-        raise PluginRunRefused(unusable, code="credential_unusable") from exc
+        reason = str(exc)
+        # A probe that rejects the key marks it revoked first, so the first refusal
+        # reads as every later launch's does and a trigger tells one incident once.
+        if checked is not None and (
+            (health := credential_health(checked)) not in RUNNABLE_HEALTH
+        ):
+            reason = unusable_reason(checked, health)
+        raise PluginRunRefused(
+            unusable,
+            code="credential_unusable",
+            detail=_picked_for(picks, checked, reason),
+        ) from exc
     # As `submit_task_job`: the network checks run unlocked, then a revoke and this
     # queueing serialize; each row is read again under the lock, in id order.
     for item in sorted(distinct.values(), key=lambda item: item.credential_id):
         await lock_credential_admission_scope(session, credential_id=item.credential_id)
         await session.refresh(item)
-        if credential_health(item) not in RUNNABLE_HEALTH:
-            raise PluginRunRefused(unusable, code="credential_unusable")
+        if (health := credential_health(item)) not in RUNNABLE_HEALTH:
+            raise PluginRunRefused(
+                unusable,
+                code="credential_unusable",
+                detail=_picked_for(picks, item, unusable_reason(item, health)),
+            )
         refusal = await _override_credential_refusal(
             session, overlay_id, item.credential_id
         )
         if refusal:
-            raise PluginRunRefused(refusal, code="credential_unusable")
+            owner = f"the account that owns credential {item.label!r} does not own"
+            raise PluginRunRefused(
+                refusal,
+                code="credential_unusable",
+                detail=_picked_for(picks, item, f"{owner} the active private override"),
+            )
     from ge_api.services.analyses import target_owner_only
 
     first, *later = picks

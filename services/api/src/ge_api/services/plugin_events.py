@@ -94,6 +94,21 @@ async def launch_event(
     )
 
 
+async def launched_now(session: AsyncSession, run: Analysis) -> bool:
+    """Whether *session*'s transaction queued *run*, not an earlier launch: a new run's
+    server-set `created_at` is this transaction's `now()`, an older run's is earlier."""
+    # Review (2026-12-06): a run another transaction began in the same microsecond
+    # also reads as new; it is new, so its own launch clears the row anyway, and at
+    # worst a refusal told between the two commits is posted once more, which the
+    # hook's at-least-once delivery already allows.
+    fresh = await session.scalar(
+        sa.select(Analysis.created_at == sa.func.now()).where(
+            Analysis.analysis_id == run.analysis_id
+        )
+    )
+    return bool(fresh)
+
+
 async def load_trigger_state(session: AsyncSession, name: str) -> dict[str, StateEntry]:
     """Every value *name*'s intake stored, with when it was written."""
     rows = await session.execute(
@@ -252,6 +267,7 @@ __all__ = [
     "checked_renewal",
     "event_launcher",
     "launch_event",
+    "launched_now",
     "load_issue_records",
     "load_trigger_state",
     "parse_renew_at",

@@ -505,6 +505,7 @@
       ],
       "children": []
     },
+    {"id":"settings-plugins-alert-triage-refused","type":"paragraph","props":{},"content":[{"type":"text","text":"When Alert triage cannot start runs for new alert mail, it posts the reason once to its Slack channel. The post names the credential and the roles it is picked for, never the key itself, and says why it cannot be used: revoked (as happens when its provider rejects the key), expired, owned by an account that is no longer active, or not owned by the account that owns the plugin's active private skill overlay. For a deleted credential it names the role. The held alerts start with the next alert mail after the problem is fixed, for example by choosing a working credential for those roles on this card; while a private skill overlay is active, that credential must belong to the overlay's owner. It posts again for a different reason, and for the same reason if it returns after a new alert has started a run. A post Slack does not take is tried again a few seconds later.","styles":{}}],"children":[]},
     {
       "id": "settings-plugins-external",
       "type": "heading",

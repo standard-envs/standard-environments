@@ -3,7 +3,7 @@ external orders, settings reads, cancellation and launch/freeze refusals."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -11,8 +11,9 @@ from uuid import uuid4
 import pytest
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
-from ge_api.services import plugin_runs
+from ge_api.services import plugin_runs, skill_refinement
 from ge_api.services.analyses import AnalysisTargetMissing, AnalysisTargetSpec
+from ge_api.services.credentials import CredentialUnusable
 from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
@@ -27,7 +28,7 @@ from ge_api.services.plugin_runs import (
     save_own_pick,
     save_settings,
 )
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialHealth, CredentialKind
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.secrets import SecretNotFound
@@ -692,6 +693,147 @@ async def test_a_launch_refuses_a_closed_card_a_round_and_a_missing_target(
             session, None, None, spec, MEMBER, "review", catalogs=None
         )
     assert no_credential.value.code == "not_picked"
+
+
+_REVOKED_DETAIL = (
+    "credential 'anthropic_2_api_key' was revoked at 2026-11-28T00:46:00+00:00"
+    " (picked for triage, reviewer)"
+)
+
+
+class _RejectingProbe:
+    """`CredentialPreflight` for a key the provider answers 401 for: it marks the
+    credential revoked on the same object, as `_persist_revocation` does, and raises."""
+
+    credential = SimpleNamespace()
+
+    def __init__(self, *_args, **_kwargs) -> None:
+        """Take the session and store the real probe takes."""
+
+    async def __call__(self, _credential_ids) -> list:
+        """Mark the key revoked and refuse it with the provider's answer."""
+        self.credential.revoked_at = datetime(2026, 11, 28, 0, 46, tzinfo=UTC)
+        raise CredentialUnusable(
+            "credential 'anthropic_2_api_key' was rejected by anthropic"
+            " (provider answered 401); re-register it"
+        )
+
+
+@pytest.mark.parametrize(
+    ("path", "code", "detail"),
+    [
+        ("revoked", "credential_unusable", _REVOKED_DETAIL),
+        ("probe", "credential_unusable", _REVOKED_DETAIL),
+        ("locked", "credential_unusable", _REVOKED_DETAIL),
+        (
+            "inactive",
+            "credential_unusable",
+            "the account that owns credential 'anthropic_2_api_key' is not active"
+            " (picked for triage, reviewer)",
+        ),
+        ("deleted", "not_set_up", "the credential picked for triage no longer exists"),
+        (
+            "overlay",
+            "credential_unusable",
+            "the account that owns credential 'anthropic_2_api_key' does not own"
+            " the active private override (picked for triage, reviewer)",
+        ),
+    ],
+    ids=[
+        "revoked-before-launch",
+        "rejected-by-the-probe",
+        "revoked-after-the-probe",
+        "owner-inactive",
+        "deleted",
+        "override-of-another-account",
+    ],
+)
+async def test_an_unusable_pick_names_its_credential_and_roles_only_in_the_detail(
+    monkeypatch, path, code, detail
+) -> None:
+    """STA-446: the launcher still hears the fixed refusal; the detail a trigger tells
+    names the pick, why and its roles, and one revoked key reads the same every time."""
+    spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=(uuid4(),))
+    monkeypatch.setattr(plugin_runs, "load", lambda name: _found(targets=("jobs",)))
+    revoked = SimpleNamespace(
+        credential_id="c1",
+        user_id=ADMIN.user_id,
+        label="anthropic_2_api_key",
+        revoked_at=(
+            datetime(2026, 11, 28, 0, 46, tzinfo=UTC) if path == "revoked" else None
+        ),
+    )
+    session = AsyncMock()
+    session.get.side_effect = [
+        SimpleNamespace(launch=PluginLaunch.ADMINS),
+        None if path == "deleted" else revoked,
+        revoked,
+        # Each role reads its pick; the override check then reads the override and the
+        # credential again.
+        SimpleNamespace(owner_id="someone-else"),
+        revoked,
+    ]
+    _RejectingProbe.credential = revoked
+    services = SimpleNamespace(
+        secrets=None, settings=SimpleNamespace(secrets=SimpleNamespace(live_probe=True))
+    )
+
+    async def picks(*_args, **_kwargs):
+        """Two roles picked on one credential."""
+        return {
+            "triage": PluginPick("claude", "m", "c1"),
+            "reviewer": PluginPick("claude", "m", "c1"),
+        }
+
+    async def answer(value):
+        """An awaitable stand-in returning *value*."""
+        return value
+
+    monkeypatch.setattr(plugin_runs, "launch_picks", picks)
+    monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
+    monkeypatch.setattr(plugin_runs, "_check_route", lambda *args, **kwargs: None)
+    monkeypatch.setattr(plugin_runs, "_check_role", lambda *args: None)
+    monkeypatch.setattr(plugin_runs, "resolve_target", lambda *a: answer(object()))
+    monkeypatch.setattr(
+        plugin_runs, "parties_active", lambda *a: answer(path != "inactive")
+    )
+    monkeypatch.setattr(plugin_runs, "_active_launch", lambda *a, **k: answer(None))
+    monkeypatch.setattr(
+        skill_refinement,
+        "active_plugin_overlay",
+        lambda *a: answer(uuid4() if path == "overlay" else None),
+    )
+    monkeypatch.setattr(
+        plugin_runs,
+        "credential_health",
+        lambda item: (
+            CredentialHealth.REVOKED if item.revoked_at else CredentialHealth.VALID
+        ),
+    )
+    monkeypatch.setattr(plugin_runs, "CredentialPreflight", _RejectingProbe)
+    if path == "locked":
+        # A revoke lands between the probe and the locked reread of the key.
+        session.refresh.side_effect = lambda item: setattr(
+            item, "revoked_at", datetime(2026, 11, 28, 0, 46, tzinfo=UTC)
+        )
+    if path in {"overlay", "locked"}:
+        # The key passes every unlocked check.
+        monkeypatch.setattr(
+            plugin_runs, "CredentialPreflight", lambda *a, **k: lambda _ids: answer([])
+        )
+        monkeypatch.setattr(
+            plugin_runs, "_admit_role", lambda *a, **k: answer((1, None))
+        )
+        monkeypatch.setattr(
+            plugin_runs, "lock_credential_admission_scope", lambda *a, **k: answer(None)
+        )
+    with pytest.raises(PluginRunRefused) as refused:
+        await launch_plugin_run(
+            session, services, None, spec, ADMIN, "review", catalogs=None
+        )
+    assert refused.value.code == code
+    assert "anthropic_2_api_key" not in str(refused.value)
+    assert refused.value.detail == detail
 
 
 async def test_a_judge_route_needs_the_gateway_and_its_own_provider_key(

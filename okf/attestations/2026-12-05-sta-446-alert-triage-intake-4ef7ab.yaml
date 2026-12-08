@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-05T23:00:42.179470Z"
+  kind: reread
+  status: pass
+  method: "STA-446 PR A: read the 'A refused launch is told once per reason' bullet and the 'Off stops the intake' bullet (run-analysis-plugin.md), the 'When a run cannot start' section (alert-triage.md) and the 'A refusal at launch' outcome (worker-loop.md) against TriggerConsumer.handle/_launch_all/_tell/_told, launch_plugin_run's credential refusals and _picked_for, CredentialPreflight's revocation write, ingest._added's re-list window, refusal.on_refused and plugin.toml, and against test_plugin_triggers.py, test_plugin_run_async_decisions.py and test_refusal.py. The rest of each note was not re-read."
+  details: "New optional [trigger] refused hook: told once per new reason, kept in the trigger-refused state row, cleared only by a read with events that all launch; every credential refusal carries an admin-only detail (label, why, roles; deleted pick names its role); alert triage posts it to Slack."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-05T23:00:42.179470Z"
+  kind: reread
+  status: pass
+  method: "STA-446 PR A: read the 'A refused launch is told once per reason' bullet and the 'Off stops the intake' bullet (run-analysis-plugin.md), the 'When a run cannot start' section (alert-triage.md) and the 'A refusal at launch' outcome (worker-loop.md) against TriggerConsumer.handle/_launch_all/_tell/_told, launch_plugin_run's credential refusals and _picked_for, CredentialPreflight's revocation write, ingest._added's re-list window, refusal.on_refused and plugin.toml, and against test_plugin_triggers.py, test_plugin_run_async_decisions.py and test_refusal.py. The rest of each note was not re-read."
+  details: "New optional [trigger] refused hook: told once per new reason, kept in the trigger-refused state row, cleared only by a read with events that all launch; every credential refusal carries an admin-only detail (label, why, roles; deleted pick names its role); alert triage posts it to Slack."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-05T23:00:42.179470Z"
+  kind: reread
+  status: pass
+  method: "STA-446 PR A: read the 'A refused launch is told once per reason' bullet and the 'Off stops the intake' bullet (run-analysis-plugin.md), the 'When a run cannot start' section (alert-triage.md) and the 'A refusal at launch' outcome (worker-loop.md) against TriggerConsumer.handle/_launch_all/_tell/_told, launch_plugin_run's credential refusals and _picked_for, CredentialPreflight's revocation write, ingest._added's re-list window, refusal.on_refused and plugin.toml, and against test_plugin_triggers.py, test_plugin_run_async_decisions.py and test_refusal.py. The rest of each note was not re-read."
+  details: "New optional [trigger] refused hook: told once per new reason, kept in the trigger-refused state row, cleared only by a read with events that all launch; every credential refusal carries an admin-only detail (label, why, roles; deleted pick names its role); alert triage posts it to Slack."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-05T23:00:49.470951Z"
+  kind: reread
+  status: pass
+  method: "STA-446 PR A: read only the Plugins guide sentence for settings-plugins-alert-triage-refused against that block in services/api/src/ge_api/docs_seed/settings-plugins.json; the rest of the note was not re-read."
+  details: "Adds the sentence describing the new Alert triage refusal paragraph."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T01:06:12.122422Z"
+  kind: reread
+  status: pass
+  method: "Reread the refused-launch passages after the PR 3596 review round against TriggerConsumer.handle, _launch_all and _tell (plugin_triggers.py), launched_now and launch_event (plugin_events.py), launch_plugin_run's override refusal (plugin_runs.py) and on_refused (refusal.py); the rest of each note was not reread."
+  details: "The marker now clears only after an unrefused read that queued a new run; a hook or marker write that raises nacks the batch and the redelivery tells it again (at least once); the override-owner refusal now carries the admin detail."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T01:06:12.122422Z"
+  kind: reread
+  status: pass
+  method: "Reread the refused-launch passages after the PR 3596 review round against TriggerConsumer.handle, _launch_all and _tell (plugin_triggers.py), launched_now and launch_event (plugin_events.py), launch_plugin_run's override refusal (plugin_runs.py) and on_refused (refusal.py); the rest of each note was not reread."
+  details: "The marker now clears only after an unrefused read that queued a new run; a hook or marker write that raises nacks the batch and the redelivery tells it again (at least once); the override-owner refusal now carries the admin detail."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T01:06:12.122422Z"
+  kind: reread
+  status: pass
+  method: "Reread the refused-launch passages after the PR 3596 review round against TriggerConsumer.handle, _launch_all and _tell (plugin_triggers.py), launched_now and launch_event (plugin_events.py), launch_plugin_run's override refusal (plugin_runs.py) and on_refused (refusal.py); the rest of each note was not reread."
+  details: "The marker now clears only after an unrefused read that queued a new run; a hook or marker write that raises nacks the batch and the redelivery tells it again (at least once); the override-owner refusal now carries the admin detail."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T09:19:15.903649Z"
+  kind: reread
+  status: pass
+  method: "Reread the refused-launch passages (run-analysis-plugin.md 'A refused launch is told once per reason', worker-loop.md 'A refusal at launch') against TriggerConsumer.handle and _launch_all (plugin_triggers.py), launched_now and store_trigger_state (plugin_events.py) after the PR 3596 round-4 fix; the rest of each note was not reread."
+  details: "The first new run now clears the trigger-refused row in its own launch commit, so a state write failing after it cannot leave the row set, and launched_now is queried only while a reason is told."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T09:19:15.903649Z"
+  kind: reread
+  status: pass
+  method: "Reread the refused-launch passages (run-analysis-plugin.md 'A refused launch is told once per reason', worker-loop.md 'A refusal at launch') against TriggerConsumer.handle and _launch_all (plugin_triggers.py), launched_now and store_trigger_state (plugin_events.py) after the PR 3596 round-4 fix; the rest of each note was not reread."
+  details: "The first new run now clears the trigger-refused row in its own launch commit, so a state write failing after it cannot leave the row set, and launched_now is queried only while a reason is told."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T10:13:44.391423Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Round 4: the told refusal moved to the trigger-refused row under <plugin>/consumer (plugin_triggers._consumer), apart from the plugin's own state; a read that queues no new run keeps the row whether or not its source cut it short. Read against plugin_triggers.py handle/_launch_all/_tell and plugin_events.load_trigger_state."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T10:13:44.391423Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Round 4: the told refusal moved to the trigger-refused row under <plugin>/consumer (plugin_triggers._consumer), apart from the plugin's own state; a read that queues no new run keeps the row whether or not its source cut it short. Read against plugin_triggers.py handle/_launch_all/_tell and plugin_events.load_trigger_state."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-446-alert-triage-intake"
+  at: "2026-12-06T10:14:01.126392Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched organizations.md for plugin_trigger_state, PluginTriggerState and trigger state: no mention; the rest of the note was not read"
+  details: "Only the PluginTriggerState docstring in services/api/src/ge_api/db/tables/analyses.py changed: rows under <plugin>/consumer belong to the trigger consumer."
