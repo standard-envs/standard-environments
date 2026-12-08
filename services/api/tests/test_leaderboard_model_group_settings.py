@@ -65,12 +65,13 @@ class Result:
         return iter(self._rows or ())
 
 
-def _statement(statement: object) -> tuple[str, set[str]]:
-    """A statement's SQL with every value in place, and the tables it reads."""
+def _statement(statement: object) -> tuple[str | None, set[str]]:
+    """A statement's tables and its SQL with every value in place; the SQL is None for a
+    value such as a JSONB list, which no test scopes an owner by."""
     try:
         sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
     except CompileError:
-        sql = str(statement)
+        sql = None
     return sql, {table.name for table in find_tables(statement)}
 
 
@@ -107,10 +108,13 @@ class Session:
     flushes: int = 0
     asked: list[str] = field(default_factory=list)
 
-    def _visible(self, sql: str, tables: set[str]) -> bool:
-        """Whether the statement asks about the owner this session answers for."""
+    def _visible(self, sql: str | None, tables: set[str]) -> bool:
+        """Whether the statement asks about the owner this session answers for; a
+        statement whose owner bind cannot be read fails instead of answering nothing."""
         if self.owner_id is None or "leaderboard_model_settings" not in tables:
             return True
+        if sql is None:
+            raise AssertionError("the fake cannot read this statement's owner bind")
         return _binds(sql, self.owner_id)
 
     async def execute(self, statement: object) -> Result:
@@ -125,7 +129,7 @@ class Session:
             return Result(self.groups)
         if "canonical_dataset_tasks" in tables:
             return Result(self.tasks)
-        if "tasks" in tables and "org" in sql:
+        if "tasks" in tables:
             return Result(self.versions)
         return Result(self.stored)
 
@@ -143,6 +147,8 @@ class Session:
         """Answer from the tables and the owner id the statement binds."""
         sql, tables = _statement(statement)
         self.asked.append(sql)
+        if sql is None:
+            return None
         if tables & {"analyze_dataset_model_stats", "analyze_model_stats"}:
             return _bound(self.built, sql)
         if "leaderboard_model_groups" in tables:
@@ -244,7 +250,7 @@ def _body(
     )
 
 
-def _evidence() -> sa.CTE:
+def _evidence(name: str = "group_evidence") -> sa.CTE:
     """A folded-totals CTE with the columns the page joins read; no test runs it."""
     return sa.select(
         sa.cast(sa.literal(str(FIRST)), sa.UUID).label("task_id"),
@@ -253,7 +259,7 @@ def _evidence() -> sa.CTE:
         sa.cast(sa.literal(1), sa.Integer).label("executed_version"),
         sa.cast(sa.literal("org"), sa.Text).label("task_org"),
         sa.cast(sa.literal("one"), sa.Text).label("family_name"),
-    ).cte("group_evidence")
+    ).cte(name)
 
 
 def _context(
@@ -315,15 +321,18 @@ def test_owner_holds_the_rows_of_its_own_audience() -> None:
         sa.select(_owner(principal=_principal(), kind="public").holds())
     )
     benchmark, _ = _statement(sa.select(_owner(benchmark=_benchmark()).holds()))
-    assert "created_by" in custom and "kind" in custom
-    assert "created_by" not in public
+    assert _binds(custom, FIRST) and "kind = 'custom'" in custom
+    assert f"created_by = '{USER}'" in custom
+    assert "kind = 'public'" in public and "created_by" not in public
     assert "custom_benchmark_id" in benchmark and _binds(benchmark, FIRST)
+    assert "dataset_id" not in benchmark
 
 
 def _answer(value: object, called: list[object], name: str):
     """A patched async helper that records its call and returns *value*."""
 
     async def answer(*args: object) -> object:
+        """Record this helper's call and answer with the value it was given."""
         called.append((name, args))
         return value
 
@@ -425,8 +434,25 @@ async def test_default_audience_is_the_first_with_a_saved_group() -> None:
     }
     only_public = Session(audiences={FIRST: False, SECOND: True})
     assert await subject.default_audience(only_public, owners) == "public"
+    both = Session(audiences={FIRST: True, SECOND: True})
+    assert await subject.default_audience(both, owners) == "custom"
     neither = Session(audiences={FIRST: False, SECOND: False})
     assert await subject.default_audience(neither, owners) is None
+
+
+def test_summary_reports_a_saved_task_the_viewer_can_no_longer_see() -> None:
+    """A saved family the viewer cannot see marks the setup unavailable and empty."""
+    context = _context(
+        tasks=[_task(SECOND, "visible")],
+        definition={
+            "task_ids": [str(FIRST)],
+            "task_families": {str(FIRST): ["other", "x"]},
+        },
+    )
+    summary = subject.read_model_summary(context)
+    assert summary.unavailable is True
+    assert summary.task_ids == []
+    assert summary.task_count == 1
 
 
 def test_benchmark_version_moves_with_the_offered_families() -> None:
@@ -495,12 +521,6 @@ def test_group_comparison_copies_the_saved_boundaries() -> None:
         (False, _definition([FIRST]), False, True),
         (True, _definition([FIRST]), False, True),
         (False, None, False, True),
-        (
-            False,
-            {"task_ids": [str(FIRST)], "task_families": {str(FIRST): ["other", "x"]}},
-            True,
-            True,
-        ),
     ],
 )
 def test_summary_reports_archived_unavailable_and_edit_authority(
@@ -705,6 +725,47 @@ async def test_write_moves_updates_and_deletes_the_stored_groups(
     recorded["notify_comparison_definition"].assert_awaited_once()
 
 
+async def test_write_inserts_a_benchmark_setup_without_unstoring(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A benchmark save inserts by benchmark id and unstores nothing."""
+    recorded = _patch_write(monkeypatch)
+    benchmark_owner = _owner(benchmark=_benchmark(), principal=_principal())
+    context = _writable(owner=benchmark_owner, row=None, definition=None)
+    context = subject.ModelGroupContext(
+        context.owner, context.evidence, context.tasks, None, [], None
+    )
+    body = _body(groups=[_group()])
+    body.version = subject._version(context)
+    session = Session()
+    await subject.write_model_settings(session, context, body)
+    row = session.added[0]
+    assert row.custom_benchmark_id == FIRST
+    assert row.dataset_id is None
+    assert row.kind == "benchmark"
+    recorded["unstore_new_creator"].assert_not_awaited()
+    kwargs = recorded["notify_comparison_definition"].await_args.kwargs
+    assert kwargs["public"] is False
+    assert kwargs["benchmark"] is context.owner.benchmark
+
+
+async def test_write_announces_a_public_dataset_change_to_its_creator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A public dataset save announces the change publicly and names its creator."""
+    recorded = _patch_write(monkeypatch)
+    context = _writable(owner=_owner(principal=_principal(admin=True), kind="public"))
+    body = _body(groups=[_group()])
+    body.version = subject._version(context)
+    stored = SimpleNamespace(group_id=GROUP, position=0, definition={})
+    session = Session(groups=[stored])
+    await subject.write_model_settings(session, context, body)
+    kwargs = recorded["notify_comparison_definition"].await_args.kwargs
+    assert kwargs["public"] is True
+    assert kwargs["recipients"] == (USER,)
+    assert kwargs["benchmark"] is None
+
+
 async def test_write_skips_the_definition_notify_when_nothing_changed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -907,7 +968,6 @@ def test_model_rows_keep_saved_identities_for_scored_and_empty_groups(
 BUILDS = {
     "read_setup_build_snapshot": "ge_api.services.leaderboard_model_refresh",
     "setup_definition_digest": "ge_api.services.leaderboard_model_refresh",
-    "build_model_setup": "ge_api.services.analyze_stats",
     "folded_evidence": "ge_api.services.leaderboard_totals",
 }
 
@@ -1099,6 +1159,7 @@ async def test_store_builds_and_stores_the_page_on_one_session(
     stored: list[object] = []
 
     async def store(session: object) -> bool:
+        """Record the session the build stores with, as a build's result does."""
         stored.append(session)
         return True
 
@@ -1139,13 +1200,25 @@ async def test_page_rows_come_from_the_folded_evidence_of_a_custom_creator(
     monkeypatch.setattr(subject, "score_samples", AsyncMock(return_value={}))
     monkeypatch.setattr(subject, "order_page", AsyncMock(return_value=[]))
     monkeypatch.setattr(subject, "scores_state", AsyncMock(return_value=(False, False)))
-    evidence = AsyncMock(return_value=_evidence())
+    evidence = AsyncMock(return_value=_evidence("folded_evidence"))
     monkeypatch.setattr(subject, "dataset_read_evidence", evidence)
     context = _writable(groups=[_group()])
+    context = subject.ModelGroupContext(
+        context.owner,
+        _evidence("live_evidence"),
+        context.tasks,
+        context.row,
+        context.groups,
+        None,
+    )
     context.row.computed_at = SETTINGS
     session = Session(built={"analyze_dataset_model_stats": True})
     page = await subject.model_group_page(session, context)
     evidence.assert_awaited_once_with(session, FIRST, USER, context.owner.principal)
+    samples = subject.score_samples.await_args.args[1]
+    samples_sql = str(samples.compile())
+    assert "folded_evidence" in samples_sql
+    assert "live_evidence" not in samples_sql
     assert page.benchmark_id == FIRST
     assert page.total == 1
 
