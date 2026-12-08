@@ -180,3 +180,17 @@
   status: pass
   method: "Read the refresh and 422 passages against refresh_missing_picks, _shared_sync, API and worker shutdown, and their focused tests; other passages were not checked."
   details: "Clarify which picks refresh, and cancel and await shared syncs before shutdown disposes the engine."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:51:24.537948Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh, concurrent missing-pick, shutdown and 422 passages against refresh_missing_picks, _shared_sync, both shutdown paths and focused tests; other passages were not checked."
+  details: "Distinct missing harnesses refresh together after one commit; clarify the refused-pick behavior and cancel shared syncs on shutdown."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:51:24.537948Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh, concurrent missing-pick, shutdown and 422 passages against refresh_missing_picks, _shared_sync, both shutdown paths and focused tests; other passages were not checked."
+  details: "Distinct missing harnesses refresh together after one commit; clarify the refused-pick behavior and cancel shared syncs on shutdown."

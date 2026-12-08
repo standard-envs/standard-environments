@@ -363,8 +363,14 @@ async def refresh_missing_picks(
                 and not await is_cataloged(session, harness, pick)
             ):
                 attempted.add(harness)
-                await session.commit()
-                await refresh_harness_on_miss(session, harness)
+    if attempted:
+        await session.commit()
+        await asyncio.gather(
+            *(
+                refresh_harness_on_miss(session, harness)
+                for harness in sorted(attempted)
+            )
+        )
 
 
 async def last_synced_at(session: AsyncSession, harness: str) -> datetime | None:

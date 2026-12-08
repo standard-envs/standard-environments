@@ -104,6 +104,39 @@ async def test_shutdown_cancels_and_awaits_orphaned_sync(
 
 
 @pytest.mark.asyncio
+async def test_distinct_missing_harnesses_refresh_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Independent downloads overlap after one request transaction closes."""
+    both_started, finish = asyncio.Event(), asyncio.Event()
+    started: set[str] = set()
+    session = AsyncMock()
+
+    async def refresh(_session, harness):
+        """Hold each download until both have started."""
+        session.commit.assert_awaited_once()
+        started.add(harness)
+        if len(started) == 2:
+            both_started.set()
+        await finish.wait()
+
+    monkeypatch.setattr(harness_releases, "is_cataloged", AsyncMock(return_value=False))
+    monkeypatch.setattr(harness_releases, "refresh_harness_on_miss", refresh)
+    task = asyncio.create_task(
+        harness_releases.refresh_missing_picks(
+            session, [{"codex": "0.999.0", "claude-code": "1.0.0"}], enabled=True
+        )
+    )
+    try:
+        await asyncio.wait_for(both_started.wait(), 0.2)
+    finally:
+        finish.set()
+        await task
+    assert started == {"codex", "claude-code"}
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "cancel_first", [False, True], ids=["two-misses", "cancel-one"]
 )
