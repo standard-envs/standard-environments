@@ -1990,7 +1990,10 @@ benchmark (`custom_benchmark_id`) or the dataset, for each missing task's curren
 scored task itself, else its family's newest member, preferring one the group's task-version
 range admits when a benchmark holds several versions of one family. That lookup reads only
 members visible to the caller (`visible_to`), so a share reader's missing-task list and plan
-never name a member hidden from them, such as an unapproved skill2env task.
+never name a member hidden from them, such as an unapproved skill2env task. When the round
+misses such a member, another version stands in for it only on a board that counts any
+version. A board of exact versions would never count that run, so it refuses the round with a
+409, whichever lane the run would take (`_row_gap`, 2026-12-08).
 The model, reasoning, harness and options stay locked; the judge may change, and since
 2026-11-11 so may the agent's credential (`agent_credential_id`, on both routes, as on the
 public completion). A round recorded at the CLI's default replays with no level. A replay

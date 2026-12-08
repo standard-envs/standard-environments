@@ -305,7 +305,9 @@ async def test_a_round_names_no_task_hidden_from_the_member(
         execute=execute, scalars=AsyncMock(return_value=[ran, old])
     )
     page: Any = SimpleNamespace(
-        scored_rows=[row], task_keys=[str(ran.task_id), str(old.task_id)]
+        scored_rows=[row],
+        task_keys=[str(ran.task_id), str(old.task_id)],
+        ignore_task_versions=False,
     )
 
     with pytest.raises(round_completion.RoundCompletionRefused) as refused:
@@ -325,6 +327,83 @@ async def test_a_round_names_no_task_hidden_from_the_member(
 
     assert str(refused.value) == refusal.format(key=old.task_id)
     assert ["organization_members" in sql for sql in keyed] == [True]
+
+
+@pytest.mark.parametrize(
+    ("any_version", "readable", "offered"),
+    [(False, False, False), (True, False, True), (False, True, True)],
+    ids=["hidden, exact versions", "hidden, any version", "replaced"],
+)
+async def test_another_version_fills_a_hidden_tasks_slot_only_where_any_counts(
+    monkeypatch: pytest.MonkeyPatch, any_version: bool, readable: bool, offered: bool
+) -> None:
+    """A board of exact versions never counts another version for a task hidden from
+    the member; an any-version board does, and a replaced task offers its newer one."""
+    ran, scored, other = (
+        SimpleNamespace(task_id=uuid4(), org="org", name=name, version=version)
+        for name, version in (("ran", 1), ("task", 1), ("task", 2))
+    )
+
+    async def execute(statement: Any) -> Any:
+        """The benchmark's members the member reads, or the round's own tasks."""
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        members = [(ran, ran.name), (other, other.name)]
+        rows = [(ran, True), (scored, readable)]
+        found = members if "JOIN custom_benchmark_tasks" in sql else rows
+        return SimpleNamespace(all=lambda: found)
+
+    evidence = SimpleNamespace(
+        round_number=1,
+        task_key=str(ran.task_id),
+        task_version=1,
+        trial_id=uuid4(),
+        group_id=None,
+        configuration_id="c",
+        score=1.0,
+    )
+    page: Any = SimpleNamespace(
+        scored_rows=[SimpleNamespace(completed_rounds=0, evidence=[evidence])],
+        task_keys=[str(ran.task_id), str(scored.task_id)],
+        ignore_task_versions=any_version,
+    )
+    trials = SimpleNamespace(
+        document={"harness": "h", "model_name": "m"},
+        digest="d",
+        judges=(),
+        credential_sources=(),
+        contributors=[],
+        latest=None,
+    )
+    for name, stub in (
+        ("_round_trials", AsyncMock(return_value=trials)),
+        ("observed_efforts", AsyncMock(return_value={})),
+        ("progress_configuration", lambda *_, **__: None),
+        ("DatasetLeaderboardProgressRead", SimpleNamespace),
+    ):
+        monkeypatch.setattr(round_completion, name, stub)
+    session: Any = SimpleNamespace(execute=execute)
+    gap = round_completion._row_gap(
+        session,
+        page,
+        lambda _row: True,
+        1,
+        round_completion.TaskSource(custom_benchmark_id=uuid4()),
+        principal=MEMBER,
+        admitted=None,
+        task_range=None,
+        row_key="",
+        missing_limit=50,
+        missing_offset=0,
+    )
+
+    if offered:
+        missing = (await gap).progress.missing_tasks
+        assert [task.task_id for task in missing] == [other.task_id]
+    else:
+        with pytest.raises(
+            round_completion.RoundCompletionRefused, match="a task you cannot open"
+        ):
+            await gap
 
 
 def _where(table: Any, clause: Any) -> str:

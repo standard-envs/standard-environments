@@ -1197,9 +1197,11 @@ async def _row_gap(
     current, names = await _current_tasks(
         session, source, page.task_keys, principal=principal, task_range=task_range
     )
+    # A member of the benchmark's organization may not read every task in it. A board
+    # of exact versions counts no other version of one they cannot read.
+    hidden = {key for key in missing_keys if names.get(key, key) is None}
     absent = [key for key in missing_keys if key not in current]
-    # A member of the benchmark's organization may not read every task in it.
-    if any(names.get(key, key) is None for key in absent):
+    if hidden and (not page.ignore_task_versions or hidden.intersection(absent)):
         raise RoundCompletionRefused(
             "this round has a task you cannot open, so you cannot fill it"
         )

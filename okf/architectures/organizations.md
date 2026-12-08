@@ -210,7 +210,8 @@ edit or delete them. A `personal` or `internal` organization opens nothing.
   (`_select_custom_tasks`, `services/run_groups.py`). It is stored like a run of picked
   tasks, so it never passes for the whole benchmark. The owner, and anyone it is shared with,
   still gets a 409 over a task they cannot run. Completing a leaderboard round that lacks such
-  a task gets a 409 that does not name it.
+  a task gets a 409 that does not name it, unless the board counts any version and the
+  benchmark holds a version they can open.
 - **No run opens.** Runs, scores, reports and human review still go by who launched a run and
   who it was shared with, and a member's leaderboard counts only the runs they may open. A
   member's own run on a teammate's benchmark is open to that benchmark's owner and the people

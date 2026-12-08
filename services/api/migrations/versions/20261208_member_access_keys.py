@@ -201,6 +201,7 @@ def _fork_change(rows: str) -> str:
     """Queue the changed accounts for the worker that rebuilds fork origins."""
     # Review finding (a personal membership queues a rebuild too) is invalid: the new
     # account's own row queues one in that commit, and the worker serves both at once.
+    # So is the one that a role in the rows breaks its replay: they hold `COLUMNS`.
     return f"""WITH changed_rows AS ({rows})
     INSERT INTO benchmark_member_fork_changes (source, rows)
     SELECT 'users', jsonb_agg(to_jsonb(r)) FROM changed_rows r
