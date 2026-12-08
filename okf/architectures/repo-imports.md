@@ -57,6 +57,7 @@ covers:
   - "services/api/migrations/versions/20261010_repo_imports.py"
   - "services/api/migrations/versions/20261014_eval_sets.py"
   - "services/api/tests/test_repo_imports_api.py"
+  - "services/api/tests/test_repo_import_lifecycle.py"
   - "services/api/tests/repo_import_pointer_support.py"
   - "services/api/tests/test_repo_imports_pointer_ownership.py"
   - "services/api/tests/test_repo_import_pointers_query.py"
@@ -117,3 +118,7 @@ while a new import holds a different review contract. Legacy unparsed folders ar
 reread once to validate their task metadata. Launch copies the selected context into
 the immutable group member; source unlink does not erase saved review evidence.
 See [repository human review](repository-human-review.md) for the group workflow.
+
+## Lifecycle unit tests
+
+`test_repo_import_lifecycle.py` checks start, stale-import closure, folder read/index/trust ordering, gate document decisions, finish, Make current and the ordered detail read with synthetic inputs. It exercises the selected statement filters and requested locks, recording the lock and write calls in sequence; mocked sessions cannot prove PostgreSQL lock acquisition or concurrency. GitHub blob reads use in-memory chunks and record stream closure. No test connects to GitHub, a database or a content store.
