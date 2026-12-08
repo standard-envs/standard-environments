@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import sys
+import textwrap
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
 import pytest
-from test_gcp_batch_runner_live import _fake_live_harbor
 from test_gcp_batch_runner_script import _stage, _stores
 from test_source_token_phase import setup as setup_source_phase
 
@@ -23,6 +24,42 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.runner import run_phase
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.source_token_channel import PullToken, SourceTokenChannel
+
+
+def _fake_live_harbor(tmp_path: Path, *, release: Path, secret: str) -> Path:
+    """A Harbor that writes a prose transcript line, then waits to be released."""
+    script = tmp_path / "fake-live-harbor.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""\
+            import json, pathlib, sys, time, yaml
+            args = sys.argv[1:]
+            config_path = pathlib.Path(args[args.index("-c") + 1])
+            config = yaml.safe_load(config_path.read_text())
+            job_dir = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+            trial = job_dir / "trial-1"
+            (trial / "agent").mkdir(parents=True)
+            (trial / "config.json").write_text(
+                json.dumps({{"agent": {{"name": "antigravity-cli"}}}})
+            )
+            print("harbor started", flush=True)
+            (trial / "agent" / "antigravity-cli.txt").write_text(
+                "thinking with {secret} in hand\\n"
+            )
+            while not pathlib.Path({str(release)!r}).exists():
+                time.sleep(0.01)
+            (trial / "result.json").write_text(json.dumps({{"id": "t-1"}}))
+            (job_dir / "result.json").write_text(
+                json.dumps({{"id": config["job_name"]}})
+            )
+            raise SystemExit(0)
+            """
+        )
+    )
+    binary = tmp_path / "harbor-live"
+    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    binary.chmod(0o755)
+    return binary
 
 
 @pytest.mark.parametrize("repeat", range(3))
