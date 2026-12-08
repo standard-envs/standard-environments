@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-419-terms"
+  at: "2026-12-08T22:30:17.472466Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-site paragraph's /terms/ clause against landing/src/pages/terms.astro and the terms tests in landing/tests/landing-build.test.mjs and privacy-policy.test.mjs. The rest of the note was not reread."
+  details: "The /terms/ clause now says the page is worded as the T3 Code terms with only names and product facts changed."
