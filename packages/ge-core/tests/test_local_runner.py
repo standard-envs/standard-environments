@@ -1311,7 +1311,18 @@ def _submit_from_a_launcher_killed_at_handoff(
             runner._submit_sync(spec)
         finally:
             os._exit(1)
-    _, status = os.waitpid(launcher, 0)
+    # A threaded process's fork can deadlock its child: fail at a deadline, not hang.
+    statuses: list[int] = []
+    reaper = threading.Thread(
+        target=lambda: statuses.append(os.waitpid(launcher, 0)[1]), daemon=True
+    )
+    reaper.start()
+    reaper.join(timeout=10)
+    if reaper.is_alive():
+        os.kill(launcher, signal.SIGKILL)
+        reaper.join()
+        raise AssertionError("the forked launcher did not reach its handoff in 10 s")
+    status = statuses[0]
     assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL
 
 
