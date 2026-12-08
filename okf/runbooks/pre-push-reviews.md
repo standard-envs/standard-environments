@@ -405,14 +405,17 @@ module opens files when it imports Node's `fs`, `fs/promises`, `child_process` o
 or TypeScript, or uses `toMatchFileSnapshot` or `import.meta.glob`. vitest adds the tests whose
 imports lead to any of those modules, so data a helper reads from disk still selects the helper's
 tests. Vite configs, vitest's config and the modules it imports directly stay out, because vitest
-reruns every test for one. The full suite
-runs when a changed `web/` file other than a test or Markdown is outside `web/src` (package and lock
-files, the vitest config and setup, tsconfig, the Zero aliases, the Next config and `web/scripts`
-tools are all there), when a changed module, in `web/` or outside it, was deleted or renamed, since
-no import leads from a missing file, and when a web test was deleted or renamed and no changed module
-narrows the run, so such a push never passes with no web test run. The hook prints the changed
-modules, the modules that open files and the tests that open files. Detection reads imports, so a
-file opened through a third-party package is not seen.
+reruns every test for one. A changed JSON file in `web/` outside `web/src` goes to `vitest related`
+as a changed module, because a test reaches data by import or through a module that reads it. The
+JSON that configures the build, TypeScript or the generated components (`WEB_SETTINGS_JSON`:
+`package.json`, `tsconfig*.json`, `components.json`) is the exception and keeps the full suite. The
+full suite runs when any other changed `web/` file outside `web/src` is neither a test nor Markdown
+(package and lock files, the vitest config and setup, tsconfig, the Zero aliases, the Next config
+and `web/scripts` tools are all there), when a changed module, in `web/` or outside it, was deleted
+or renamed, since no import leads from a missing file, and when a web test was deleted or renamed
+and no changed module narrows the run, so such a push never passes with no web test run. The hook
+prints the changed modules, the modules that open files and the tests that open files. Detection
+reads imports, so a file opened through a third-party package is not seen.
 
 `ge-okf surface <base>` draws the same selection as graph nodes (`okf/surface.html`),
 and `ge-okf graph` adds a layer linking each test to the files it is aimed at. The

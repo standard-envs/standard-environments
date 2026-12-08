@@ -76,6 +76,11 @@ WEB_SOURCE_TEST_SUFFIXES = (
 WEB_SCRIPT_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 #: What a web module can import, so what `vitest related` can follow.
 WEB_MODULE_SUFFIXES = (*WEB_SCRIPT_SUFFIXES, ".mts", ".cts", ".json", ".css")
+#: JSON that configures a package, TypeScript or the components generated into the app;
+#: a `web/` file outside `web/src` with one of these names keeps the full suite.
+WEB_SETTINGS_JSON = ("package.json", "tsconfig*.json", "components.json")
+# Review (STA-483), shown invalid: no other config JSON is tracked under `web/` today,
+# its lock file is `pnpm-lock.yaml`, and a future one is a row in the tuple above.
 #: A test or module with one of these opens files that no import leads to.
 WEB_OPENS_FILES = re.compile(
     r"""["']node:(?:fs|fs/promises|child_process|module)["']"""
@@ -405,14 +410,19 @@ def web_reader_modules() -> list[str]:
 # `web_readers` reads, so a module of its own would import the runner back.
 def related_web_sources(paths: list[str]) -> list[str]:
     """The changed modules for `vitest related`, or none when the full suite must run:
-    a `web/` path outside `web/src`, or a module deleted or renamed away."""
+    a non-data `web/` file outside `web/src`, or a module deleted or renamed away."""
     sources: list[str] = []
     for path in paths:
         in_web = path.startswith("web/")
         doc = path.endswith(".md") and not path.startswith("web/src/")
         if test_kind(path) is not None or doc:
             continue
-        if in_web and not path.startswith("web/src/"):
+        # A data JSON reaches tests by import or through a module that opens files;
+        # settings JSON keeps the full suite (STA-483).
+        data = path.endswith(".json") and not any(
+            fnmatchcase(Path(path).name, pattern) for pattern in WEB_SETTINGS_JSON
+        )
+        if in_web and not path.startswith("web/src/") and not data:
             return []
         # Web imports `services/zero` and package data, so those go along.
         if in_web or path.endswith(WEB_MODULE_SUFFIXES):

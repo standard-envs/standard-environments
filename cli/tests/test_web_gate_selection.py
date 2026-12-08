@@ -126,21 +126,56 @@ def test_a_mixed_push_passes_outside_modules_the_web_can_import(
         "web/zero-runtime-aliases.mjs",
         "web/next.config.ts",
         "web/scripts/tool.mjs",
+        "web/scripts/package.json",
+        "web/components.json",
+        "web/tsconfig.build.json",
     ],
 )
 def test_a_web_path_outside_web_src_keeps_the_full_suite(
     tree: Path, monkeypatch: pytest.MonkeyPatch, setting: str
 ) -> None:
-    """Build and test settings change what every test runs on."""
+    """A build or test setting, and the JSON that configures it, runs the full suite."""
     _write(tree, {setting: "{}\n"})
     assert _vitest_runs(monkeypatch, ["web/src/a.ts", setting]) == [FULL]
+
+
+def test_a_data_json_outside_web_src_runs_related_tests(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A JSON data file reaches its tests by import or through a module that reads it,
+    so the gate sends it to `vitest related` with each file-opening module (STA-483)."""
+    _write(
+        tree,
+        {
+            "web/rest-inventory.json": "{}\n",
+            "web/scripts/rest-inventory.mjs": (
+                'import { readFileSync } from "node:fs";\n'
+                'export const read = () => readFileSync("rest-inventory.json");\n'
+            ),
+            "web/scripts/rest-inventory.test.mjs": (
+                'import { mkdtempSync } from "node:fs";\n'
+                'import { read } from "./rest-inventory.mjs";\n'
+            ),
+        },
+    )
+    _git(tree, "add", "-A")
+    assert _vitest_runs(monkeypatch, ["web/rest-inventory.json"]) == [
+        [
+            *RELATED,
+            "rest-inventory.json",
+            "scripts/rest-inventory.mjs",
+            *OPENS_FILES,
+            "scripts/rest-inventory.test.mjs",
+        ]
+    ]
 
 
 def _pushed_paths(
     tree: Path, source: str, operation: str, edits: dict[str, str]
 ) -> list[str]:
     """What the hook collects for a push that deletes or renames *source*."""
-    _write(tree, {source: "export const old = 1;\n" * 4})
+    body = "{}\n" if source.endswith(".json") else "export const old = 1;\n" * 4
+    _write(tree, {source: body})
     _git(tree, "add", "-A")
     _git(tree, "commit", "-qm", "base")
     base = _git(tree, "rev-parse", "HEAD")
@@ -175,6 +210,17 @@ def test_a_deleted_or_renamed_module_keeps_the_full_suite(
     """No import graph leads from a missing file, so the pushed paths run everything."""
     paths = _pushed_paths(tree, source, operation, {"web/src/a.ts": "const a = 2;\n"})
     monkeypatch.setattr(gate, "touched_surfaces", lambda *_a, **_k: ([], True, []))
+    assert _vitest_runs(monkeypatch, paths) == [FULL]
+
+
+@pytest.mark.parametrize("operation", ["delete", "rename"])
+def test_a_deleted_or_renamed_data_json_keeps_the_full_suite(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """A data JSON that left the tree is still read at run time, so nothing narrows."""
+    paths = _pushed_paths(
+        tree, "web/old-inventory.json", operation, {"web/src/a.ts": "const a = 2;\n"}
+    )
     assert _vitest_runs(monkeypatch, paths) == [FULL]
 
 

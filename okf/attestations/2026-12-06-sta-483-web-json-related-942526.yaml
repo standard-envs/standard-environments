@@ -1,0 +1,28 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-483-web-json-related"
+  at: "2026-12-06T01:22:16.771516Z"
+  kind: reread
+  status: pass
+  method: "Read the web-selection paragraph (the vitest related inputs and when the full suite runs) against run_touched_tests.related_web_sources, execute and WEB_SETTINGS_JSON after the STA-483 change; the rest of the note was not re-read."
+  details: "A changed JSON file in web/ outside web/src, other than package.json and tsconfig.json, now goes to vitest related as a changed module instead of running the full suite."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-483-web-json-related"
+  at: "2026-12-06T01:25:38.171376Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded web-selection sentences (data JSON to vitest related, WEB_SETTINGS_JSON exception, pre-STA-483 history) against related_web_sources and WEB_SETTINGS_JSON after the review fixes; the rest of the note was not re-read."
+  details: "Split the data-JSON sentence into rule, exception and history; the history now names STA-483 instead of a guessed merge date."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "deepseek/sta-483-web-json-related"
+  at: "2026-12-08T07:28:08.139609Z"
+  kind: reread
+  status: pass
+  method: "Re-read the web-selection paragraph (the changed-JSON rule and the WEB_SETTINGS_JSON exception set) against run_touched_tests.related_web_sources and WEB_SETTINGS_JSON after the orchestrator's ruling; the rest of the note was not re-read."
+  details: "Named the exception set as build, TypeScript and generator settings JSON (package.json, tsconfig*.json, components.json), so those still run the full suite."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "deepseek/sta-483-web-json-related"
+  at: "2026-12-08T07:32:05.714650Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed-JSON sentences of the web-selection paragraph against run_touched_tests.related_web_sources and WEB_SETTINGS_JSON after the review fixes; the rest of the note was not re-read."
+  details: "Dropped the pre-STA-483 history sentence and the ticket citations, so the note states only what the gate does now: data JSON to vitest related, package.json, tsconfig*.json and components.json to the full suite."
