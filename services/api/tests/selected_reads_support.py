@@ -14,12 +14,37 @@ import sqlalchemy as sa
 # only the module's name would change.
 from custom_benchmarks_unit_support import Result, Scalars, Session
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
+from sqlalchemy.sql import operators
+from sqlalchemy.sql.elements import BooleanClauseList, CollectionAggregate
 
 
 def bound(statement: Any) -> list[Any]:
     """The values a statement binds, which a test reads instead of its SQL text."""
     query = sa.select(statement) if isinstance(statement, sa.CTE) else statement
     return list(query.compile(dialect=postgresql.dialect()).params.values())
+
+
+def passes(row: Any, statement: Any) -> bool:
+    """Whether *row* passes *statement*'s filter: `= ANY(array)` by the list it binds,
+    each other condition by SQLAlchemy's own ORM evaluator."""
+    where = statement.whereclause
+    if where is None:
+        return True
+    conditions = (
+        where.clauses
+        if isinstance(where, BooleanClauseList) and where.operator is operators.and_
+        else [where]
+    )
+    for condition in conditions:
+        right = getattr(condition, "right", None)
+        if isinstance(right, CollectionAggregate):
+            (listed,) = right.compile().params.values()
+            if getattr(row, condition.left.key) not in listed:
+                return False
+        elif not _EvaluatorCompiler(type(row)).process(condition)(row):
+            return False
+    return True
 
 
 def asked(statement: Any) -> tuple[tuple[str, ...], list[dict[str, Any]]]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import Mock
 from uuid import UUID, uuid4
@@ -10,8 +11,9 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import Result
-from selected_reads_support import Reads
+from selected_reads_support import Reads, passes
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Campaign, CampaignTask, CustomBenchmark
 
 
@@ -84,3 +86,30 @@ async def test_keyed_scalars_accept_matching_entities() -> None:
     session = Reads({("Campaign",): [[first, second]]})
 
     assert list(await session.scalars(sa.select(Campaign))) == [first, second]
+
+
+def test_passes_reads_an_any_filter_from_its_list_and_the_rest_by_evaluation() -> None:
+    """A row passes only when its id is in the bound `ANY` list and every other
+    condition holds, a NULL comparison failing as SQL's would."""
+    listed, other = uuid4(), uuid4()
+    statement = sa.select(Campaign.campaign_id).where(
+        Campaign.campaign_id == sa.any_(uuid_array([listed])),
+        Campaign.status == "complete",
+        Campaign.published_at.is_(None),
+    )
+
+    assert passes(Campaign(campaign_id=listed, status="complete"), statement)
+    assert not passes(Campaign(campaign_id=other, status="complete"), statement)
+    assert not passes(Campaign(campaign_id=listed, status="open"), statement)
+    assert not passes(
+        Campaign(
+            campaign_id=listed,
+            status="complete",
+            published_at=datetime(2026, 12, 8, tzinfo=UTC),
+        ),
+        statement,
+    )
+    assert not passes(
+        Campaign(campaign_id=listed, status=None),
+        sa.select(Campaign).where(Campaign.status != "open"),
+    )
