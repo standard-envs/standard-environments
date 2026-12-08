@@ -161,9 +161,9 @@ columns of `repo_imports` and `repo_import_tasks` (including the stored generate
 unpublished): non-admins are gated to their own `repo_sources.owner_id`, admins and devs read
 any source matching REST, rows sort by `created_at` descending then `import_id` descending with
 tasks sorted by `path` ascending (Zero epoch-millisecond timestamp precision on `created_at`
-is accepted, as for `dataset_pipeline_runs`, since imports of one eval set are serialized
-under a source lock), a newly started import is held by pending-write overlay until its row
-replicates or the 10-second hold expires, and REST plus `repo_imports:` live-event
+is accepted, as for `dataset_pipeline_runs`, since the `one_running_import_per_set` index
+allows one running import per eval set), a newly started import is held by pending-write
+overlay until its row replicates or the 10-second hold expires, and REST plus `repo_imports:` live-event
 invalidation answer whenever Zero is unavailable, disconnected (`fallbackOnDisconnect`), or
 revoked, or after a pending-write hold expires while Zero still holds older rows
 (`okf/architectures/repo-imports.md`).
