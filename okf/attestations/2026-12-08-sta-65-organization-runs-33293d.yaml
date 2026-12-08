@@ -1,0 +1,119 @@
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T11:59:54.467244Z"
+  kind: reread
+  status: pass
+  method: "Read decision 1 against organization_run, organization_group and open_group in benchmark_access.py, and walked it on a local stack as two members, a removed member and an outsider. Decisions 2 to 6 were not re-read."
+  details: "All four PRs are built: members open each other's runs and run groups, and a retry goes by its group's organization."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T11:59:55.501127Z"
+  kind: reread
+  status: pass
+  method: "Read the new section Runs members see against benchmark_access.py, run_group_visibility.py, run_visibility.py, human_review_access.py, human_review_reads.py and migration 20261208_organization_runs.py, and walked the rules on a local stack. Finished trials there were fixtures, so no real graded run was read. Other sections were not re-read beyond the edited sentences."
+  details: "Adds which runs and groups members read, the stored keys, and what joining, leaving and a purge change."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T11:59:56.578269Z"
+  kind: reread
+  status: pass
+  method: "Read the membership bullet against RUN_FAMILIES and the widened triggers in 20261208_organization_runs.py, run up and down on a local database. The rest was not re-read."
+  details: "A membership change also queues the families the organization ran."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T11:59:57.662277Z"
+  kind: reread
+  status: pass
+  method: "Read the two edited sentences against runs.json, settings-billing-organizations.json and getting-started.json. The rest was not re-read."
+  details: "Names the Runs guide's organization section and the rules the readers table is written from."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T11:59:58.734027Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences against query-client.ts and the organization_members trigger in 20261208_organization_runs.py. The rest was not re-read."
+  details: "A run's 404 drops its cached rows, and leaving an organization wakes the account's transcripts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T11:59:59.791055Z"
+  kind: reread
+  status: pass
+  method: "Read the cohort paragraph against read_run_group_cohort and benchmark_evaluation_access. The rest was not re-read."
+  details: "A teammate's cohort holds only groups they can read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:00.867041Z"
+  kind: reread
+  status: pass
+  method: "Read the five edited passages (adding a judge, retained logs, a group key's inputs, the purge check, version 9) against can_see_run_group, _readable_job, the benchmark ask in 20261208_organization_runs.py, _purged_for_members and both CALCULATION_VERSION constants. The rest was not re-read."
+  details: "Adds shared-organization members to those rules."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:01.958523Z"
+  kind: reread
+  status: pass
+  method: "Read the Organization invitations entry's edited sentences against organization_run and owned_run_folder_trial. The rest was not re-read."
+  details: "Members read each other's runs; lists what stays closed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:03.029731Z"
+  kind: reread
+  status: pass
+  method: "Read the run group list and trial document sentences against run_group_keys.py, SHARE_KEYS in run_visibility.py and trial_keys.py. The rest was not re-read."
+  details: "Both hold the organization's member key."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:04.100118Z"
+  kind: reread
+  status: pass
+  method: "Read the run keys paragraph's edited sentences against job_visible_to and run_audience_keys. The tuned reads were not timed again. The rest was not re-read."
+  details: "Adds organization_run and the member key."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:05.157587Z"
+  kind: reread
+  status: pass
+  method: "Read the run discovery bullet against controlsRun in workbench.tsx and the trial header paragraph against loadError in trial-review.tsx. The rest was not re-read."
+  details: "A teammate's run offers no Cancel, and a failed re-read keeps the trial page."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:06.216603Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for shared_group, job_visible_to, run_list_keys, run_group_keys and trial_keys; the hits describe campaign_readable and shared_group(None), which this PR leaves alone. The note was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:07.266470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for query-client, organization_members and who may read; no hit. The note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:08.337260Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for access, visib, authoriz and organization; the hits say every read rechecks access, which still holds. The note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:09.399937Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge_task_qa_commands, auth and revok; the hits say authorization writes publish hints, which the new membership hint follows. The note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:10.478231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for can_see_run_group, job_visible_to, run_list_keys and CALCULATION_VERSION; no hit. The note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:11.550633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run_group_keys and trial_keys and read those two paragraphs: the consumers' start passes are unchanged. The rest was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T12:00:12.628368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run_list_keys, run_group_keys, trial_keys and query-client; no hit. The note was not read."

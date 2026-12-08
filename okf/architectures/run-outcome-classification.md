@@ -1806,9 +1806,12 @@ finish with a graded result.", and the runs table shows that sentence in
 the cohort box as plain text, not as an error (2026-10-07).
 
 A cohort lists only groups its viewer may read, on every lane. A dataset group's
-cohort pools every account's groups that are not owner-only. A custom benchmark
-group's cohort holds the viewer's own groups plus those `shared_group` admits: the
-viewer owns the benchmark, holds a share of it, or it is published. The viewer's own
+cohort pools every account's groups that are not owner-only, for its submitter or an
+operator; a teammate who opens it gets only the groups they can read
+([Billing organizations](organizations.md), Runs members see). A custom benchmark
+group's cohort holds the viewer's own groups, those `shared_group` admits (the
+viewer owns the benchmark, holds a share of it, or it is published) and those their
+shared organization opens to them (`organization_group`). The viewer's own
 groups, owner-only ones included, stay in it whether the viewer opens one of them or
 another account's shared group. When the viewer's last path to a benchmark closes (it
 is unpublished and they hold no share, or their share is revoked while it is
