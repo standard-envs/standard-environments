@@ -409,7 +409,8 @@ async def viewer_roster(
                 session, provider_id, gateway_id=gateway_id
             )
             platform_gateway_models.extend(stored or ())
-    if self_hosted_catalog is None:
+    # A plugin pick lists no self-hosted model, so it reads no endpoint.
+    if self_hosted_catalog is None and not plugin_picks:
         self_hosted_catalog = await endpoint_catalog(session, user_id=principal.user_id)
     return await list_agent_roster(
         session,

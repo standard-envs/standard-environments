@@ -1,0 +1,32 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-pick-cards"
+  at: "2026-12-08T08:01:45.765739Z"
+  kind: reread
+  status: pass
+  method: "Wrote the Stored plugin-pick cards section and the one changed sentence in Stored deferred verdicts against services/agent_pick_cards.py, services/agent_verdict_rows.py, services/agents.py viewer_roster and migration 20261208_agent_pick_cards.py, and read claim_listings and request_unlisted_groups for the lock-order paragraph. The migration was not run on Postgres. The other sections were not re-read."
+  details: "Saved plugin picks' cards are stored in agent_pick_cards and marked by cards_version; nothing reads them yet."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-230-pick-cards"
+  at: "2026-12-08T08:01:46.823527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py exports the new AgentPickCard table. Searched each for agent_verdict, pick cards, user_plugin_picks, plugin_settings, user_cli_models and GET /agents; read run-submission's and task-qa's hits, which say where picks are stored and that pages read GET /agents, both unchanged; in-app-docs has none. None was otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-230-pick-cards"
+  at: "2026-12-08T08:01:46.823527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py exports the new AgentPickCard table. Searched each for agent_verdict, pick cards, user_plugin_picks, plugin_settings, user_cli_models and GET /agents; read run-submission's and task-qa's hits, which say where picks are stored and that pages read GET /agents, both unchanged; in-app-docs has none. None was otherwise re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-230-pick-cards"
+  at: "2026-12-08T08:01:46.823527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because db/tables/__init__.py exports the new AgentPickCard table. Searched each for agent_verdict, pick cards, user_plugin_picks, plugin_settings, user_cli_models and GET /agents; read run-submission's and task-qa's hits, which say where picks are stored and that pages read GET /agents, both unchanged; in-app-docs has none. None was otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-pick-cards"
+  at: "2026-12-08T10:04:26.418451Z"
+  kind: reread
+  status: pass
+  method: "Rewrote the paragraph of 'Stored plugin-pick cards' that excluded accounts with an OpenRouter key, against services/agent_pick_cards.py, services/own_key_catalogs.py, StoredAccountCatalogs in services/model_catalogs.py and GatewayCatalogSource.list_account_models. Nothing was run on a database. The other sections were not re-read."
+  details: "An account with an OpenRouter key now has cards: the build reads that key's stored list."

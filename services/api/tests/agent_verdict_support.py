@@ -144,27 +144,36 @@ def _rebuild_session(
     *,
     account: bool = True,
     heartbeats: Sequence[tuple[Any, datetime | None]] = (),
+    held_cards: object = None,
+    picks: Sequence[tuple[str | None, Any]] = (),
+    cards: Sequence[tuple[str, dict[str, Any]]] = (),
 ) -> Any:
     """A session answering the role, the account's key-share lock (gone unless
-    *account*), the relays' locked *heartbeats*, the held marker and the stored rows."""
+    *account*), the relays' locked *heartbeats*, the held marks and the stored rows."""
     ran: list[str] = []
+    answers: dict[str, Sequence[tuple]] = {
+        "FROM model_endpoints": heartbeats,
+        "FROM agent_verdict_viewers": [(held, held_cards)],
+        "FROM user_plugin_picks": picks,
+        "FROM agent_pick_cards": cards,
+    }
 
     async def scalar(statement: Any) -> object:
-        """Answer each read by the row it selects or locks."""
+        """Answer the role, or the account's lock."""
         sql = _sql(statement)
         ran.append(sql)
         if "FOR KEY SHARE" in sql:
             return "viewer" if account else None
-        return held if "agent_verdict_viewers" in sql else role
+        return role
 
     async def execute(statement: Any) -> Any:
-        """Answer the relays' heartbeat read or the stored rows."""
+        """Answer each read by the table it reads, else the stored verdicts."""
         sql = _sql(statement)
         ran.append(sql)
+        rows = next((rows for table, rows in answers.items() if table in sql), stored)
         result = MagicMock()
-        result.all.return_value = (
-            list(heartbeats) if "FROM model_endpoints" in sql else stored
-        )
+        result.all.return_value = list(rows)
+        result.one_or_none.return_value = next(iter(rows), None)
         return result
 
     session = MagicMock()
@@ -173,6 +182,7 @@ def _rebuild_session(
     session.execute = AsyncMock(side_effect=execute)
     session.commit = AsyncMock()
     session.rollback = AsyncMock()
+    session.refresh = AsyncMock()
     return session
 
 

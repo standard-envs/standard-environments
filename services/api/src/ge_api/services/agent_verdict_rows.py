@@ -31,6 +31,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.agent_verdicts import VerdictContext
+from ge_api.services.agent_pick_cards import viewer_cards, write_cards
 from ge_api.services.agents import ViewerRosterReads, viewer_roster
 from ge_api.services.ask_consumer import (
     FIRST_BACKOFF_SECONDS,
@@ -426,25 +427,36 @@ async def rebuild_viewer(
     session: AsyncSession,
     reads: ViewerRosterReads,
     user_id: str,
-    version: UUID,
+    version: UUID | None,
     *,
     now: datetime,
+    cards_version: UUID | None = None,
 ) -> bool:
-    """Write one viewer's changed rows only while its marker still holds *version*."""
+    """Write one viewer's changed cards, and with a *version* its verdicts, each only
+    while its marker still holds what the pass read."""
     role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
     if role is None:
         return False
-    endpoints = await list_endpoints(session, user_id=user_id)
+    endpoints: Sequence[ModelEndpoint] = ()
+    built: list[VerdictRow] = []
     credentials = await list_credentials(session, user_id=user_id)
-    built = await viewer_verdicts(
-        session,
-        reads,
-        user_id,
-        Role(role),
-        endpoints=endpoints,
-        credentials=credentials,
-    )
+    if version is not None:
+        endpoints = await list_endpoints(session, user_id=user_id)
+        built = await viewer_verdicts(
+            session,
+            reads,
+            user_id,
+            Role(role),
+            endpoints=endpoints,
+            credentials=credentials,
+        )
     deadline = verdict_deadline(credentials, endpoints, reads.registry, now)
+    # Review (a card's model list ages out with no write), shown invalid: its lists are
+    # stored rows, read as fresh at any age; the one that expires by the clock, the
+    # self-hosted list, reaches no card.
+    cards = await viewer_cards(
+        session, reads, Principal(user_id=user_id, role=Role(role)), credentials
+    )
     # Lock order: account (as an account deletion does), relays, marker (as a heartbeat
     # marks at commit), so neither deadlocks; a deleted account writes nothing.
     account = await session.scalar(
@@ -470,15 +482,39 @@ async def rebuild_viewer(
             await session.execute(sa.select(sa.func.agent_verdict_mark(user_id)))
             await session.commit()
             return False
-    held = await session.scalar(
-        sa.select(AgentVerdictViewer.dirty_version)
+    marker = await session.execute(
+        sa.select(AgentVerdictViewer.dirty_version, AgentVerdictViewer.cards_version)
         .where(AgentVerdictViewer.user_id == user_id)
         .with_for_update()
     )
-    if held != version:
+    held, held_cards = marker.one_or_none() or (None, None)
+    cards_hold = held_cards == cards_version
+    if held != version or (version is None and not cards_hold):
         # A source commit landed during the build; its own mark rebuilds again.
         await session.rollback()
         return False
+    built_marks: dict[str, Any] = {}
+    if version is not None:
+        await _write_verdicts(session, user_id, built, now)
+        built_marks |= {"dirty_version": None, "next_at": deadline}
+    if cards_hold:
+        # Review (no page reads the cards), shown invalid: the page's read is STA-230's
+        # next change, released after this one so that the cards are already built.
+        await write_cards(session, user_id, cards, now)
+        built_marks |= {"cards_version": None}
+    await session.execute(
+        sa.update(AgentVerdictViewer)
+        .where(AgentVerdictViewer.user_id == user_id)
+        .values(built_marks)
+    )
+    await session.commit()
+    return True
+
+
+async def _write_verdicts(
+    session: AsyncSession, user_id: str, built: Sequence[VerdictRow], now: datetime
+) -> None:
+    """Upsert the viewer's new and changed verdicts and delete those no longer built."""
     stored = await session.execute(
         sa.select(
             AgentVerdict.context,
@@ -528,13 +564,6 @@ async def rebuild_viewer(
                 sa.tuple_(AgentVerdict.context, AgentVerdict.harness).in_(gone),
             )
         )
-    await session.execute(
-        sa.update(AgentVerdictViewer)
-        .where(AgentVerdictViewer.user_id == user_id)
-        .values(dirty_version=None, next_at=deadline)
-    )
-    await session.commit()
-    return True
 
 
 def _mark_in_user_order(*conditions: sa.ColumnElement[bool]) -> sa.Update:
@@ -578,8 +607,15 @@ async def rebuild_agent_verdicts(
         pending = (
             await session.execute(
                 sa.select(
-                    AgentVerdictViewer.user_id, AgentVerdictViewer.dirty_version
-                ).where(AgentVerdictViewer.dirty_version.is_not(None))
+                    AgentVerdictViewer.user_id,
+                    AgentVerdictViewer.dirty_version,
+                    AgentVerdictViewer.cards_version,
+                ).where(
+                    sa.or_(
+                        AgentVerdictViewer.dirty_version.is_not(None),
+                        AgentVerdictViewer.cards_version.is_not(None),
+                    )
+                )
             )
         ).all()
         await session.commit()
@@ -589,7 +625,7 @@ async def rebuild_agent_verdicts(
     # between passes, as in the other row consumers, and a kill mid-pass loses
     # nothing: each viewer's write is one transaction, and an unwritten viewer keeps
     # its marker.
-    for user_id, version in pending:
+    for user_id, version, cards_version in pending:
         # One instant per viewer: the deadline counts from the expiry check's instant.
         now = datetime.now(UTC)
         expiry = registry_expiry(deployment.registry)
@@ -599,7 +635,14 @@ async def rebuild_agent_verdicts(
         # A session per viewer, so no row a previous viewer loaded is reused.
         try:
             async with factory() as session:
-                await rebuild_viewer(session, deployment, user_id, version, now=now)
+                await rebuild_viewer(
+                    session,
+                    deployment,
+                    user_id,
+                    version,
+                    now=now,
+                    cards_version=cards_version,
+                )
         except Exception:  # noqa: BLE001 -- its marker stays set for the retry
             logger.exception("agent verdict rebuild failed for %s", user_id)
             failed += 1

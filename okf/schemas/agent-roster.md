@@ -18,6 +18,7 @@ sources:
   - "services/api/src/ge_api/services/agents.py"
   - "services/api/src/ge_api/services/agent_catalog_reads.py"
   - "services/api/src/ge_api/services/agent_verdict_rows.py"
+  - "services/api/src/ge_api/services/agent_pick_cards.py"
   - "services/api/src/ge_api/db/tables/agent_verdicts.py"
   - "services/api/src/ge_api/services/own_key_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
@@ -406,7 +407,8 @@ the same `list_agent_roster` arguments, including the viewer's owner-key flag as
 `may_spend_owner_keys` computes it from their role. A rebuild reads the viewer's
 credentials and endpoints once for both contexts and `next_at`, passing the credentials
 and one computed endpoint catalog to the builder; REST leaves both for the builder
-and roster to read. It reads the OpenRouter list from its stored `platform_catalogs` row.
+and roster to read, and a plugin read, which lists no self-hosted model, reads no endpoint.
+It reads the OpenRouter list from its stored `platform_catalogs` row.
 It reads the registry through `admitted_registry` (`services/harness_registry_rows.py`),
 the read `GET /agents` uses too, so a row past its 24 hours is rebuilt and saved before
 a verdict reads it, except in the two cases below. That read serves the stored row while it is current, or while a
@@ -517,6 +519,57 @@ so a later build of the old fingerprint marks every viewer again instead of keep
 built under unknown inputs. Measured locally on 2026-12-04 against a seeded viewer (19 credentials, a public
 and a relay endpoint with ten models each, the real 58-harness registry): 116 rows, and
 one full rebuild took 0.14–0.28 s, one with nothing changed 0.15–0.22 s.
+
+## Stored plugin-pick cards (2026-12-08, STA-230 B)
+
+The card a saved plugin pick opens on is stored too, one `agent_pick_cards` row per account
+and harness. No page reads it yet: the settings page still calls `GET /agents`, and Zero does
+not publish the table. `card` holds `row`, the item that
+`GET /agents?agent=<harness>&plugin_picks=true&compact_models=true&credential=<keys>` returns;
+`shared_models`, that page's table of repeated model lists; and `credential_ids`, the
+account's own keys its picks name for that harness, whose model lists the row holds.
+
+An account has a card for each harness its own `user_plugin_picks` name. An admin or dev also
+has one for each harness `plugin_settings` and `plugin_role_settings` name, since only they
+open a shared pick. A card is built from its account's own vault, so a shared pick that names
+another admin's key shows nothing of that key.
+
+A card's model lists are read from storage, an OpenRouter key's included, so building one asks
+no provider. When a card fails to build, the worker logs the error, stores no card for that
+harness and still writes the verdicts and the other cards; that page reads `GET /agents`. A
+database error leaves every mark set instead, and the pass retries.
+
+`rebuild_viewer` builds an account's cards beside its verdicts and writes the changed ones in
+the same transaction (`services/agent_pick_cards.py`). Every mark of `dirty_version` therefore
+rebuilds cards as well. A write that changes only cards sets
+`agent_verdict_viewers.cards_version` instead, because Zero publishes `dirty_version` and an
+open picker empties while that is set. The deferred triggers of migration `b6d41f9c27ae` set it:
+
+- for the owner: a `user_plugin_picks` or `user_cli_models` insert or delete, a change of a
+  pick's `agent` or `credential_id`, and a change of a list row's `versions` or `requested`
+  apart from a sweep's `claimed_until`, `attempts` and `last_failure`;
+- for every admin and dev: an insert, a delete, or a change of `agent` or `credential_id` in
+  `plugin_settings` or `plugin_role_settings`;
+- for each account whose own pick names the harness, and every admin and dev when a shared
+  pick does: a `harness_releases` insert or delete or a change of `published_at` or
+  `withdrawn_at`, once per transaction.
+
+A card mark only updates a marker that exists, since a marker without a `dirty_version` reads
+as a built, empty roster. The worker's pass takes either mark. A rebuild for `cards_version`
+alone builds no verdict and leaves `dirty_version`, `next_at` and the verdict rows as they are.
+The two marks are checked separately under the marker's lock. A card mark that lands during a
+verdict rebuild leaves the cards and that mark to the next pass, and the verdicts are still
+written; either mark landing during a cards-only rebuild leaves all of it to the next pass.
+
+Card marks lock the markers in `user_id` order, as the verdict marks do. A listing sweep
+(`claim_listings`) and the worker's start pass (`request_unlisted_groups`) each write several
+accounts' lists in one transaction, in another order. So a row trigger collects the owners in
+the transaction's `ge.card_owners` setting, and the first trigger to run at commit marks them
+all. The shared-pick and release marks lock every marker before they read whom to mark, so a
+pick saved meanwhile is either seen or marks its owner after that commit.
+
+A card's `harness_versions.synced_at` and its lists' and prices' `observed_at` are as of its
+last rebuild: a release sync that finds nothing new marks no one.
 
 ## Credential Choices (2026-09-14)
 
