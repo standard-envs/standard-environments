@@ -127,7 +127,7 @@ class Session:
             if "BOARD_ID" in text:
                 return Result(self.board_pairs)
             return Result(self.boards)
-        if "DIRTY" in text:
+        if "DIRTY IS TRUE" in text:
             return Result(self.pending if self.updated else self.seen)
         if tables == {"leaderboard_model_settings", "leaderboard_model_groups"}:
             if "EXISTS" in text:
@@ -147,7 +147,7 @@ class Session:
             return Result()
         if tables & {"analyze_dataset_model_stats", "analyze_model_stats"}:
             return Result(self.boards if "BOARD_ID" in text else self.stored_ids)
-        if "ANY" in text and "leaderboard_model_settings" in tables:
+        if "ANY (" in text and "leaderboard_model_settings" in tables:
             return Result(self.stored_ids)
         if "CREATED_BY" in text or "BENCHMARK_ID" in text or "DATASET_ID" in text:
             return Result(self.held)
@@ -187,12 +187,10 @@ class Counted:
 class FakeCounted:
     """The `CountedBy` class itself, whose one-read index answers every setup."""
 
-    reads: list[object] = []
-
     @classmethod
     async def read_all(cls, _session: object, asked: object) -> None:
         """Answer every setup's builder read in one call, as the real index does."""
-        cls.reads.append(asked)
+        cls.reads = list(asked)
 
 
 def _setup_row(
@@ -238,9 +236,9 @@ def test_setup_families_follows_members_and_reads_a_fixed_list() -> None:
     assert subject.setup_families({"task_ids": []}) == set()
 
 
-async def test_setup_boards_makes_a_placeholder_for_a_new_group_and_keeps_rows(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_setup_boards_makes_a_placeholder_for_a_new_group_and_keeps_rows() -> (
+    None
+):
     """A setup holding a group but no board gets a placeholder; a removed group keeps
     its row until the rebuild drops it."""
     session = Session(held=[(SETUP, OWNER)], boards=[BOARD])
@@ -318,15 +316,13 @@ def _patch_marks(
     monkeypatch: pytest.MonkeyPatch, **answers: object
 ) -> dict[str, object]:
     """Patch the collaborators a mark reads, returning the recorders."""
-    recorded: dict[str, object] = {
+    recorded: dict[str, Mock] = {
         "mark_setups": AsyncMock(),
         "marks_of": AsyncMock(return_value=answers.get("marks", {})),
         "clear_mark": AsyncMock(return_value=answers.get("cleared", True)),
         "hold_mark": AsyncMock(),
         "build": AsyncMock(return_value=answers.get("store")),
         "stamp": AsyncMock(),
-        "scored": AsyncMock(return_value=set()),
-        "listing": AsyncMock(),
     }
     monkeypatch.setattr(subject, "mark_setups", recorded["mark_setups"])
     monkeypatch.setattr(subject, "marks_of", recorded["marks_of"])
@@ -334,7 +330,7 @@ def _patch_marks(
     monkeypatch.setattr(subject, "hold_mark", recorded["hold_mark"])
     monkeypatch.setattr(subject, "build_model_group_settings", recorded["build"])
     monkeypatch.setattr(subject, "_stamp_built", recorded["stamp"])
-    monkeypatch.setattr(subject, "scored_changes", recorded["scored"])
+    monkeypatch.setattr(subject, "scored_changes", AsyncMock(return_value=set()))
     monkeypatch.setattr(subject, "CountedBy", FakeCounted)
     monkeypatch.setattr(
         subject, "drain_board_lap", lambda _name: contextlib.nullcontext()
@@ -474,9 +470,10 @@ async def test_stamp_built_clears_dirt_only_when_the_row_has_not_moved(
     monkeypatch.setattr("ge_api.services.public_benchmarks.ask_setup_listing", listing)
     session = Session()
     await subject._stamp_built(lambda: Scope(session), SETUP, STAMP, False)
-    sql = "\n".join(text for text in session.asked if text)
-    assert "CASE" in sql and "updated_at" in sql
-    assert "clock_timestamp()" not in sql
+    update = [text for text in session.asked if text and "CASE" in text][0]
+    assert "leaderboard_model_settings.updated_at = '" in update
+    assert STAMP.date().isoformat() in update
+    assert "!= " not in update and "clock_timestamp()" not in update
     listing.assert_awaited_once_with(session, SETUP, final=True)
 
 
@@ -493,10 +490,25 @@ async def test_setup_definition_digest_covers_the_ordered_groups() -> None:
         "task_version_to": 2,
         "harness_versions": {"codex": ["1.0"]},
     }
-    session = Session(digest_rows=[(definition, None), (definition, group)])
+    second = group | {"group_id": str(OTHER_BOARD), "name": "Model B"}
+    session = Session(digest_rows=[(definition, group), (definition, second)])
     digest = await subject.setup_definition_digest(session, SETUP)
-    assert digest == canonical_run_group_digest({**definition, "groups": [group]})
+    assert digest == canonical_run_group_digest(
+        {**definition, "groups": [group, second]}
+    )
+    assert digest != canonical_run_group_digest(
+        {**definition, "groups": [second, group]}
+    )
     assert await subject.setup_definition_digest(Session(digest_rows=[]), SETUP) is None
+
+
+def test_setup_builder_names_who_each_setup_is_built_as() -> None:
+    """A benchmark builds as its owner, a personal setup as its creator, a public one
+    with no account."""
+    sql, _tables = _statement(sa.select(subject._setup_builder()))
+    assert "custom_benchmarks.owner_id" in sql
+    assert "coalesce(leaderboard_model_settings.created_by" in sql
+    assert "NULL" in sql.upper()
 
 
 async def test_reading_a_build_snapshot_carries_the_board_stamp() -> None:
@@ -524,17 +536,17 @@ def _rebuild_patches(
     marks: dict[object, object] | None = None,
     cleared: bool = True,
     keeps: tuple[UUID, ...] = (),
-) -> dict[str, object]:
+) -> dict[str, Mock]:
     """Patch a rebuild's collaborators and hand it a maker over *session*."""
     scored = subject.SCORED
     held = subject.HELD
     monkeypatch.setattr(subject, "SCORED", type(scored)("test-scored"))
     monkeypatch.setattr(subject, "HELD", type(held)("test-held"))
     recorded = _patch_marks(monkeypatch, marks=marks or {}, cleared=cleared)
-    recorded["marks_of"].return_value = marks or {}
     monkeypatch.setattr(subject, "reading", lambda _maker: lambda: Scope(session))
 
-    async def keeping(dirty_session: object, settings: object) -> object:
+    async def keeping(_session: object, _settings: object) -> object:
+        """Hold the marks this build keeps and hand back the store it read."""
         for board in keeps:
             subject.HELD.get().add(board)
         return store
@@ -547,21 +559,21 @@ def _rebuild_patches(
 
 
 @pytest.mark.parametrize(
-    ("build_error", "store", "failed", "stamped"),
+    ("build_error", "store", "failed", "stamped", "again"),
     [
-        (None, AsyncMock(return_value=True), False, True),
-        (None, AsyncMock(return_value=False), False, False),
-        (RuntimeError("build broke"), None, True, False),
+        (None, AsyncMock(return_value=True), False, True, False),
+        (RuntimeError("build broke"), None, True, False, False),
     ],
 )
-async def test_rebuild_stores_stamps_or_records_a_failed_build(
+async def test_rebuild_stores_and_stamps_or_records_a_failed_build(
     monkeypatch: pytest.MonkeyPatch,
     build_error: Exception | None,
     store: object,
     failed: bool,
     stamped: bool,
+    again: bool,
 ) -> None:
-    """A stored build is stamped, a discarded one is not, and a raised one is failed."""
+    """A stored build is stamped; a raised one is failed; neither owes a pass."""
     session = Session(seen=[(SETUP, STAMP)], settings=_setup_row(), boards=[BOARD])
     recorded = _rebuild_patches(
         monkeypatch, session, store=store, build_error=build_error
@@ -569,12 +581,36 @@ async def test_rebuild_stores_stamps_or_records_a_failed_build(
     result = await subject.rebuild_model_group_settings(
         lambda: Scope(session), "dataset", OWNER
     )
-    assert isinstance(result, RebuildPass)
-    assert result.failed is failed
+    assert (result.again, result.failed) == (again, failed)
     if stamped:
         assert recorded["stamp"].await_args.args[1:] == (SETUP, STAMP, False)
     else:
         recorded["stamp"].assert_not_awaited()
+
+
+async def test_rebuild_owes_another_pass_to_a_discarded_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A build that stores nothing leaves its setup dirty and is retried."""
+    session = Session(
+        seen=[(SETUP, STAMP)],
+        settings=_setup_row(),
+        boards=[BOARD],
+        pending=[(SETUP, STAMP)],
+        updated=True,
+    )
+    recorded = _rebuild_patches(
+        monkeypatch, session, store=AsyncMock(return_value=False)
+    )
+    result = await subject.rebuild_model_group_settings(
+        lambda: Scope(session), "dataset", OWNER
+    )
+    assert (result.again, result.failed) == (True, False)
+    recorded["stamp"].assert_not_awaited()
+    scoped = [
+        sql for sql in session.asked if sql and "leaderboard_model_settings.id =" in sql
+    ]
+    assert scoped and all(OWNER.hex in sql or str(OWNER) in sql for sql in scoped)
 
 
 async def test_rebuild_holds_a_kept_mark_and_clears_the_rest(
@@ -655,12 +691,15 @@ async def test_rebuild_skips_a_setup_that_is_no_longer_dirty(
 
 
 async def test_marked_model_group_owners_names_the_owners_of_both_kinds() -> None:
-    """Every marked setup's kind and owner is reported, board or no board."""
+    """Every marked setup's kind and owner is reported, and only a dirty row counts."""
     session = Session(held=[OWNER])
     assert await subject.marked_model_group_owners(session) == {
         ("benchmark", OWNER),
         ("dataset", OWNER),
     }
+    assert len(session.asked) == 2
+    assert all("dirty IS true" in sql for sql in session.asked)
+    assert all("settings_column" not in sql for sql in session.asked)
 
 
 async def test_backfill_marks_an_unstored_setup_and_asks_for_its_pass(
@@ -681,6 +720,10 @@ async def test_backfill_marks_an_unstored_setup_and_asks_for_its_pass(
     maker = lambda: Scope(session)  # noqa: E731 - the maker a worker runs with
     assert await subject._mark_unstored_setups(maker) == 3
     assert recorded["mark_setups"].await_count == 2
+    assert all(
+        call.kwargs["cause"] == "setup_backfill"
+        for call in request_rebuilds.call_args_list
+    )
     assert [call.args[1] for call in request_rebuilds.call_args_list] == [
         [("benchmark", OWNER)],
         [("dataset", OWNER)],
