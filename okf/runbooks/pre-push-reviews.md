@@ -871,9 +871,13 @@ head it checked and `gh pr merge <pr> --squash --match-head-commit <head>`, so t
 merge lands on that head. The check holds no lock, so another merge can still land
 in the moment between a pass and the merge it guards.
 
-`cli/tests/test_merge_check_decisions.py` exercises the hand-run check and merged-gate
-decisions with mocked Git, process and import boundaries. It does not establish real
-Git merge behavior, subprocess isolation, dependency installation or suite execution.
+`cli/tests/test_merge_check_decisions.py` runs the check's own decisions with Git, `gh`,
+process, import and filesystem boundaries mocked, each test under a second: the base
+and head it selects, its exits for a conflict, a fork, a retarget, a moved branch and a
+failed tier or gate, the paths and environment it hands the merged gate, the embedded
+runner's refusal of launcher-loaded modules, and the gate's rename and copy parsing, make,
+web and package selection and refusal of unmapped code. It does not establish real `git merge-tree` results, a real child's `TMPDIR`
+and virtual-environment isolation, dependency installation or suite execution.
 The tests add no pre-merge gate.
 
 ## Quiet Codex PR watcher

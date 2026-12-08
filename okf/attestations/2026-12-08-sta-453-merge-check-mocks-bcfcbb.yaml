@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-453-merge-check-mocks"
+  at: "2026-12-08T07:35:44.605903Z"
+  kind: reread
+  status: pass
+  method: "Read the Merge-result check section end to end against scripts/merge_check.py (all 280 lines, including the embedded gate runner) and the _diff_changes, node_packages, run_node_packages and execute_gate paths in scripts/run_touched_tests.py; checked the rewritten test paragraph against cli/tests/test_merge_check_decisions.py (48 tests pass) and a scratch survey of 90 mutants of those two scripts. The rest of the note was not re-read."
+  details: "The test paragraph names what the mocked decision tests cover and what they do not establish."

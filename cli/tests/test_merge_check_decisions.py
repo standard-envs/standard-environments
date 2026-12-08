@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -33,6 +34,7 @@ class CheckHarness:
         self.merge_status = 0
         self.gate_status = 0
         self.policy_status = 0
+        self.tier_status = 0
         self.paths = b" old name.py\0caf\xc3\xa9.py\0deleted.py\0"
         monkeypatch.setattr(merge, "_base_branch", self.base_branch)
         monkeypatch.setattr(merge, "_fetch_ref", self.fetch)
@@ -94,7 +96,7 @@ class CheckHarness:
     def tier_one(self) -> int:
         """Record tier one without running imports or collection."""
         self.events.append(("tier", Path.cwd()))
-        return 0
+        return self.tier_status
 
     def run_gate(self, command: list[str], **kwargs: Any) -> None:
         """Record the child request and optionally signal its exit."""
@@ -185,6 +187,15 @@ def test_gate_failure_code_is_preserved(
     assert sum(name == "branch" for name, _ in harness.events) == 1
 
 
+def test_tier_one_failure_stops_before_the_gate(harness: CheckHarness) -> None:
+    """A failed import or collection in the merged tree ends the check ungated."""
+    harness.tier_status = 1
+    assert merge.check(17, "upstream") == 1
+    assert ("tier", harness.tree) in harness.events
+    assert not any(name == "gate" for name, _ in harness.events)
+    assert sum(name == "branch" for name, _ in harness.events) == 1
+
+
 def test_changed_paths_and_environment_reach_the_merged_gate(
     harness: CheckHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -192,7 +203,7 @@ def test_changed_paths_and_environment_reach_the_merged_gate(
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/caller/venv")
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw3")
     monkeypatch.setenv(
-        "GE_API_TEST_DATABASE_URL", "postgresql://example.invalid/ge_test_slot_u42"
+        "GE_API_TEST_DATABASE_URL", "postgresql://example.invalid/ge_test_caller"
     )
     assert merge.check(17, "upstream") == 0
     command, options, cwd = next(
@@ -209,7 +220,10 @@ def test_changed_paths_and_environment_reach_the_merged_gate(
     assert options["env"]["PYTEST_XDIST_WORKER"] == "gw3"
     assert (
         options["env"]["GE_API_TEST_DATABASE_URL"]
-        == "postgresql://example.invalid/ge_test_slot_u42"
+        == "postgresql://example.invalid/ge_test_caller"
+    )
+    assert (Path(request["launcher_scripts"]) / "merge_check.py").samefile(
+        merge.__file__
     )
     assert options["env"][merge.gate.GATE_ROOT_ENV] == "/cache/gate-scratch"
     assert os.environ["UV_PROJECT_ENVIRONMENT"] == "/caller/venv"
@@ -227,8 +241,9 @@ def test_linked_merged_venv_is_refused(harness: CheckHarness, tmp_path: Path) ->
     assert not any(name in {"tier", "gate"} for name, _ in harness.events)
 
 
+@pytest.mark.parametrize("sha", [HEAD, "f" * 64], ids=["sha1", "sha256"])
 def test_fetch_uses_the_single_exact_advertisement_and_fetches_by_sha(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, sha: str
 ) -> None:
     """Fetch the named ref's advertised object without sharing FETCH_HEAD."""
     calls: list[tuple[str, ...]] = []
@@ -236,13 +251,13 @@ def test_fetch_uses_the_single_exact_advertisement_and_fetches_by_sha(
     def git(*args: str) -> str:
         """Return one advertised ref and record both Git operations."""
         calls.append(args)
-        return f"{HEAD}\trefs/heads/release" if args[0] == "ls-remote" else ""
+        return f"{sha}\trefs/heads/release" if args[0] == "ls-remote" else ""
 
     monkeypatch.setattr(merge, "_git", git)
-    assert merge._fetch_ref("upstream", "refs/heads/release") == HEAD
+    assert merge._fetch_ref("upstream", "refs/heads/release") == sha
     assert calls == [
         ("ls-remote", "--exit-code", "upstream", "refs/heads/release"),
-        ("fetch", "-q", "--no-tags", "--no-write-fetch-head", "upstream", HEAD),
+        ("fetch", "-q", "--no-tags", "--no-write-fetch-head", "upstream", sha),
     ]
 
 
@@ -294,13 +309,46 @@ def test_fork_is_rejected_before_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     ]
 
 
+def test_same_repository_pr_is_checked_on_the_branch_github_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The base branch is the one GitHub reports for a PR from this repository."""
+
+    def run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        """Return a same-repository PR for the GitHub query."""
+        answer = {"baseRefName": "release", "isCrossRepository": False}
+        return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
+
+    monkeypatch.setattr(merge.subprocess, "run", run)
+    assert merge._base_branch(17) == "release"
+
+
+@pytest.mark.parametrize(
+    "argv,remote",
+    [(["17"], "origin"), (["17", "--remote", "upstream"], "upstream")],
+)
+def test_cli_checks_the_named_pr_on_the_named_remote(
+    monkeypatch: pytest.MonkeyPatch, argv: list[str], remote: str
+) -> None:
+    """The PR number and remote reach `check`, and its exit code is the CLI's."""
+    seen: list[tuple[int, str]] = []
+
+    def check(pr: int, name: str) -> int:
+        """Record the request and report a moved base."""
+        seen.append((pr, name))
+        return 3
+
+    monkeypatch.setattr(sys, "argv", ["merge_check.py", *argv])
+    monkeypatch.setattr(merge, "check", check)
+    assert merge.main() == 3
+    assert seen == [(17, remote)]
+
+
 @pytest.mark.parametrize("error", ["missing", "command"])
 def test_cli_reports_external_errors_as_exit_two(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], error: str
 ) -> None:
     """A command that fails or cannot start is not reported as a conflict."""
-    import sys
-
     monkeypatch.setattr(sys, "argv", ["merge_check.py", "17"])
 
     def check(_pr: int, _remote: str) -> int:
@@ -362,12 +410,16 @@ def test_tier_collects_each_configured_suite_separately(tier: TierHarness) -> No
 
 @pytest.mark.parametrize("stage", ["import", "collect"])
 def test_tier_reports_failed_import_or_collection(
-    tier: TierHarness, stage: str
+    tier: TierHarness, stage: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An import failure or nonempty collection error exits 1."""
+    """An import failure or nonempty collection error exits 1 naming its output."""
     tier.statuses = [1] if stage == "import" else [0, 2]
     assert merge._tier_one() == 1
     assert len(tier.calls) == (1 if stage == "import" else 2)
+    out = capsys.readouterr().out
+    assert f"merge-check: {stage} failed" in out
+    assert "output" in out
+    assert "error" in out
 
 
 def test_tier_rejects_missing_configured_directory(tier: TierHarness) -> None:
@@ -509,6 +561,7 @@ def test_runner_uses_merged_gate_and_forwards_only_renames(
     ]
     assert os.environ["TMPDIR"] == runner.scratch
     assert tempfile.tempdir == runner.scratch
+    assert sys.path[0] == str((runner.merged / "scripts").resolve())
 
 
 def test_runner_refuses_missing_merged_gate(runner: RunnerHarness) -> None:
@@ -561,7 +614,7 @@ def test_runner_maps_gate_and_diff_errors(
 def test_real_diff_parser_preserves_rename_and_deletion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A rename's two paths and a deleted path survive the NUL stream."""
+    """A rename's and a copy's two paths and a deleted path survive the NUL stream."""
 
     def output(command: list[str]) -> bytes:
         """Supply a Git name-status response without launching Git."""
@@ -574,19 +627,29 @@ def test_real_diff_parser_preserves_rename_and_deletion(
             TIP,
             COMMIT,
         ]
-        return b"R100\0old name.py\0new name.py\0D\0deleted.py\0"
+        return b"R100\0old name.py\0new name.py\0C75\0base.py\0copy.py\0D\0deleted.py\0"
 
     monkeypatch.setattr(merge.gate, "_git_output", output)
     assert merge.gate._diff_changes(TIP, COMMIT) == (
         ("R100", "old name.py", "new name.py"),
+        ("C75", "base.py", "copy.py"),
         ("D", "deleted.py"),
     )
+
+
+def test_real_diff_parser_refuses_a_truncated_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rename cut off after its first path is an error, not a one-path change."""
+    monkeypatch.setattr(merge.gate, "_git_output", lambda _command: b"R100\0old.py\0")
+    with pytest.raises(RuntimeError, match="truncated NUL-delimited git diff"):
+        merge.gate._diff_changes(TIP, COMMIT)
 
 
 def test_real_surface_selector_passes_renamed_target_to_map(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The mapping receives rename targets even for a changed test file."""
+    """The mapping receives rename targets, and no deletion, for a changed test file."""
     from types import SimpleNamespace
 
     calls: list[Any] = []
@@ -603,7 +666,10 @@ def test_real_surface_selector_passes_renamed_target_to_map(
     monkeypatch.setattr(merge.gate.surface_map, "pick", pick)
     monkeypatch.setattr(merge.gate, "_shared_guard_readers", guards)
     paths = ["cli/tests/test_renamed.py"]
-    changes = (("R100", "cli/tests/test_old.py", "cli/tests/test_renamed.py"),)
+    changes = (
+        ("R100", "cli/tests/test_old.py", "cli/tests/test_renamed.py"),
+        ("D", "cli/tests/test_gone.py"),
+    )
     assert merge.gate._touched_surfaces(paths, changes=changes, base=TIP) == (
         [],
         False,
@@ -612,45 +678,57 @@ def test_real_surface_selector_passes_renamed_target_to_map(
     assert calls == [(Path.cwd(), TIP, paths, ["cli/tests/test_renamed.py"])]
 
 
+class GateHarness:
+    """Stand in for the merged gate's selection and tool boundaries."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Run `execute_gate` in an empty tree with every tool call recorded."""
+        monkeypatch.chdir(tmp_path)
+        self.surfaces: tuple[list[str], bool, list[str]] = ([], False, [])
+        self.make = ("", "")
+        self.web_sources: list[str] = []
+        self.commands: list[list[str]] = []
+        self.executed: list[tuple[list[str], dict[str, Any]]] = []
+        monkeypatch.setattr(merge.gate, "touched_surfaces", self.touched_surfaces)
+        monkeypatch.setattr(merge.gate, "production_gate", lambda _paths: self.make)
+        monkeypatch.setattr(merge.gate, "test_label", lambda _paths: "")
+        monkeypatch.setattr(merge.gate, "related_web_sources", self.related_web)
+        monkeypatch.setattr(merge.gate, "execute", self.execute)
+        monkeypatch.setattr(merge.gate, "_compiles", lambda _prefix, _paths: False)
+        monkeypatch.setattr(merge.gate, "run", self.run)
+
+    def touched_surfaces(
+        self, *_args: Any, **_kwargs: Any
+    ) -> tuple[list[str], bool, list[str]]:
+        """Return the configured selection without filesystem discovery."""
+        return self.surfaces
+
+    def related_web(self, _paths: list[str]) -> list[str]:
+        """Return the configured vitest-related sources."""
+        return self.web_sources
+
+    def execute(self, paths: list[str], **options: Any) -> None:
+        """Record the language and test runners' request."""
+        self.executed.append((paths, options))
+
+    def run(self, command: list[str], **_kwargs: Any) -> None:
+        """Record make and package commands without starting them."""
+        self.commands.append(command)
+
+
+@pytest.fixture
+def merged_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> GateHarness:
+    """Supply the real `execute_gate` with fake tools in an empty tree."""
+    return GateHarness(tmp_path, monkeypatch)
+
+
 def test_gate_selects_cross_suite_checks_for_changed_inputs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    merged_gate: GateHarness,
 ) -> None:
     """Merged changes select Zero and landing checks through the real gate."""
-    monkeypatch.chdir(tmp_path)
-    commands: list[list[str]] = []
     paths = ["services/zero/src/permissions.ts", "web/src/components/brand-mark.tsx"]
-
-    def surfaces(*_args: Any, **_kwargs: Any) -> tuple[list[str], bool, list[str]]:
-        """Avoid filesystem discovery while leaving package routing real."""
-        return [], False, []
-
-    def production(_paths: list[str]) -> tuple[str, str]:
-        """This fixture needs no make target."""
-        return "", ""
-
-    def label(_paths: list[str]) -> str:
-        """This fixture has no display-only label."""
-        return ""
-
-    def execute(_paths: list[str], **_kwargs: Any) -> None:
-        """Skip language tool subprocesses."""
-
-    def compiles(_prefix: str, _paths: list[str]) -> bool:
-        """No synthetic package compiles these fixture paths."""
-        return False
-
-    def run(command: list[str], **_kwargs: Any) -> None:
-        """Record package commands without starting them."""
-        commands.append(command)
-
-    monkeypatch.setattr(merge.gate, "touched_surfaces", surfaces)
-    monkeypatch.setattr(merge.gate, "production_gate", production)
-    monkeypatch.setattr(merge.gate, "test_label", label)
-    monkeypatch.setattr(merge.gate, "execute", execute)
-    monkeypatch.setattr(merge.gate, "_compiles", compiles)
-    monkeypatch.setattr(merge.gate, "run", run)
     merge.gate.execute_gate(paths, base=TIP)
-    assert ["pnpm", "--dir", "landing", "test"] in commands
+    assert ["pnpm", "--dir", "landing", "test"] in merged_gate.commands
     assert [
         "uv",
         "run",
@@ -661,7 +739,63 @@ def test_gate_selects_cross_suite_checks_for_changed_inputs(
         "run",
         "python",
         "scripts/run_zero_tests.py",
-    ] in commands
+    ] in merged_gate.commands
+
+
+def test_gate_hands_selected_suites_and_make_targets_to_the_runners(
+    merged_gate: GateHarness,
+) -> None:
+    """The selection, and the lint a make target already ran, reach the runner."""
+    merged_gate.surfaces = (["cli/tests/test_a.py"], False, [])
+    merged_gate.make = ("lint-py", "python lint")
+    paths = ["cli/src/a.py"]
+    merge.gate.execute_gate(paths, base=TIP)
+    assert ["make", "lint-py"] in merged_gate.commands
+    assert len(merged_gate.executed) == 1
+    executed, options = merged_gate.executed[0]
+    assert executed == paths
+    assert options["python_roots"] == ["cli/tests/test_a.py"]
+    assert options["lint_python"] is False
+    assert options["lint_web"] is True
+
+
+@pytest.mark.parametrize(
+    "sources,full", [([], True), (["web/src/a.tsx"], False)], ids=["full", "related"]
+)
+def test_gate_runs_web_fully_or_for_related_sources(
+    merged_gate: GateHarness, sources: list[str], full: bool
+) -> None:
+    """A web change runs the whole suite unless every source has a related test."""
+    merged_gate.surfaces = ([], True, [])
+    merged_gate.web_sources = sources
+    merge.gate.execute_gate(["web/src/a.tsx"], base=TIP)
+    options = merged_gate.executed[0][1]
+    assert options["full_web"] is full
+    assert options["web_sources"] == sources
+
+
+def test_gate_treats_a_deleted_web_test_as_a_web_change(
+    merged_gate: GateHarness,
+) -> None:
+    """A web test removed from the tree runs the web suite though nothing maps."""
+    merge.gate.execute_gate(["web/src/gone.test.tsx"], base=TIP)
+    assert merged_gate.executed[0][1]["full_web"] is True
+
+
+def test_gate_refuses_code_no_test_reaches(merged_gate: GateHarness) -> None:
+    """Unmapped code stops the gate before any runner starts."""
+    merged_gate.surfaces = ([], False, ["scripts/new_tool.py"])
+    with pytest.raises(ValueError, match="unmapped code"):
+        merge.gate.execute_gate(["scripts/new_tool.py"], base=TIP)
+    assert not merged_gate.executed
+    assert not merged_gate.commands
+
+
+def test_gate_does_not_refuse_unmapped_data(merged_gate: GateHarness) -> None:
+    """A changed file that is not code and has no test still lets the gate run."""
+    merged_gate.surfaces = ([], False, ["docs/note.txt"])
+    merge.gate.execute_gate(["docs/note.txt"], base=TIP)
+    assert len(merged_gate.executed) == 1
 
 
 def test_failed_polling_policy_stops_before_merged_code(harness: CheckHarness) -> None:
