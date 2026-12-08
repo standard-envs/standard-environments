@@ -940,7 +940,9 @@ arrives before its workflow has started finds none and is dropped: that launch f
 starts nothing, and a launch already past its first read cancels the container it started
 (`test_task_qa_benchmark_deletion.py`, deleted in STA-107). If a signal fails, the next `remote-lane-reconcile`
 pass (interval: `temporal-orchestration.md`, Schedules) finds its open workflow with no
-session row and signals it.
+session row and signals it. `test_benchmark_deletion_decisions.py` now checks the
+returned starting/running positive generations and active or rollback revision
+refusals using mocked session results; it does not run a workflow or a real deletion.
 The 10 s batch status sweep was removed on 2026-11-27. A credential that is never refreshed
 (an API key given an expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
