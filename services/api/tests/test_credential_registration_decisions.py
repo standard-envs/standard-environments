@@ -1,29 +1,36 @@
-"""Saving a key: the live check a provider's key must pass, the duplicate a user may
-not hold twice, and the model list a validated gateway key stores at once."""
+"""Saving a key: the live check it must pass, the duplicate and name a user may not
+hold twice, the material a failed save leaves, and a validated key's model list."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
+from uuid import UUID
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from credential_vault_support import Vault, stored_key
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import UserCredential
 from ge_api.services import credentials
 from ge_api.services.credentials import (
     CredentialConflict,
+    CredentialShapeRejected,
     CredentialUnusable,
     CredentialValidationUnavailable,
     fingerprint,
+    register_credential,
     reject_duplicate_credential,
     validate_credential_material,
 )
 from ge_api.services.user_cli_models import ListingGroup
 from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.credentials.usage import StatedBalance
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
 NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
@@ -33,6 +40,8 @@ DEEPSEEK = CredentialProvider.DEEPSEEK
 API_KEY = CredentialKind.API_KEY
 OAUTH = CredentialKind.OAUTH_SUBSCRIPTION
 SECRET = "made-up-key-0123456789abcdef"
+OPENAI = CredentialProvider.OPENAI
+BALANCE = StatedBalance(Decimal("25.00"), date(2026, 12, 1))
 #: One model DeepSeek's row prices, so its catalog lists it.
 PRICED = {"data": [{"id": "deepseek-v4-pro"}]}
 
@@ -234,3 +243,192 @@ async def test_a_validated_gateway_key_stores_its_list_on_its_own_group(
     assert (stored["version"], stored["listed_with"]) == ("*", key.credential_id)
     assert (stored["reason"], stored["reported_version"]) == (None, None)
     assert requested.await_count == 0
+
+
+class Registering(Vault):
+    """The vault behind a registration: the registry lock is recorded, a new row is
+    added, and its flush can fail as a racing registration's unique violation does."""
+
+    def __init__(self, *rows: UserCredential) -> None:
+        """Store *rows* as the vault does, with nothing locked or added yet."""
+        super().__init__(*rows)
+        self.locks: list[str] = []
+        self.added: list[UserCredential] = []
+        self.expunged: list[UserCredential] = []
+        #: What the next flush raises, and what expunging the failed row raises.
+        self.flush_error: BaseException | None = None
+        self.expunge_error: BaseException | None = None
+
+    async def execute(self, statement: Any, params: Any = None) -> None:
+        """Take an advisory lock; a registration sends no other statement here."""
+        assert isinstance(statement, sa.TextClause), statement
+        assert "pg_advisory_xact_lock(" in str(statement)
+        self.locks.append(params["scope"])
+
+    def add(self, row: UserCredential) -> None:
+        """Hold *row* for the next flush."""
+        self.added.append(row)
+
+    def expunge(self, row: UserCredential) -> None:
+        """Drop *row* from the session, unless it is already gone."""
+        if self.expunge_error is not None:
+            raise self.expunge_error
+        self.added.remove(row)
+        self.expunged.append(row)
+
+    async def flush(self) -> None:
+        """Raise the queued error, else send the added rows."""
+        if self.flush_error is not None:
+            raise self.flush_error
+
+
+@pytest.fixture
+def listings(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """`request_sign_in_listings`, recording the listing each saved key queues."""
+    requested = AsyncMock()
+    monkeypatch.setattr(credentials, "request_sign_in_listings", requested)
+    return requested
+
+
+async def _material(store: LocalFileSecretStore) -> dict[str, str]:
+    """Every reference *store* holds, with its secret."""
+    return {ref: await store.get(ref) async for ref in store.iter_refs()}
+
+
+async def _register(
+    vault: Registering, store: LocalFileSecretStore, **values: Any
+) -> UserCredential:
+    """Save the owner's made-up DeepSeek key, with *values* overriding."""
+    asked: dict[str, Any] = {
+        "user_id": "owner",
+        "provider": DEEPSEEK,
+        "kind": API_KEY,
+        "secret": SECRET,
+        "salt": SALT,
+        **values,
+    }
+    return await register_credential(vault.session, store, **asked)
+
+
+@pytest.mark.parametrize(
+    ("default_name", "named"),
+    [(None, "deepseek_3"), ("Team import", "team_import")],
+    ids=["provider-name", "caller-name"],
+)
+async def test_an_unnamed_key_is_numbered_past_the_owners_live_names(
+    store: LocalFileSecretStore,
+    listings: AsyncMock,
+    default_name: str | None,
+    named: str,
+) -> None:
+    """Without a label a key takes its provider's name, or the caller's, numbered past
+    the names the owner's live keys hold; a revoked or another user's name is free."""
+    vault = Registering(
+        stored_key(DEEPSEEK, secret_ref="file:1", label="deepseek"),
+        stored_key(DEEPSEEK, secret_ref="file:2", label="deepseek_2"),
+        stored_key(DEEPSEEK, secret_ref="file:3", label="deepseek_3", revoked_at=NOW),
+        stored_key(DEEPSEEK, secret_ref="file:4", label="deepseek_4", user_id="o2"),
+    )
+
+    row = await _register(vault, store, default_name=default_name)
+
+    assert row.label == named
+    assert vault.added == [row]
+    assert await _material(store) == {row.secret_ref: SECRET}
+    assert vault.locks == ["ge:secret-reference-registry"]
+
+
+@pytest.mark.parametrize(
+    ("holder", "refused"),
+    [({}, True), ({"revoked_at": NOW}, False), ({"user_id": "other"}, False)],
+    ids=["owner-live", "owner-revoked", "another-user"],
+)
+async def test_a_chosen_name_only_the_owners_live_key_holds_is_refused(
+    store: LocalFileSecretStore,
+    listings: AsyncMock,
+    holder: dict[str, Any],
+    refused: bool,
+) -> None:
+    """A label one of the owner's live keys holds is refused before any material is
+    stored; a revoked key's or another user's label is free to take."""
+    vault = Registering(
+        stored_key(DEEPSEEK, secret_ref="file:1", label="work", **holder)
+    )
+
+    if refused:
+        with pytest.raises(CredentialConflict, match="saved key named 'work'; pick"):
+            await _register(vault, store, label="work")
+        assert (vault.added, await _material(store)) == ([], {})
+    else:
+        row = await _register(vault, store, label="work")
+        assert (row.label, vault.added) == ("work", [row])
+
+
+@pytest.mark.parametrize(
+    "expunge_error",
+    [None, sa.exc.InvalidRequestError("not in this session")],
+    ids=["expunged", "already-gone"],
+)
+async def test_a_save_whose_flush_fails_leaves_no_material_behind(
+    store: LocalFileSecretStore, expunge_error: BaseException | None
+) -> None:
+    """A racing save's unique violation at the flush deletes the material just
+    stored, even when the failed row has already left the session."""
+    vault = Registering()
+    vault.flush_error = sa.exc.IntegrityError("INSERT", {}, Exception("duplicate"))
+    vault.expunge_error = expunge_error
+
+    with pytest.raises(sa.exc.IntegrityError):
+        await _register(vault, store, label="work")
+
+    assert await _material(store) == {}
+    assert len(vault.expunged) == (0 if expunge_error else 1)
+
+
+async def test_an_entered_balance_needs_a_key_that_reads_spend(
+    store: LocalFileSecretStore, listings: AsyncMock
+) -> None:
+    """Only an OpenAI admin key can carry a balance its owner entered; on an API key it
+    is refused before any lock, name or material, and an admin key stores it."""
+    vault = Registering()
+
+    with pytest.raises(CredentialShapeRejected, match="only an admin key can carry"):
+        await _register(vault, store, provider=OPENAI, stated=BALANCE)
+    assert (vault.locks, vault.added, await _material(store)) == ([], [], {})
+
+    row = await _register(
+        vault, store, provider=OPENAI, kind=CredentialKind.ADMIN_KEY, stated=BALANCE
+    )
+    assert (row.stated_balance, row.stated_balance_on) == (
+        Decimal("25.00"),
+        date(2026, 12, 1),
+    )
+
+
+async def test_a_key_billed_through_an_admin_key_has_that_key_checked_first(
+    store: LocalFileSecretStore, listings: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key naming the admin key that pays for it has that admin key checked as the
+    owner's own, before the registry lock, and the row keeps the link."""
+    admin_id = UUID(int=9)
+    vault = Registering()
+
+    async def check(session: Any, **asked: Any) -> None:
+        """Record the check, which runs before any lock is taken."""
+        assert vault.locks == []
+
+    checked = AsyncMock(side_effect=check)
+    monkeypatch.setattr(credentials, "_assignable_admin_key", checked)
+
+    row = await _register(vault, store, provider=OPENAI, admin_credential_id=admin_id)
+
+    assert checked.await_args_list == [
+        call(
+            vault.session,
+            user_id="owner",
+            provider=OPENAI,
+            kind=API_KEY,
+            admin_credential_id=admin_id,
+        )
+    ]
+    assert row.admin_credential_id == admin_id
