@@ -115,10 +115,10 @@ class AskSession(Reads):
         )
         return Scalars(getattr(row, key[0]) for row in found)
 
-    async def get(self, model: type, key: object, **_options: object) -> Any:
+    async def get(self, model: type, key: Any, **_options: object) -> Any:
         """The committed ask under *key*, or None."""
         assert model is CampaignFollowAsk
-        return self.store.asks.get(key)  # type: ignore[call-overload]
+        return self.store.asks.get(key)
 
     async def delete(self, row: Any) -> None:
         """Delete *row* at the commit."""

@@ -3,7 +3,7 @@ publish, its dataset group staged in a savepoint, and the error or retry it leav
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -56,15 +56,6 @@ def setup(model: tuple[str, str, str, str] = CODEX, **config: Any) -> dict[str, 
         "model_provider": provider,
         "model_name": name,
     } | config
-
-
-def trial(document: dict[str, Any]) -> Trial:
-    """A trial that ran *document*, digested as ingest digests it."""
-    return Trial(
-        trial_id=uuid4(),
-        evaluation_config=document,
-        evaluation_config_digest=public_evaluation_configuration_digest(document),
-    )
 
 
 def rerun(ran: Trial, document: dict[str, Any]) -> None:
@@ -154,10 +145,10 @@ class Store(Reads):
         self.before_lock: Callable[[], None] = lambda: None
         self.before_update: Callable[[], None] = lambda: None
 
-    async def get(self, model: type, key: object, **_options: object) -> Any:
+    async def get(self, model: type, key: Any, **_options: object) -> Any:
         """The campaign under *key*, read past any stale copy."""
         assert model is Campaign
-        return self.campaigns.get(key)  # type: ignore[call-overload]
+        return self.campaigns.get(key)
 
     async def scalar(self, statement: Any) -> Any:
         """The dataset of the campaign the read names, None when there is none."""
@@ -225,8 +216,15 @@ class Store(Reads):
         await super().commit()
 
 
-#: Each trial a test made, by id, so `store` can hold the ones its tiles name.
+#: Each trial the running test made, by id, so `store` can hold those its tiles name.
 _HELD: dict[UUID, Trial] = {}
+
+
+@pytest.fixture(autouse=True)
+def _held() -> Iterator[None]:
+    """Forget the trials each test made once it ends."""
+    yield
+    _HELD.clear()
 
 
 def store(*campaigns: Campaign, tiles: Iterable[CampaignTask] = ()) -> Store:
@@ -237,8 +235,14 @@ def store(*campaigns: Campaign, tiles: Iterable[CampaignTask] = ()) -> Store:
 
 
 def ran(document: dict[str, Any] | None = None) -> Trial:
-    """A trial of *document* (codex by default) that `store` can find by its id."""
-    made = trial(setup() if document is None else document)
+    """A trial of *document* (codex by default), digested as ingest digests it, that
+    `store` can find by its id."""
+    document = setup() if document is None else document
+    made = Trial(
+        trial_id=uuid4(),
+        evaluation_config=document,
+        evaluation_config_digest=public_evaluation_configuration_digest(document),
+    )
     _HELD[made.trial_id] = made
     return made
 
@@ -398,9 +402,8 @@ async def test_a_failed_group_rolls_back_and_retries_with_its_error(
 async def test_a_setup_that_moves_before_the_lock_retries_without_its_group(
     seams: SimpleNamespace, staged: bool
 ) -> None:
-    """A regrade that moves the setup, or clears the only mark, before the campaign
-    lock leaves no group staged for what is read under it: the ask retries, and the
-    error shown is kept."""
+    """A regrade that moves the setup or clears the only mark before the campaign lock
+    leaves no group staged for what it reads: the ask retries and keeps its error."""
     owner = campaign(publish_error=_PUBLISH_FAILED)
     tiles = finished(owner)
     if not staged:
