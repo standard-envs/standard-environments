@@ -1,12 +1,19 @@
 """Leaderboard group pages and partitions. Saved-group writes are another ticket."""
 
+import hashlib
 import json
+from collections.abc import Sequence
 from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.engine import Row
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import (
     BenchmarkLeaderboardRow,
@@ -29,26 +36,38 @@ EXTRA = UUID("00000000-0000-0000-0000-000000000032")
 TRIAL = UUID("00000000-0000-0000-0000-000000000041")
 JOB = UUID("00000000-0000-0000-0000-000000000042")
 ROOT = UUID("00000000-0000-0000-0000-000000000043")
-SEPARATE = "sha256:33ab7603a46e68e32dd0cc2df2da0ca46e821a78f27256fa79c9bed3a577a6d5"
-COMBINED = "sha256:130b1842fdef542bfd679d7eaaa9574a742f5317c5889d9a85480f51c73cd476"
-PROJECTED = "sha256:bfa9cd36fc19c7dc521a54b9dd4af3aafa86a1658d170b005ec35076b760edbb"
-REVISION = "5fd51df2"
 CONFIG_KEY = json.dumps(["openai", "gpt", "medium"])
 PRINCIPAL = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+EARLY = "earlier-partition"
+LATER = "later-partition"
 
 
-def _sql(statement: object) -> str:
+def _digest(value: object) -> str:
+    """sha256 of sorted compact JSON, not the production digest helper."""
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(payload.encode()).hexdigest()
+
+
+_REVISION_VECTOR = {str(TASK): [[3, "rev"]]}
+SEPARATE = _digest({"group_id": str(GROUP), "task_versions": _REVISION_VECTOR})
+COMBINED = _digest({"group_id": str(GROUP)})
+PROJECTED = _digest(
+    {"model_provider": "openai", "model_name": "gpt", "reasoning_effort": "medium"}
+)
+REVISION = _digest(_REVISION_VECTOR)[7:15]
+
+
+def _sql(statement: Any) -> str:
     """The statement as Postgres SQL, so a changed clause is visible."""
     return str(statement.compile(dialect=postgresql.dialect()))
 
 
-def _params(statement: object) -> dict[str, object]:
+def _params(statement: Any) -> dict[str, Any]:
     """Bound values of one statement, keyed as the compiler names them."""
-    compiled = statement.compile(dialect=postgresql.dialect())
-    return compiled.params  # type: ignore[attr-defined]
+    return dict(statement.compile(dialect=postgresql.dialect()).params)
 
 
-def _uuids(statement: object) -> set[UUID]:
+def _uuids(statement: Any) -> set[UUID]:
     """Every UUID this statement binds, including each id inside an array."""
     found: set[UUID] = set()
     for value in _params(statement).values():
@@ -75,7 +94,7 @@ class _Result:
         return iter(self._rows)
 
 
-def _keys(statement: object) -> list[str | None]:
+def _keys(statement: Any) -> list[str | None]:
     """Column keys of the outer select, ignoring nested reads."""
     columns = getattr(statement, "selected_columns", None)
     if columns is None:
@@ -83,7 +102,7 @@ def _keys(statement: object) -> list[str | None]:
     return [getattr(column, "key", None) for column in columns]
 
 
-def _kind(statement: object) -> str:
+def _kind(statement: Any) -> str:
     """Which read this statement is, from the columns it selects."""
     keys = _keys(statement)
     if "config_key" in keys:
@@ -102,11 +121,11 @@ def _kind(statement: object) -> str:
         return "slots"
     if keys[:2] == ["group_id", "dataset_id"]:
         return "runs"
-    if keys[:3] == ["task_id", "org", "name"] and (not keys or keys[-1] is None):
+    if keys[:3] == ["task_id", "org", "name"] and keys[-1] is None:
         return "chosen"
     if keys[:3] == ["task_id", "org", "name"]:
         return "visible"
-    return "other"
+    raise AssertionError(f"unclassified statement columns: {keys}")
 
 
 def _task() -> SimpleNamespace:
@@ -114,9 +133,15 @@ def _task() -> SimpleNamespace:
     return SimpleNamespace(task_id=TASK, org="acme", name="one", version=3)
 
 
-def _bench(benchmark_id: UUID = BENCH) -> SimpleNamespace:
+def _bench(benchmark_id: UUID = BENCH) -> CustomBenchmark:
     """A benchmark object with the two fields the group reads use."""
-    return SimpleNamespace(benchmark_id=benchmark_id, owner_id="owner")
+    # Review finding (these type ignores are unused) shown invalid: mypy follows
+    # the imports, so the stand-in is not a CustomBenchmark or an AsyncSession.
+    # Casting it is what `uv run mypy` on this file accepts. Typing the statement
+    # as Any is the part of that finding that was right.
+    return cast(
+        CustomBenchmark, SimpleNamespace(benchmark_id=benchmark_id, owner_id="owner")
+    )
 
 
 def _group(mode: str = "combine", **changes: object) -> LeaderboardComparisonGroup:
@@ -219,7 +244,7 @@ def _answers(partition: str) -> dict[str, list[object]]:
     }
 
 
-def _session(answers: dict[str, list[object]] | None = None) -> SimpleNamespace:
+def _session(answers: dict[str, list[object]] | None = None) -> AsyncSession:
     """A session whose reads answer from the statement's clause and bound ids."""
     rows = answers if answers is not None else _answers(SEPARATE)
     catalog = {
@@ -247,7 +272,7 @@ def _session(answers: dict[str, list[object]] | None = None) -> SimpleNamespace:
             return []
         return list(rows.get(kind, []))
 
-    return SimpleNamespace(execute=execute, scalars=scalars)
+    return cast(AsyncSession, SimpleNamespace(execute=execute, scalars=scalars))
 
 
 def _patch(monkeypatch: object) -> list[tuple[int, int, bool]]:
@@ -277,11 +302,10 @@ def _patch(monkeypatch: object) -> list[tuple[int, int, bool]]:
         offset: int,
         limit: int,
         include_usage: bool,
-        incomplete: object = (),
+        **_rest: object,
     ) -> list[BenchmarkLeaderboardRow]:
         """The requested slice, so a wrong offset or limit is the slice returned."""
         asked.append((offset, limit, include_usage))
-        del incomplete
         return list(ranked)[offset : offset + limit]
 
     monkeypatch.setattr(subject, "scores_state", state)  # type: ignore[attr-defined]
@@ -321,7 +345,7 @@ def _source(
         owner_id=BENCH,
         evidence=_evidence(),
         runs=runs if runs is not None else [_run(RUN), _run(EXTRA)],
-        visible_tasks=[_task()],  # type: ignore[list-item]
+        visible_tasks=cast(list[Task], [_task()]),
         stored=[],
         partitions=listed,
         members=members,
@@ -443,10 +467,13 @@ def test_group_rows_keep_only_the_groups_tasks() -> None:
 def test_harness_choices_list_versions_and_named_models() -> None:
     """A harness with no model is still offered; a named model is paired with it."""
     versions, models = subject.harness_choices(
-        [
-            ("harbor", "1", None, None, "medium", "d"),
-            ("harbor", "2", "openai", "gpt", "medium", "d"),
-        ]
+        cast(
+            Sequence[Row[Any]],
+            [
+                ("harbor", "1", None, None, "medium", "d"),
+                ("harbor", "2", "openai", "gpt", "medium", "d"),
+            ],
+        )
     )
 
     assert versions == {"harbor": ["1", "2"]}
@@ -454,39 +481,48 @@ def test_harness_choices_list_versions_and_named_models() -> None:
 
 
 async def test_observed_choices_come_from_the_evidence_config() -> None:
-    """The choice read selects the harness columns; another select is empty."""
+    """The choice read selects this evidence CTE's config keys, then groups them."""
     evidence = sa.select(
         sa.literal({"harness": "harbor"}, type_=postgresql.JSONB).label("config"),
         sa.literal("digest").label("config_digest"),
     ).cte("observed_evidence")
+    seen: list[Any] = []
 
-    async def execute(statement: object) -> _Result:
-        """The one observed row when this statement asks for the harness columns."""
-        sql = _sql(statement)
-        if "harness" in sql and "config_digest" in sql:
-            return _Result([("harbor", "1", "openai", "gpt", "medium", "d")])
-        return _Result([])
+    async def execute(statement: Any) -> _Result:
+        """The one observed row; the assertions check which columns were selected."""
+        seen.append(statement)
+        return _Result([("harbor", "1", "openai", "gpt", "medium", "d")])
 
     versions, models = await subject.observed_harness_choices(
-        SimpleNamespace(execute=execute), evidence
+        cast(AsyncSession, SimpleNamespace(execute=execute)), evidence
     )
 
+    sql = _sql(seen[0])
+    bound = {str(value) for value in _params(seen[0]).values()}
+    assert "observed_evidence" in sql
+    for key in (
+        "harness",
+        "harness_version",
+        "model_provider",
+        "model_name",
+        "reasoning_effort",
+        "config_digest",
+    ):
+        assert key in sql or key in bound
     assert versions == {"harbor": ["1"]}
     assert models == {"harbor": {"1": [("openai", "gpt")]}}
 
 
 def test_visible_run_scope_names_this_benchmark() -> None:
     """The run scope is this benchmark's, not another one's."""
-    scope = sa.and_(*subject.visible_run_scope(_bench(), PRINCIPAL))  # type: ignore[arg-type]
-
+    scope = sa.and_(*subject.visible_run_scope(_bench(), PRINCIPAL))
     assert BENCH in _uuids(scope)
     assert "owner" in set(map(str, _params(scope).values()))
 
 
 def test_member_families_are_this_benchmarks() -> None:
     """The family read is filtered to this benchmark."""
-    statement = subject._member_families(_bench())  # type: ignore[arg-type]
-
+    statement = subject._member_families(_bench())
     assert BENCH in _uuids(statement)
     assert "ordinal" in _sql(statement)
 
@@ -495,10 +531,10 @@ async def test_member_families_return_only_the_bound_benchmark() -> None:
     """A read of another benchmark yields no families."""
     session = _session()
 
-    found = await subject.benchmark_member_families(session, _bench())  # type: ignore[arg-type]
+    found = await subject.benchmark_member_families(session, _bench())
     empty = await subject.benchmark_member_families(
         session,
-        _bench(OTHER),  # type: ignore[arg-type]
+        _bench(OTHER),
     )
 
     assert found == frozenset({("acme", "one")})
@@ -507,8 +543,7 @@ async def test_member_families_return_only_the_bound_benchmark() -> None:
 
 def test_benchmark_evidence_is_this_benchmarks_private_pool() -> None:
     """The evidence CTE is built for this benchmark."""
-    evidence = subject.benchmark_evidence(_bench(), PRINCIPAL)  # type: ignore[arg-type]
-
+    evidence = subject.benchmark_evidence(_bench(), PRINCIPAL)
     assert evidence.name == "group_evidence"
     assert BENCH in _uuids(evidence.element)
 
@@ -520,12 +555,12 @@ async def test_group_evidence_reads_only_this_benchmarks_runs() -> None:
     _evidence_cte, slots, runs = await subject.benchmark_group_evidence(
         session,
         _bench(),
-        PRINCIPAL,  # type: ignore[arg-type]
+        PRINCIPAL,
     )
     _evidence_cte, other_slots, other_runs = await subject.benchmark_group_evidence(
         session,
         _bench(OTHER),
-        PRINCIPAL,  # type: ignore[arg-type]
+        PRINCIPAL,
     )
 
     assert [row[0].group_id for row in runs] == [RUN, EXTRA]
@@ -541,12 +576,12 @@ async def test_visible_tasks_are_this_benchmarks_members() -> None:
     found = await subject.visible_benchmark_group_tasks(
         session,
         _bench(),
-        PRINCIPAL,  # type: ignore[arg-type]
+        PRINCIPAL,
     )
     empty = await subject.visible_benchmark_group_tasks(
         session,
         _bench(OTHER),
-        PRINCIPAL,  # type: ignore[arg-type]
+        PRINCIPAL,
     )
 
     assert [(task.org, task.name) for task in found] == [("acme", "one")]
@@ -554,28 +589,51 @@ async def test_visible_tasks_are_this_benchmarks_members() -> None:
 
 
 async def test_group_page_scores_the_chosen_partition(monkeypatch: object) -> None:
-    """The page ranks the chosen partition and counts a run with no graded attempts."""
+    """The later partition is scored; picking the first label would score the other."""
     asked = _patch(monkeypatch)
+    scored: list[Any] = []
+    inner = subject.score_samples
+
+    async def watch(
+        session: AsyncSession, samples: Any, task_keys: list[str]
+    ) -> dict[str, ScoredConfiguration]:
+        """Remember the samples statement the page built for the chosen partition."""
+        scored.append(samples)
+        return await inner(session, samples, task_keys)
+
+    monkeypatch.setattr(subject, "score_samples", watch)  # type: ignore[attr-defined]
+    answers = _answers(EARLY)
+    answers["partitions"] = [
+        (EARLY, [str(RUN)], 1, 4),
+        (LATER, [str(EXTRA)], 3, 7),
+    ]
     page = await subject.group_page(
-        _session(),
+        _session(answers),
         PRINCIPAL,
         _group("separate"),
         _source(
             {
-                str(RUN): (SEPARATE, f"Task v3 · revision set {REVISION}"),
-                str(EXTRA): (SEPARATE, f"Task v3 · revision set {REVISION}"),
+                str(RUN): (EARLY, "Earlier revision"),
+                str(EXTRA): (LATER, "Later revision"),
             }
         ),
-        None,
+        LATER,
         5,
         0,
     )
 
-    assert page.partition_id == SEPARATE
-    assert page.partitions[0].label == f"Task v3 · revision set {REVISION}"
-    assert page.partitions[0].run_group_ids == [RUN, EXTRA]
-    assert page.partitions[0].covered_tasks == 1
-    assert page.partitions[0].eligible_trials == 4
+    by_id = {option.partition_id: option for option in page.partitions}
+    bound = {str(value) for value in _params(scored[0]).values()}
+    assert page.partition_id == LATER
+    assert LATER in bound
+    assert EARLY not in bound
+    assert by_id[LATER].label == "Later revision"
+    assert by_id[LATER].run_group_ids == [EXTRA]
+    assert by_id[LATER].covered_tasks == 3
+    assert by_id[LATER].eligible_trials == 7
+    assert by_id[EARLY].covered_tasks == 1
+    assert by_id[EARLY].run_group_ids == [RUN]
+    assert by_id[EARLY].eligible_trials == 4
     assert page.exclusions == {
         "Harness not allowed": 2,
         "Runs without eligible graded attempts": 1,
@@ -598,7 +656,7 @@ async def test_group_page_refuses_a_group_whose_member_left(
     """A saved task whose family left the benchmark has no page."""
     _patch(monkeypatch)
 
-    try:
+    with pytest.raises(BenchmarkRevisionNotFound, match=subject.GROUP_UNAVAILABLE):
         await subject.group_page(
             _session(),
             PRINCIPAL,
@@ -608,17 +666,13 @@ async def test_group_page_refuses_a_group_whose_member_left(
             5,
             0,
         )
-    except BenchmarkRevisionNotFound as raised:
-        assert str(raised) == subject.GROUP_UNAVAILABLE
-    else:
-        raise AssertionError("a removed member still scored")
 
 
 async def test_group_page_refuses_an_unknown_partition(monkeypatch: object) -> None:
     """A partition id the group no longer has is refused."""
     _patch(monkeypatch)
 
-    try:
+    with pytest.raises(BenchmarkRevisionNotFound, match=subject.UNKNOWN_PARTITION):
         await subject.group_page(
             _session(_answers("known-partition")),
             PRINCIPAL,
@@ -628,10 +682,6 @@ async def test_group_page_refuses_an_unknown_partition(monkeypatch: object) -> N
             5,
             0,
         )
-    except BenchmarkRevisionNotFound as raised:
-        assert str(raised) == subject.UNKNOWN_PARTITION
-    else:
-        raise AssertionError("an unknown partition still scored")
 
 
 async def test_comparison_leaderboard_partitions_the_runs_it_read(
@@ -658,7 +708,7 @@ async def test_comparison_leaderboard_partitions_the_runs_it_read(
     monkeypatch.setattr(subject, "_version_vectors", vectors)  # type: ignore[attr-defined]
     page = await subject.comparison_leaderboard(
         _session(),
-        _bench(),  # type: ignore[arg-type]
+        _bench(),
         PRINCIPAL,
         _group("separate"),
         None,
