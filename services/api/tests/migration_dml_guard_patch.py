@@ -388,121 +388,22 @@ def _has_dynamic_code_call(tree: ast.AST) -> bool:
     return any(is_dyn_expr(call.func) for call in calls)
 
 
-UNSAFE_MODULE_DICT_KEYS = frozenset(
-    {"__builtins__", "__dict__", "builtins", "modules", "sys", "types", "sqlalchemy"}
-)
-SAFE_ELEM_BUILTINS = frozenset({"len", "bool", "print", "str", "repr"})
-
-
-def _elem_root(node: ast.AST) -> str | None:
-    """Return root variable name for Name/Attribute/Subscript targets."""
-    if isinstance(node, ast.Name):
-        return node.id
-    return (
-        _sql.attr_root_name(node)
-        if isinstance(node, ast.Attribute)
-        else _sql.subscript_root_name(node)
-        if isinstance(node, ast.Subscript)
-        else None
-    )
-
-
-def has_elem_escape(
-    node: ast.AST,
-    targets: frozenset[str],
-    shadowed: frozenset[str],
-    *,
-    allow_calls: bool,
-    allow_bare: bool,
-) -> bool:
-    """True if loop or comprehension targets are mutated or escape unsafely."""
-    if (
-        isinstance(node, (ast.Attribute, ast.Subscript))
-        and isinstance(node.ctx, (ast.Store, ast.Del))
-        and _elem_root(node.value) in targets
-    ):
-        return True
-    if isinstance(node, ast.AugAssign) and _elem_root(node.target) in targets:
-        return True
-    if isinstance(node, ast.NamedExpr):
-        return has_elem_escape(
-            node.value, targets, shadowed, allow_calls=allow_calls, allow_bare=False
-        )
-    if isinstance(node, ast.Call):
-        fn, res = node.func, _ast.resolve_getattr_expr(node.func) or node.func
-        if isinstance(res, ast.Attribute) and (
-            (_elem_root(res.value) in targets and res.attr in _ast.MUTATING_METHODS)
-            or (
-                res.attr in (_ast.MUTATING_METHODS | {"setitem"})
-                and any(_elem_root(a) in targets for a in node.args[:1])
-            )
-        ):
-            return True
-        if (
-            isinstance(fn, ast.Name)
-            and fn.id in {"setattr", "delattr"}
-            and fn.id not in shadowed
-            and node.args
-            and _elem_root(node.args[0]) in targets
-        ):
-            return True
-        if not allow_calls and not (
-            isinstance(fn, ast.Name)
-            and fn.id not in shadowed
-            and fn.id in SAFE_ELEM_BUILTINS
-        ):
-            return any(
-                has_elem_escape(
-                    a, targets, shadowed, allow_calls=False, allow_bare=False
-                )
-                for a in (fn, *node.args, *(kw.value for kw in node.keywords))
-            )
-    if not allow_bare and isinstance(node, ast.Name) and node.id in targets:
-        return True
-    return any(
-        has_elem_escape(
-            c, targets, shadowed, allow_calls=allow_calls, allow_bare=allow_bare
-        )
-        for c in ast.iter_child_nodes(node)
-    )
-
-
-def arg_exposes_dict(
-    expr: ast.AST,
-    is_dict: Callable[[ast.AST], bool],
-    unsafe_get_keys: Collection[str] | None = None,
-) -> bool:
-    """True if `expr` passes a tracked dictionary outside `.keys`/safe `.get` reads."""
-    # Rule 8: sys.modules.get(...).__dict__ reflection stays unchased;
-    # the guard lints our migrations (0 matches via rg in migrations/).
+def arg_exposes_dict(expr: ast.AST, is_dict: Callable[[ast.AST], bool]) -> bool:
+    """True if `expr` passes a tracked dictionary anywhere but a `.keys()` read."""
     if is_dict(expr):
         return True
     if (
         isinstance(expr, ast.Call)
         and isinstance(expr.func, ast.Attribute)
+        and expr.func.attr == "keys"
+        and not expr.args
+        and not expr.keywords
         and is_dict(expr.func.value)
     ):
-        attr = expr.func.attr
-        if attr == "keys" and not expr.args and not expr.keywords:
-            return False
-        if (
-            attr == "get"
-            and unsafe_get_keys is not None
-            and len(expr.args) >= 1
-            and isinstance(expr.args[0], ast.Constant)
-            and isinstance(expr.args[0].value, str)
-            and expr.args[0].value not in unsafe_get_keys
-        ):
-            return any(
-                arg_exposes_dict(a, is_dict, unsafe_get_keys)
-                for a in (*expr.args, *(kw.value for kw in expr.keywords))
-            )
+        return False
     if isinstance(expr, ast.Constant):
         return False
-    return any(
-        arg_exposes_dict(child, is_dict, unsafe_get_keys)
-        for child in ast.iter_child_nodes(expr)
-    )
+    return any(arg_exposes_dict(child, is_dict) for child in ast.iter_child_nodes(expr))
 
 
 def has_dynamic_namespace_write(
@@ -516,12 +417,6 @@ def has_dynamic_namespace_write(
         dynamic_namespace_roots(tree, sys_roots, sys_mod_roots)
         if ns_roots is None
         else ns_roots
-    )
-    unsafe_ns_keys = (
-        frozenset(roots)
-        | frozenset(sys_roots)
-        | frozenset(sys_mod_roots)
-        | UNSAFE_MODULE_DICT_KEYS
     )
 
     def is_ns_dict(node: ast.AST) -> bool:
@@ -547,7 +442,7 @@ def has_dynamic_namespace_write(
             ):
                 return True
             if any(
-                arg_exposes_dict(a, is_ns_dict, unsafe_ns_keys)
+                arg_exposes_dict(a, is_ns_dict)
                 for a in (*node.args, *(kw.value for kw in node.keywords))
             ):
                 return True
@@ -927,18 +822,9 @@ def is_sa_monkeypatched(
 
     has_patch_surface = False
     if saw_dict_surface or st.sa_dict_roots:
-        unsafe_sa_keys = (
-            st.sa_roots
-            | st.sa_text_roots
-            | st.sa_dict_roots
-            | st.unknown_dict_roots
-            | frozenset(st.sys_roots)
-            | frozenset(st.sys_mod_roots)
-            | {"__builtins__", "__dict__", "builtins", "sys", "types", "sqlalchemy"}
-        )
         for call in arg_calls:
             if any(
-                arg_exposes_dict(a, is_sa_dict_or_sys, unsafe_sa_keys)
+                arg_exposes_dict(a, is_sa_dict_or_sys)
                 for a in (*call.args, *(kw.value for kw in call.keywords))
             ):
                 return True

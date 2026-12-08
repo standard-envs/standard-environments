@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection
 
 import migration_dml_guard_ast as _ast
 import migration_dml_guard_sql as _sql
-from migration_dml_guard_patch import UNSAFE_MODULE_DICT_KEYS, arg_exposes_dict
+from migration_dml_guard_patch import arg_exposes_dict
 
 
 def is_types_or_sys_dict(expr: ast.AST, dict_aliases: Collection[str] = ()) -> bool:
@@ -153,7 +153,6 @@ def collect_fresh_shadows(
         elif isinstance(node, ast.Call):
             fn = node.func
             resolved_fn = _ast.resolve_getattr_expr(fn) or fn
-            unsafe_keys = frozenset(dict_aliases) | UNSAFE_MODULE_DICT_KEYS
             if isinstance(fn, ast.Name) and fn.id == "setattr" and len(node.args) >= 2:
                 tgt_arg, attr_arg = node.args[0], node.args[1]
                 if (isinstance(tgt_arg, ast.Name) and tgt_arg.id == "types") or (
@@ -183,9 +182,7 @@ def collect_fresh_shadows(
                 not (isinstance(fn, ast.Name) and fn.id in {"len", "bool"})
                 and any(
                     arg_exposes_dict(
-                        arg,
-                        lambda e: is_types_or_sys_dict(e, dict_aliases),
-                        unsafe_keys,
+                        arg, lambda e: is_types_or_sys_dict(e, dict_aliases)
                     )
                     for arg in (*node.args, *(kw.value for kw in node.keywords))
                 )

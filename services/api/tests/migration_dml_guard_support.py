@@ -28,6 +28,7 @@ from migration_dml_guard_walk import (
     invalidate_prior_closures,
     merge_fn_side_effects,
     scope_state,
+    sink_only_names,
 )
 
 _DYN_NS_RE = re.compile(r"\b(?:globals|vars|locals|exec|eval|modules)\b")
@@ -39,6 +40,15 @@ def migration_dml_violations(source: str, filename: str) -> list[str]:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         tree = ast.parse(source)
+    token = _sql.SINK_ONLY_NAMES.set(sink_only_names(tree))
+    try:
+        return _tree_violations(source, filename, tree)
+    finally:
+        _sql.SINK_ONLY_NAMES.reset(token)
+
+
+def _tree_violations(source: str, filename: str, tree: ast.Module) -> list[str]:
+    """Walk one parsed migration and return its violations."""
     source_lines = source.splitlines()
     bounded_lines = _sql.bounded_comment_lines(source)
     has_global, has_nonlocal = "global" in source, "nonlocal" in source

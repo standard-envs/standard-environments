@@ -39,6 +39,7 @@ from migration_dml_guard_sql import (
     imported_local_names,
     is_plain_seq_pair,
     merge_aliases,
+    name_sql,
     norm_attr_expr,
     obj_dict_target,
     param_default_pairs,
@@ -900,7 +901,7 @@ def bind_aug_assign(stmt: ast.AugAssign, env: SqlEnv, aliases: dict[str, str]) -
     tname = tgt.id if isinstance(tgt, ast.Name) else None
     keep = isinstance(stmt.op, (ast.Add, ast.BitOr, ast.Mult))
     merge_rhs = isinstance(stmt.op, (ast.Add, ast.BitOr))
-    prev = env.get(tname) if tname else None
+    prev = name_sql(env, tname) if tname else None
     prev_m = aliases.get(tname) if tname and keep else None
     prev_k = aliases.get(f"{KEY_ALIAS_PREFIX}{tname}") if tname and keep else None
     prev_attrs = (

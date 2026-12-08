@@ -312,10 +312,13 @@ or function calls and schema DDL such as `CREATE INDEX`, `ALTER TABLE ... TYPE` 
 The static walk keeps closure definitions local in mutually exclusive `if`, `match`,
 and ordinary exception-handler/else branches, then retains all possible definitions at
 the join; a try body can reach its handlers, and except-star handlers can coexecute. The scanner
-checks shadowing for every trusted container/element builtin and treats a filter
-assignment exporting a mutable element as an escape. Unknown calls inspect both
-the callable and its arguments; structural pattern captures are local bindings.
-Direct indexed element attribute writes are not read-only subscripts.
+checks shadowing for every trusted container builtin; structural pattern captures are local bindings.
+An `sa.text` clause is mutable, so its SQL resolves only inline at a checked call or through a
+name whose every load in the file is a positional argument of a checked call on `op`,
+`op.get_bind()` or a name bound only to `op.get_bind()` (each used only as `name.attr`); a list,
+tuple or dict holding a clause never resolves, so executing its elements needs the marker.
+A namespace dictionary (`globals()`, `vars(...)`, `sys.modules`, a module's `__dict__`) passed
+to a call counts as exposed in every form except `.keys()`, including `.get(...)`.
 The test enforces only marker presence rather than verifying the stated bound; pre-existing
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while

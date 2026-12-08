@@ -10,7 +10,6 @@ import migration_dml_guard_aliases as _al
 import migration_dml_guard_ast as _ast
 import migration_dml_guard_sa as _sa
 import migration_dml_guard_sql as _sql
-from migration_dml_guard_patch import SAFE_ELEM_BUILTINS, has_elem_escape
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +125,7 @@ def assign_targets(
             is_fresh = ctx.allow_fresh and _ast.is_isolated_fresh_call(
                 value, src_aliases, known_vars
             )
-        if need_snap:
+        if need_snap and value is not None:
             alias, key_alias = snapped or (
                 _al.exec_alias_method(value, src_aliases),
                 _al.dict_key_alias_method(value, src_aliases),
@@ -219,13 +218,9 @@ def bind_assignment(
 _FOR_ITER_CONTAINER_METHODS = frozenset({"keys", "values", "items"})
 _KEY_OR_SCALAR_CONTAINER_METHODS = frozenset({"keys", "count", "index"})
 _SCALAR_CONTAINER_BUILTINS = frozenset({"len", "bool"})
-_COMPREHENSION_CONSUMERS = _SCALAR_CONTAINER_BUILTINS | {"print", "any", "all"}
 _ITER_CONTAINER_BUILTINS = frozenset({"tuple", "sorted", "reversed", "enumerate"})
 CONTAINER_BUILTINS = frozenset(
-    _COMPREHENSION_CONSUMERS
-    | SAFE_ELEM_BUILTINS
-    | _ITER_CONTAINER_BUILTINS
-    | {"set", "frozenset"}
+    _SCALAR_CONTAINER_BUILTINS | _ITER_CONTAINER_BUILTINS | {"set", "frozenset"}
 )
 
 
@@ -272,20 +267,11 @@ def _scan_target_writes(
     out: set[str],
     dict_key_only: frozenset[str],
     shadowed: frozenset[str],
-    comp_sources: Sequence[tuple[frozenset[str], str]] = (),
 ) -> None:
-    """Flag tracked containers or elements mutated via subscript/attr targets."""
+    """Flag tracked containers mutated via subscript/attr targets."""
     for leaf in _ast.iter_write_leaf_targets([target]):
-        if isinstance(leaf, (ast.Attribute, ast.Subscript)):
-            if tracked:
-                _scan_container_escapes(leaf, tracked, out, dict_key_only, shadowed)
-            out.update(
-                s
-                for tgts, s in comp_sources
-                if has_elem_escape(
-                    leaf, tgts, shadowed, allow_calls=False, allow_bare=False
-                )
-            )
+        if tracked and isinstance(leaf, (ast.Attribute, ast.Subscript)):
+            _scan_container_escapes(leaf, tracked, out, dict_key_only, shadowed)
 
 
 def _scan_fn_late_escapes(
@@ -317,7 +303,6 @@ def _scan_container_escapes(
     dict_key_only: frozenset[str] = frozenset(),
     shadowed: frozenset[str] = frozenset(),
     shallow_blocks: bool = False,
-    bare_comp_ok: bool = False,
 ) -> None:
     """Collect tracked container names accessed outside read-only iter/scalar uses."""
     if shallow_blocks and isinstance(
@@ -372,12 +357,7 @@ def _scan_container_escapes(
             _scan_container_escapes(node.iter, tracked, out, dict_key_only, shadowed)
         else:
             loop_tgts = frozenset(_sql.target_names(node.target))
-            if (loop_tgts & _sa.mutated_names(node.body)) or any(
-                has_elem_escape(
-                    s, loop_tgts, shadowed, allow_calls=True, allow_bare=True
-                )
-                for s in node.body
-            ):
+            if loop_tgts & _sa.mutated_names(node.body):
                 out.add(iter_name)
         for branch in (node.body, node.orelse):
             for child_stmt in branch:
@@ -388,15 +368,6 @@ def _scan_container_escapes(
         return
     if isinstance(node, ast.Call):
         fn = node.func
-        if (
-            isinstance(fn, ast.Name)
-            and fn.id in {"setattr", "delattr"}
-            and node.args
-            and isinstance(node.args[0], ast.Subscript)
-            and (root := _sql.subscript_root_name(node.args[0])) is not None
-            and root in tracked
-        ):
-            out.add(root)
         if (
             isinstance(fn, ast.Attribute)
             and fn.attr in _KEY_OR_SCALAR_CONTAINER_METHODS
@@ -422,84 +393,37 @@ def _scan_container_escapes(
             )
         ):
             return
-        if (
-            isinstance(fn, ast.Name)
-            and fn.id not in shadowed
-            and fn.id in _COMPREHENSION_CONSUMERS
-        ):
-            comp_nodes = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
-            for arg in (*node.args, *(kw.value for kw in node.keywords)):
-                _scan_container_escapes(
-                    arg,
-                    tracked,
-                    out,
-                    dict_key_only,
-                    shadowed,
-                    bare_comp_ok=isinstance(arg, comp_nodes),
-                )
-            return
     if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
         gens = node.generators
         comp_locals: set[str] = set()
-        comp_sources: list[tuple[frozenset[str], str]] = []
         for idx, gen in enumerate(gens):
             cur_t = tracked if idx == 0 else tracked - comp_locals
             cur_dk = dict_key_only if idx == 0 else dict_key_only & cur_t
             cur_sh = (
                 shadowed if idx == 0 else shadowed | (comp_locals & CONTAINER_BUILTINS)
             )
-            iter_src = (
+            if cur_t and (
                 _iter_container_source(gen.iter, cur_t, cur_sh, allow_dict_values=False)
-                if cur_t
-                else None
-            )
-            if iter_src is None:
-                if cur_t:
-                    _scan_container_escapes(gen.iter, cur_t, out, cur_dk, cur_sh)
-                out.update(
-                    s
-                    for tgts, s in comp_sources
-                    if has_elem_escape(
-                        gen.iter, tgts, cur_sh, allow_calls=False, allow_bare=False
-                    )
-                )
-            _scan_target_writes(gen.target, cur_t, out, cur_dk, cur_sh, comp_sources)
-            tgts = frozenset(_sql.target_names(gen.target))
-            comp_sources = [(t - tgts, s) for t, s in comp_sources if t - tgts]
-            if iter_src is not None and tgts:
-                comp_sources.append((tgts, iter_src))
-            comp_locals.update(tgts)
+                is None
+            ):
+                _scan_container_escapes(gen.iter, cur_t, out, cur_dk, cur_sh)
+            _scan_target_writes(gen.target, cur_t, out, cur_dk, cur_sh)
+            comp_locals.update(_sql.target_names(gen.target))
             sub_t = tracked - comp_locals
             sub_dk, sub_sh = (
                 dict_key_only & sub_t,
                 shadowed | (comp_locals & CONTAINER_BUILTINS),
             )
-            for cond in gen.ifs:
-                if sub_t:
-                    _scan_container_escapes(cond, sub_t, out, sub_dk, sub_sh)
-                out.update(
-                    s
-                    for tgts, s in comp_sources
-                    if has_elem_escape(
-                        cond, tgts, sub_sh, allow_calls=False, allow_bare=True
-                    )
-                )
+            for cond in gen.ifs if sub_t else ():
+                _scan_container_escapes(cond, sub_t, out, sub_dk, sub_sh)
         sub_t = tracked - comp_locals
         sub_dk, sub_sh = (
             dict_key_only & sub_t,
             shadowed | (comp_locals & CONTAINER_BUILTINS),
         )
         elts = (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,)
-        for elt in elts:
-            if sub_t:
-                _scan_container_escapes(elt, sub_t, out, sub_dk, sub_sh)
-            out.update(
-                s
-                for tgts, s in comp_sources
-                if has_elem_escape(
-                    elt, tgts, sub_sh, allow_calls=False, allow_bare=bare_comp_ok
-                )
-            )
+        for elt in elts if sub_t else ():
+            _scan_container_escapes(elt, sub_t, out, sub_dk, sub_sh)
         return
     if (
         isinstance(node, ast.Subscript)
@@ -889,3 +813,109 @@ def collect_global_sinks(
             for root in touched:
                 base_aliases.pop(f"{_sql.FRESH_PREFIX}{root}", None)
     return out
+
+
+def _is_get_bind(node: ast.AST | None) -> bool:
+    """True when `node` is a bare `op.get_bind()` call."""
+    return (
+        isinstance(node, ast.Call)
+        and not node.args
+        and not node.keywords
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "get_bind"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "op"
+    )
+
+
+_NAMED_BINDERS = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.ExceptHandler,
+    ast.MatchAs,
+    ast.MatchStar,
+)
+
+
+def _root_name(node: ast.AST) -> str | None:
+    """Return the name under an attribute, subscript or call chain."""
+    while isinstance(node, (ast.Attribute, ast.Subscript, ast.Call)):
+        node = node.func if isinstance(node, ast.Call) else node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _db_handle_names(tree: ast.AST) -> frozenset[str]:
+    """Return `op` and names bound only to `op.get_bind()`, used only as `name.attr`."""
+    binds: dict[str, list[ast.AST | None]] = {}
+    seen: set[int] = set()
+    attr_roots: set[int] = set()
+    misused: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            tgts = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if len(tgts) == 1 and isinstance(tgts[0], ast.Name):
+                binds.setdefault(tgts[0].id, []).append(node.value)
+                seen.add(id(tgts[0]))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for a in node.names:
+                if a.name == "*":
+                    return frozenset()
+                is_op = isinstance(node, ast.ImportFrom) and node.module == "alembic"
+                binds.setdefault(a.asname or a.name.split(".")[0], []).append(
+                    node if is_op and a.name == "op" and not a.asname else None
+                )
+        elif isinstance(node, ast.Attribute):
+            if isinstance(node.ctx, ast.Load):
+                attr_roots.add(id(node.value))
+            elif (root := _root_name(node)) is not None:
+                misused.add(root)
+        elif isinstance(node, ast.arg):
+            binds.setdefault(node.arg, []).append(None)
+        elif isinstance(node, _NAMED_BINDERS) and node.name:
+            binds.setdefault(node.name, []).append(None)
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            binds.setdefault(node.rest, []).append(None)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            if id(node) not in seen:
+                binds.setdefault(node.id, []).append(None)
+        elif isinstance(node, ast.Name) and id(node) not in attr_roots:
+            misused.add(node.id)
+    if "op" in misused or not all(
+        isinstance(v, ast.ImportFrom) for v in binds.get("op", [None])
+    ):
+        return frozenset()
+    return frozenset(
+        {"op"}
+        | {
+            n
+            for n, vals in binds.items()
+            if n not in misused and all(map(_is_get_bind, vals))
+        }
+    )
+
+
+def sink_only_names(tree: ast.AST) -> frozenset[str]:
+    """Return names whose every load is a positional argument of a DB-handle sink."""
+    handles = _db_handle_names(tree)
+    sink_args = {
+        id(arg)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in _sql.CHECKED_METHODS
+        and (
+            (isinstance(node.func.value, ast.Name) and node.func.value.id in handles)
+            or ("op" in handles and _is_get_bind(node.func.value))
+        )
+        for arg in node.args
+    }
+    ok: set[str] = set()
+    other: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            other.add(node.target.id)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            (ok if id(node) in sink_args else other).add(node.id)
+    return frozenset(ok - other)

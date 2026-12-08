@@ -855,6 +855,41 @@ _FU4_REGRESSION_BYPASS_CASES = [
         '    op.execute(sa.text("SELECT 1"))\n',
     ),
     (
+        "vars_types_get_function_fresh_shadow_dml",
+        "import types\n"
+        "from alembic import op\n"
+        "def upgrade():\n"
+        '    helper(vars(types).get("__getattr__"))\n'
+        "    a = types.SimpleNamespace()\n"
+        "    b = types.SimpleNamespace(run=print)\n"
+        "    a.run = op.execute\n"
+        '    b.run("DELETE FROM t")\n',
+    ),
+    (
+        "print_types_dict_get_fresh_shadow_dml",
+        "import types\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(types.__dict__.get("__name__"))\n'
+        "    a = types.SimpleNamespace()\n"
+        "    b = types.SimpleNamespace(run=print)\n"
+        "    a.run = op.execute\n"
+        '    b.run("DELETE FROM t")\n',
+    ),
+    (
+        "print_globals_get_sa_text_dml",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(globals().get("__name__"))\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
+        "print_sa_dict_get_sa_text_dml",
+        "import sqlalchemy as sa\nfrom alembic import op\n"
+        "def upgrade():\n"
+        '    print(sa.__dict__.get("__name__"))\n'
+        '    op.execute(sa.text("CREATE INDEX i ON t (x)"))\n',
+    ),
+    (
         "comp_setattr_textclause_element_dml",
         "import sqlalchemy as sa\n"
         "from alembic import op\n"
@@ -916,5 +951,5 @@ _FU4_REGRESSION_BYPASS_CASES = [
 def test_dml_guard_rejects_fu4_element_and_modules_bypasses(
     case_id: str, source: str
 ) -> None:
-    """`vars(sys).get('modules')` and loop/comp element mutations fail closed."""
+    """Namespace-dict `.get` reads passed to calls and clause elements fail closed."""
     assert len(migration_dml_violations(source, "m.py")) == 1, case_id
