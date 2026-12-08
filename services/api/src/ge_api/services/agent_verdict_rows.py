@@ -31,7 +31,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.agent_verdicts import VerdictContext
-from ge_api.services.agents import list_agent_roster
+from ge_api.services.agents import ViewerRosterReads, viewer_roster
 from ge_api.services.ask_consumer import (
     FIRST_BACKOFF_SECONDS,
     LAST_BACKOFF_SECONDS,
@@ -51,7 +51,6 @@ from ge_api.services.harness_registry_rows import (
     admitted_registry,
     registry_identity,
 )
-from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.relay_slots import RELAY_LIVE
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_api.settings import CredentialModelCatalog
@@ -306,17 +305,6 @@ def verdict_trigger_sql() -> tuple[str, ...]:
 
 
 @dataclass(frozen=True)
-class VerdictReads:
-    """What a rebuild pass reads besides each viewer's own rows."""
-
-    catalogs: ModelCatalogService
-    registry: HarnessRegistryView
-    settings: Settings
-    model_catalogs: Sequence[CredentialModelCatalog]
-    gateway_available: bool
-
-
-@dataclass(frozen=True)
 class VerdictRow:
     """One stored verdict: its context, harness, roster position, REST body, and
     whether its reader should ask for a stale endpoint's re-probe."""
@@ -333,7 +321,7 @@ class VerdictRow:
 
 async def viewer_verdicts(
     session: AsyncSession,
-    reads: VerdictReads,
+    reads: ViewerRosterReads,
     user_id: str,
     role: Role,
     *,
@@ -342,9 +330,7 @@ async def viewer_verdicts(
 ) -> list[VerdictRow]:
     """Both contexts' rows as `GET /agents?defer_models=true` serialises them, from
     the vault the caller read; self-hosted trial rows ask for a pending re-probe."""
-    owner_keys = may_spend_owner_keys(
-        Principal(user_id=user_id, role=role), reads.settings
-    )
+    principal = Principal(user_id=user_id, role=role)
     reprobe = any(reprobe_candidate(endpoint) for endpoint in endpoints)
     self_hosted = await endpoint_catalog(session, user_id=user_id, endpoints=endpoints)
     built: list[VerdictRow] = []
@@ -352,17 +338,11 @@ async def viewer_verdicts(
         # Review (#3419, "bound credential fan-out"), shown invalid: Code rule 12 bars
         # a cap with no recorded incident, and `GET /agents` builds this same roster on
         # every read; a stored row builds it once per marked write instead.
-        roster = await list_agent_roster(
+        roster = await viewer_roster(
             session,
-            user_id=user_id,
-            catalogs=reads.catalogs,
-            model_catalogs=reads.model_catalogs,
-            harness_registry=reads.registry,
-            platform_gateway_available=reads.gateway_available,
+            reads,
+            principal,
             self_hosted_catalog=self_hosted,
-            cheaperinference_byok_enabled=reads.settings.cheaperinference_byok_enabled,
-            harness_versions_enabled=reads.settings.harness_versions_enabled,
-            owner_keys_routes=owner_keys,
             include_models=False,
             plugin_picks=plugin_picks,
             credentials=credentials,
@@ -444,7 +424,7 @@ def _lapsed_relays(read: Sequence[ModelEndpoint], now: datetime) -> list[UUID]:
 
 async def rebuild_viewer(
     session: AsyncSession,
-    reads: VerdictReads,
+    reads: ViewerRosterReads,
     user_id: str,
     version: UUID,
     *,
@@ -577,7 +557,7 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[AsyncSession]]
 
 
 async def rebuild_agent_verdicts(
-    factory: SessionFactory, reads: Callable[[], Awaitable[VerdictReads]]
+    factory: SessionFactory, reads: Callable[[], Awaitable[ViewerRosterReads]]
 ) -> float | None:
     """Mark viewers past their deadline, rebuild every marked viewer, and return
     the wait until the next deadline; a degraded Harbor discovery fails the pass."""
@@ -732,10 +712,10 @@ async def agent_verdict_rows(
     registries = PostgresRegistrySnapshots(factory)
     rebuilding = asyncio.Lock()
 
-    async def reads() -> VerdictReads:
+    async def reads() -> ViewerRosterReads:
         """This pass's deployment reads, the registry as the API dependency reads it."""
         registry = await admitted_registry(registries, rebuilding, seed)
-        return VerdictReads(
+        return ViewerRosterReads(
             catalogs, registry, settings, model_catalogs, gateway_available
         )
 

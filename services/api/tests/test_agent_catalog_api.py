@@ -20,6 +20,7 @@ from ge_api.schemas import (
     HarnessRoutingRead,
 )
 from ge_api.services import agent_catalog as catalog_service
+from ge_api.services import agents as agents_service
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.harness_releases import (
     HarnessSyncOutcome,
@@ -348,9 +349,9 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
 
     monkeypatch.setattr(agents, "freeze_harness_versions", fake_freeze)
     monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
-    monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: False)
-    monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
-    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+    monkeypatch.setattr(agents_service, "may_spend_owner_keys", lambda p, s: False)
+    monkeypatch.setattr(agents_service, "endpoint_catalog", fake_endpoint_catalog)
+    monkeypatch.setattr(agents_service, "list_agent_roster", fake_roster)
 
     out = await agents.list_agents(
         _agent_principal(),
@@ -403,7 +404,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         raise ListingVersionRefused("pinned release refused")
 
     # Independent guards: versions_enabled=False, harness_release=None, version=None
-    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", fake_roster)
     for cfg_versions, release_val, req_version in (
         (False, object(), "1.0.0"),
         (True, None, "1.0.0"),
@@ -428,7 +429,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         )
         assert page_guard.limit == 5
 
-    monkeypatch.setattr(agents, "list_agent_roster", fail_roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", fail_roster)
     with pytest.raises(HTTPException) as listing_refused:
         await agents.list_agents(
             _agent_principal(),
@@ -597,13 +598,13 @@ async def test_list_agents_gateway_models_paging_compact_and_defer(
         return [shared, second, third]
 
     monkeypatch.setattr(deps, "reprobe_stale_endpoints", fake_reprobe)
-    monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: True)
+    monkeypatch.setattr(agents_service, "may_spend_owner_keys", lambda p, s: True)
     monkeypatch.setattr(
-        agents, "gateway_providers", lambda: ("openrouter", "cheaperinference")
+        agents_service, "gateway_providers", lambda: ("openrouter", "cheaperinference")
     )
-    monkeypatch.setattr(agents, "stored_gateway_models", fake_stored_gateway)
-    monkeypatch.setattr(agents, "endpoint_catalog", fake_endpoint_catalog)
-    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+    monkeypatch.setattr(agents_service, "stored_gateway_models", fake_stored_gateway)
+    monkeypatch.setattr(agents_service, "endpoint_catalog", fake_endpoint_catalog)
+    monkeypatch.setattr(agents_service, "list_agent_roster", fake_roster)
     monkeypatch.setattr(
         deps,
         "get_sessionmaker",
@@ -707,12 +708,12 @@ async def test_list_agents_skips_platform_gateway_when_gated_off(
     monkeypatch.setattr(
         deps, "reprobe_stale_endpoints", lambda *a, **kw: _async_val(None)
     )
-    monkeypatch.setattr(agents, "may_spend_owner_keys", lambda p, s: owner_keys)
-    monkeypatch.setattr(agents, "stored_gateway_models", no_stored)
+    monkeypatch.setattr(agents_service, "may_spend_owner_keys", lambda p, s: owner_keys)
+    monkeypatch.setattr(agents_service, "stored_gateway_models", no_stored)
     monkeypatch.setattr(
-        agents, "endpoint_catalog", lambda *a, **kw: _async_val(object())
+        agents_service, "endpoint_catalog", lambda *a, **kw: _async_val(object())
     )
-    monkeypatch.setattr(agents, "list_agent_roster", fake_roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", fake_roster)
 
     page = await agents.list_agents(
         _agent_principal(),

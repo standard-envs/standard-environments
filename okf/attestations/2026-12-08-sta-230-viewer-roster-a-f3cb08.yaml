@@ -1,0 +1,26 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-230-viewer-roster-a"
+  at: "2026-12-08T06:53:27.346093Z"
+  kind: reread
+  status: pass
+  method: "Read shared builder and caller paths in services/agents.py, routers/agents.py, services/agent_verdict_rows.py against the gateway and stored deferred verdict paragraphs; other sections were not re-read."
+  details: "One viewer_roster argument assembler now serves both REST and worker; no roster fields, vault snapshot or gateway list eligibility changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-230-viewer-roster-a"
+  at: "2026-12-08T06:53:28.517440Z"
+  kind: reread
+  status: pass
+  method: "Read the deferred picker and Vault paragraphs against the shared builder and both call sites; other Zero sections not re-verified."
+  details: "Documented internal builder extraction; no Zero row, query or read behavior changed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-230-viewer-roster-a"
+  at: "2026-12-08T06:53:29.650898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for viewer_roster, agents, roster, verdict and picked-card; dependency on zero-display-sync differs only by an internal roster refactor, not campaigns or comparison reads. Did not reread remaining claims."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-230-viewer-roster-a"
+  at: "2026-12-08T06:53:29.650898Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for viewer_roster, agents, roster, verdict and picked-card; dependency on zero-display-sync differs only by an internal roster refactor, not campaigns or comparison reads. Did not reread remaining claims."

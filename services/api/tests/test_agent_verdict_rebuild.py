@@ -30,15 +30,16 @@ from agent_verdict_support import (
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import agent_verdict_rows as rows_service
+from ge_api.services import agents as agents_service
 from ge_api.services import endpoints as endpoints_service
 from ge_api.services import harness_registry_rows
 from ge_api.services.agent_verdict_rows import (
-    VerdictReads,
     VerdictRow,
     mark_new_deployment,
     rebuild_agent_verdicts,
     rebuild_viewer,
 )
+from ge_api.services.agents import ViewerRosterReads
 from ge_api.services.harness_registry_rows import StoredRegistry, admitted_registry
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -194,7 +195,7 @@ async def test_a_failure_is_saved_only_over_the_row_it_loaded(loaded, written) -
         assert params[bound.group(1)] == loaded
 
 
-def _registry_read(age: timedelta) -> VerdictReads:
+def _registry_read(age: timedelta) -> ViewerRosterReads:
     """Deployment reads with a fresh registry built *age* before the real clock."""
     return replace(
         _reads(),
@@ -243,7 +244,7 @@ async def test_a_registry_that_expires_during_the_pass_is_read_again(
     _complete_discovery(monkeypatch)
     expired, fresh = _registry_read(timedelta(days=2)), _registry_read(timedelta(0))
     served = iter([expired, expired, fresh])
-    built_from: list[VerdictReads] = []
+    built_from: list[ViewerRosterReads] = []
 
     async def reads():
         """The registry read by the pass, expired until it is read again."""
@@ -396,7 +397,7 @@ async def test_each_marked_version_is_built_from_a_registry_read_after_it(
     takes, so the build uses the read made after the select."""
     _complete_discovery(monkeypatch)
     ran: list[str] = []
-    built_from: list[VerdictReads] = []
+    built_from: list[ViewerRosterReads] = []
     first, second = _registry_read(timedelta(0)), _registry_read(timedelta(0))
     factory = _pass_factory([("viewer", uuid4())], ran)
 
@@ -549,14 +550,16 @@ async def test_a_rebuild_reads_the_vault_once(monkeypatch) -> None:
 
     async def catalog(_session, *, user_id, endpoints):
         """No self-hosted models."""
-        return None
+        return await endpoints_service.endpoint_catalog(
+            _session, user_id=user_id, endpoints=[]
+        )
 
     async def nothing(_session, *, user_id):
         """No endpoints."""
         return []
 
     monkeypatch.setattr(rows_service, "list_credentials", credentials)
-    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", roster)
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     monkeypatch.setattr(rows_service, "list_endpoints", nothing)
     version = uuid4()
@@ -600,7 +603,9 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
 
     async def catalog(_session, *, user_id, endpoints):
         """No self-hosted models listed."""
-        return None
+        return await endpoints_service.endpoint_catalog(
+            _session, user_id=user_id, endpoints=[]
+        )
 
     async def endpoints(_session, *, user_id):
         """One public endpoint probed *probed* minutes ago."""
@@ -610,7 +615,7 @@ async def test_a_stale_public_endpoint_stores_the_reprobe_flag(
         """No credentials."""
         return []
 
-    monkeypatch.setattr(rows_service, "list_agent_roster", roster)
+    monkeypatch.setattr(agents_service, "list_agent_roster", roster)
     monkeypatch.setattr(rows_service, "endpoint_catalog", catalog)
     monkeypatch.setattr(rows_service, "list_credentials", nothing)
     monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
@@ -651,7 +656,7 @@ async def test_a_rebuild_reads_the_viewers_endpoints_once(monkeypatch) -> None:
     monkeypatch.setattr(rows_service, "list_endpoints", endpoints)
     monkeypatch.setattr(endpoints_service, "list_endpoints", endpoints)
     monkeypatch.setattr(rows_service, "list_credentials", nothing)
-    monkeypatch.setattr(rows_service, "list_agent_roster", nothing)
+    monkeypatch.setattr(agents_service, "list_agent_roster", nothing)
     version = uuid4()
     session = _rebuild_session("contributor", version, [])
 

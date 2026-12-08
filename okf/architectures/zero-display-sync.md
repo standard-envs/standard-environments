@@ -193,6 +193,8 @@ a newly stale harness asks again, while an unchanged stale flag does not. Failed
 requests retry with failure-only backoff, and a later verdict change can ask again
 after retries are exhausted. The full picked-card model read remains on REST
 (STA-230) and is invalidated by credential, endpoint and platform-model events.
+REST and the deferred verdict rebuild share the `viewer_roster` builder (STA-230 A);
+the published rows and read behavior are unchanged.
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an
