@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-651-local-runner-supervisor"
+  at: "2026-12-08T10:16:49.808557Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its source live-events.md changed: this PR adds one sentence to live-events.md's Test polling families (the local runner's cancel-race test awaits on_supervisor_exit). Searched in-app-docs.md for polling, local runner, on_supervisor_exit, test_local_runner and cancel; the two cancel hits are docs storage and decode cancellation, unrelated. The rest of the note was not read."
+  details: "No change to in-app docs persistence; the dependency changed only in its test polling inventory."
