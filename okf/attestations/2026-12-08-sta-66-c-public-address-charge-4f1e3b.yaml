@@ -26,3 +26,10 @@
   status: pass
   method: "Scoped to the last sentence of lifecycle item 1 (the VM's public address). Read it against pricing._parts and _rate_with_ids, where the address is an optional part that is skipped when no price row matches. The rest of the note was not re-read."
   details: "Says the address is in the estimate only once its price is stored."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "claude/sta-66-c-public-address-charge"
+  at: "2026-12-08T22:47:53.610597Z"
+  kind: reread
+  status: pass
+  method: "Scoped to the one-line change in gcp_batch_runner.py (_launch_record copies request.external_ip onto the LaunchRecord). Read the ADR's whole body against that diff: it decides the agent and grader VM split, what each VM is given and how results are attested, and says nothing about launch records, pricing or VM addresses. The rest of gcp_batch_runner.py was not re-read."
+  details: "No change: the launch record now carries the address flag for billing; the two-VM split is untouched."
