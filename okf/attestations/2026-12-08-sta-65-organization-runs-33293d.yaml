@@ -187,3 +187,10 @@
   status: pass
   method: "Read the edited sentence on a round's samples against _open_coverage and _open_slots in human_review_access.py and _moving_fields in human_review_preparation.py. The rest was not re-read."
   details: "A sample whose slot now holds a run closed to the reader counts as eligible."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T22:43:17.148474Z"
+  kind: reread
+  status: pass
+  method: "Scoped to the paragraph on what asks for a group's keys (the org_member: key and revision 6d2f8b41c9e5). Read it against that revision's BENCHMARK_REGRADES and TASK_REGRADES and against the lookups of 20261127 and 20261128. The rest of the note was not re-read."
+  details: "Says a task's or benchmark's change also finds the group a replacing regrade grades before the regrade has a trial."

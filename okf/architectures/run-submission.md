@@ -4068,8 +4068,11 @@ launch writes for every group task
 (`test_approving_a_generated_task_rekeys_a_group_that_has_no_trial_yet`, deleted in STA-107).
 The `org_member:` key of a shared organization's group (2026-12-08, STA-598,
 [Billing organizations](organizations.md)) also reads who may read each task the group runs.
-A task's own change already asked for its groups. A benchmark's asked for another benchmark's
-group only once its run had a trial, so revision `6d2f8b41c9e5` adds the runs with none. The
+A task's own change already asked for its groups, and a benchmark's asked for another
+benchmark's group only once its run had a trial, so revision `6d2f8b41c9e5` adds the runs with
+none. A replacing regrade counts toward the group of the run it grades, and neither change
+found that group until the regrade had a trial, so the same revision has both find it by the
+regrade's task, whether or not it has one. The
 migration creates the table empty. At worker start `ask_for_stale_rows` calls
 `store_group_keys` for every group, in the commit that asks for stale summaries: one
 statement that writes only the rows that differ and recalculates no summary (deriving

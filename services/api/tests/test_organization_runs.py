@@ -430,10 +430,10 @@ _VERSIONS = Path(__file__).parents[1] / "migrations/versions"
 
 def _executed(migration: str, direction: str, monkeypatch: Any) -> list[str]:
     """Every statement *migration* runs in *direction*, in order."""
-    module = run_path(str(_VERSIONS / migration))
     operations = Mock()
-    monkeypatch.setitem(module[direction].__globals__, "op", operations)
-    module[direction]()
+    # Patched before the load, so a revision it reuses runs against the same one.
+    monkeypatch.setattr("alembic.op", operations)
+    run_path(str(_VERSIONS / migration))[direction]()
     return [call.args[0] for call in operations.execute.call_args_list]
 
 
@@ -468,9 +468,11 @@ def test_leaving_wakes_the_accounts_open_transcripts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A removal names the account to every stream, which then rechecks its reader."""
-    function, trigger = _executed(
-        "20261208_organization_runs.py", "upgrade", monkeypatch
-    )[-3:-1]
+    function, trigger = (
+        sql
+        for sql in _executed("20261208_organization_runs.py", "upgrade", monkeypatch)
+        if "task_qa_auth" in sql
+    )
 
     assert "pg_notify('ge_task_qa_commands', 'user:' || OLD.user_id)" in function
     assert (
@@ -501,16 +503,64 @@ JOIN job_submissions run ON run.task_id = member.task_id
 JOIN run_group_attempt_executions e ON e.job_id = run.job_id
 WHERE member.benchmark_id = r.benchmark_id
 """
+    regraded = REGRADED.format(
+        "SELECT m.task_id FROM custom_benchmark_tasks m"
+        " WHERE m.benchmark_id = r.benchmark_id"
+    )
 
-    assert added in asked
-    assert asked.replace(added, "") == before.replace("CREATE", "CREATE OR REPLACE", 1)
+    assert asked.count(added) == asked.count(regraded) == 1
+    kept = asked.replace(added, "").replace(regraded, "")
+    assert kept == before.replace("CREATE", "CREATE OR REPLACE", 1)
+
+
+#: The groups whose runs a replacing regrade grades, by the regrade's task alone: it
+#: can close its group to members before it has a trial.
+REGRADED = """UNION
+SELECT e.group_id FROM job_submissions regrade
+JOIN trials graded ON graded.trial_id = regrade.retry_of_trial_id
+JOIN run_group_attempt_executions e ON e.job_id = graded.job_id
+WHERE regrade.grading_purpose = 'replace' AND regrade.task_id IN ({})
+"""
+
+
+def _task_asks(executed: list[str]) -> list[str]:
+    """The statements that say which groups a task's change rewrites."""
+    return [sql for sql in executed if "FUNCTION ask_run_groups_for_" in sql]
+
+
+def test_a_task_change_rewrites_groups_whose_regrade_has_no_trial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closing a task, or the parent of a returned fork, finds the groups whose regrade
+    runs it, beside those the earlier revision found."""
+    executed = _executed("20261208_organization_runs.py", "upgrade", monkeypatch)
+    earlier = _executed(
+        "20261128_trialless_group_visibility_asks.py", "upgrade", monkeypatch
+    )
+    asks, before = _task_asks(executed), _task_asks(earlier)
+    added = [
+        REGRADED.format(
+            f"SELECT {task} UNION ALL SELECT f.fork_task_id"
+            f" FROM task_run_returns f WHERE f.parent_task_id = {task}"
+        )
+        for task in ("task_key", "target.task_key", "target.task_key")
+    ]
+
+    assert [sql.count(new) for sql, new in zip(asks, added, strict=True)] == [1, 1, 1]
+    kept = [sql.replace(new, "") for sql, new in zip(asks, added, strict=True)]
+    assert kept == before
 
 
 def test_the_downgrade_restores_the_earlier_triggers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The wake goes trigger first, and the queueing is the earlier revision's again."""
+    """The wake goes trigger first, and the queueing and asks are the earlier ones."""
     undone = _executed("20261208_organization_runs.py", "downgrade", monkeypatch)
+    tasks = _executed(
+        "20261128_trialless_group_visibility_asks.py", "upgrade", monkeypatch
+    )
+    assert undone[-3:] == _task_asks(tasks)
+    del undone[-3:]
     asks = _executed("20261127_run_group_trial_visibility.py", "upgrade", monkeypatch)
     assert undone.pop().strip() == _benchmark_asks(asks)[0].replace(
         "CREATE", "CREATE OR REPLACE", 1
