@@ -1,0 +1,28 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-610-benchmark-deletion-access"
+  at: "2026-12-08T08:53:54.927420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for the new test names, lock_in_id_order, lock_task_benchmark_grants, preview_benchmark_deletion, _refuse_pinned_skills, deleted_task_qa_workflow_ids and benchmark_deletion. Two analyze-board matches describe existing deletion behavior; checked those excerpts against the unchanged service. Did not reread these dependent notes in full."
+  details: "Only mocked coverage and test limitations were added to the benchmark and Task QA notes. No production behavior or API change."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-610-benchmark-deletion-access"
+  at: "2026-12-08T08:53:54.927420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for the new test names, lock_in_id_order, lock_task_benchmark_grants, preview_benchmark_deletion, _refuse_pinned_skills, deleted_task_qa_workflow_ids and benchmark_deletion. Two analyze-board matches describe existing deletion behavior; checked those excerpts against the unchanged service. Did not reread these dependent notes in full."
+  details: "Only mocked coverage and test limitations were added to the benchmark and Task QA notes. No production behavior or API change."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-610-benchmark-deletion-access"
+  at: "2026-12-08T08:53:54.927420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for the new test names, lock_in_id_order, lock_task_benchmark_grants, preview_benchmark_deletion, _refuse_pinned_skills, deleted_task_qa_workflow_ids and benchmark_deletion. Two analyze-board matches describe existing deletion behavior; checked those excerpts against the unchanged service. Did not reread these dependent notes in full."
+  details: "Only mocked coverage and test limitations were added to the benchmark and Task QA notes. No production behavior or API change."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-610-benchmark-deletion-access"
+  at: "2026-12-08T08:53:54.927420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for the new test names, lock_in_id_order, lock_task_benchmark_grants, preview_benchmark_deletion, _refuse_pinned_skills, deleted_task_qa_workflow_ids and benchmark_deletion. Two analyze-board matches describe existing deletion behavior; checked those excerpts against the unchanged service. Did not reread these dependent notes in full."
+  details: "Only mocked coverage and test limitations were added to the benchmark and Task QA notes. No production behavior or API change."
