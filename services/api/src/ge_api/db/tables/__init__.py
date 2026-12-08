@@ -115,6 +115,8 @@ from ge_api.db.tables.completed_rounds import CompletedRound, RoundRegistryMark
 from ge_api.db.tables.compute_usage import (
     COMPUTE_USAGE_APPEND_ONLY_TABLES,
     ComputeBillLine,
+    ComputeCharge,
+    ComputeChargeTotal,
     ComputeMarkup,
     ComputeMonthClose,
     ComputePrice,
@@ -500,6 +502,8 @@ __all__ = [
     "ContributorDomain",
     "COMPUTE_USAGE_APPEND_ONLY_TABLES",
     "ComputeBillLine",
+    "ComputeCharge",
+    "ComputeChargeTotal",
     "ComputeMarkup",
     "ComputeMonthClose",
     "ComputePrice",

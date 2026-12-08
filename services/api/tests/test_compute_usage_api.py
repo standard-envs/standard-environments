@@ -180,6 +180,7 @@ def test_a_group_counts_its_unmatched_attempts_beside_its_sums() -> None:
         billed=Number(None, NumberState.UNMATCHED),
         allocated=Number(45, NumberState.VALUE),
         parts={},
+        charge_cents=None,
     )
     totals = Totals()
     totals.add(view)  # type: ignore[arg-type]

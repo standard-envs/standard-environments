@@ -49,6 +49,7 @@ from ge_api.routers import (
     bundles,
     campaigns,
     catalog,
+    charges,
     compute_usage,
     custom_benchmarks,
     dataset_pipelines,
@@ -650,6 +651,9 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Members' names and invited people's emails.
         or path == "/organizations"
         or path.startswith("/organizations/")
+        # What each caller is charged.
+        or path == "/charges"
+        or path.startswith("/charges/")
         or path == "/docs"
         or path.startswith("/docs/")
     ):
@@ -823,6 +827,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     # Review finding (no in-app guide) does not hold: no page calls these session-only
     # routes yet, so nobody can use them, and the guide ships with the page.
     app.include_router(organizations.router)
+    app.include_router(charges.router)
     app.include_router(repo_sources.router)
     app.include_router(github_repo_webhook.router)
     app.include_router(prompt_workspaces.router)

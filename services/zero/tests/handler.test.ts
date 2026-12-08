@@ -591,6 +591,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'computeUsage.index', args: {}}, {name: 'computeUsage.month', args: {month: '2026-11'}}, {name: 'computeUsage.markups', args: {}},
     {name: 'computeUsage.pendingMonths', args: {month: '2026-11'}}, {name: 'computeUsage.pendingViews', args: {month: '2026-11'}},
     {name: 'computeUsage.attempts', args: {month: '2026-11', userId: 'alice', sort: 'started', limit: 50}},
+    {name: 'charges.mine', args: {}}, {name: 'charges.organization', args: {organizationId: taskId}}, {name: 'charges.runs', args: {month: '2026-12', limit: 50}},
     {name: 'datasetPipelines.definitions', args: {limit: 50}}, {name: 'datasetPipelines.definitionCount', args: {}},
     {name: 'datasetPipelines.runs', args: {limit: 25}}, {name: 'datasetPipelines.runCount', args: {}},
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
@@ -616,6 +617,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     'people.accounts', 'people.invitations', 'people.state',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
     'computeUsage.index', 'computeUsage.month', 'computeUsage.markups', 'computeUsage.pendingMonths', 'computeUsage.pendingViews', 'computeUsage.attempts',
+    'charges.mine', 'charges.organization', 'charges.runs',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
   const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberDocuments']);
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>

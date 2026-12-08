@@ -155,6 +155,7 @@ Immutable historical records of key engineering decisions:
 - [ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored](adrs/adr-0012-user-model-lists-on-main-vm.md)
 - [ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role](adrs/adr-0013-self-service-api-keys.md)
 - [ADR-0014: Private Means Everyone in the Organization](adrs/adr-0014-private-means-organization.md)
+- [ADR-0020: Accounts See What They Are Charged, Never Our Cost](adrs/adr-0020-accounts-see-charges-not-cost.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:

@@ -5612,6 +5612,159 @@
         "title": "CatalogUnavailableReason",
         "type": "string"
       },
+      "ChargeRunRead": {
+        "description": "What one run is charged so far, and whether it runs, is charged or is not.",
+        "properties": {
+          "charge_cents": {
+            "title": "Charge Cents",
+            "type": "integer"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "launched_at": {
+            "format": "date-time",
+            "title": "Launched At",
+            "type": "string"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "organization_id": {
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "charged",
+              "not_charged"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "subject_id": {
+            "title": "Subject Id",
+            "type": "string"
+          },
+          "subject_kind": {
+            "title": "Subject Kind",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "organization_id",
+          "user_id",
+          "feature",
+          "subject_kind",
+          "subject_id",
+          "launched_at",
+          "charge_cents",
+          "state"
+        ],
+        "title": "ChargeRunRead",
+        "type": "object"
+      },
+      "ChargeRunsRead": {
+        "description": "One page of a month's runs.",
+        "properties": {
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ChargeRunRead"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runs",
+          "page",
+          "page_size",
+          "total"
+        ],
+        "title": "ChargeRunsRead",
+        "type": "object"
+      },
+      "ChargeTotalRead": {
+        "description": "What one account is charged in a month for one kind of work; `organization_id`\nis `platform` for runs that have none.",
+        "properties": {
+          "charge_cents": {
+            "title": "Charge Cents",
+            "type": "integer"
+          },
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "organization_id": {
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "runs": {
+            "title": "Runs",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "month",
+          "organization_id",
+          "user_id",
+          "feature",
+          "charge_cents",
+          "runs",
+          "running"
+        ],
+        "title": "ChargeTotalRead",
+        "type": "object"
+      },
+      "ChargesRead": {
+        "description": "An account's or an organization's totals, newest month first.",
+        "properties": {
+          "totals": {
+            "items": {
+              "$ref": "#/components/schemas/ChargeTotalRead"
+            },
+            "title": "Totals",
+            "type": "array"
+          }
+        },
+        "required": [
+          "totals"
+        ],
+        "title": "ChargesRead",
+        "type": "object"
+      },
       "ClaudeJobEnvSelectors": {
         "additionalProperties": false,
         "properties": {
@@ -6357,6 +6510,17 @@
           "billed": {
             "$ref": "#/components/schemas/ComputeNumberRead"
           },
+          "charge_cents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge Cents"
+          },
           "ended_at": {
             "anyOf": [
               {
@@ -6487,6 +6651,7 @@
           "estimate",
           "billed",
           "allocated",
+          "charge_cents",
           "parts"
         ],
         "title": "ComputeAttemptRead",
@@ -6601,6 +6766,10 @@
             "title": "Billed Cents",
             "type": "integer"
           },
+          "charged_cents": {
+            "title": "Charged Cents",
+            "type": "integer"
+          },
           "estimate_at_markup_cents": {
             "anyOf": [
               {
@@ -6659,6 +6828,7 @@
           "unmatched",
           "gpu_billed_cents",
           "gpu_allocated_cents",
+          "charged_cents",
           "feature"
         ],
         "title": "ComputeFeatureRead",
@@ -7097,6 +7267,10 @@
             "title": "Billed Cents",
             "type": "integer"
           },
+          "charged_cents": {
+            "title": "Charged Cents",
+            "type": "integer"
+          },
           "created_by": {
             "anyOf": [
               {
@@ -7188,6 +7362,7 @@
           "unmatched",
           "gpu_billed_cents",
           "gpu_allocated_cents",
+          "charged_cents",
           "organization_id",
           "name",
           "kind",
@@ -7235,7 +7410,7 @@
         "type": "object"
       },
       "ComputeTotalsRead": {
-        "description": "Summed numbers for a group of attempts, each beside its price at the markup,\nwith how many attempts lack each number.",
+        "description": "Summed numbers for a group of attempts, each beside its price at the markup,\nwith how many attempts lack each number and what accounts are charged for them.",
         "properties": {
           "allocated_at_markup_cents": {
             "anyOf": [
@@ -7269,6 +7444,10 @@
           },
           "billed_cents": {
             "title": "Billed Cents",
+            "type": "integer"
+          },
+          "charged_cents": {
+            "title": "Charged Cents",
             "type": "integer"
           },
           "estimate_at_markup_cents": {
@@ -7324,7 +7503,8 @@
           "pending_export",
           "unmatched",
           "gpu_billed_cents",
-          "gpu_allocated_cents"
+          "gpu_allocated_cents",
+          "charged_cents"
         ],
         "title": "ComputeTotalsRead",
         "type": "object"
@@ -7364,6 +7544,10 @@
           },
           "billed_cents": {
             "title": "Billed Cents",
+            "type": "integer"
+          },
+          "charged_cents": {
+            "title": "Charged Cents",
             "type": "integer"
           },
           "estimate_at_markup_cents": {
@@ -7424,6 +7608,7 @@
           "unmatched",
           "gpu_billed_cents",
           "gpu_allocated_cents",
+          "charged_cents",
           "user_id"
         ],
         "title": "ComputeUserMonthRead",
@@ -39897,6 +40082,138 @@
         ]
       }
     },
+    "/charges": {
+      "get": {
+        "description": "The caller's own charges by month, organization and kind of work.",
+        "operationId": "readCharges",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChargesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Read Charges",
+        "tags": [
+          "charges"
+        ]
+      }
+    },
+    "/charges/runs": {
+      "get": {
+        "description": "A month's runs, newest first: the caller's own, or a shared organization's for\nits owners, narrowed to one person's or one kind of work.",
+        "operationId": "readChargeRuns",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "organization_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "feature",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Feature"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChargeRunsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller does not own that shared organization"
+          },
+          "404": {
+            "description": "The caller is not in that organization, or it does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Charge Runs",
+        "tags": [
+          "charges"
+        ]
+      }
+    },
     "/custom-benchmarks": {
       "get": {
         "description": "Page owned live benchmarks, recipient benchmarks when shared=true, published ones\nwhen public=true, or teammates' private ones when organization=true.",
@@ -51603,6 +51920,56 @@
         "summary": "Accept Organization Invitation",
         "tags": [
           "organizations"
+        ]
+      }
+    },
+    "/organizations/{organization_id}/charges": {
+      "get": {
+        "description": "A shared organization's charges by month, person and kind of work.",
+        "operationId": "readOrganizationCharges",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChargesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller does not own that shared organization"
+          },
+          "404": {
+            "description": "The caller is not in that organization, or it does not exist"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Organization Charges",
+        "tags": [
+          "charges"
         ]
       }
     },

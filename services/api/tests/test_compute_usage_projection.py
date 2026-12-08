@@ -374,6 +374,7 @@ def test_attempt_document_matches_rest_attempt_serializer_for_closed_attempt() -
         "payer": "user",
         "payer_rule_version": "2026-12-02.1",
         "approximations": ["fallback_shape", "launch_to_terminal"],
+        "charge_cents": None,
         "parts": [{"part": "gpu:L4", "billed_cents": -15, "allocated_cents": 0}],
     }
     assert attempt_document(view, attempt, close) == {
@@ -452,6 +453,7 @@ def test_attempt_document_ignores_close_row_when_view_snapshot_is_open() -> None
         "payer": None,
         "payer_rule_version": None,
         "approximations": ["fallback_shape"],
+        "charge_cents": None,
         "parts": [],
     }
     assert attempt_document(open_view, attempt, late_close) == {

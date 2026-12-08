@@ -136,6 +136,13 @@ async def _require_owner(
         raise OrganizationRefused("only an owner of the organization can do that")
 
 
+async def require_owner_to_read(
+    session: AsyncSession, user_id: str, organization_id: UUID
+) -> None:
+    """Refuse a reader who is not an owner of that shared organization."""
+    await _require_owner(session, user_id, organization_id, lock=False)
+
+
 async def _keep_an_owner(
     session: AsyncSession, organization_id: UUID, leaving: str
 ) -> None:
