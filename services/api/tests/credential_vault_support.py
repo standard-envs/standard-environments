@@ -10,9 +10,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from selected_reads_support import passes
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
-from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 from sqlalchemy.sql import operators
 
 from ge_api.db.tables import UserCredential
@@ -120,16 +120,10 @@ class Vault:
 
     def _matching(self, statement: Any) -> list[UUID]:
         """The stored rows *statement*'s WHERE keeps, in its ORDER BY."""
-        where = statement.whereclause
-        keeps = (
-            _EvaluatorCompiler(UserCredential).process(where)
-            if where is not None
-            else lambda _row: True
-        )
         found = [
             credential_id
             for credential_id, values in self.stored.items()
-            if keeps(UserCredential(**values))
+            if passes(UserCredential(**values), statement)
         ]
         for clause in reversed(getattr(statement, "_order_by_clauses", ())):
             # A bare column sorts ascending; `.asc()` and `.desc()` wrap it.

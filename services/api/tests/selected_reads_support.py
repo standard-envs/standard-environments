@@ -27,7 +27,7 @@ def bound(statement: Any) -> list[Any]:
 
 def passes(row: Any, statement: Any) -> bool:
     """Whether *row* passes *statement*'s filter: `= ANY(array)` by the list it binds,
-    each other condition by SQLAlchemy's own ORM evaluator."""
+    each other condition by SQLAlchemy's own ORM evaluator; other list tests fail."""
     where = statement.whereclause
     if where is None:
         return True
@@ -39,6 +39,10 @@ def passes(row: Any, statement: Any) -> bool:
     for condition in conditions:
         right = getattr(condition, "right", None)
         if isinstance(right, CollectionAggregate):
+            assert (
+                condition.operator is operators.eq
+                and right.operator is operators.any_op
+            ), f"only `= ANY(array)` reads as list membership, not {condition}"
             (listed,) = right.compile().params.values()
             if getattr(row, condition.left.key) not in listed:
                 return False
