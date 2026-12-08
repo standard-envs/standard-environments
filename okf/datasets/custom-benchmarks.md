@@ -40,6 +40,7 @@ sources:
   - "services/api/tests/test_leaderboard_group_decisions.py"
   - "services/api/tests/test_leaderboard_model_group_decisions.py"
   - "services/api/tests/test_public_benchmark_decisions.py"
+  - "services/api/tests/test_public_listing_refresh.py"
   - "services/api/src/ge_api/services/round_completion.py"
   - "services/api/src/ge_api/routers/round_completion_http.py"
   - "web/src/components/round-completion.tsx"
@@ -442,6 +443,12 @@ landing site's benchmark number.
 
 `test_public_benchmark_decisions.py` checks run grouping, best-trial selection,
 stable task chunks and incremental document writes with database-free inputs.
+`test_public_listing_refresh.py` runs `refresh_listing` over fakes that answer by the
+listing, benchmark, setup, owner and board they are asked for: which parts a pass
+builds, holds, keeps and drops, which source digests it records, and that a failed
+stranger read leaves the listing untouched. It does not establish the upsert's conflict
+handling, the status trigger's write, the row lock in `refresh_listed` or that any query
+is valid SQL.
 
 An admin puts a published, live benchmark on the public site with `POST /custom-benchmarks/{id}/list` (the
 detail page's "List on public site") and takes it off with `POST .../unlist`. Any number can be listed. `set_listed`
