@@ -132,9 +132,7 @@ class Session:
         if tables == {"leaderboard_model_settings", "leaderboard_model_groups"}:
             if "EXISTS" in text:
                 return Result(self.held)
-            if "POSITION" in text:
-                return Result(self.digest_rows)
-            return Result(self.setup_rows)
+            return Result(self.digest_rows)
         return Result([self.settings] if self.settings is not None else [])
 
     async def scalars(self, statement: object) -> Result:
@@ -493,6 +491,10 @@ async def test_setup_definition_digest_covers_the_ordered_groups() -> None:
     second = group | {"group_id": str(OTHER_BOARD), "name": "Model B"}
     session = Session(digest_rows=[(definition, group), (definition, second)])
     digest = await subject.setup_definition_digest(session, SETUP)
+    assert any(
+        "ORDER BY leaderboard_model_groups.position" in (sql or "")
+        for sql in session.asked
+    )
     assert digest == canonical_run_group_digest(
         {**definition, "groups": [group, second]}
     )
@@ -733,9 +735,16 @@ async def test_backfill_marks_an_unstored_setup_and_asks_for_its_pass(
 async def test_backfill_answers_how_many_it_marked(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The start-up backfill reports the count its one commit marked."""
-    monkeypatch.setattr(subject, "_mark_unstored_setups", AsyncMock(return_value=3))
-    assert await subject.backfill_model_setups(lambda: None) == 3
+    """The start-up backfill reports the count its own commit marked."""
+    _patch_marks(monkeypatch)
+    monkeypatch.setattr("ge_api.services.analyze_rebuild.request_rebuilds", Mock())
+    session = Session(
+        unstored={
+            "analyze_model_stats": [(SETUP, OWNER), (OTHER_SETUP, OWNER)],
+            "analyze_dataset_model_stats": [(SETUP, OWNER)],
+        }
+    )
+    assert await subject.backfill_model_setups(lambda: Scope(session)) == 3
 
 
 async def test_backfill_answers_zero_and_retries_beside_a_failure(
