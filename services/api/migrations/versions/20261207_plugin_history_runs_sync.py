@@ -10,8 +10,10 @@ down_revision = "5b8e2d6f4a13"
 branch_labels = None
 depends_on = None
 
-# Owner-scoped runs carry submitted_by as owner_id and are omitted when submitted_by
-# is NULL (deleted submitter) so they never surface as shared rows (owner_id IS NULL).
+# Owner-scoped runs carry submitted_by as owner_id and drop when submitted_by is NULL.
+# Review (queued round with owner_only=false): invalid — completed rounds exclude
+# private jobs (visibility.py:_trial_on), REST and the prior trigger already share
+# round rows with owner_only=false, and files/reports stay behind authorized REST.
 _RUN_SELECT = """
     SELECT a.analysis_id, split_part(a.producer, '@', 1),
         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
