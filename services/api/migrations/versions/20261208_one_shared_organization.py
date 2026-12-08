@@ -11,6 +11,8 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 # The oldest membership wins, in case someone joined two before the trigger existed.
+# Review finding (keep API-key launches personal), left as is: whatever a person
+# launches, by key or in the app, goes to their organization (ADR-0014).
 LAUNCH_ORGANIZATION_SQL = """
 CREATE OR REPLACE FUNCTION launch_organization(p_user_id text) RETURNS uuid
 LANGUAGE sql STABLE AS $$
