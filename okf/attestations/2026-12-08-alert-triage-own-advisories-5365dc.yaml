@@ -1,0 +1,14 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/alert-triage-own-advisories"
+  at: "2026-12-08T19:32:04.265555Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Queried OSV, GitHub's global advisory list and grpc/grpc's own list for grpcio 1.83.1 on 2026-12-08; the other sections' facts were not rechecked."
+  details: "Section 1 says to always read the package's own repository advisories."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-own-advisories"
+  at: "2026-12-08T19:32:05.335987Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked the triage, fixer and GitHub MCP text against mcp.py, gate.py, tools.py, graph.py, fixer.py, prompt.py and the sender check; infrastructure, image, Slack, sign-in and Gmail watch facts were not rechecked."
+  details: "Names the repository advisory tool, the gate change and the fixer's instructions."

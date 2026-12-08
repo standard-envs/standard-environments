@@ -90,6 +90,18 @@ def test_a_copy_marked_the_wrong_way_fails():
     assert "should read `vulnerable`" in check_locked_copies(wrong, SCANS, ["undici"]).gap
 
 
+def test_a_copy_osv_clears_may_be_marked_vulnerable():
+    """A copy OSV clears may be marked vulnerable, since OSV can lack an advisory the maintainer published."""
+    found = GOOD.replace("8.12.3: not vulnerable", "8.12.3: vulnerable")
+    assert check_locked_copies(found, SCANS, ["undici"]).passed
+
+
+def test_a_copy_marked_neither_way_fails():
+    """A copy marked neither way fails."""
+    unmarked = GOOD.replace("8.12.3: not vulnerable", "8.12.3")
+    assert "8.12.3 should read" in check_locked_copies(unmarked, SCANS, ["undici"]).gap
+
+
 def test_a_version_inside_a_longer_one_does_not_count():
     """A version inside a longer one does not count."""
     rows = [{"path": "web/pnpm-lock.yaml", "version": "7.30", "vulnerable": True}]
