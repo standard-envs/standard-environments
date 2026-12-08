@@ -409,6 +409,9 @@ async def remove_member(
     if removed is None:
         raise OrganizationNotFound("no such member")
     if removed is OrganizationRole.OWNER:
+        # Review finding (an account can create and leave organizations without limit,
+        # with names of any length) stands as decided: a cap needs a real incident, and
+        # there has been none. A left one's row stays because runs and bills name it.
         if await _is_alone(session, organization_id, member_id):
             await session.execute(
                 sa.delete(OrganizationInvitation).where(
