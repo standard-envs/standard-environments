@@ -452,8 +452,8 @@ async def rebuild_viewer(
         )
     deadline = verdict_deadline(credentials, endpoints, reads.registry, now)
     # Review (a card's model list ages out with no write), shown invalid: its lists are
-    # stored rows, read as fresh at any age; the two that expire by the clock, the
-    # self-hosted list and OpenRouter's account list, reach no card.
+    # stored rows, read as fresh at any age; the one that expires by the clock, the
+    # self-hosted list, reaches no card.
     cards = await viewer_cards(
         session, reads, Principal(user_id=user_id, role=Role(role)), credentials
     )

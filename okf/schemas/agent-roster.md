@@ -534,12 +534,10 @@ has one for each harness `plugin_settings` and `plugin_role_settings` name, sinc
 open a shared pick. A card is built from its account's own vault, so a shared pick that names
 another admin's key shows nothing of that key.
 
-An account with a runnable OpenRouter API key has no card for any harness while
-`cheaperinference_byok_enabled` is on. That key's model list is not stored, so building a card
-would call OpenRouter, and a failed call would be stored as the list. Its pages read
-`GET /agents` as before. So do those of a card that fails to build: the worker logs the error,
-stores no card for that harness and still writes the verdicts and the other cards. A database
-error leaves every mark set instead, and the pass retries.
+A card's model lists are read from storage, an OpenRouter key's included, so building one asks
+no provider. When a card fails to build, the worker logs the error, stores no card for that
+harness and still writes the verdicts and the other cards; that page reads `GET /agents`. A
+database error leaves every mark set instead, and the pass retries.
 
 `rebuild_viewer` builds an account's cards beside its verdicts and writes the changed ones in
 the same transaction (`services/agent_pick_cards.py`). Every mark of `dirty_version` therefore

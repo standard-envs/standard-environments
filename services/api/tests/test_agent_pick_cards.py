@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -29,9 +28,16 @@ from ge_api.services import agent_verdict_rows as rows_service
 from ge_api.services import agents as agents_service
 from ge_api.services import endpoints as endpoints_service
 from ge_api.services.agent_verdict_rows import VerdictRow, rebuild_viewer
+from ge_api.services.model_catalogs import StoredAccountCatalogs
+from ge_api.testing import InertOpenRouterGateway
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    FreshnessRequirement,
+    ModelCatalog,
+)
 
 MIGRATION = run_path(
     str(Path(__file__).parents[1] / "migrations/versions/20261208_agent_pick_cards.py")
@@ -308,28 +314,26 @@ async def test_who_reads_the_shared_picks(monkeypatch, role: str, shared: bool) 
     assert ("FROM plugin_role_settings" in picks) is shared
 
 
-@pytest.mark.parametrize(("expired", "built"), [(False, set()), (True, {"codex"})])
-async def test_a_live_listed_key_stores_no_card(
-    monkeypatch, expired: bool, built: set[str]
-) -> None:
-    """A build that would ask OpenRouter for the key's list stores no card and drops
-    the one held; an expired key is never asked."""
+async def test_an_openrouter_key_leaves_its_viewer_their_cards(monkeypatch) -> None:
+    """Its list is read from storage, so a build never sends OpenRouter the key."""
     key = _credential(CredentialProvider.OPENROUTER, CredentialKind.API_KEY, 1)
-    key.expires_at = datetime.now(UTC) - timedelta(days=1) if expired else None
     _roster(monkeypatch, [_sign_in(2, "picked"), key])
-    version = uuid4()
-    session = _rebuild_session(
-        "contributor",
-        version,
-        [],
-        picks=[("codex", None)],
-        cards=[("codex", {"row": {}})],
+    stored = AsyncMock(return_value=None)
+    monkeypatch.setattr(StoredAccountCatalogs, "read", stored)
+    asked = AsyncMock(
+        return_value=await InertOpenRouterGateway().list_models(
+            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
     )
+    monkeypatch.setattr(InertOpenRouterGateway, "list_models", asked)
+    version = uuid4()
+    session = _rebuild_session("contributor", version, [], picks=[("codex", None)])
 
     await rebuild_viewer(session, _reads(), "viewer", version, now=NOW)
 
-    assert _cards(session).keys() == built
-    assert bool(_written(session, sa.Delete)) is not expired
+    assert _cards(session).keys() == {"codex"}
+    stored.assert_awaited()
+    assert all(call.args[0] is None for call in asked.await_args_list)
 
 
 async def test_a_build_of_an_unlisted_sign_in_asks_for_no_listing(monkeypatch) -> None:
