@@ -168,8 +168,9 @@ output: a first attempt runs the slot's target entry and a retry the first, a re
 takes its agent from the regraded run, and a regrade on a newer version compares the version its regraded
 trial ran. They hold the reason each unavailable slot records and which reasons make the cohort wait, that a
 launch under other settings or a replaced revision stays out as `contract_changed`, that Originals are
-compared per executed version, and what each stored document set and sample row holds. They do not prove
-the receipt-count select, the visibility read or that a storage write survives a failure.
+compared per executed version, and what each stored document set and sample row holds. They check that the
+receipt-count read names the receipt column and every job of the cohort, but do not prove that SQL runs, the
+visibility read or that a storage write survives a failure.
 
 ## Presentations and decisions
 
