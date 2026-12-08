@@ -11,27 +11,26 @@ from ge_api.services.human_review_access import TaskFamily, _lock_scope, _Scope
 BENCHMARK = UUID("6f1c2a52-8f0e-4c55-9f3e-2d4b7a1e9c10")
 
 
-def _scope(benchmark: UUID | None, owner: str | None) -> _Scope:
+def _keyed_scope(benchmark: UUID | None, owner: str | None) -> _Scope:
     """A scope on one deployment, keyed in the layout `scope_key` writes for it."""
     parts = [f"benchmark:{benchmark}"] if benchmark else []
     parts += [f"owner:{owner}"] if owner else []
     return _Scope(benchmark, owner, "prod", ":".join([*parts, "deployment:prod"]))
 
 
-#: Each (scope, task) a lock is asked for: the owner, private and shared layouts (the
-#: shared one twice, as two groups open it), tasks one org or name apart, and names a
-#: plain join would merge or that need quoting.
+#: Each (scope, task) locked: three `scope_key` layouts, one shared scope as two groups
+#: build it (the pair that must share), and tasks an org, name, join or quote apart.
 COMPARISONS: list[tuple[_Scope, TaskFamily]] = [
-    (_scope(None, "u1"), ("acme", "parse")),
-    (_scope(None, "u2"), ("acme", "parse")),
-    (_scope(BENCHMARK, "u1"), ("acme", "parse")),
-    (_scope(BENCHMARK, None), ("acme", "parse")),
-    (_scope(BENCHMARK, None), ("acme", "parse")),
-    (_scope(None, "u1"), ("acme", "format")),
-    (_scope(None, "u1"), ("other", "parse")),
-    (_scope(None, "u1"), ("a,b", "c")),
-    (_scope(None, "u1"), ("a", "b,c")),
-    (_scope(None, "u1"), ("o'rg\\", 'ta:sk,"ü"')),
+    (_keyed_scope(None, "u1"), ("acme", "parse")),
+    (_keyed_scope(None, "u2"), ("acme", "parse")),
+    (_keyed_scope(BENCHMARK, "u1"), ("acme", "parse")),
+    (_keyed_scope(BENCHMARK, None), ("acme", "parse")),
+    (_keyed_scope(BENCHMARK, None), ("acme", "parse")),
+    (_keyed_scope(None, "u1"), ("acme", "format")),
+    (_keyed_scope(None, "u1"), ("other", "parse")),
+    (_keyed_scope(None, "u1"), ("a,b", "c")),
+    (_keyed_scope(None, "u1"), ("a", "b,c")),
+    (_keyed_scope(None, "u1"), ("o'rg\\", 'ta:sk,"ü"')),
 ]
 
 
