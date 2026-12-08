@@ -71,6 +71,8 @@ verified:
     status: pass
 covers:
   - "infra/control-plane/dev/protected_evidence.tf"
+  - "services/api/tests/test_blog_review_remainders.py"
+  - "services/api/tests/test_blog_comment_decisions.py"
 sources:
   - resource: "scripts/setup_local_workos.py"
   - resource: "packages/ge-core/tests/test_setup_local_workos_script.py"
@@ -544,6 +546,8 @@ The public site's draft posts are visible to the admin and dev roles only, and t
 The web route `/blog/draft-access` (`web/src/app/blog/draft-access/route.ts`) sits behind the AuthKit proxy like any page. Signed out, it sends the browser to `/auth/start` and back. Signed in, it mints that POST itself, with the app's own Origin so the bridge's origin check passes. It then redirects to `GE_PUBLIC_SITE_ORIGIN/blog/drafts/_access` with a return path that must start with `/blog/drafts/`, and the token after the `#`, where no server or edge log records it; the Worker's page there posts the token back to itself to set the cookie. Under `dev_header` it asks as the role switcher's user and answers loopback callers only, as the API bridge does. The public-site Worker checks the token and keeps it as a cookie; `landing/README.md` ("Drafts") and the main-VM runbook describe that side.
 
 ## Blog reviews and comments (2026-10-25)
+
+Mocked service tests in `test_blog_review_remainders.py` and `test_blog_comment_decisions.py` exercise review reads and moderation, pinned builds, paging and quota decisions. They assert the requested row identities, scoped statements, open-round and quota lock flags, and recorded lock/write order with synthetic data. They do not establish actual PostgreSQL locking, concurrent quota admission, or real credential validation.
 
 Who may do what with draft reviews and public comments, and the code that enforces each rule:
 
