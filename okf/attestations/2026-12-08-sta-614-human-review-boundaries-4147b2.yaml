@@ -1,0 +1,14 @@
+- note: "okf/architectures/repository-human-review.md"
+  by: "agent5/sta-614"
+  at: "2026-12-08T09:29:28.664435Z"
+  kind: reread
+  status: pass
+  method: "Read the access, inventory and presentation sections against human_review_access.py and the new mocked boundary tests; other sections were not reverified."
+  details: "Added tests for archived and nonowner access, scope and task filters, revision identity and event query construction; database execution and lock behavior were not exercised."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent5/sta-614"
+  at: "2026-12-08T09:29:46.864657Z"
+  kind: reread
+  status: pass
+  method: "Read the passive image, CSS, HTML and credential handling sections against human_review_renderer.py and the new renderer boundary tests; other sections were not reverified."
+  details: "Added tests for raster signatures, credential refusal, unsafe stylesheets, suppressed markup and asset errors; production rendering is unchanged."
