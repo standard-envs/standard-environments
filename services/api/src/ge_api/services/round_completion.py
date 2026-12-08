@@ -1199,13 +1199,13 @@ async def _row_gap(
     )
     absent = [key for key in missing_keys if key not in current]
     # A member of the benchmark's organization may not read every task in it.
-    if any(key not in names for key in absent):
+    if any(names.get(key, key) is None for key in absent):
         raise RoundCompletionRefused(
             "this round has a task you cannot open, so you cannot fill it"
         )
     if absent:
         raise RoundCompletionRefused(
-            f"{', '.join(names[key] for key in absent)} is no longer in this"
+            f"{', '.join(names.get(key) or key for key in absent)} is no longer in this"
             " benchmark, so the round cannot be filled"
         )
     missing = [current[key] for key in missing_keys]
@@ -1281,9 +1281,9 @@ async def _current_tasks(
     *,
     principal: Principal | None,
     task_range: tuple[int, int] | None = None,
-) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
+) -> tuple[dict[str, _CurrentTask], dict[str, str | None]]:
     """Each scored task key's current task in `source` (the same task, else its family's
-    newest member, preferring one in `task_range`), and the name of each key read."""
+    newest member, preferring one in `task_range`), and its name, None when hidden."""
     # Review 1444: keys are task ids under Any version too; `comparison_members` puts
     # `*["org","name"]` in each value and keys a family by its first task id. An
     # Any-version private round plans with 200 (checked on worktree code, 2026-11-03).
@@ -1343,7 +1343,7 @@ async def _current_tasks(
         if hit := (same or inside or family)[:1]:
             member, name = hit[0]
             current[key] = _CurrentTask(member.task_id, name, member.version)
-    return current, {str(task.task_id): task.name for task, read in scored if read}
+    return current, {str(t.task_id): t.name if read else None for t, read in scored}
 
 
 @dataclass(frozen=True, slots=True)

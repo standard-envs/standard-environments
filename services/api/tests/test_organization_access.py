@@ -268,13 +268,17 @@ def _flat(clause: Any) -> list[Any]:
             "old-task is no longer in this benchmark, so the round cannot be filled",
         ),
         (False, "this round has a task you cannot open, so you cannot fill it"),
+        (
+            None,
+            "{key} is no longer in this benchmark, so the round cannot be filled",
+        ),
     ],
 )
 async def test_a_round_names_no_task_hidden_from_the_member(
-    readable: bool, refusal: str
+    readable: bool | None, refusal: str
 ) -> None:
     """A round missing a task the member cannot read is refused without naming it; one
-    the member reads, gone from the benchmark, is still named."""
+    gone from the benchmark is still named, by its id once deleted."""
     ran, old = (
         SimpleNamespace(task_id=uuid4(), org="org", name=name, version=1)
         for name in ("ran-task", "old-task")
@@ -287,7 +291,8 @@ async def test_a_round_names_no_task_hidden_from_the_member(
         if "JOIN custom_benchmark_tasks" in sql:
             return SimpleNamespace(all=lambda: [(ran, ran.name)])
         keyed.append(sql)
-        return SimpleNamespace(all=lambda: [(ran, True), (old, readable)])
+        tasks = [(ran, True)] if readable is None else [(ran, True), (old, readable)]
+        return SimpleNamespace(all=lambda: tasks)
 
     row = SimpleNamespace(
         completed_rounds=0,
@@ -315,5 +320,5 @@ async def test_a_round_names_no_task_hidden_from_the_member(
             missing_offset=0,
         )
 
-    assert str(refused.value) == refusal
+    assert str(refused.value) == refusal.format(key=old.task_id)
     assert ["organization_members" in sql for sql in keyed] == [True]

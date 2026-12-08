@@ -136,9 +136,8 @@ async def ensure_personal_organization(session: AsyncSession, user_id: str) -> N
 
 
 async def lock_joining_account(session: AsyncSession, user_id: str) -> None:
-    """Hold the account before it joins an organization, as a first sign-in does.
-
-    The join stores a key on it last, so two joins taking it last could deadlock."""
+    """Hold the account before it joins an organization, as a first sign-in does: the
+    join stores a key on it last, so two joins taking it last could deadlock."""
     await session.execute(
         sa.select(User.user_id)
         .where(User.user_id == user_id)
