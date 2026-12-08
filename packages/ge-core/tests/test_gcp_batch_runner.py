@@ -3290,6 +3290,13 @@ async def test_a_phase_request_takes_a_public_address_only_when_the_estate_says_
     public = Harness(tmp_path / "public", settings=batch_settings(external_ip=True))
     for phase in BatchPhase:
         assert public.runner._job_request(uuid4(), phase, **asks).external_ip is True
+    # The meter prices the address from the launch record, which copies the request.
+    from ge_core.adapters.gcp_batch_runner import _launch_record
+
+    typed = SimpleNamespace(job_id=uuid4(), phase=BatchPhase.AGENT)
+    for harness, expected in ((private, False), (public, True)):
+        request = harness.runner._job_request(uuid4(), BatchPhase.AGENT, **asks)  # type: ignore[arg-type]
+        assert _launch_record(typed, request, 0).external_ip is expected  # type: ignore[arg-type]
 
 
 def _version_1(external_ref: str | None) -> dict[str, object]:

@@ -144,6 +144,9 @@ async def _attempts(
 
 def _shape(row: ComputeUsageAttempt) -> AttemptShape:
     """What *row* ran on, as the pricing rules read it."""
+    # Review note: no `external_ip`, so an attempt priced late is estimated without its
+    # address (ADR-0019). Nobody is charged for one (its charge rate stays NULL), and
+    # none of the 44 launches since rates shipped was priced late (2026-12-08).
     return AttemptShape(
         lane=row.lane,
         machine_type=row.machine_type,

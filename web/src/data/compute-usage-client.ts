@@ -320,17 +320,17 @@ export interface UsageAttempt {
   readonly parts: readonly UsagePart[];
 }
 
-/** One part an attempt ran on (`gpu:<model>`, `cpu`, `memory`, `disk`, `other`). */
+/** One part an attempt ran on (`gpu:<model>`, `cpu`, `memory`, `disk`, `address`, `other`). */
 export interface UsagePart {
   readonly part: string;
   readonly billedCents: number | null;
   readonly allocatedCents: number | null;
 }
 
-/** A part as the page names it: "GPU · Nvidia L4", "CPU", "Memory", "Disk", "Other". */
+/** A part as the page names it: "GPU · Nvidia L4", "CPU", "Memory", "Disk", "Public address", "Other". */
 export function partLabel(part: string): string {
   if (part.startsWith("gpu:")) return `GPU · ${part.slice(4).replace(/ GPU$/, "")}`;
-  return { cpu: "CPU", memory: "Memory", disk: "Disk" }[part] ?? "Other";
+  return { cpu: "CPU", memory: "Memory", disk: "Disk", address: "Public address" }[part] ?? "Other";
 }
 
 export const ATTEMPT_SORTS = ["started", "estimate", "billed", "outcome"] as const;

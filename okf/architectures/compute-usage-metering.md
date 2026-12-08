@@ -130,7 +130,28 @@ RAM, boot disk, GPUs, Cloud Run CPU and memory) at the newest `compute_prices` r
 effect when it started (`rate_micros`), choosing by `PRICE_SOURCE_PRECEDENCE`
 (`catalog` before `bill_export` since 2026-12-04, STA-66: a `catalog` row (Google's list price) prices its
 part even when a `bill_export` row is newer, and `bill_export` rows price SKUs the list lacks); a part with no row leaves the attempt unpriced, never partly
-priced. `SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
+priced, except the public address (next paragraph).
+
+A Batch VM launched with a public address adds one more part, priced under `ADDRESS_SKU`
+("External IP Charge on a Standard VM", $0.005 an hour) or `SPOT_ADDRESS_SKU` ("External IP
+Charge on a Spot Preemptible VM", $0.0025). `GcpBatchSettings.external_ip` sets `external_ip` on a
+Batch trial's job request and `BatchPluginShape.external_ip` sets it on a plugin run; it reaches
+`AttemptShape` through `LaunchRecord` or `JobShape`, then `Launch` (STA-66). A Batch job is one task
+on one VM (`task_count=1`), so each attempt is charged one address for its whole run.
+
+The Catalog lists both SKUs for the region `global` (read 2026-12-08), so the address part carries
+`GLOBAL_REGION` and every other part keeps its shape's region. `_launch_rates` loads the `global`
+rows only for a launch with an address, and then keeps the newest row per SKU, source and region.
+`part_of` names the two SKUs `address`, so the daily sync and the bill export learn their prices.
+
+The address is the one optional part. With no price row the attempt is priced without it, and a
+missing core, RAM, disk or GPU price still leaves it unpriced. The estimate charges the list price
+from the first hour and does not pass on the Catalog's 744 free hours a month. Left out, each with
+its reason: Cloud Run lanes (no VM), review runners (platform cost class, not attempts),
+`usage_backfill` history (no record of an address), and `write_estimates` for attempts priced late
+(the attempt row has no address column).
+
+`SERVICE_MINIMUM_SECONDS` applies Compute Engine's 60-second minimum to any attempt that ran (`seconds > 0`), while `never_started` (0 s) stays 0 and Cloud Run bills exact seconds (`billable_seconds`, `estimate_from_rate`). `INSTANCE_SKU`, `ACCELERATOR_SKU` and `CLOUD_RUN_SKU` name those SKUs once,
 for the estimate and for deciding which SKUs' prices are worth learning.
 `FAMILY_SKU["a2"]` is `A2`, so an `a2-ultragpu-Ng` attempt prices `A2 Instance Core`, `A2 Instance Ram` and, through `GPU_SKU`, `Nvidia Tesla A100 80GB GPU`, and an `a2-highgpu-Ng` attempt prices the same core and RAM SKUs with `Nvidia Tesla A100 GPU`. `machine_shape` reads both from `gpus._NAMED_SIZES`: 12 vCPUs per GPU, with 170 GiB (`a2-ultragpu`) or 85 GiB (`a2-highgpu`) per GPU. A prefix the bill does not use leaves the attempt unpriced. The 2026-10-18 probe names n1 and g2 only.
 
@@ -284,10 +305,13 @@ shapes priced late, `write_estimates`; append-only estimate rows written before 
 Compute Engine minimum landed are kept as written), bills run-compute lines to
 their exact `batch-job-id` attempt (or splits a label-only line by tracked seconds),
 and splits each day's run-compute pool per service, part by part. `pricing.part_of` names
-each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk` or `other`. A
-part's dollars go to the attempts that used it, weighted by GPU-seconds of that model or by
-vCPU-, GiB- or disk-GiB-seconds. A part no attempt used, and `other`, are split by seconds
-weighted by machine size. Each allocated row records its part, and a billed row takes its
+each bill line's part from its SKU: `gpu:<model>`, `cpu`, `memory`, `disk`, `address` (page label
+"Public address") or `other`. `gcpbatch.external_ip` is one switch for every VM, so `part_uses`
+gives each VM attempt one address and an address line splits by seconds alone, whatever the
+machine size; a Cloud Run execution holds none. A part's dollars go to the attempts that used it,
+weighted by GPU-seconds of that model or by vCPU-, GiB- or disk-GiB-seconds. A part no attempt
+used, and `other`, are split by seconds weighted by machine size. Open months' splits are
+rewritten on the next daily pass and closed months are not. Each allocated row records its part, and a billed row takes its
 part from its bill line. The page lists each attempt's billed and allocated amounts by part
 and each person's GPU dollars, so a GPU charge is shown as GPU (principal, Q12, 2026-10-18). Cloud Run executions are never billed per run; they carry an
 estimate and an allocated share. Since the daily pool is split only across executions

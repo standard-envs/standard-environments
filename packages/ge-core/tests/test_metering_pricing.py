@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
@@ -321,7 +322,7 @@ def test_a100_80gb_offering_names_the_priced_sku() -> None:
 
 
 def test_an_attempt_uses_each_part_it_ran_on() -> None:
-    """Per second: its vCPUs, GiB of RAM, boot disk GiB and GPUs by model."""
+    """Per second: its vCPUs, GiB of RAM, disk GiB, GPUs by model and one address."""
     from ge_core.metering.pricing import part_uses
 
     shape = _batch(machine_type="g2-standard-4", gpu_type="L4", gpu_count=1)
@@ -329,8 +330,20 @@ def test_an_attempt_uses_each_part_it_ran_on() -> None:
         "cpu": Decimal(4),
         "memory": Decimal(16),
         "disk": Decimal(50),
+        "address": Decimal(1),
         "gpu:Nvidia L4 GPU": Decimal(1),
     }
+
+
+def test_a_vm_uses_one_address_whatever_its_size_and_cloud_run_none() -> None:
+    """A small and a large VM each hold one address; Cloud Run executions hold none."""
+    from ge_core.metering.pricing import part_uses
+
+    small = part_uses(_batch())
+    large = part_uses(_batch(vcpus=Decimal(32), memory_mib=131072))
+    cloud_run = part_uses(_batch(lane="cloudrun", machine_type=None))
+    assert small["address"] == large["address"] == Decimal(1)
+    assert "address" not in cloud_run
 
 
 def test_compute_engine_minimum_bills_60s_and_matches_rate_micros() -> None:
@@ -526,3 +539,96 @@ def test_price_source_precedence_prefers_catalog_and_falls_back_to_bill_export()
         _batch(boot_disk_gib=None, gpu_type="L4", gpu_count=1), rows, dec
     )
     assert with_unseen_gpu == Decimal("11120")
+
+
+ADDRESS_ROW = _row("External IP Charge on a Standard VM", "hour", "0.005", "global")
+SPOT_ADDRESS_ROW = _row(
+    "External IP Charge on a Spot Preemptible VM", "hour", "0.0025", "global"
+)
+SPOT_PRICES = [
+    _row("Spot Preemptible N2 Instance Core running in Americas", "hour", "0.01"),
+    _row(
+        "Spot Preemptible N2 Instance Ram running in Americas",
+        "gibibyte hour",
+        "0.001",
+    ),
+]
+
+
+def test_a_public_address_adds_its_hourly_price_to_the_rate() -> None:
+    """A VM launched with an address costs $0.005 an hour more; one without does not."""
+    from ge_core.metering.pricing import rate_micros
+
+    plain = _batch(boot_disk_gib=None)
+    held = _batch(boot_disk_gib=None, external_ip=True)
+    base = rate_micros(plain, PRICES, OCT)
+    with_address = rate_micros(held, [*PRICES, ADDRESS_ROW], OCT)
+    assert base is not None and with_address is not None
+    assert abs(with_address - base - Decimal(5000) / 3600) < Decimal("1e-20")
+    assert rate_micros(plain, [*PRICES, ADDRESS_ROW], OCT) == base
+
+
+def test_a_spot_vm_takes_the_spot_address_price() -> None:
+    """A Spot VM pays the Spot SKU's $0.0025 an hour, never the standard $0.005."""
+    from ge_core.metering.pricing import rate_micros
+
+    spot = _batch(provisioning_model="SPOT", boot_disk_gib=None, external_ip=True)
+    unaddressed = _batch(provisioning_model="SPOT", boot_disk_gib=None)
+    base = rate_micros(unaddressed, SPOT_PRICES, OCT)
+    both = rate_micros(spot, [*SPOT_PRICES, ADDRESS_ROW, SPOT_ADDRESS_ROW], OCT)
+    only_standard = rate_micros(spot, [*SPOT_PRICES, ADDRESS_ROW], OCT)
+    assert base is not None and both is not None
+    assert abs(both - base - Decimal(2500) / 3600) < Decimal("1e-20")
+    assert only_standard == base
+
+
+def test_a_missing_address_price_leaves_the_run_priced() -> None:
+    """The address is the one optional part: with no row the run prices without it."""
+    held = estimate(_batch(external_ip=True), Decimal(3600), PRICES, OCT)
+    plain = estimate(_batch(), Decimal(3600), PRICES, OCT)
+    assert held is not None and plain is not None
+    assert held == plain
+
+
+def test_a_missing_price_for_any_other_part_leaves_the_run_unpriced() -> None:
+    """Cores, RAM, disk and GPU stay required, address row or not."""
+    shape = _batch(external_ip=True, gpu_type="L4", gpu_count=1)
+    rows = [
+        *PRICES,
+        _row("Nvidia L4 GPU running in Americas", "hour", "0.56"),
+        ADDRESS_ROW,
+    ]
+    assert estimate(shape, Decimal(3600), rows, OCT) is not None
+    for part in ("N2 Instance Core", "N2 Instance Ram", "Balanced PD", "Nvidia L4"):
+        kept = [row for row in rows if not row.sku.startswith(part)]
+        assert estimate(shape, Decimal(3600), kept, OCT) is None, part
+
+
+def test_a_global_row_prices_only_the_address() -> None:
+    """A `global` row prices the public address and never a core, RAM, disk or GPU."""
+    shape = _batch(external_ip=True, gpu_type="L4", gpu_count=1)
+    rows = [
+        *PRICES,
+        _row("Nvidia L4 GPU running in Americas", "hour", "0.56"),
+        ADDRESS_ROW,
+    ]
+    for part in ("N2 Instance Core", "N2 Instance Ram", "Balanced PD", "Nvidia L4"):
+        moved = [
+            replace(row, region="global") if row.sku.startswith(part) else row
+            for row in rows
+        ]
+        assert estimate(shape, Decimal(3600), moved, OCT) is None, part
+
+
+def test_the_address_skus_are_learned_and_named_as_a_part() -> None:
+    """The sync and the bill learn the address SKUs, which name the part `address`."""
+    from ge_core.metering.pricing import _parts, part_of, prices_sku
+
+    for sku in (ADDRESS_ROW.sku, SPOT_ADDRESS_ROW.sku):
+        assert part_of(sku) == "address"
+        assert prices_sku(sku)
+    for model in ("STANDARD", "SPOT"):
+        parts = _parts(_batch(provisioning_model=model, external_ip=True)) or []
+        assert prices_sku(parts[-1].sku)
+        assert part_of(parts[-1].sku) == "address"
+    assert not any(part_of(part.sku) == "address" for part in _parts(_batch()) or [])

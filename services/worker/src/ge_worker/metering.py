@@ -47,6 +47,7 @@ from ge_core.metering.payer import (
 )
 from ge_core.metering.pricing import (
     CLOUD_RUN_LANE,
+    GLOBAL_REGION,
     AttemptShape,
     PriceRow,
     estimate_from_rate,
@@ -95,6 +96,7 @@ class Launch:
     source: UsageSource = UsageSource.LIVE
     approximations: tuple[str, ...] = ()
     organization_id: str | None = None
+    external_ip: bool = False
 
 
 async def _launch_rates(
@@ -104,17 +106,22 @@ async def _launch_rates(
     if not has_priced_parts(shape):
         return None, None
     on = started_at.astimezone(BILL_DAY).date()
+    regions = [shape.region]
+    newest_per: list[Any] = [ComputePrice.sku, ComputePrice.source]
+    if shape.external_ip:
+        # An address is priced globally; each region keeps its own row of a SKU.
+        regions.append(GLOBAL_REGION)
+        newest_per.append(ComputePrice.region)
     rows = list(
         await session.scalars(
             sa.select(ComputePrice)
-            .distinct(ComputePrice.sku, ComputePrice.source)
+            .distinct(*newest_per)
             .where(
-                ComputePrice.region.is_not_distinct_from(shape.region),
+                sa.or_(*(ComputePrice.region.is_not_distinct_from(r) for r in regions)),
                 ComputePrice.effective_from <= on,
             )
             .order_by(
-                ComputePrice.sku,
-                ComputePrice.source,
+                *newest_per,
                 ComputePrice.effective_from.desc(),
                 ComputePrice.recorded_at.desc(),
                 ComputePrice.price_id.desc(),
@@ -270,6 +277,7 @@ async def record_launch(session: AsyncSession, launch: Launch) -> None:
         boot_disk_gib=launch.boot_disk_gib,
         gpu_type=gpu_type,
         gpu_count=gpu_count,
+        external_ip=launch.external_ip,
     )
     cost_rate, charge_rate = await _launch_rates(
         session, attempt_shape, launch.started_at
@@ -574,6 +582,7 @@ class JobUsageMeter:
                     boot_disk_gib=record.boot_disk_gib,
                     gpu_type=record.gpu_type,
                     gpu_count=record.gpu_count,
+                    external_ip=record.external_ip,
                     started_at=self._clock(),
                 ),
             )
@@ -823,6 +832,7 @@ def cloud_run_recorder(
                         vcpus=shape.vcpus,
                         memory_mib=shape.memory_mib,
                         boot_disk_gib=shape.boot_disk_gib,
+                        external_ip=shape.external_ip,
                         started_at=clock(),
                     ),
                 )

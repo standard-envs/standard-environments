@@ -281,6 +281,8 @@ class LaunchRecord(BaseModel):
     boot_disk_gib: int | None = None
     gpu_type: str | None = None
     gpu_count: int = 0
+    #: The VM is created with a public address, which Google prices by the hour.
+    external_ip: bool = False
 
 
 class PhaseEnding(BaseModel):

@@ -49,6 +49,11 @@ ACCELERATOR_SKU = "{gpu} running in"
 #: A GPU on a Spot VM is its own SKU, named this way rather than with `SPOT_PREFIX`.
 SPOT_ACCELERATOR_SKU = "{gpu} attached to Spot Preemptible VMs running in"
 CLOUD_RUN_SKU = "Jobs {part} in "
+#: A VM's public address is billed by the hour under one SKU each for Standard and Spot,
+#: which the Catalog lists for the region `global` rather than per region.
+ADDRESS_SKU = "External IP Charge on a Standard VM"
+SPOT_ADDRESS_SKU = "External IP Charge on a Spot Preemptible VM"
+GLOBAL_REGION = "global"
 #: The lane Cloud Run job executions are recorded under.
 CLOUD_RUN_LANE = "cloudrun"
 #: The bill service each metered lane's machines are billed under.
@@ -62,7 +67,8 @@ SERVICE_MINIMUM_SECONDS: dict[str, Decimal] = {
 MICROS_PER_DOLLAR = Decimal(1_000_000)
 MICROS_PER_CENT = 10_000
 #: The parts a bill line charges for; a GPU part names its model (`gpu:<SKU name>`).
-CPU_PART, MEMORY_PART, DISK_PART, OTHER_PART = "cpu", "memory", "disk", "other"
+CPU_PART, MEMORY_PART, DISK_PART = "cpu", "memory", "disk"
+ADDRESS_PART, OTHER_PART = "address", "other"
 GPU_PART = "gpu:{model}"
 #: Compute Engine bills a GiB-month as 730 hours.
 _SECONDS_PER = {"second": 1, "hour": 3600, "month": 730 * 3600}
@@ -110,15 +116,20 @@ class AttemptShape:
     boot_disk_gib: int | None = None
     gpu_type: str | None = None
     gpu_count: int = 0
+    #: The VM was launched with a public address (a Batch VM only).
+    external_ip: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class _Part:
-    """One billable part: the SKU name it starts with and how much of it per second."""
+    """One billable part: the SKU name it starts with and how much of it per second.
+    `region` replaces the shape's; an `optional` part with no price row is left out."""
 
     sku: str
     amount: Decimal
     exact: bool = False
+    region: str | None = None
+    optional: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +166,9 @@ def same_price(learned: Decimal, held: Decimal) -> bool:
 
 def part_of(sku: str) -> str:
     """The part a bill line's *sku* charges for, from the SKU names `_parts` prices:
-    `gpu:<model>`, `cpu`, `memory`, `disk`, or `other` for anything else."""
+    `gpu:<model>`, `cpu`, `memory`, `disk`, `address`, or `other` for anything else."""
+    if sku.startswith((ADDRESS_SKU, SPOT_ADDRESS_SKU)):
+        return ADDRESS_PART
     for gpu in GPU_SKU.values():
         if sku.startswith(
             (ACCELERATOR_SKU.format(gpu=gpu), SPOT_ACCELERATOR_SKU.format(gpu=gpu))
@@ -186,12 +199,16 @@ def is_gpu_part(part: str | None) -> bool:
 
 def part_uses(shape: AttemptShape) -> dict[str, Decimal]:
     """How much of each part *shape* holds while it runs: vCPUs, GiB of RAM, boot disk
-    GiB and GPUs by model, keyed by the names `part_of` gives bill lines."""
+    GiB, GPUs by model and one address on a VM, keyed by the names `part_of` gives."""
     uses = {
         CPU_PART: shape.vcpus or Decimal(0),
         MEMORY_PART: Decimal(shape.memory_mib or 0) / 1024,
         DISK_PART: Decimal(shape.boot_disk_gib or 0),
     }
+    if shape.lane != CLOUD_RUN_LANE:
+        # `gcpbatch.external_ip` is one switch for every VM, so on a day Google bills
+        # addresses each VM attempt held one (a day the switch changes aside).
+        uses[ADDRESS_PART] = Decimal(1)
     if shape.gpu_count and shape.gpu_type:
         model = GPU_SKU.get(shape.gpu_type, shape.gpu_type)
         uses[GPU_PART.format(model=model)] = Decimal(shape.gpu_count)
@@ -229,18 +246,22 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
             return None
         template = SPOT_ACCELERATOR_SKU if spot else ACCELERATOR_SKU
         parts.append(_Part(template.format(gpu=gpu), Decimal(shape.gpu_count)))
+    if shape.external_ip:
+        address = SPOT_ADDRESS_SKU if spot else ADDRESS_SKU
+        parts.append(_Part(address, Decimal(1), region=GLOBAL_REGION, optional=True))
     return parts
 
 
 def _price_for(
     part: _Part, region: str | None, prices: Sequence[PriceRow], on: date
 ) -> PriceRow | None:
-    """Newest row for *part* in *region* in effect on *on*, preferring sources in
-    `PRICE_SOURCE_PRECEDENCE` order; a later-recorded row wins a same-day tie."""
+    """Newest row for *part* in its own region, else *region*, in effect on *on*,
+    preferring `PRICE_SOURCE_PRECEDENCE`; a later-recorded row wins a same-day tie."""
+    wanted = region if part.region is None else part.region
     matched = [
         (idx, row)
         for idx, row in enumerate(prices)
-        if row.region == region
+        if row.region == wanted
         and row.effective_from <= on
         and (row.sku == part.sku if part.exact else row.sku.startswith(part.sku))
         and (part.sku.startswith(SPOT_PREFIX) or not row.sku.startswith(SPOT_PREFIX))
@@ -298,6 +319,8 @@ def _rate_with_ids(
         row = _price_for(part, shape.region, rows, on)
         per = _seconds_per(row.unit) if row is not None else None
         if row is None or per is None:
+            if part.optional:
+                continue
             return None
         rate += (
             Fraction(part.amount)
@@ -333,7 +356,7 @@ def estimate(
     shape: AttemptShape, seconds: Decimal, prices: Iterable[PriceRow], on: date
 ) -> Estimate | None:
     """*shape* run for *seconds* at the prices in effect *on* its start; None when
-    any part is unpriced, so a partial number is never shown as the whole."""
+    any part but the optional address is unpriced, never a partial number."""
     found = _rate_with_ids(shape, prices, on)
     if found is None:
         return None

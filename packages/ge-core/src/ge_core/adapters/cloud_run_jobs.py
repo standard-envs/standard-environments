@@ -56,6 +56,8 @@ class JobShape:
     lane: str | None = None
     machine_type: str | None = None
     boot_disk_gib: int | None = None
+    #: A Batch plugin run's VM is created with a public address.
+    external_ip: bool = False
 
 
 #: Writes the usage record for an execution about to start and returns the attempt key

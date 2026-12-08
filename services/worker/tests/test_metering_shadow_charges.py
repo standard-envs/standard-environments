@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -9,6 +10,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import (
@@ -39,7 +41,7 @@ def _price_orm(
     sku: str,
     unit: str,
     price: str,
-    region: str = "us-east1",
+    region: str | None = "us-east1",
     source: PriceSource = PriceSource.BILL_EXPORT,
     *,
     effective_from: date = AUG,
@@ -134,6 +136,28 @@ class _FakeSession:
         compiled = stmt.compile(dialect=PG)
         return str(compiled), dict(compiled.params)
 
+    def _served_prices(self, sql: str, bound: dict[str, Any]) -> list[ComputePrice]:
+        """The price rows in effect in the regions *sql* names, the newest per DISTINCT
+        ON key, which Postgres makes ORDER BY lead with."""
+        on = bound.get("effective_from_1")
+        regions = [value for key, value in bound.items() if key.startswith("region_")]
+        if "region IS NOT DISTINCT FROM NULL" in sql:
+            regions.append(None)
+        rows = [
+            p
+            for p in self.prices
+            if (on is None or p.effective_from <= on)
+            and (not regions or p.region in regions)
+        ]
+        distinct = re.search(r"DISTINCT ON \(([^)]+)\)", sql)
+        if distinct is None:
+            return rows
+        assert f"ORDER BY {distinct[1]}, " in sql
+        names = [column.rsplit(".", 1)[1] for column in distinct[1].split(", ")]
+        rows.sort(key=lambda p: (p.effective_from, p.recorded_at))
+        newest = {tuple(getattr(p, name) for name in names): p for p in rows}
+        return list(newest.values())
+
     async def execute(
         self,
         stmt: Any,
@@ -200,9 +224,7 @@ class _FakeSession:
         self.selects.append(sql)
         self.select_params.append((sql, bound))
         if "FROM compute_prices" in sql:
-            on = bound.get("effective_from_1")
-            rows = [p for p in self.prices if on is None or p.effective_from <= on]
-            return _ScalarsResult(rows)
+            return _ScalarsResult(self._served_prices(sql, bound))
         if "FROM compute_month_closes" in sql:
             return _ScalarsResult(self.closed_months)
         if "FROM job_submissions" in sql:
@@ -290,6 +312,63 @@ async def test_record_launch_stores_fixed_cost_and_charge_rates() -> None:
     # 4 * $0.36/h = 400 µ$/s; 16 * $0.036/h = 160 µ$/s; total = 560 µ$/s; 2x = 1120.
     assert params["cost_micros_per_second"] == Decimal("560")
     assert params["charge_micros_per_second"] == Decimal("1120")
+
+
+async def test_record_launch_fixes_a_public_address_into_both_rates() -> None:
+    """An address adds its global price, $0.005/h, to the cost and the charge."""
+    markup = ComputeMarkup(
+        markup_id=uuid4(), multiplier=Decimal("2.0"), effective_from=AUG
+    )
+    address = _price_orm(
+        "External IP Charge on a Standard VM",
+        "hour",
+        "0.005",
+        "global",
+        PriceSource.CATALOG,
+    )
+    session = _FakeSession(prices=[*BASE_PRICES, address], markup=markup)
+    await record_launch(session, _batch_launch(external_ip=True))  # type: ignore[arg-type]
+    await record_launch(session, _batch_launch(attempt_key="ge-job-plain"))  # type: ignore[arg-type]
+
+    (_, _, held), (_, _, plain) = session.inserts
+    assert abs(held["cost_micros_per_second"] - Decimal(560) - Decimal(5000) / 3600) < (
+        Decimal("1e-20")
+    )
+    assert held["charge_micros_per_second"] == held["cost_micros_per_second"] * 2
+    assert plain["cost_micros_per_second"] == Decimal("560")
+
+
+@pytest.mark.parametrize("region", ["us-east1", None])
+async def test_record_launch_keeps_each_regions_price_of_one_sku(
+    region: str | None,
+) -> None:
+    """With an address, neither region's newer price of a SKU replaces the other's."""
+    core, address = (
+        "N2 Instance Core running in Americas",
+        "External IP Charge on a Standard VM",
+    )
+    sept = date(2026, 9, 1)
+    prices = [
+        _price_orm(core, "hour", "0.36", region),
+        _price_orm(
+            "N2 Instance Ram running in Americas", "gibibyte hour", "0.036", region
+        ),
+        _price_orm(address, "hour", "0.005", "global"),
+        _price_orm(core, "hour", "99", "global", effective_from=sept),
+        _price_orm(address, "hour", "99", region, effective_from=sept),
+    ]
+    session = _FakeSession(prices=prices)
+    await record_launch(session, _batch_launch(region=region, external_ip=True))  # type: ignore[arg-type]
+    await record_launch(
+        session,  # type: ignore[arg-type]
+        _batch_launch(region=region, attempt_key="ge-job-plain"),
+    )
+
+    (_, _, held), (_, _, plain) = session.inserts
+    assert abs(held["cost_micros_per_second"] - Decimal(560) - Decimal(5000) / 3600) < (
+        Decimal("1e-20")
+    )
+    assert plain["cost_micros_per_second"] == Decimal("560")
 
 
 async def test_record_launch_skips_existing_key_and_uses_distinct_on_sku() -> None:
