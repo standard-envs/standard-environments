@@ -645,3 +645,130 @@ async def test_a_start_that_fails_after_reserving_deletes_its_campaign(
         await begin(session, starting)
     assert session.log[-3:] == ["rollback", ("delete", "Campaign"), "commit"]
     assert starting.campaign_id in bound(session.asked[("delete", "Campaign")][0])
+
+
+async def test_community_start_pins_members_before_claiming_their_total(
+    starting: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Community edit between initial count and pin uses the pinned task total."""
+    benchmark = uuid4()
+    session = Reads({})
+
+    async def hold(session: Reads, join: campaigns._Join) -> None:
+        """Record the campaign hold before its member pin."""
+        assert join.campaign_id == starting.campaign_id
+        session.log.append("hold")
+
+    async def pin(session: Reads, campaign_id: UUID, benchmark_id: UUID) -> int:
+        """The member pin is now seventeen tasks, not the earlier count of twenty."""
+        assert campaign_id == starting.campaign_id and benchmark_id == benchmark
+        session.log.append("pin")
+        return 17
+
+    async def prime() -> None:
+        """The primer leaves the chosen round unchanged."""
+
+    monkeypatch.setattr(campaigns, "_hold_open", hold)
+    monkeypatch.setattr(campaigns, "_pin", pin)
+    body = CampaignStartRequest(
+        from_ordinal=0,
+        to_ordinal=4,
+        idempotency_key="start-community",
+        run=launch(model_effort="high"),
+        custom_benchmark_id=benchmark,
+    )
+
+    assert (
+        await campaigns.start_campaign(
+            session,
+            OWNER,
+            body,
+            harness_versions_enabled=True,
+            launch=unlaunched,
+            prime=prime,
+        )
+        == "joined"
+    )
+
+    assert session.log[:3] == ["reserve", "hold", "pin"]
+    (claim,) = starting.claims
+    assert claim.task_total == 17
+    assert claim.source.custom_benchmark_id == benchmark
+    (update,) = (
+        statement
+        for statement in session.asked[("update", "Campaign")]
+        if "task_total" in statement.compile().params
+    )
+    assert update.compile().params["task_total"] == 17
+    assert starting.campaign_id in bound(update)
+
+
+async def test_join_recounts_restored_own_tiles_before_outside_adoption(
+    joining: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restored own-group tile is recounted and committed before outside adoption."""
+    here = joined()
+    session = Reads({LIVE: [here]})
+
+    async def hold(session: Reads, ids: set[UUID]) -> None:
+        """Record a hold of the joining campaign."""
+        assert ids == {here.campaign_id}
+        session.log.append("hold")
+
+    async def restore(session: Reads, _now: Any, ids: set[UUID]) -> set[UUID]:
+        """An own group finished a returned tile in this campaign."""
+        assert ids == {here.campaign_id}
+        session.log.append("restore")
+        return {here.campaign_id}
+
+    async def recount(session: Reads, ids: set[UUID]) -> None:
+        """Record recount of the restored campaign."""
+        assert ids == {here.campaign_id}
+        session.log.append("recount")
+
+    async def adopt(session: Reads, ids: set[UUID]) -> set[UUID]:
+        """No outside score after the restore."""
+        assert ids == {here.campaign_id}
+        session.log.append("adopt")
+        return set()
+
+    async def claim(session: Reads, join: campaigns._Join, *_: Any) -> tuple[str, None]:
+        """Claim the requested campaign without launching."""
+        assert join.campaign_id == here.campaign_id
+        session.log.append("claim")
+        return "joined", None
+
+    async def stored(*_: Any, **__: Any) -> None:
+        """Skip unrelated viewer stores and projection work."""
+
+    for name, seam in {
+        "hold_campaigns": hold,
+        "readopt_open_returned": restore,
+        "recount_campaigns": recount,
+        "adopt_scored": adopt,
+        "_claim_launch_bind": claim,
+        "store_starter_may_end": stored,
+        "store_campaign_viewer": stored,
+    }.items():
+        monkeypatch.setattr(campaigns, name, seam)
+    monkeypatch.setattr(score_projection, "project_before_locks", stored)
+    body = CampaignJoinRequest(
+        from_ordinal=0, to_ordinal=4, idempotency_key="join-restore", run=launch()
+    )
+
+    assert (
+        await campaigns.join_campaign(
+            session, OWNER, here.campaign_id, body, launch=unlaunched
+        )
+        == "joined"
+    )
+
+    begin = session.log.index("hold")
+    assert session.log[begin : begin + 6] == [
+        "hold",
+        "restore",
+        "recount",
+        "commit",
+        "adopt",
+        "claim",
+    ]
