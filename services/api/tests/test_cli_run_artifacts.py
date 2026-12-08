@@ -2823,6 +2823,8 @@ def test_completed_grade_admits_an_agent_error_as_harbor_counts(
 
 
 def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
+    """Typed calls counted from a regular trajectory are refused at binding once a
+    symlink to the same bytes replaces it; the inventory itself reads no symlink."""
     from ge_api.services.cli_run_import import (
         CliRunImportConflict,
         _validate_typed_call_source,
@@ -2840,11 +2842,15 @@ def test_admin_typed_call_binding_rejects_same_byte_symlink(tmp_path):
     result_path.write_text(json.dumps(payload))
     agent = jobs / ref / "task-a__trial/agent"
     agent.mkdir(exist_ok=True)
-    target = tmp_path / "trajectory.json"
-    target.write_text('{"steps":[{"source":"agent","model_name":"model"}]}')
-    (agent / "trajectory.json").symlink_to(target)
+    body = '{"steps":[{"source":"agent","model_name":"model"}]}'
+    trajectory = agent / "trajectory.json"
+    trajectory.write_text(body)
     artifact = _publication_inventory(catalog, jobs).datasets[0].trials[0]
     assert artifact.trial_candidate.evidence.agent_model_calls == 1
+    target = tmp_path / "trajectory.json"
+    target.write_text(body)
+    trajectory.unlink()
+    trajectory.symlink_to(target)
     with pytest.raises(CliRunImportConflict, match="typed model-call evidence changed"):
         _validate_typed_call_source(artifact)
 
