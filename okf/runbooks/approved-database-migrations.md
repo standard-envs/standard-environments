@@ -314,8 +314,9 @@ and ordinary exception-handler/else branches, then retains all possible definiti
 the join; a try body can reach its handlers, and except-star handlers can coexecute. The scanner
 checks shadowing for every trusted container builtin; structural pattern captures are local bindings.
 An `sa.text` clause is mutable, so its SQL resolves only inline at a checked call or through a
-name whose every load in the file is a positional argument of a checked call on `op`,
-`op.get_bind()` or a name bound only to `op.get_bind()` (each used only as `name.attr`); a list,
+name whose every load in the file is the statement argument (first positional or
+`statement=`) of a checked call on `op`, `op.get_bind()` or a name bound only to
+`op.get_bind()` (each used only as `name.attr`); a list,
 tuple or dict holding a clause never resolves, so executing its elements needs the marker.
 A namespace dictionary (`globals()`, `vars(...)`, `sys.modules`, a module's `__dict__`) passed
 to a call counts as exposed in every form except `.keys()`, including `.get(...)`.

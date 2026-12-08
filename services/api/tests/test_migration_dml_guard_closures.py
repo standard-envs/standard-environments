@@ -313,6 +313,11 @@ _CLAUSE_SINK_ONLY_CASES = [
         "    op.get_bind().execute(s)\n",
     ),
     (
+        "statement_keyword_receiver",
+        'def upgrade():\n    s = sa.text("CREATE INDEX i ON t (x)")\n'
+        "    op.get_bind().execute(statement=s)\n",
+    ),
+    (
         "bound_connection_receiver",
         "def upgrade():\n"
         "    bind = op.get_bind()\n"

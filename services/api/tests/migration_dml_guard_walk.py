@@ -897,10 +897,10 @@ def _db_handle_names(tree: ast.AST) -> frozenset[str]:
 
 
 def sink_only_names(tree: ast.AST) -> frozenset[str]:
-    """Return names whose every load is a positional argument of a DB-handle sink."""
+    """Return names whose every load is the statement argument of a DB-handle sink."""
     handles = _db_handle_names(tree)
     sink_args = {
-        id(arg)
+        id(_sql.execute_sql_arg(node))
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
@@ -909,7 +909,6 @@ def sink_only_names(tree: ast.AST) -> frozenset[str]:
             (isinstance(node.func.value, ast.Name) and node.func.value.id in handles)
             or ("op" in handles and _is_get_bind(node.func.value))
         )
-        for arg in node.args
     }
     ok: set[str] = set()
     other: set[str] = set()

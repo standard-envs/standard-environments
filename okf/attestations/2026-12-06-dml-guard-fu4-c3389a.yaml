@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the static guard paragraph (Release sequence section, DML guard sentences) against eval_sql_expr/name_sql in migration_dml_guard_sql.py, sink_only_names/_db_handle_names in migration_dml_guard_walk.py and arg_exposes_dict in migration_dml_guard_patch.py, with the 15 red-first cases and a 488-file corpus verdict diff; other runbook sections not reread."
   details: "Element-escape sentences replaced: an sa.text clause resolves only inline or through a name used solely as a positional argument of a checked call on op, op.get_bind() or a name bound only to it; containers holding clauses never resolve; namespace-dict .get passed to a call now counts as exposed."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/dml-guard-fu4"
+  at: "2026-12-08T08:21:52.124373Z"
+  kind: reread
+  status: pass
+  method: "Reread the guard paragraph on mutable sa.text clauses against sink_only_names and execute_sql_arg in the guard modules; other runbook sections not reread."
+  details: "A clause name resolves when every load is the statement argument, first positional or statement=, of a checked call; a later positional argument no longer counts."
