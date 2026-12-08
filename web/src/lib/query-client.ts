@@ -7,8 +7,9 @@ export function refusedAccess(error: unknown): boolean {
   return (error as { status?: unknown } | null)?.status === 403;
 }
 
-// Review finding (add the review reader and its documents) shown invalid: they open only to benchmark Edit or the
-// group's submitter, who need no organization to read them, and dropping an open review's rows loses its typed notes.
+// Review finding (add the review reader and its documents) shown invalid: only someone who has or had benchmark Edit,
+// or submitted the group, can hold one open. A lost organization leaves on screen what they had already opened, their
+// next read closes it, and dropping an open review's rows loses its typed notes.
 /** The first part of every key a run, its trials or its group is cached under. */
 export const RUN_ROOTS: readonly unknown[] = [
   "job", "job-logs", "runs", "trial", "prepared-display", "human-review-trial", "indexed-observability", "observability-traces",

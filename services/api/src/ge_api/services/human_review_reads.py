@@ -8,7 +8,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial, TrialReward
+from ge_api.db.tables import Task, Trial, TrialReward
 from ge_api.db.tables.human_reviews import (
     HumanReviewCandidate,
     HumanReviewCollection,
@@ -27,7 +27,6 @@ from ge_api.services.human_review_access import (
     _authorize,
     _blind_coverage,
     _collection,
-    _intended,
     _inventory,
     _open_coverage,
     _open_rows,
@@ -43,6 +42,7 @@ from ge_api.services.human_review_access import (
 )
 from ge_api.services.human_review_results import graded_runs
 from ge_api.services.run_group_membership import group_job_membership
+from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
 
 
@@ -82,7 +82,7 @@ async def read_human_review(
             group_id=group_id,
             task_id=task_id,
             state=_waiting_state(rows),
-            intended_count=_intended(rows),
+            intended_count=len(rows),
             eligible_count=0,
             unavailable_count=0,
             can_review=writable,
@@ -297,6 +297,12 @@ async def export_human_review(
         .where(HumanReviewDecision.presentation_id == current.presentation_id)
         .order_by(HumanReviewDecision.revision)
     )
+    # The contract is the newest launch's, whose version may be closed to this reader.
+    contract_open = await session.scalar(
+        sa.select(Task.task_id).where(
+            Task.task_id == collection.task_id, visible_to(principal)
+        )
+    )
     return dict(
         version=1,
         reviewer_id=principal.user_id,
@@ -304,9 +310,9 @@ async def export_human_review(
         task_org=collection.task_org,
         task_name=collection.task_name,
         renderer_policy_version=collection.renderer_policy_version,
-        task_digest=collection.task_digest,
-        contract_snapshot=collection.contract_snapshot,
-        contract_digest=collection.contract_digest,
+        task_digest=collection.task_digest if contract_open else None,
+        contract_snapshot=collection.contract_snapshot if contract_open else None,
+        contract_digest=collection.contract_digest if contract_open else None,
         membership_digest=collection.membership_digest,
         machine_measures=machine_measures,
         coverage=await _open_coverage(session, principal, collection.coverage, samples),

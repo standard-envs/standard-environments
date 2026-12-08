@@ -166,3 +166,10 @@
   status: pass
   method: "Read the trial header paragraph's first sentence against loadError in trial-review.tsx, useTrialAssociation's key and dropRefusedRows in query-client.ts. The rest was not re-read."
   details: "A 403 or 404 ends the trial page on its load failure; any other failed re-read keeps it."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-65-organization-runs"
+  at: "2026-12-08T15:21:03.499095Z"
+  kind: reread
+  status: pass
+  method: "Read the edited export sentence and Readiness paragraph against export_human_review and read_human_review in human_review_reads.py, _open_slots, _open_rows and _open_coverage in human_review_access.py, and _round_fields in human_review_preparation.py, with tests that fail without the change. The rest was not re-read."
+  details: "A review counts a slot only when the reader can open its current run; an export leaves out a contract from a version closed to its reader."

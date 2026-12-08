@@ -68,18 +68,21 @@ class _Session:
         self._get = get
         self._get_read = False
         self.added = []
+        self.asked = []
         OPENED.append(self)
 
     async def execute(self, _statement):
         """Answer the next scripted query."""
         return _Result(self._executes.pop(0))
 
-    async def scalar(self, _statement):
-        """Answer the next scripted single-row lookup."""
+    async def scalar(self, statement):
+        """Answer the next scripted single-row lookup, and keep what it asked."""
+        self.asked.append(statement)
         return self._scalar.pop(0)
 
-    async def scalars(self, _statement):
-        """Answer the next scripted list lookup."""
+    async def scalars(self, statement):
+        """Answer the next scripted list lookup, and keep what it asked."""
+        self.asked.append(statement)
         return self._scalars.pop(0)
 
     async def get(self, _model, _key):
