@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import type { HarnessVersions } from "@/contracts";
 import { refreshHarnessReleases } from "@/data/client";
@@ -8,6 +8,18 @@ import { refreshHarnessReleases } from "@/data/client";
 const requiredVersionHint = {
   comparison: "Enter a cataloged release for this comparison card.",
 };
+
+/** Reread every card for this harness after a refresh or an explicit retry. */
+function rereadHarness(client: QueryClient, devUserId: string, harness: string) {
+  return client.invalidateQueries({ queryKey: ["agents", devUserId, "models", harness] });
+}
+
+/** Retry a failed card read without changing its version. */
+function RetryHarness({ harness, devUserId }: { harness: string; devUserId: string }) {
+  const client = useQueryClient();
+  return <button type="button" className="rounded-sm border border-accent px-2 py-1 text-xs text-accent"
+    onClick={() => void rereadHarness(client, devUserId, harness)}>Try again</button>;
+}
 
 /** Refresh this card even when the fetched release list did not change. */
 function RefreshHarness({ harness, devUserId }: { harness: string; devUserId: string }) {
@@ -21,7 +33,7 @@ function RefreshHarness({ harness, devUserId }: { harness: string; devUserId: st
         setRefreshError(null);
         try {
           await refreshHarnessReleases(harness);
-          await queryClient.invalidateQueries({ queryKey: ["agents", devUserId, "models", harness] });
+          await rereadHarness(queryClient, devUserId, harness);
         } catch (error) {
           setRefreshError(error instanceof Error ? error.message : "Refresh failed");
         } finally {
@@ -38,6 +50,7 @@ export function HarnessVersionPicker({
   versions,
   value,
   error,
+  retryable = false,
   pinRequiredFor,
   onChange,
   admin = false,
@@ -48,6 +61,7 @@ export function HarnessVersionPicker({
   versions: HarnessVersions;
   value: string | undefined;
   error?: string;
+  retryable?: boolean;
   pinRequiredFor?: keyof typeof requiredVersionHint;
   onChange: (version: string | undefined) => void;
   admin?: boolean;
@@ -127,6 +141,7 @@ export function HarnessVersionPicker({
           {error}
         </span>
       ) : null}
+      {retryable && !disabled && devUserId ? <RetryHarness harness={harness} devUserId={devUserId} /> : null}
       {admin && devUserId ? <RefreshHarness harness={harness} devUserId={devUserId} /> : null}
       {synced ? (
         <span className="font-mono text-[10px] text-faint">

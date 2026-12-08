@@ -808,7 +808,7 @@ def test_run_setup_explains_comparisons_without_live_releases():
     assert "select the same harness again" in text
     assert "Each comparison card needs a cataloged release" in text
     assert (
-        "If its release source is unavailable, try the version again in the same field"
+        "If its release source is unavailable, select Try again beside the version"
         in text
     )
 

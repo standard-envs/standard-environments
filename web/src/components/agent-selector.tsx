@@ -1610,6 +1610,7 @@ export function AgentSelector({
                   error={versionFallback && rowError
                     ? rowError.message
                     : harnessVersionError?.index === index ? harnessVersionError.message : undefined}
+                  retryable={Boolean(versionFallback && rowError instanceof ApiRequestError && rowError.status === 503)}
                   onChange={(version) =>
                     emitTargets(
                       targets.map((item, itemIndex) =>
