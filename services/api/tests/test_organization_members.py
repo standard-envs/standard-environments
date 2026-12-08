@@ -46,6 +46,9 @@ class _Books:
         """Start from *members*, each a user id and role."""
         self.kind = kind
         self.members: dict[str, OrganizationRole] = members
+        self.invited: set[str] = set()
+        #: Who is accepting their invitation, ahead of the next lock on it.
+        self.joining: dict[str, OrganizationRole] = {}
         self.row = asyncio.Lock()
 
 
@@ -58,6 +61,7 @@ class _Transaction:
         """Open on *books* holding no lock."""
         self.books = books
         self.writes: list[tuple[str, OrganizationRole | None]] = []
+        self.withdraws = False
         self.holds_row = False
 
     async def scalar(self, statement: Any) -> Any:
@@ -72,14 +76,26 @@ class _Transaction:
                 return self.books.kind
             case "role":
                 return self.books.members.get(params["user_id_1"])
-        return any(
-            role is OWNER and user != params["user_id_1"]
+        others = [
+            role
             for user, role in self.books.members.items()
-        )
+            if user != params["user_id_1"]
+        ]
+        return OWNER in others if "role_1" in params else bool(others)
 
     async def execute(self, statement: Any) -> None:
-        """Hold one member's new role, or their removal, until commit."""
+        """Hold a write until commit, or lock the invitations once a join is done."""
         await asyncio.sleep(0)
+        if isinstance(statement, sa.Select):
+            locks = statement._for_update_arg is not None
+            (read,) = statement.column_descriptions
+            if locks and read["entity"] is OrganizationInvitation:
+                self.books.members |= self.books.joining
+                self.books.invited -= set(self.books.joining)
+            return
+        if statement.entity_description["entity"] is OrganizationInvitation:
+            self.withdraws = True
+            return
         params = statement.compile(dialect=postgresql.dialect()).params
         self.writes.append((params["user_id_1"], params.get("role")))
 
@@ -90,6 +106,8 @@ class _Transaction:
                 self.books.members.pop(user, None)
             else:
                 self.books.members[user] = role
+        if commit and self.withdraws:
+            self.books.invited.clear()
         if self.holds_row:
             self.books.row.release()
 
@@ -146,7 +164,7 @@ async def test_two_owners_acting_at_once_leave_one_owner(
     first: Change, second: Change, refusal: str
 ) -> None:
     """The second change waits for the first, then is judged on what it left."""
-    books = _Books(ann=OWNER, bob=OWNER)
+    books = _Books(ann=OWNER, bob=OWNER, cat=MEMBER)
 
     done, refused = await asyncio.gather(
         _request(books, first), _request(books, second), return_exceptions=True
@@ -155,6 +173,43 @@ async def test_two_owners_acting_at_once_leave_one_owner(
     assert done is None
     assert type(refused).__name__ == refusal
     assert list(books.members.values()).count(OWNER) == 1
+
+
+async def test_an_only_member_leaves_and_their_invitations_are_withdrawn() -> None:
+    """Nobody is left to join, since they would have no owner."""
+    books = _Books(ann=OWNER)
+    books.invited = {"dan", "eve"}
+
+    await _request(books, _remove("ann", "ann"))
+
+    assert (books.members, books.invited) == ({}, set())
+
+
+async def test_an_only_member_cannot_stop_being_its_owner() -> None:
+    """They may leave, but not stay on as a plain member."""
+    books = _Books(ann=OWNER)
+
+    with pytest.raises(organizations.OrganizationRefused, match="at least one owner"):
+        await _request(books, _set_role("ann", "ann", MEMBER))
+
+
+@pytest.mark.parametrize("joins_as", [MEMBER, OWNER])
+async def test_someone_joining_as_an_only_member_leaves_gets_an_owner(
+    joins_as: OrganizationRole,
+) -> None:
+    """The owner waits for the join, then may leave only if the newcomer is an owner."""
+    books = _Books(ann=OWNER)
+    books.invited, books.joining = {"dan", "eve"}, {"eve": joins_as}
+    refused = pytest.raises(
+        organizations.OrganizationRefused, match="at least one owner"
+    )
+
+    with refused if joins_as is MEMBER else nullcontext():
+        await _request(books, _remove("ann", "ann"))
+
+    assert OWNER in books.members.values()
+    assert ("ann" in books.members) is (joins_as is MEMBER)
+    assert books.invited == {"dan"}
 
 
 _CHANGES = {
@@ -247,7 +302,7 @@ async def test_nobody_lists_the_internal_organizations_members() -> None:
 async def test_an_owner_who_cannot_sign_in_does_not_count() -> None:
     """The remaining owner must be active and not deleted at the provider."""
     session = AsyncMock()
-    session.scalar.side_effect = [OrganizationKind.SHARED, OWNER, OWNER, False]
+    session.scalar.side_effect = [OrganizationKind.SHARED, OWNER, OWNER, True, False]
 
     with pytest.raises(organizations.OrganizationRefused, match="at least one owner"):
         await organizations.remove_member(session, "ann", ORGANIZATION, "ann")

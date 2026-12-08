@@ -235,13 +235,26 @@ A 409 with the reason refuses:
 - an email that is already invited or already a member;
 - an email with no account, unless the platform owner invites it (below);
 - a removal, a departure or a role change that would leave no owner who can sign in
-  (`can_sign_in()`).
+  (`can_sign_in()`), except that an only member may leave.
 
 **The last owner.** Each change to an organization first locks its `organizations`
 row (`FOR NO KEY UPDATE`), then reads the caller's role and the owners. When two
 owners remove each other at once, the second waits for the first to commit and is
 judged on what is left. That lock does not block the foreign key check a launch makes.
-Because no route deletes an organization, its only member cannot leave it.
+
+**An only member may leave.** `remove_member` then deletes the organization's pending
+invitations in the same transaction. The `organizations` row stays, because runs and bills
+name it, and nobody can join it again. An owner whose other members cannot sign in is not an
+only member, so they get the 409 until they remove those people.
+
+Someone may be joining at that moment, and must not end up in an organization with no owner.
+The lock on `organizations` does not stop them, since a join makes only a foreign key check
+there. But a join deletes its invitation before it adds the member, so leaving locks the
+invitations (`FOR UPDATE`) before it reads who else is a member:
+
+- A join under way finishes first, and the owner is refused unless the newcomer is an owner.
+- A join that comes second finds no invitation. Accepting gets 404, and a first sign-in joins
+  nothing.
 
 **One shared organization.** The trigger `trg_organization_members_one_shared` (function
 `one_shared_organization()`) runs before each insert into `organization_members`. For a

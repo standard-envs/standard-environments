@@ -103,9 +103,9 @@ and a person has to know which without choosing it at every launch.
 
 ## Consequences
 
-- An organization's only member cannot leave it, because an organization keeps an owner who
-  can sign in and no route deletes one. Someone who makes one alone therefore cannot join
-  another.
+- Someone who makes an organization alone can leave it and join another. Leaving withdraws its
+  pending invitations. Its row stays with nobody in it, because runs and bills name it, and
+  nobody can join it again.
 - Someone already in two when the trigger was added would stay in both, and file under the one
   they joined first. On 2026-12-07 production had no shared organizations.
 - `account_profile_rows.last_launch_organization_id` is unused. A later migration drops it,
