@@ -125,6 +125,7 @@ class _ExitSubscriber:
             self.previous(job_id)
 
 
+# polling-allowed: blocking await_terminal waits for an exit or one-shot intent expiry
 async def await_terminal(
     runner: _TerminalRunner, handle: RunHandle, *, timeout: float = 10.0
 ) -> RunHandle:
