@@ -44,6 +44,7 @@ vi.mock("@/lib/live-events", async (importOriginal) => {
 import {
   RepoImportCell,
   markRepoImportWrite,
+  repoImportsWriteKey,
   useRepoImports,
 } from "./repo-imports";
 
@@ -245,4 +246,10 @@ it("overlays a started import in useRepoImports until replication, falls back af
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("gives the all-sets null key a distinct pending-write key from a manifest path named *", /** Verify null and "*" cannot collide in pending-write keys. */ () => {
+  expect(repoImportsWriteKey("alice", SOURCE_ID, null)).not.toBe(
+    repoImportsWriteKey("alice", SOURCE_ID, "*"),
+  );
 });

@@ -52,7 +52,7 @@ export const repoImportsWriteKey = (
   userId: string,
   sourceId: string,
   manifestPath: string | null,
-) => `repo-imports:${userId}:${sourceId}:${manifestPath ?? "*"}`;
+) => JSON.stringify(["repo-imports", userId, sourceId, manifestPath]);
 
 /** Hold a newly started import over every affected eval-set and all-sets replica key. */
 export function markRepoImportWrite(
