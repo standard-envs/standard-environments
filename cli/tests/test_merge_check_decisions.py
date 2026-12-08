@@ -26,6 +26,16 @@ COMMIT = "c" * 40
 TREE = "d" * 40
 
 
+def _completed(
+    command: list[str], status: int, out: Any, err: Any, options: dict[str, Any]
+) -> subprocess.CompletedProcess[Any]:
+    """Answer as `subprocess.run` does: the result, or its error for `check=True`."""
+    done = subprocess.CompletedProcess(command, status, out, err)
+    if options.get("check"):
+        done.check_returncode()
+    return done
+
+
 class CheckHarness:
     """Hold observable boundaries for one merge check without starting processes."""
 
@@ -39,6 +49,7 @@ class CheckHarness:
         self.merge_status = 0
         self.gate_status = 0
         self.policy_status = 0
+        self.diff_status = 0
         self.tier_status = 0
         self.paths = b" old name.py\0caf\xc3\xa9.py\0deleted.py\0"
         monkeypatch.setattr(merge, "_base_branch", self.base_branch)
@@ -72,20 +83,16 @@ class CheckHarness:
         return COMMIT
 
     def run(
-        self, command: list[str], **_kwargs: Any
+        self, command: list[str], **options: Any
     ) -> subprocess.CompletedProcess[Any]:
         """Return fixed merge, diff and policy results without processes."""
         self.events.append(("process", command))
         if command[:2] == ["git", "merge-tree"]:
-            return subprocess.CompletedProcess(
-                command, self.merge_status, f"{TREE}\n", ""
-            )
+            return _completed(command, self.merge_status, f"{TREE}\n", "", options)
         if command[:2] == ["git", "diff"]:
-            return subprocess.CompletedProcess(command, 0, self.paths, b"")
+            return _completed(command, self.diff_status, self.paths, b"", options)
         if command[-3:] == ["--check-diff", TIP, COMMIT]:
-            return subprocess.CompletedProcess(
-                command, self.policy_status, "", "policy failed"
-            )
+            return _completed(command, self.policy_status, "", "policy failed", options)
         raise AssertionError(command)
 
     @contextmanager
@@ -158,7 +165,14 @@ def test_base_changes_after_testing_request_a_new_run(
     else:
         harness.tips[1] = "e" * 40
     assert merge.check(17, "upstream") == 3
-    assert any(event[0] == "gate" for event in harness.events)
+    names = [name for name, _ in harness.events]
+    gate = names.index("gate")
+    assert [names[:gate].count(read) for read in ("branch", "tip")] == [1, 1]
+    # A retarget exits before the tip is read again.
+    assert [names[gate:].count(read) for read in ("branch", "tip")] == [
+        1,
+        0 if change == "retarget" else 1,
+    ]
     assert "rerun" in capsys.readouterr().out
 
 
@@ -182,6 +196,17 @@ def test_merge_tree_error_is_not_reported_as_a_conflict(harness: CheckHarness) -
     assert not any(name == "tree" for name, _ in harness.events)
 
 
+def test_a_failed_read_of_the_changed_paths_is_a_command_error(
+    harness: CheckHarness,
+) -> None:
+    """A failing name-only diff raises with git's exit, before any merged code runs."""
+    harness.diff_status = 128
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        merge.check(17, "upstream")
+    assert error.value.returncode == 128
+    assert not any(name in {"tree", "tier", "gate"} for name, _ in harness.events)
+
+
 @pytest.mark.parametrize("status,expected", [(1, 1), (2, 2)])
 def test_gate_failure_code_is_preserved(
     harness: CheckHarness, status: int, expected: int
@@ -190,6 +215,7 @@ def test_gate_failure_code_is_preserved(
     harness.gate_status = status
     assert merge.check(17, "upstream") == expected
     assert sum(name == "branch" for name, _ in harness.events) == 1
+    assert sum(name == "tip" for name, _ in harness.events) == 1
 
 
 def test_tier_one_failure_stops_before_the_gate(harness: CheckHarness) -> None:
@@ -296,15 +322,11 @@ def test_fork_is_rejected_before_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     """A fork cannot reach any Git or merged code boundary."""
     calls: list[list[str]] = []
 
-    def run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
         """Return a fork PR for the GitHub query."""
         calls.append(command)
-        return subprocess.CompletedProcess(
-            command,
-            0,
-            json.dumps({"baseRefName": "main", "isCrossRepository": True}),
-            "",
-        )
+        answer = {"baseRefName": "main", "isCrossRepository": True}
+        return _completed(command, 0, json.dumps(answer), "", options)
 
     monkeypatch.setattr(merge.subprocess, "run", run)
     with pytest.raises(SystemExit, match="from a fork"):
@@ -319,16 +341,53 @@ def test_same_repository_pr_is_checked_on_the_branch_github_names(
 ) -> None:
     """The base branch is the one GitHub reports for a PR from this repository."""
 
-    def run(command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
         """Return a same-repository PR for the GitHub query."""
         # Review finding shown invalid: this is the shape `gh pr view --json` writes,
         # so a `_base_branch` that ignores it or reads another field fails here, and
         # the fork test above covers `isCrossRepository`.
         answer = {"baseRefName": "release", "isCrossRepository": False}
-        return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
+        return _completed(command, 0, json.dumps(answer), "", options)
 
     monkeypatch.setattr(merge.subprocess, "run", run)
     assert merge._base_branch(17) == "release"
+
+
+def test_a_failed_github_query_is_a_command_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unknown PR number raises with gh's exit rather than failing to parse."""
+
+    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        """Answer as gh does for a PR it cannot find."""
+        return _completed(command, 1, "", "no pull request found", options)
+
+    monkeypatch.setattr(merge.subprocess, "run", run)
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        merge._base_branch(17)
+    assert error.value.returncode == 1
+
+
+@pytest.mark.parametrize("status", [0, 128])
+def test_git_helper_returns_stripped_output_or_raises_on_a_failing_exit(
+    monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """`_git` runs git as asked and strips its output; a failing exit raises."""
+    seen: list[list[str]] = []
+
+    def run(command: list[str], **options: Any) -> subprocess.CompletedProcess[Any]:
+        """Answer as git does: output with a newline, or a failing exit."""
+        seen.append(command)
+        return _completed(command, status, "output\n", "fatal", options)
+
+    monkeypatch.setattr(merge.subprocess, "run", run)
+    if status:
+        with pytest.raises(subprocess.CalledProcessError) as error:
+            merge._git("rev-parse", "HEAD")
+        assert error.value.returncode == status
+    else:
+        assert merge._git("rev-parse", "HEAD") == "output"
+    assert seen == [["git", "rev-parse", "HEAD"]]
 
 
 @pytest.mark.parametrize(
@@ -402,13 +461,11 @@ class TierHarness:
         monkeypatch.setattr(merge.subprocess, "run", self.run)
 
     def run(
-        self, command: list[str], **_kwargs: Any
-    ) -> subprocess.CompletedProcess[str]:
+        self, command: list[str], **options: Any
+    ) -> subprocess.CompletedProcess[Any]:
         """Record each separate import or collection command."""
         self.calls.append(command)
-        return subprocess.CompletedProcess(
-            command, self.statuses.pop(0), "output", "error"
-        )
+        return _completed(command, self.statuses.pop(0), "output", "error", options)
 
 
 @pytest.fixture
