@@ -663,11 +663,31 @@ async def test_publisher_receives_one_typed_validated_dataset_import(
 
 @pytest.mark.parametrize("failure", ["job_budget", "disk_full"])
 async def test_limits_hit_inside_publish_still_refuse_as_resource_limit(
-    tmp_path: Path, failure: str
+    tmp_path: Path, failure: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A limit raised inside publish is still the resource_limit refusal."""
     root = _copy_dataset(tmp_path)
     seen: list[object] = []
+    module = harbor_dataset_module()
+    armed: list[asyncio.Timeout] = []
+    real_timeout = module.asyncio.timeout
+
+    def arm(delay: float | None) -> asyncio.Timeout:
+        """Remember the importer's timeout and require the 10s limit."""
+        assert delay == 10
+        timeout = real_timeout(delay)
+        armed.append(timeout)
+        return timeout
+
+    monkeypatch.setattr(module.asyncio, "timeout", arm)
+
+    class SlowRoot(module.LocalManifestReader):
+        """Opens the fixture after a pause a short budget would not survive."""
+
+        def open_root(self, root: Path | str) -> int:
+            """Spend 0.1s inside the import budget, before publish."""
+            time.sleep(0.1)
+            return super().open_root(root)
 
     class LimitedPublisher:
         """Runs past the job budget, or finds the staging disk full."""
@@ -677,15 +697,15 @@ async def test_limits_hit_inside_publish_still_refuse_as_resource_limit(
             seen.append(validated)
             if failure == "disk_full":
                 raise OSError(errno.ENOSPC, "No space left on device")
+            armed[0].reschedule(asyncio.get_running_loop().time())
             await asyncio.sleep(30)
             raise AssertionError("job budget never expired")
 
-    module = harbor_dataset_module()
     importer = module.HarborDatasetImporter(
         principal=_admin(),
-        reader=module.LocalManifestReader(),
+        reader=SlowRoot(),
         publisher=LimitedPublisher(),
-        limits=module.ImportLimits(job_timeout_seconds=0.05),
+        limits=module.ImportLimits(job_timeout_seconds=10),
     )
     report = await importer.import_harbor_dataset(
         module.ManifestLocation(root=root), MANIFEST_DIGEST
