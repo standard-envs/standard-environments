@@ -70,6 +70,7 @@ covers:
   - "services/api/src/ge_api/services/relay*.py"
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
   - "services/api/tests/test_endpoint_lifecycle_decisions.py"
+  - "services/api/tests/test_endpoint_catalog_decisions.py"
 ---
 
 # Self-Hosted Model Relay Architecture
@@ -1046,3 +1047,5 @@ Self-hosted admission rechecks the unchanged frozen snapshot against that protoc
 ## Refresh decision unit tests
 
 `test_endpoint_refresh_decisions.py` exercises model fact merging, certificate and build state, changed-row registration, alias retention and retirement, disappeared models, and gateway refusal handling using typed synthetic probe results. It records the endpoint lock request, probe arguments, writes, registrations and detach calls in order. The mocked tests do not establish PostgreSQL lock acquisition or gateway behavior and never connect to a real endpoint, gateway, database or secret store.
+
+`test_endpoint_catalog_decisions.py` covers the remaining endpoint list, cleanup sweep, alias, lock and catalog decisions. It uses modeled row filters, exact joined statement inputs, synthetic resolver results and gateway responses; it records lock/refresh/delete ordering and does not establish real PostgreSQL locking or network or gateway behavior.
