@@ -1,6 +1,9 @@
 """Leaderboard usage keeps partial coverage and per-task means distinct."""
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import UUID
 
 import pytest
 
@@ -236,3 +239,82 @@ async def test_populate_usage_counts_only_included_completed_round_attempts() ->
     assert row.usage.input_tokens == 10
     assert row.usage.total_completion_seconds == 3
     session.execute.assert_awaited_once()
+
+
+def test_a_run_with_no_stored_usage_counts_as_an_empty_row() -> None:
+    """No stored usage is an empty row; stored usage is copied and not shared."""
+    root = UUID("00000000-0000-0000-0000-000000000001")
+    stored = {"source_cost_usd": 2.0}
+
+    counted = subject.counted_usage(stored, root)
+
+    assert subject.counted_usage(None, root) == {}
+    assert counted == stored
+    assert counted is not stored
+
+
+def test_a_job_scoped_recorded_cost_is_used_whole_over_the_known_subtotals() -> None:
+    """A cost recorded for the whole job stands and counts as complete coverage."""
+    usage = subject.aggregate_usage(
+        [
+            {
+                "source_cost_usd": 4.0,
+                "retained_metrics": {
+                    "total_trajectories": 2,
+                    "recorded_cost_scope": "job",
+                    "known_cost_usd": 1.0,
+                },
+            }
+        ]
+    )
+    assert usage.cost_usd == 4.0
+    assert usage.cost_is_estimated is False
+    assert (usage.cost_covered_attempts, usage.cost_complete_attempts) == (1, 1)
+
+
+def test_a_job_scope_with_no_recorded_cost_falls_back_to_the_subtotal() -> None:
+    """With no cost recorded for the job, the known subtotal stands."""
+    usage = subject.aggregate_usage(
+        [
+            {
+                "retained_metrics": {
+                    "total_trajectories": 2,
+                    "recorded_cost_scope": "job",
+                    "known_cost_usd": 1.0,
+                    "cost_usd_covered_trajectories": 2,
+                }
+            }
+        ]
+    )
+    assert usage.cost_usd == 1.0
+    assert (usage.cost_covered_attempts, usage.cost_complete_attempts) == (1, 1)
+
+
+def test_a_known_cost_without_full_trajectory_coverage_stays_partial() -> None:
+    """A known subtotal over some trajectories is a cost, but not a complete one."""
+    usage = subject.aggregate_usage(
+        [
+            {
+                "retained_metrics": {
+                    "total_trajectories": 2,
+                    "known_cost_usd": 1.0,
+                    "cost_usd_covered_trajectories": 1,
+                }
+            }
+        ]
+    )
+    assert usage.cost_usd == 1.0
+    assert usage.cost_is_estimated is False
+    assert (usage.cost_covered_attempts, usage.cost_complete_attempts) == (1, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_page_with_no_root_trials_reads_no_usage() -> None:
+    """With no evidence there is no stored usage to read or sum into a row."""
+    row = SimpleNamespace(evidence=[], completed_rounds=0, usage=None)
+    session = SimpleNamespace(execute=AsyncMock())
+
+    await subject.populate_usage(session, [row], {})
+
+    session.execute.assert_not_awaited()
+    assert row.usage is None

@@ -672,3 +672,14 @@ def test_a_follow_carries_a_library_score_only_under_its_fence(
         )
         assert found[here.campaign_id][1] == {task: trial}
     assert asked_fences == ([(("acme", "alpha"), here.dataset_id)] if asks else [])
+
+
+def test_a_source_matches_campaigns_on_the_benchmark_it_names() -> None:
+    """A custom source filters on its benchmark and a dataset source on its dataset."""
+    benchmark, dataset = uuid4(), uuid4()
+    custom = CampaignSource(custom_benchmark_id=benchmark).matches()
+    assert inline(custom) == f"campaigns.custom_benchmark_id = '{benchmark}'"
+    assert (
+        inline(CampaignSource(dataset_id=dataset).matches())
+        == f"campaigns.dataset_id = '{dataset}'"
+    )

@@ -1,10 +1,14 @@
 """Leaderboard sources preserve version-independent task families."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from ge_api.services import leaderboard_sources as subject
 
@@ -32,3 +36,79 @@ async def test_any_version_uses_the_first_task_per_family(
         str(THIRD): '*["other","task"]',
     }
     fetch.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("is_admin", "owner", "expected"),
+    [
+        (True, SECOND, "evaluation"),
+        (False, FIRST, "evaluation"),
+        (False, SECOND, "shared"),
+    ],
+    ids=["admin", "owner", "recipient"],
+)
+def test_only_an_owner_or_admin_reads_private_sources(
+    monkeypatch: pytest.MonkeyPatch, is_admin: bool, owner: UUID, expected: str
+) -> None:
+    """A recipient is limited to shared groups; the owner and an admin are not."""
+    access = {
+        "evaluation": Mock(return_value=sa.literal_column("private")),
+        "shared": Mock(return_value=sa.literal_column("shared")),
+    }
+    monkeypatch.setattr(subject, "benchmark_evaluation_access", access["evaluation"])
+    monkeypatch.setattr(subject, "shared_group", access["shared"])
+    principal = SimpleNamespace(is_admin=is_admin, user_id=FIRST)
+
+    clause = subject.source_group_access(SimpleNamespace(owner_id=owner), principal)
+
+    assert [name for name, mock in access.items() if mock.called] == [expected]
+    access[expected].assert_called_once_with(principal)
+    assert clause is access[expected].return_value
+
+
+class _Groups:
+    """A session whose group read answers for the benchmark its statement names."""
+
+    def __init__(self, benchmark_id: UUID, rows: list[tuple[Any, ...]]) -> None:
+        """Hold the one benchmark's group rows and the statements asked."""
+        self.benchmark_id = benchmark_id
+        self.rows = rows
+        self.asked: list[str] = []
+
+    async def execute(self, statement: Any) -> Any:
+        """Return the rows only when the statement filters on this benchmark."""
+        sql = str(
+            statement.compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        )
+        self.asked.append(sql)
+        filtered = f"run_groups.custom_benchmark_id = '{self.benchmark_id}'" in sql
+        return SimpleNamespace(all=lambda: self.rows if filtered else [])
+
+
+@pytest.mark.asyncio
+async def test_listing_the_groups_reads_summaries_without_loading_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no group chosen each source is a group's own task count and no task list."""
+    benchmark = SimpleNamespace(benchmark_id=THIRD)
+    created = datetime(2026, 1, 2, tzinfo=UTC)
+    session = _Groups(THIRD, [(FIRST, created, 5), (SECOND, created, 2)])
+    monkeypatch.setattr(
+        subject, "source_group_access", Mock(return_value=sa.literal_column("visible"))
+    )
+    monkeypatch.setattr(
+        subject,
+        "run_group_evidence_allowed",
+        Mock(return_value=sa.literal_column("allowed")),
+    )
+
+    sources = await subject.task_sources(session, benchmark, SimpleNamespace())
+
+    assert [(s.group_id, s.created_at, s.task_count, s.tasks) for s in sources] == [
+        (FIRST, created, 5, []),
+        (SECOND, created, 2, []),
+    ]
+    assert len(session.asked) == 1
+    assert "visible" in session.asked[0] and "allowed" in session.asked[0]

@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:00:00.424027Z"
+  kind: reread
+  status: pass
+  method: "Read the model-group refresh and leaderboard-totals test paragraphs against test_leaderboard_evidence_parts_decisions.py and test_leaderboard_totals_decisions.py and their mutant survey; the rest of the note was not re-read."
+  details: "Added that a page whose rows carry their own evidence restores with no page id and no read, and that no owners or no creator names read and write nothing."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:00:02.594621Z"
+  kind: reread
+  status: pass
+  method: "Read the Overall leaderboard and settings test paragraphs against test_leaderboard_usage_decisions.py, test_leaderboard_scoring_decisions.py, test_leaderboard_settings_decisions.py and test_leaderboard_sources_decisions.py and their mutant survey; the rest of the note was not re-read."
+  details: "Added the usage, judge-sum, refused source group, private-source access and group-summary decisions the new tests hold."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-612-residual-decisions"
+  at: "2026-12-08T09:00:04.770650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for campaign_source and CampaignSource and found only its covers entry and an unrelated frontend reference; the note was not read, since this PR adds one test of CampaignSource.matches and changes no campaign code."
