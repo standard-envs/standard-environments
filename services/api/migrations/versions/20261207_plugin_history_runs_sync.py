@@ -103,9 +103,8 @@ def upgrade() -> None:
             ON analyses
         FOR EACH ROW EXECUTE FUNCTION plugin_history_run_sync();
     """)
-    # bounded: updates only comparison rows lacking owner_only over a private source;
-    # comparisons cannot nest (resolve_target rejects comparison sources), and
-    # 20261203_plugin_history_zero measured the analyses scan at <= 270 ms / 10k rows.
+    # bounded: non-nested comparisons over private sources only
+    # (20261203_plugin_history_zero measured the analyses scan at <= 270 ms / 10k rows).
     op.execute("""
         UPDATE analyses a
         SET owner_only = TRUE
