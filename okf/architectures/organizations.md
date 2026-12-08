@@ -269,7 +269,7 @@ Settings → Task orgs (`task-orgs`, `okf/architectures/task-orgs.md`) is a sepa
 the old alias that sent `?section=organizations` there is gone.
 
 The page (`organizations.tsx`) shows one card per organization, with its name, kind and
-the viewer's role.
+the viewer's role. An admin or dev may have no role in `internal`.
 
 | Card | What shows |
 | --- | --- |
