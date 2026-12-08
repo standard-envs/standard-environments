@@ -18,7 +18,11 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
+
+import httpx
 
 # Module scope: litellm takes ~2 s to import, so it loads at collection, not in a test.
 # rewardkit names stay in each test, so a bad pin fails that test, not collection.
@@ -960,3 +964,58 @@ def test_pinned_harbor_muse_code_accepts_a_task_s_mcp_servers() -> None:
     from harbor.agents.installed.muse_code import MuseCode
 
     assert MuseCode.capabilities.mcp_servers is True
+
+
+def test_pinned_harbor_muse_code_accepts_a_task_s_skills(tmp_path: Path) -> None:
+    """Muse copies a task's skills into its config; without the flag Harbor's trial
+    refused every such run before the agent started (harbor-patches#135)."""
+    from harbor.agents.installed.muse_code import MuseCode
+    from harbor.models.task.config import TaskOS
+    from harbor.trial.trial import Trial
+
+    trial = SimpleNamespace(
+        agent=MuseCode(logs_dir=tmp_path, skills_dir="/skills"),
+        user_agent=None,
+        agent_environment=SimpleNamespace(os=TaskOS.LINUX),
+        config=SimpleNamespace(
+            agent=SimpleNamespace(name="muse-code", skills=[], mcp_servers=[])
+        ),
+        _effective_skills_dir="/skills",
+    )
+    Trial._validate_agent_capabilities(trial)
+
+
+async def test_pinned_harbor_muse_code_installs_without_the_model_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An allowlist task opens api.meta.ai only while the agent runs, so no command the
+    sandbox runs to install Muse may fetch from it (harbor-patches#135)."""
+    from harbor.agents.installed.muse_code import MuseCode
+
+    release = "1.4.14-R7309.1"
+    channel = httpx.MockTransport(
+        lambda _request: httpx.Response(200, json={"version": release})
+    )
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx, "AsyncClient", lambda **kwargs: client(transport=channel, **kwargs)
+    )
+    artifact = "https://lookaside.facebook.com/muse"
+    manifest = {"version": release, "artifacts": {"x86_linux": {"url": artifact}}}
+    commands: list[str] = []
+
+    async def execute(**kwargs: Any) -> Any:
+        """Record the command and answer the platform or the release manifest."""
+        commands.append(kwargs["command"])
+        stdout = "Linux x86_64" if "uname" in commands[-1] else json.dumps(manifest)
+        return SimpleNamespace(return_code=0, stdout=stdout, stderr="")
+
+    agent = MuseCode(logs_dir=tmp_path)
+    monkeypatch.setattr(agent, "ensure_system_dependencies", AsyncMock())
+    environment = AsyncMock(default_user=None)
+    environment.exec.side_effect = execute
+
+    await agent.install(environment)
+
+    assert artifact in commands[-1]
+    assert not [command for command in commands if "meta.ai" in command]

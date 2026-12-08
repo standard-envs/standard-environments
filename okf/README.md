@@ -95,7 +95,7 @@ System blueprints, component topologies, and runtime data flows:
 - [AWS Batch Resilience Lane](architectures/aws-batch.md) — retired 2026-10-02 (tombstone).
 - [Run Outcome Classification](architectures/run-outcome-classification.md) — how a trial's outcome is decided at ingest and partitioned by a run group.
 - [Harbor Harness and Provider Matrix Architecture](architectures/harbor-harness-matrix.md)
-- [Muse Code Harness: Credentials, Model List and Launch Options](architectures/muse-code-harness.md): credentials, the stored model list, launch options and the unpinned installer
+- [Muse Code Harness: Credentials, Model List and Launch Options](architectures/muse-code-harness.md): credentials, the stored model list, launch options, tasks with skills and the unpinned install
 - [Self-Hosted Model Relay Architecture](architectures/self-hosted-model-relay.md)
 - [Content-Addressed Storage Architecture](architectures/content-addressed-storage.md)
 - [OIDC and BYOK Credential Vaulting Architecture](architectures/oidc-byok-vaulting.md)

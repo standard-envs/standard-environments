@@ -59,8 +59,9 @@ message and drops the trailers. A commit that landed without them gets a row in
 fork pull request the commit came from, plus `patch`, `why` and `proof`. The tool
 reads a row only for a commit that carries none of the three trailers. The next
 update writes the row's trailers into the replayed commit, so the new stack needs
-no row. The file holds the 15 squash merges on `patched/v0.25.0`,
-harbor-patches#95 to #123. A row is refused by name when it has no full commit,
+no row. The file holds the squash merges that landed without trailers, on
+`patched/v0.25.0` (harbor-patches#95 to #125) and `patched/v0.28.0`
+(harbor-patches#128 to #134). A row is refused by name when it has no full commit,
 when `pr` is not a number, or when `patch`, `why` or `proof` is missing, not text,
 blank, or longer than one line. Each value becomes a trailer, and a trailer holds
 one line. A registry that is not valid TOML is refused, naming the file and where

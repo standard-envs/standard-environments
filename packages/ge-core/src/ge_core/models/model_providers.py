@@ -626,8 +626,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.CLI_NAME,
-                # Unpinned by the owner's decision (2026-11-21) until Meta publishes
-                # versioned installers; the product never calls Muse Code pinned.
+                # Unpinned by the owner's decision (2026-11-21): a run installs Meta's
+                # stable release, and the product never calls Muse Code pinned.
                 harbor_model_prefix="meta",
                 harness="muse-code",
                 admits=is_muse_model_id,

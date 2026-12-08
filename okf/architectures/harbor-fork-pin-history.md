@@ -1089,3 +1089,25 @@ The pin moves from `463b2365` (`patched/v0.28.0`, `#127`) to `41ce858c4c04a070e1
 - **`harbor-patches#129` (`12e03d30f`, fatal egress policy):** adds `EgressPolicyFatalError` to `NEVER_RETRY_EXCEPTIONS`, clears `verifier_result` on trial-level fatal egress failure, and exits `MultiStepTrial._run_step` early. GE's shared helper `is_fatal_egress_trial` (`packages/ge-core/src/ge_core/harbor/reward_dimensions.py`) feeds both `collect_reward_dimensions` and `results._ingest_rewards` (`services/api/src/ge_api/services/results.py`), failing closed (`{}, False`, with `authoritative=True` deletion of prior `TrialReward` rows) whenever `EgressPolicyFatalError` appears in either root `exception_info` or any `step_results` entry.
 - **`harbor-patches#130` (`228d954c7`) & `#134` (`41ce858c4`, confined host I/O & verifier reward decode):** confines host log/verifier I/O and raises `VerifierOutputParseError` when a reward text or JSON file contains non-UTF-8 bytes, which GE classifies as `grader` / `verifier_not_scored` (`retry_can_help == False`, `reward_counts == False`).
 - **GE test contract updates:** `packages/ge-core/tests/test_harbor_pin_refusals.py` (`_single_step_trial` sets `agent_environment.egress_policy_failed = False`), `packages/ge-core/tests/test_harbor_pin_artifacts.py` + `test_attempt_outcome.py` (non-UTF-8 `VerifierOutputParseError` pin & outcome contracts), `packages/ge-core/tests/test_reward_dimensions.py`, and `services/api/tests/test_agent_scoring_ingest.py`.
+
+## 2026-12-08 pin move for Muse Code on tasks with skills and an allowlist
+
+The pin moved from `41ce858c` to `1bf9a50bbd3da6c0056a812df99aa3a7f69d9cbf` (`patched/v0.28.0`,
+harbor-patches#135); upstream's base did not move. The diff touches only `muse_code.py` and its
+test, and `uv.lock` changes only the `harbor` and `harbor-rewardkit` revisions.
+
+- muse-code now declares `skills`. `run()` already copied a task's skills into Muse's config, but
+  `Trial._validate_agent_capabilities` refused every such trial before the agent started (all 20
+  trials of a code-review benchmark run on 2026-12-07).
+- An unpinned install reads Meta's stable release on Harbor's host and installs it as a pinned one,
+  from `lookaside.facebook.com`. Meta's `install.sh` read `api.meta.ai` from the sandbox during
+  setup, and an allowlist task opens that model host only while the agent runs.
+- `test_pinned_harbor_muse_code_accepts_a_task_s_skills` and
+  `test_pinned_harbor_muse_code_installs_without_the_model_host` in
+  `packages/ge-core/tests/test_harbor_pin.py` fail on `41ce858c` and pass on this pin.
+- `harbor_update.py pin` refused the move until harbor-patches#128 to #134, squash-merged without
+  trailers, had rows in `scripts/harbor_patch_trailers.toml`. The 2026-12-07 move added none.
+- Local Docker trials on an allowlist task with a `skills_dir`: the old pin refused the skills, the
+  flag alone failed the install (`curl: (35) TLS connect error`), and the new code installed Muse
+  1.4.25 and stopped at sign-in on a dummy key.
+- Not verified: a Muse run past sign-in, on any lane, and whether Muse loads the copied skills.

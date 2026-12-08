@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Muse Code Harness: Credentials, Model List and Launch Options"
-description: "The muse provider row, Meta credentials, the model list read from Meta's /muse-code/models, launch options and the unpinned installer."
+description: "The muse provider row, Meta credentials, the model list read from Meta's /muse-code/models, launch options, tasks with skills and the unpinned install."
 resource: "packages/ge-core/src/ge_core/models/model_providers.py"
 tags:
   - architecture
@@ -78,10 +78,21 @@ and grok-build's do, so a launch takes only an effort the picked model lists (`u
 a CLI level no listed model has, is refused). The gateway route stays blocked: no retained
 smoke run proves `MUSE_CODE_BASE_URL` (`gateway_blocker` in `provider_support.py`).
 
-Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.sh`
-into `bash`, Meta's installer takes no version, and Harbor refuses a version pin for the
-harness, so no `HarnessRelease` row pins or verifies it and no page calls the install
-pinned. A launch still runs the installer's latest, and `REVIEWED_HOSTS` records the
-setup host `dev.meta.ai` and the native model host `api.meta.ai` for it. The owner
-accepted the unpinned installer on 2026-11-21, and the Muse Code row's comments in
+Muse Code's install is not pinned: no `HarnessRelease` row pins or verifies it, so a
+launch cannot pick a version and no page calls the install pinned. Since 2026-12-08
+(harbor-patches#135) Harbor reads the stable release from
+`https://api.meta.ai/muse-code/channels/muse-stable` on its own host, and the sandbox
+downloads that release from `lookaside.facebook.com`. Before that Harbor piped Meta's
+`install.sh` into `bash`, which read `api.meta.ai` from the sandbox during setup. That is
+the model host, open only while the agent runs, so no allowlist task could install Muse.
+`REVIEWED_HOSTS` records the native model host `api.meta.ai` and still lists `dev.meta.ai`
+at setup: runs launched before 2026-12-08, and their retries, carry it, and
+`evaluation_config` sets a run's setup hosts aside only when some row lists each one.
+
+A task with a `skills_dir` runs since the same change. Harbor already copied the skills to
+`$XDG_CONFIG_HOME/muse/skills`, but `MuseCode` did not declare the `skills` capability, so
+the trial refused the task before the agent started: all 20 trials of a code-review
+benchmark run on 2026-12-07. Whether Muse loads that folder on its own is not verified.
+
+The owner accepted the unpinned install on 2026-11-21, and the Muse Code row's comments in
 `model_providers.py` and `reviewed_hosts.py` record that ruling.
