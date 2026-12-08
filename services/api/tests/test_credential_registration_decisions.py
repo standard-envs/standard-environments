@@ -44,6 +44,8 @@ OPENAI = CredentialProvider.OPENAI
 BALANCE = StatedBalance(Decimal("25.00"), date(2026, 12, 1))
 #: One model DeepSeek's row prices, so its catalog lists it.
 PRICED = {"data": [{"id": "deepseek-v4-pro"}]}
+#: The whole refusal a DeepSeek key gets while its models cannot be listed.
+UNLISTED = "^DeepSeek validation is temporarily unavailable$"
 
 
 class Answers:
@@ -133,7 +135,7 @@ async def test_a_compute_check_opens_and_closes_its_own_client_when_given_none(
 
 @pytest.mark.parametrize(
     ("provider", "kind"),
-    [(HF, OAUTH), (DEEPSEEK, OAUTH), (CredentialProvider.OPENAI, API_KEY)],
+    [(HF, OAUTH), (DEEPSEEK, OAUTH), (OPENAI, API_KEY)],
     ids=["compute-wrong-kind", "gateway-wrong-kind", "no-live-check"],
 )
 async def test_a_key_with_no_live_check_for_its_kind_asks_nobody(
@@ -171,9 +173,9 @@ async def test_a_gateway_key_returns_the_live_catalog_it_lists(
     [
         (401, None, CredentialUnusable, "^DeepSeek rejected this API key$"),
         (403, None, CredentialUnusable, "^DeepSeek rejected this API key$"),
-        (200, {"data": []}, CredentialValidationUnavailable, "temporarily unavailable"),
-        (500, None, CredentialValidationUnavailable, "temporarily unavailable"),
-        (429, None, CredentialValidationUnavailable, "temporarily unavailable"),
+        (200, {"data": []}, CredentialValidationUnavailable, UNLISTED),
+        (500, None, CredentialValidationUnavailable, UNLISTED),
+        (429, None, CredentialValidationUnavailable, UNLISTED),
     ],
     ids=["unauthorized", "forbidden", "no-models", "provider-down", "rate-limited"],
 )
@@ -207,7 +209,12 @@ async def test_a_duplicate_is_only_a_live_key_of_the_same_owner_and_provider() -
     for row in (*held, edited):
         row.fingerprint = printed
     vault = Vault(*held, edited)
-    asked = {"user_id": "owner", "provider": DEEPSEEK, "secret": SECRET, "salt": SALT}
+    asked: dict[str, Any] = {
+        "user_id": "owner",
+        "provider": DEEPSEEK,
+        "secret": SECRET,
+        "salt": SALT,
+    }
 
     with pytest.raises(CredentialConflict, match="already registered as 'Edited'"):
         await reject_duplicate_credential(vault.session, **asked)
@@ -362,6 +369,7 @@ async def test_a_chosen_name_only_the_owners_live_key_holds_is_refused(
     else:
         row = await _register(vault, store, label="work")
         assert (row.label, vault.added) == ("work", [row])
+        assert await _material(store) == {row.secret_ref: SECRET}
 
 
 @pytest.mark.parametrize(
