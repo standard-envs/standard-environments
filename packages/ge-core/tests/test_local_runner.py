@@ -21,6 +21,7 @@ import sys
 import textwrap
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -920,13 +921,8 @@ async def test_failed_supervisor_spawn_removes_role_channel_material(
 async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed durable handoff cannot race the supervisor's kill grace.
-
-    The launch supervisor and Harbor own separate process groups.  This stand-in
-    supervisor takes slightly longer than the runner's historical five-second
-    wait to TERM, KILL, and reap a Harbor descendant that ignores TERM.  A
-    retry is safe only after that cleanup is durably acknowledged.
-    """
+    """A failed durable handoff waits, with no deadline, for the supervisor to TERM,
+    KILL and reap a Harbor descendant that ignores TERM: only then is a retry safe."""
     child_pid_path = tmp_path / "handoff-child.pid"
     supervisor_ready = tmp_path / "handoff-supervisor.ready"
     cleanup_ack = tmp_path / "handoff-cleanup.complete"
@@ -980,7 +976,7 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
         while not interrupted:
             time.sleep(0.01)
         os.killpg(child.pid, signal.SIGTERM)
-        time.sleep(5.25)
+        time.sleep(0.05)
         try:
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -991,15 +987,26 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
     )
     real_popen = subprocess.Popen
     launches = 0
+    waits: list[float | None] = []
+
+    class RecordedPopen(subprocess.Popen[bytes]):
+        """The real stand-in supervisor, recording the deadline of each wait on it."""
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Record *timeout*, then wait as `Popen` does."""
+            waits.append(timeout)
+            return super().wait(timeout)
 
     def slow_first_supervisor(
-        command: list[str], *args: object, **kwargs: object
+        command: list[str], *args: Any, **kwargs: Any
     ) -> subprocess.Popen[bytes]:
         nonlocal launches
         launches += 1
         if launches != 1:
             return real_popen(command, *args, **kwargs)
-        process = real_popen([sys.executable, "-c", slow_supervisor], *args, **kwargs)
+        process = RecordedPopen(
+            [sys.executable, "-c", slow_supervisor], *args, **kwargs
+        )
         deadline = time.monotonic() + 5
         while not supervisor_ready.exists():
             if process.poll() is not None:
@@ -1033,6 +1040,8 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
         child_pid = int(child_pid_path.read_text())
 
         assert cleanup_ack.read_text() == "clean"
+        assert waits, "the runner never waited for the supervisor"
+        assert all(timeout is None for timeout in waits)
         assert await pid_dead(child_pid)
         assert not (runner.job_dir(spec.job_id) / "secrets").exists()
 
@@ -1284,6 +1293,28 @@ async def test_killed_supervisor_cannot_race_delayed_runtime_publication(
                 os.killpg(wrapper_pid, signal.SIGKILL)
 
 
+def _submit_from_a_launcher_killed_at_handoff(
+    work_dir: Path,
+    harbor: Path,
+    spec: JobSpec,
+    popen: Callable[..., subprocess.Popen[bytes]] | None = None,
+) -> None:
+    """Submit *spec* from a forked launcher SIGKILLed where it writes the handle, so
+    none of its own cleanup runs; *popen*, when given, starts its supervisor."""
+    launcher = os.fork()
+    if launcher == 0:
+        try:
+            if popen is not None:
+                local_runner_module.subprocess.Popen = popen  # type: ignore[assignment, misc]
+            runner = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
+            runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)  # type: ignore[method-assign]
+            runner._submit_sync(spec)
+        finally:
+            os._exit(1)
+    _, status = os.waitpid(launcher, 0)
+    assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL
+
+
 async def test_killed_launcher_cannot_relaunch_a_delayed_supervisor(
     tmp_path: Path,
 ) -> None:
@@ -1306,44 +1337,31 @@ async def test_killed_launcher_cannot_relaunch_a_delayed_supervisor(
         runtime_path = pathlib.Path({{runtime_path!r}})
         run_id = {{run_id!r}}
         pathlib.Path({str(supervisor_ready)!r}).write_text(str(os.getpid()))
+        from ge_core.harbor_runtime import claim_launch_intent
         while not pathlib.Path({str(release_supervisor)!r}).exists():
             time.sleep(0.01)
-        from ge_core.harbor_runtime import claim_launch_intent
         if claim_launch_intent(runtime_path, run_id):
             pathlib.Path({str(stale_supervisor_launched)!r}).write_text("launched")
         else:
             pathlib.Path({str(stale_supervisor_refused)!r}).write_text("refused")
         """
     )
-    launcher = textwrap.dedent(
-        f"""\
-        import os
-        import signal
-        import subprocess
-        import sys
-        from ge_core.adapters import local_runner as local_runner_module
-        from ge_core.adapters.local_runner import LocalHarborRunner
-        from ge_core.ports.runner import JobSpec
+    real_popen = subprocess.Popen
 
-        real_popen = subprocess.Popen
-        template = {delayed_supervisor!r}
+    def delay_supervisor(
+        command: list[str], *args: Any, **kwargs: Any
+    ) -> subprocess.Popen[bytes]:
+        """Start the delayed stand-in on the launch's own runtime path and nonce."""
+        runtime_path = command[command.index("--runtime-state") + 1]
+        run_id = command[command.index("--runtime-id") + 1]
+        code = delayed_supervisor.format(runtime_path=runtime_path, run_id=run_id)
+        return real_popen([sys.executable, "-c", code], *args, **kwargs)
 
-        def delay_supervisor(command, *args, **kwargs):
-            runtime_path = command[command.index("--runtime-state") + 1]
-            run_id = command[command.index("--runtime-id") + 1]
-            code = template.format(runtime_path=runtime_path, run_id=run_id)
-            return real_popen([sys.executable, "-c", code], *args, **kwargs)
-
-        local_runner_module.subprocess.Popen = delay_supervisor
-        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
-        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
-        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
-        """
-    )
-    launcher_process = subprocess.Popen([sys.executable, "-c", launcher])
     stale_pid: int | None = None
     try:
-        assert launcher_process.wait(timeout=5) == -signal.SIGKILL
+        _submit_from_a_launcher_killed_at_handoff(
+            work_dir, harbor, spec, popen=delay_supervisor
+        )
         deadline = asyncio.get_running_loop().time() + 5
         while not supervisor_ready.exists():
             if asyncio.get_running_loop().time() >= deadline:
@@ -1378,9 +1396,6 @@ async def test_killed_launcher_cannot_relaunch_a_delayed_supervisor(
         assert harbor_marker.read_text() == "x"
     finally:
         release_supervisor.write_text("release")
-        if launcher_process.poll() is None:
-            launcher_process.kill()
-            launcher_process.wait()
         if stale_pid is None and supervisor_ready.exists():
             stale_pid = int(supervisor_ready.read_text())
         if stale_pid is not None and _pid_alive_for_test(stale_pid):
@@ -1396,20 +1411,7 @@ async def test_supervisor_handoff_survives_launcher_death_before_parent_handle(
     marker = tmp_path / "harbor-runs"
     harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
     spec = _spec()
-    launcher = textwrap.dedent(
-        f"""\
-        import os
-        import signal
-        from ge_core.adapters.local_runner import LocalHarborRunner
-        from ge_core.ports.runner import JobSpec
-
-        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
-        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
-        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
-        """
-    )
-    process = subprocess.Popen([sys.executable, "-c", launcher])
-    assert process.wait(timeout=5) == -signal.SIGKILL
+    _submit_from_a_launcher_killed_at_handoff(work_dir, harbor, spec)
 
     restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
     deadline = asyncio.get_running_loop().time() + 5
@@ -1441,20 +1443,7 @@ async def test_relative_work_dir_recovery_survives_launcher_death(
     marker = tmp_path / "harbor-runs"
     harbor = _write_success_harbor(tmp_path / "harbor", marker=marker)
     spec = _spec()
-    launcher = textwrap.dedent(
-        f"""\
-        import os
-        import signal
-        from ge_core.adapters.local_runner import LocalHarborRunner
-        from ge_core.ports.runner import JobSpec
-
-        runner = LocalHarborRunner({str(work_dir)!r}, harbor_bin={str(harbor)!r})
-        runner._write_handle = lambda handle: os.kill(os.getpid(), signal.SIGKILL)
-        runner._submit_sync(JobSpec.model_validate_json({spec.model_dump_json()!r}))
-        """
-    )
-    process = subprocess.Popen([sys.executable, "-c", launcher])
-    assert process.wait(timeout=5) == -signal.SIGKILL
+    _submit_from_a_launcher_killed_at_handoff(work_dir, harbor, spec)
 
     restarted = LocalHarborRunner(work_dir, harbor_bin=str(harbor))
     deadline = asyncio.get_running_loop().time() + 5
@@ -1671,11 +1660,25 @@ async def test_cancel_preserves_success_that_completed_before_the_signal(
 
 
 async def test_retry_and_terminal_cleanup_remove_harbor_plugin_state(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A retry replaces the plugin state roots the runner made for the run before it,
+    and terminal cleanup removes them; each supervisor only publishes exit code 0."""
     harbor = _write_success_harbor(tmp_path / "harbor")
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
     spec = _spec()
+    real_popen = subprocess.Popen
+
+    def succeeding_supervisor(
+        command: list[str], *args: Any, **kwargs: Any
+    ) -> subprocess.Popen[bytes]:
+        """Publish exit code 0 in the job directory, the supervisor's working dir."""
+        publish = "from pathlib import Path; Path('exit_code').write_text('0')"
+        return real_popen([sys.executable, "-c", publish], *args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", succeeding_supervisor
+    )
 
     first = await _await_terminal(runner, await runner.submit(spec))
     assert first.status is RunStatus.SUCCEEDED
@@ -1850,9 +1853,30 @@ def test_delayed_sigterm_exit_remains_cancelled(
     assert runner._status_sync(handle).status is RunStatus.CANCELLED
 
 
+#: The real supervisor's `__main__`, with a 0.2 s kill grace in place of its 5 s.
+_SHORT_GRACE_SUPERVISOR = (
+    "import ge_core.harbor_process as supervisor\n"
+    "supervisor._PROCESS_GROUP_GRACE_SECONDS = 0.2\n"
+    "raise SystemExit(supervisor.main())\n"
+)
+
+
 async def test_cancel_kills_a_harbor_descendant_that_ignores_term(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Cancel TERMs Harbor's group, and the supervisor KILLs a descendant still there
+    after its grace; the supervisor is real and only its grace is shortened."""
+    real_popen = subprocess.Popen
+
+    def short_grace(
+        command: list[str], *args: Any, **kwargs: Any
+    ) -> subprocess.Popen[bytes]:
+        """Start the runner's supervisor command with the short grace."""
+        assert command[1:3] == ["-m", "ge_core.harbor_process"]
+        prelude = [command[0], "-c", _SHORT_GRACE_SUPERVISOR]
+        return real_popen([*prelude, *command[3:]], *args, **kwargs)
+
+    monkeypatch.setattr("ge_core.adapters.local_runner.subprocess.Popen", short_grace)
     child_started: asyncio.Future[int] = asyncio.get_running_loop().create_future()
 
     async def record_child(
@@ -4934,6 +4958,37 @@ def test_docker_submit_rejects_a_target_with_no_digest_before_staging(
         runner._submit_sync(_spec(environment_kwargs={"images": {alias: remote}}))
 
 
+class _Clock:
+    """The runner's monotonic clock, moved only by the waits that run out on it."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        """The seconds the waits on this clock have spent."""
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        """Spend *seconds* at once, as a sleep that ran to its end."""
+        self.now += seconds
+
+
+class _NoReceipt:
+    """A native tree watcher that admits no change: each wait runs out its timeout."""
+
+    def __init__(self, clock: _Clock) -> None:
+        self.clock = clock
+
+    def wait(self, timeout: float | None = None) -> set[Path]:
+        """No changed path, once *timeout* has passed on the clock."""
+        assert timeout is not None, "an untimed wait that sees no change never returns"
+        self.clock.sleep(timeout)
+        return set()
+
+    def close(self) -> None:
+        """Stop watching; nothing is held."""
+
+
 async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -4959,13 +5014,22 @@ async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
         "ge_core.adapters.local_runner.subprocess.Popen", hold_supervisor
     )
     handle = await runner.submit(_spec())
+    # The killed stand-in never publishes an exit code, so cancel's wait runs out.
+    clock = _Clock()
+    monkeypatch.setattr(local_runner_module, "time", clock)
+    monkeypatch.setattr(
+        local_runner_module,
+        "_NativeTreeChanges",
+        lambda paths, *, predicate=None: _NoReceipt(clock),
+    )
 
     cancelled = await runner.cancel(handle)
-    if cancelled.status is RunStatus.RUNNING:  # no exit code within cancel's wait
-        cancelled = await runner.status(handle)
 
-    assert cancelled.status is RunStatus.CANCELLED
-    assert cancelled.error is None
+    assert cancelled.status is RunStatus.RUNNING
+    assert await pid_dead(int(str(handle.external_ref)))
+    settled = await runner.status(handle)
+    assert settled.status is RunStatus.CANCELLED
+    assert settled.error is None
 
 
 def test_submit_without_frozen_images_never_touches_docker(
