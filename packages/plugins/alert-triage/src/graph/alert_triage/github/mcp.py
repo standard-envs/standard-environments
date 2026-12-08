@@ -17,6 +17,7 @@ READ_TOOLS = (
     "list_commits",
     "list_global_security_advisories",
     "list_pull_requests",
+    "list_repository_security_advisories",
     "pull_request_read",
     "search_code",
     "search_pull_requests",

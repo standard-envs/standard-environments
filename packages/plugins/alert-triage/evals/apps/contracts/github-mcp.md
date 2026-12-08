@@ -13,9 +13,9 @@ Searches for `mcp` and `github-mcp` find no other use. The executor has no MCP s
 
 ## How the server is run
 - Transport: fastmcp `StdioTransport(command="github-mcp-server", args=["stdio"], env=...)`, wrapped by `langchain.mcp.MCPAdapter`; tools are async only (`mcp.py:40-47`).
-- Env given to the server (`mcp.py:34-39`): `GITHUB_PERSONAL_ACCESS_TOKEN` = the App read token from `before` (`triage_run.py:103` passes `run["github"]`), `GITHUB_TOOLS` = the ten names below joined by commas, `SSL_CERT_FILE` copied from the parent when set. `GITHUB_HOST` is set only when a caller passes `host`; `triage_run.py:103` does not, so production uses github.com. `mcp.py:37` says the eval's world CA arrives through `SSL_CERT_FILE`.
+- Env given to the server (`mcp.py:34-39`): `GITHUB_PERSONAL_ACCESS_TOKEN` = the App read token from `before` (`triage_run.py:103` passes `run["github"]`), `GITHUB_TOOLS` = the eleven names below joined by commas, `SSL_CERT_FILE` copied from the parent when set. `GITHUB_HOST` is set only when a caller passes `host`; `triage_run.py:103` does not, so production uses github.com. `mcp.py:37` says the eval's world CA arrives through `SSL_CERT_FILE`.
 - Lifetime: one server per triage run, open for the whole agent turn and the `settle` step (`triage_run.py:103-117`).
-- The unit test (`tests/test_github_mcp.py:71-93`, skipped without the binary) pins `args == ["stdio"]`, the three env keys, and that the server lists exactly the ten tools. It also showed `search_pull_requests` reaching `GET /api/v3/search/issues` on a `GITHUB_HOST` served over plain http on loopback.
+- The unit test (`tests/test_github_mcp.py:71-93`, skipped without the binary) pins `args == ["stdio"]`, the three env keys, and that the server lists exactly the eleven tools. It also showed `search_pull_requests` reaching `GET /api/v3/search/issues` on a `GITHUB_HOST` served over plain http on loopback.
 
 ## Calls the plugin makes
 | Tool and path | What the plugin sends | What it reads from the answer | Call site |
@@ -23,22 +23,23 @@ Searches for `mcp` and `github-mcp` find no other use. The executor has no MCP s
 | `pull_request_read` | Args `{"method": "get", "owner": "davidbzyk", "repo": "general-environments", "pullNumber": <int>}`. Called only for `decision.covered_by`. | `content[0]["text"]` parsed as JSON: `title`, `body`, `head.ref` (the alert ref must stand alone in them, `proof.py:64-69`), `state` (`"open"` proves `duplicate`), `merged` (truthy proves `already_fixed`). Any exception, missing tool, or non-JSON answer gives None, and the verdict is treated as real. | `proof.py:28-41,72-77`; `triage_run.py:117` |
 | `search_pull_requests` | Chosen by the model. Recorded args `{"query": "undici", "owner": "davidbzyk", "repo": "general-environments", "perPage": 3}`. The skills tell it to search the issue id or package (`aikido-dependency/SKILL.md:17`). | The model reads the answer as text. The test reads `items[].number`. | `AGENTS.md:14`; `mcp.py:21` |
 | `list_global_security_advisories` | Model-chosen. Recorded args `{"ecosystem": "npm", "affects": "undici@7.30.0", "perPage": 2}`. | Model reads the array. | `mcp.py:15` |
+| `list_repository_security_advisories` | Model-chosen. The skill asks for the package's own repository with `state` `published`, `sort` `published`, `direction` `desc`. | Model reads the array: at most 30, newest first, with no paging. | `aikido-dependency/SKILL.md`; `mcp.py` |
 | `get_file_contents`, `get_repository_tree`, `search_code`, `list_commits`, `get_commit`, `list_pull_requests`, `get_global_security_advisory` | Model-chosen; no code builds their arguments. Which ones a run uses is not in the code. | Model reads the answers as text. | `mcp.py:13-22` |
 
 Every answer passes through `MaskToolResults` before the model sees it (`triage/graph.py:131`, `masking.py:38`). That makes secrets masked; it does not change shapes.
 
-The exposed tools are exactly: `get_commit`, `get_file_contents`, `get_global_security_advisory`, `get_repository_tree`, `list_commits`, `list_global_security_advisories`, `list_pull_requests`, `pull_request_read`, `search_code`, `search_pull_requests`. A test (`test_github_mcp.py:18-20`) forbids names holding `add_`, `create`, `delete`, `dismiss`, `merge`, `push`, `update`, `write`. The comment at `mcp.py:11` says the App has no issues permission, so issue tools would answer 403. One call is made from code; ten tools are exposed.
+The exposed tools are exactly: `get_commit`, `get_file_contents`, `get_global_security_advisory`, `get_repository_tree`, `list_commits`, `list_global_security_advisories`, `list_pull_requests`, `list_repository_security_advisories`, `pull_request_read`, `search_code`, `search_pull_requests`. A test (`test_github_mcp.py:18-20`) forbids names holding `add_`, `create`, `delete`, `dismiss`, `merge`, `push`, `update`, `write`. The comment at `mcp.py:11` says the App has no issues permission, so issue tools would answer 403. One call is made from code; eleven tools are exposed.
 
 ## State the fake must keep
 - Since the binary is real, the fake is the GitHub API behind it: pull requests with `number`, `title`, `body`, `state`, `merged`, `merged_at`, `head.ref`, `head.sha`, `base`, `user.login`, searchable by text (the PR search maps to `GET /search/issues` on the host; other tools' REST paths are unconfirmed).
 - The repository contents at `main` (files, tree, commits) for `get_file_contents`, `get_repository_tree`, `search_code`, `list_commits`, `get_commit`.
 - Global advisories for `npm` packages (ids, `severity`, `vulnerabilities[].vulnerable_version_range`, `first_patched_version`).
 - The pull request opened by a run must be findable by `search_pull_requests` (title or body naming the alert ref) and open, since a later run's triage searches for precedent before calling an alert real (`AGENTS.md:14-16`).
-- A fake that replaces the binary instead must speak MCP stdio with these ten tool names and the `content[0].text` JSON-string result format below.
+- A fake that replaces the binary instead must speak MCP stdio with these eleven tool names and the `content[0].text` JSON-string result format below.
 
 ## What a verifier can read back
 - Nothing is written through MCP. A write tool in the server's `tools/list` means plugin code changed.
-- The server was started with `GITHUB_TOOLS` holding exactly the ten names, and the App read token, not the sign-in token.
+- The server was started with `GITHUB_TOOLS` holding exactly the eleven names, and the App read token, not the sign-in token.
 - Which tools a run called, and with what arguments, from the fake's request log. For a duplicate or already-fixed verdict the log must hold a `pull_request_read` for that PR number.
 
 ## Recorded bodies we hold
@@ -51,7 +52,7 @@ Each file is `{"args": {...}, "content": [{"type": "text", "text": "<JSON as a s
 
 ## Not known yet
 - What the real binary asks GitHub for on startup, and the REST or GraphQL paths behind each tool other than the one search path seen in the test.
-- Which of the ten tools the triage model calls in a normal run, and with what arguments.
+- Which of the eleven tools the triage model calls in a normal run, and with what arguments.
 - Why the recorded advisory answer holds 8 rows for `perPage: 2`.
 - Whether the binary version matters to the answer shapes. The version is not pinned anywhere in the plugin.
 - Whether a fake can be reached by `GITHUB_HOST` alone: production never sets it, so the eval must use DNS and `SSL_CERT_FILE`, or a launcher that adds `GITHUB_HOST`.

@@ -334,7 +334,7 @@ def read_tools(
     @tool
     @_reported
     def locked_copies(package: str) -> str:
-        """List every lockfile copy of a package checked against OSV.dev: path, version, vulnerable, lowest fixing
+        """List every lockfile copy of a package checked against OSV.dev only: path, version, vulnerable, lowest fixing
         version (null: no fix) and advisory IDs. No rows: absent. Full list: /evidence/locked-copies.json."""
         rows, full = [], []
         for copy in find_locked_copies(repo_dir, package):

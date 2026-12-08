@@ -19,6 +19,7 @@ GCP_ALERTS_FILE = "evidence/gcp-alerts.json"
 ERROR_GROUPS_FILE = "evidence/error-groups.json"
 #: The state of the one row a policy seen in the window leaves there when it fired again after.
 AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
+GHSA_ID = re.compile(r"\bghsa(-[0-9a-z]{4}){3}\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,7 @@ def check_sources(markdown: str) -> Check:
 
 
 def check_locked_copies(markdown: str, scans: dict[str, list[dict[str, object]]], packages: list[str]) -> Check:
-    """Check each named package was scanned, and each copy found has its line, marked as found."""
+    """Check each named package was scanned, and each copy has its line, marked `vulnerable` where OSV says so."""
     surfaces = section(markdown, "Affected Surfaces").splitlines()
     gaps = [f"locked_copies was not called for {name}" for name in packages if name not in scans]
     for row in (row for rows in scans.values() for row in rows):
@@ -58,8 +59,13 @@ def check_locked_copies(markdown: str, scans: dict[str, list[dict[str, object]]]
             gaps.append(f"no line names {path} and {version}")
         elif row["vulnerable"] and not any("vulnerable" in line and "not vulnerable" not in line for line in lines):
             gaps.append(f"{path} {version} should read `vulnerable`")
-        elif not row["vulnerable"] and not any("not vulnerable" in line for line in lines):
-            gaps.append(f"{path} {version} should read `not vulnerable`")
+        # OSV lacked grpcio's GHSA-2xm2-c8xx-p9vh (2026-12-08), so a copy it clears may still be vulnerable.
+        # Review (Codex, 2026-12-08): no check that the GHSA is real. The grader this feeds never stops a run, and a
+        # publisher who ships a bad release can publish a matching advisory.
+        elif not row["vulnerable"] and not any(
+            "not vulnerable" in line or ("vulnerable" in line and GHSA_ID.search(line)) for line in lines
+        ):
+            gaps.append(f"{path} {version} should read `not vulnerable`, or `vulnerable` with its GHSA ID")
     return Check(not gaps, "; ".join(gaps) or None)
 
 

@@ -104,6 +104,7 @@ def test_the_real_fixer_offers_the_kit_as_skills_and_ends_with_report_rounds(tmp
     )  # fmt: skip
     agent.invoke({"messages": [{"role": "user", "content": "hi"}]}, config={"recursion_limit": 20})
     assert "report_rounds" in bound and "/kit/ce-babysit-pr/SKILL.md" in prompts[0]
+    assert "You triage one alert" not in prompts[0]  # triage's protocol says "you never change anything"
 
 
 def test_the_reviewer_is_built_from_the_runs_reviewer_role(tmp_path):

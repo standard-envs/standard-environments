@@ -90,6 +90,20 @@ def test_a_copy_marked_the_wrong_way_fails():
     assert "should read `vulnerable`" in check_locked_copies(wrong, SCANS, ["undici"]).gap
 
 
+def test_a_copy_osv_clears_may_be_marked_vulnerable():
+    """A copy OSV clears may be marked vulnerable by an advisory it names, which OSV can lack."""
+    named = GOOD.replace("8.12.3: not vulnerable", "8.12.3: vulnerable by GHSA-2xm2-c8xx-p9vh")
+    assert check_locked_copies(named, SCANS, ["undici"]).passed
+    unnamed = GOOD.replace("8.12.3: not vulnerable", "8.12.3: vulnerable, GHSA-ID unknown")
+    assert "with its GHSA ID" in (check_locked_copies(unnamed, SCANS, ["undici"]).gap or "")
+
+
+def test_a_copy_marked_neither_way_fails():
+    """A copy marked neither way fails."""
+    unmarked = GOOD.replace("8.12.3: not vulnerable", "8.12.3")
+    assert "8.12.3 should read" in check_locked_copies(unmarked, SCANS, ["undici"]).gap
+
+
 def test_a_version_inside_a_longer_one_does_not_count():
     """A version inside a longer one does not count."""
     rows = [{"path": "web/pnpm-lock.yaml", "version": "7.30", "vulnerable": True}]

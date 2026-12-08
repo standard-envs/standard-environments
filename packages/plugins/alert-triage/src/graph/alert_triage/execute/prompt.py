@@ -7,6 +7,12 @@ from ..layout import REPO, VALIDATION
 from ..targets import Target
 from .pr_body import VERDICT_HERE
 
+#: How the fixer and the executor both make a change.
+WORK_STEPS = """When the plan or runbook names a check for the problem, make it fail first, then make the \
+change and watch it pass. Read a lockfile's diff back: only the packages the plan names, and what they \
+require, may move. When one of the repository's own checks names another file, fix that too, even if \
+the plan doesn't list it."""
+
 PROMPT = """Carry out the plan below in the repository at `{repo}/`, your working copy, following its \
 CLAUDE.md and {runbook}. Use the alert-triage skill for the finish commands.
 
@@ -16,7 +22,7 @@ the plan stands. `amend`: it needs changes. `reject`: it should not be carried o
 follow), `reasons` and `plan` each one string. On `reject` stop here and change nothing.
 2. Before editing anything, run the skill's `start` command: `--target {name} --branch {branch}`. It \
 puts your copy on the branch, continuing the pull request an earlier run opened. Then carry out the \
-plan, run the tests your change touches, and do what the repository's CLAUDE.md asks before a \
+plan. {steps} Run the tests your change touches, and do what the repository's CLAUDE.md asks before a \
 branch's first push, except its headless review command: commit, have a subagent on Sonnet 5.5 (the \
 Agent tool, `model: sonnet`) review `git diff origin/<default branch>...HEAD` once and answer with \
 its findings as a JSON array (`file`, `line`, `severity`, `summary`), save that array to \
@@ -63,6 +69,7 @@ def executor_prompt(target: Target, *, name: str, plan: str, branch: str, title:
         runbook=target.runbook,
         report=report,
         validation=VALIDATION,
+        steps=WORK_STEPS,
         verdict_here=VERDICT_HERE,
         name=name,
         branch=branch,
