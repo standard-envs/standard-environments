@@ -368,6 +368,9 @@ async def refresh_missing_picks(
                 attempted.add(harness)
     if attempted:
         await session.commit()
+        # Review finding shown invalid (2026-12-07): Code rule 12 forbids a cap
+        # without a measured incident. Shared in-flight syncs allow one per harness
+        # per process (six harnesses); npm feeds measured 21.9, 2.4 and 1.7 MB.
         await asyncio.gather(
             *(
                 refresh_harness_on_miss(session, harness)
