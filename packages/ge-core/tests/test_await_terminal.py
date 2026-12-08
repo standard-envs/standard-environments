@@ -62,16 +62,19 @@ async def test_wait_follows_exit_notification_without_sleep(monkeypatch) -> None
     assert runner.on_supervisor_exit is None
 
 
-async def test_already_terminal_is_read_once() -> None:
+@pytest.mark.parametrize(
+    "status", [RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED]
+)
+async def test_already_terminal_is_read_once(status: RunStatus) -> None:
     """A job that exited before registration does not need another event."""
     job_id = uuid4()
     runner = FakeRunner(job_id)
-    runner.exit(RunStatus.FAILED)
+    runner.exit(status)
     submitted = RunHandle(job_id=job_id)
 
     result = await isolation.await_terminal(runner, submitted, timeout=0.2)
 
-    assert result.status is RunStatus.FAILED
+    assert result.status is status
     assert runner.arms == [job_id]
     assert runner.reads == [submitted]
 

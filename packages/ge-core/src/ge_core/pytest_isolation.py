@@ -143,7 +143,7 @@ async def await_terminal(
             changed.clear()
             runner.adopt_or_exited(handle.job_id)
             handle = await runner.status(handle)
-            if handle.status in (RunStatus.SUCCEEDED, RunStatus.FAILED):
+            if handle.status not in (RunStatus.PENDING, RunStatus.RUNNING):
                 return handle
             remaining = deadline - loop.time()
             expiry = handle.next_look_at
