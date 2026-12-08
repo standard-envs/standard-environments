@@ -1,0 +1,7 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-642"
+  at: "2026-12-08T12:10:58.604112Z"
+  kind: reread
+  status: pass
+  method: "Read the Rendering nested-output paragraph against prepare_review_artifacts and the real _css recursion exercised by test_output_nested_past_the_stack_is_a_final_refusal; other sections were not reread."
+  details: "The nested CSS test lowers and restores the interpreter recursion limit to reach the same real renderer refusal sooner; runtime behavior is unchanged."

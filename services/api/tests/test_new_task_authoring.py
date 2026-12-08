@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from openapi_contract_support import scoped_openapi
+
 
 def _assert_private(response) -> None:
     assert response.headers["cache-control"] == "private, no-store"
@@ -27,7 +29,7 @@ def test_shared_scaffold_is_a_schema_valid_canary_bundle(tmp_path: Path) -> None
 def test_post_drafts_openapi_is_explicit_and_stable() -> None:
     from ge_api.main import create_app
 
-    operation = create_app().openapi()["paths"]["/drafts"]["post"]
+    operation = scoped_openapi(create_app(), "/drafts")["paths"]["/drafts"]["post"]
 
     assert operation["operationId"] == "createNewAuthoringDraft"
     assert operation["responses"]["200"]["content"]["application/json"]["schema"]

@@ -14,6 +14,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from openapi_contract_support import scoped_openapi
 
 from ge_api.main import create_app
 from ge_api.services.image_spec import directory_digest
@@ -34,7 +35,7 @@ async def _read(client, users, draft_id: str, path: str) -> tuple[str, str]:
 
 
 def test_app_selection_route_is_explicit_in_openapi() -> None:
-    document = create_app().openapi()
+    document = scoped_openapi(create_app(), "/drafts/{draft_id}/apps")
 
     assert "/drafts/{draft_id}/apps" in document["paths"], (
         "ticket 113 has no app-selection mutation route"

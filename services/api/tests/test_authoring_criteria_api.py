@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from openapi_contract_support import scoped_openapi
+
 from ge_api.main import create_app
 from ge_core.ports.identity import Principal, Role
 
@@ -14,7 +16,12 @@ def _assert_private(response) -> None:
 
 
 def test_criteria_operations_document_private_typed_contract() -> None:
-    document = create_app().openapi()
+    document = scoped_openapi(
+        create_app(),
+        "/drafts/{draft_id}/criteria",
+        "/drafts/{draft_id}/criteria/{criterion_id}",
+        "/tasks/{task_id}",
+    )
     path = document["paths"]["/drafts/{draft_id}/criteria"]
     item = document["paths"]["/drafts/{draft_id}/criteria/{criterion_id}"]
     operations = (path["get"], item["patch"], item["delete"])

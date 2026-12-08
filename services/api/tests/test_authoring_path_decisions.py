@@ -8,6 +8,7 @@ from uuid import UUID
 import pytest
 
 from ge_api.db.tables import DraftRevision, TaskDraft
+from ge_api.services import authoring
 from ge_api.services.authoring import (
     MAX_MANIFEST_BYTES,
     MAX_TREE_ENTRIES,
@@ -340,13 +341,24 @@ def test_a_matching_manifest_returns_its_entries() -> None:
     assert [entry.path for entry in entries] == ["task.toml"]
 
 
-def test_a_manifest_with_too_many_entries_is_refused() -> None:
+def test_a_manifest_with_too_many_entries_is_refused(monkeypatch) -> None:
     """The decode cap is the entry count, after the digest has matched."""
-    raw = encode_layer_manifest(
-        [_file(f"f{index}") for index in range(MAX_TREE_ENTRIES + 1)]
-    )
+    monkeypatch.setattr(authoring, "MAX_TREE_ENTRIES", 2)
+    decoded = []
+    decode = authoring.decode_layer_manifest
+
+    def record_decode(raw):
+        """Record the supplied bytes and preserve the real decoder's behavior."""
+        decoded.append(raw)
+        return decode(raw)
+
+    monkeypatch.setattr(authoring, "decode_layer_manifest", record_decode)
+    at_limit = encode_layer_manifest([_file("f0"), _file("f1")])
+    assert len(_decode_manifest_entries(at_limit, digest_bytes(at_limit))) == 2
+    raw = encode_layer_manifest([_file("f0"), _file("f1"), _file("f2")])
     with pytest.raises(AuthoringValidationError, match="too many entries"):
         _decode_manifest_entries(raw, digest_bytes(raw))
+    assert decoded == [at_limit, raw]
 
 
 def test_a_secret_like_env_key_nested_in_a_list_is_refused() -> None:

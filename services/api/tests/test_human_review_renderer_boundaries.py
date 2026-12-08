@@ -1,6 +1,8 @@
 """Credential reconstruction and accepted-attribute parity at shared rendering."""
 
 import base64
+import sys
+from types import FrameType
 
 import pytest
 from human_review_artifact_fixtures import (
@@ -82,22 +84,43 @@ def test_duplicate_attributes_preserve_accepted_order_and_notices(
     [
         (
             "<style>"
-            + "@media screen{" * 2000
+            + "@media screen{" * 320
             + "p{color:red}"
-            + "}" * 2000
+            + "}" * 320
             + "</style><p>Body</p>",
             {},
         ),
         ("<p>Body</p>", {"edits.json": b"[" * 3000 + b"]" * 3000}),
     ],
+    ids=["css", "json"],
 )
 def test_output_nested_past_the_stack_is_a_final_refusal(tmp_path, revised, extras):
     """Recursion has no review reason, so uncaught it would repeat every sweep."""
     trial = tmp_path / "trial"
     bundle(trial, revised=revised, extras=extras)
-    with pytest.raises(artifacts.ReviewArtifactError) as refused:
-        artifacts.prepare_review_artifacts(resolved(trial), descriptor())
+    css = revised.startswith("<style>")
+    previous_limit = sys.getrecursionlimit()
+    try:
+        if css:
+            depth = 0
+            frame: FrameType | None = sys._getframe()
+            while frame:
+                depth += 1
+                frame = frame.f_back
+            sys.setrecursionlimit(depth + 160)
+        with pytest.raises(artifacts.ReviewArtifactError) as refused:
+            artifacts.prepare_review_artifacts(resolved(trial), descriptor())
+    finally:
+        sys.setrecursionlimit(previous_limit)
     assert refused.value.code == "unprocessable_output"
+    if css:
+        assert isinstance(refused.value.__cause__, RecursionError)
+        frames = []
+        traceback = refused.value.__cause__.__traceback__
+        while traceback:
+            frames.append(traceback.tb_frame.f_code.co_name)
+            traceback = traceback.tb_next
+        assert "_css" in frames
 
 
 class _UnscannableStack(list):

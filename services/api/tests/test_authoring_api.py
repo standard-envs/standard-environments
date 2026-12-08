@@ -8,6 +8,8 @@ mutate an immutable ``Task``.
 
 from __future__ import annotations
 
+from openapi_contract_support import scoped_openapi
+
 from ge_api.main import create_app
 from ge_core.ports.identity import Principal, Role
 
@@ -15,7 +17,13 @@ OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 
 
 def test_every_authoring_operation_documents_its_authentication_error() -> None:
-    document = create_app().openapi()
+    document = scoped_openapi(
+        create_app(),
+        "/tasks/{task_id}/drafts",
+        "/drafts/{draft_id}",
+        "/drafts/{draft_id}/tree",
+        "/drafts/{draft_id}/files/{path}",
+    )
     operations = (
         document["paths"]["/tasks/{task_id}/drafts"]["post"],
         document["paths"]["/drafts/{draft_id}"]["get"],

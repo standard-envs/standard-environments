@@ -3,6 +3,7 @@
 from uuid import uuid4
 
 import pytest
+from openapi_contract_support import scoped_openapi
 from pydantic import ValidationError
 
 from ge_api.main import create_app
@@ -33,7 +34,11 @@ def test_submission_detail_exposes_the_pinned_authoring_revision() -> None:
 
 
 def test_pinned_submission_asset_routes_have_frozen_openapi_shapes() -> None:
-    paths = create_app().openapi()["paths"]
+    paths = scoped_openapi(
+        create_app(),
+        "/review/submissions/{submission_id}/tree",
+        "/review/submissions/{submission_id}/files/{path}",
+    )["paths"]
 
     assert paths["/review/submissions/{submission_id}/tree"]["get"]["responses"]["200"][
         "content"
