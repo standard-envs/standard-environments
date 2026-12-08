@@ -16,6 +16,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 
 from ge_api.db.tables import OrganizationInvitation, User
 from ge_api.deps import require_session
@@ -281,19 +282,10 @@ async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> No
     assert _sql(insert).endswith("ON CONFLICT (organization_id, user_id) DO NOTHING")
 
 
-@pytest.mark.parametrize(
-    ("states", "email_verified", "joins"),
-    [
-        pytest.param([None, None, "ann"], True, True, id="new and verified"),
-        pytest.param([None, None, "ann"], False, False, id="new, unverified"),
-        pytest.param([None, "ann", "ann"], True, False, id="made by another request"),
-        pytest.param(["ann", "ann"], True, False, id="existing account"),
-    ],
-)
-async def test_only_a_verified_first_sign_in_joins(
-    states: list[str | None], email_verified: bool, joins: bool
-) -> None:
-    """Sign-in joins by the email WorkOS verified, whatever email the token holds."""
+async def _first_sign_in(
+    join: AsyncMock, states: list[str | None], *, email_verified: bool
+) -> tuple[object, MagicMock]:
+    """Who Ann's sign-in resolves to, and its session; *join* replaces the join."""
     token_email = "token@example.com"
     account = User(
         user_id="ann", role=Role.CONTRIBUTOR, is_active=True, email=token_email
@@ -301,11 +293,12 @@ async def test_only_a_verified_first_sign_in_joins(
     profile = WorkOSUser(
         id="user_ann", email="Ann@Example.com", email_verified=email_verified
     )
-    session, sessions, join = MagicMock(), MagicMock(), AsyncMock()
+    session, sessions = MagicMock(), MagicMock()
     session.get = AsyncMock(return_value=account)
     sessions.return_value.__aenter__.return_value = session
     sessions.return_value.__aexit__.return_value = False
     session.begin.return_value.__aexit__.return_value = False
+    session.begin_nested.return_value.__aexit__.return_value = False
     repository = DatabasePrincipalRepository(
         sessions, workos_users=MagicMock(get=AsyncMock(return_value=profile))
     )
@@ -322,13 +315,46 @@ async def test_only_a_verified_first_sign_in_joins(
             _create_identity=AsyncMock(return_value=account),
             _account_with_principal=AsyncMock(return_value=(account, MagicMock())),
         ),
-        patch.object(repository, "locked_principal", AsyncMock()),
+        patch.object(repository, "locked_principal", AsyncMock(return_value="ann")),
     ):
-        await repository.resolve("oidc:workos", "user_ann", email=token_email)
+        signed_in = await repository.resolve(
+            "oidc:workos", "user_ann", email=token_email
+        )
+    return signed_in, session
+
+
+@pytest.mark.parametrize(
+    ("states", "email_verified", "joins"),
+    [
+        pytest.param([None, None, "ann"], True, True, id="new and verified"),
+        pytest.param([None, None, "ann"], False, False, id="new, unverified"),
+        pytest.param([None, "ann", "ann"], True, False, id="made by another request"),
+        pytest.param(["ann", "ann"], True, False, id="existing account"),
+    ],
+)
+async def test_only_a_verified_first_sign_in_joins(
+    states: list[str | None], email_verified: bool, joins: bool
+) -> None:
+    """Sign-in joins by the email WorkOS verified, whatever email the token holds."""
+    join = AsyncMock()
+
+    _, session = await _first_sign_in(join, states, email_verified=email_verified)
 
     assert [call.args for call in join.await_args_list] == (
         [(session, "ann", "ann@example.com")] if joins else []
     )
+
+
+async def test_a_refused_join_does_not_stop_the_sign_in() -> None:
+    """They joined another organization meanwhile; a savepoint undoes only the join."""
+    refused = IntegrityError("INSERT", {}, Exception("refused"))
+
+    signed_in, session = await _first_sign_in(
+        AsyncMock(side_effect=refused), [None, None, "ann"], email_verified=True
+    )
+
+    assert signed_in == "ann"
+    assert session.begin_nested.return_value.__aexit__.await_args.args[1] is refused
 
 
 def _workos_answer(session: AsyncMock, answer: object) -> AsyncMock:

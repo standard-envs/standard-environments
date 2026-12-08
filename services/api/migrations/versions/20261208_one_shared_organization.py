@@ -102,6 +102,8 @@ END;
 $$
 """.strip()
 
+# Review finding (also check updates, and accounts already in several), left as is: no
+# code moves a membership, and production had no shared organization on 2026-12-07.
 ONE_SHARED_ORGANIZATION_TRIGGER_SQL = """
 CREATE TRIGGER trg_organization_members_one_shared
 BEFORE INSERT ON organization_members

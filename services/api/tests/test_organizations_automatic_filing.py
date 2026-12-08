@@ -132,6 +132,7 @@ def test_a_launch_files_under_the_shared_organization_before_the_personal_one() 
         "o.kind = 'internal'::organization_kind",
         "ELSE COALESCE(",
         "m.user_id = p_user_id AND o.kind = 'shared'::organization_kind",
+        "ORDER BY m.created_at, o.organization_id",
         "o.kind = 'personal'::organization_kind AND o.created_by = p_user_id",
     ]
     assert [function.index(each) for each in order] == sorted(

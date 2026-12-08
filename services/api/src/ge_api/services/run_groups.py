@@ -406,6 +406,8 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     """Caller intent in the PR 384 digest shape: the effort alias and the generic
     effort option hash alike, and absent keys stay absent for older groups."""
     intent = body.model_dump(mode="json")
+    # Review finding (a repeat of a launch that named an organization), left as is: the
+    # request model refuses that field before this runs.
     for source in ("dataset_id", "custom_benchmark_id"):
         if intent.get(source) is None:
             intent.pop(source, None)  # the unused source keeps older digests

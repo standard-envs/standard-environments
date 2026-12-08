@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -529,9 +531,12 @@ class DatabasePrincipalRepository:
                 # Review finding (join at a later sign-in when this lookup fails), left
                 # as is: only a new account joins by itself; others accept.
                 if created and profile.verified_email is not None:
-                    await join_invited_organizations(
-                        session, user_id, profile.verified_email
-                    )
+                    # Refused if they joined another meanwhile: the invitation waits.
+                    with suppress(IntegrityError):
+                        async with session.begin_nested():
+                            await join_invited_organizations(
+                                session, user_id, profile.verified_email
+                            )
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(
                 session, user_id, session_revoked=revoked

@@ -237,8 +237,8 @@ matched to the email in that same record.
 
 - A brand-new account joins during its first sign-in, which already makes that lookup,
   when exactly one invitation waits for its email. With several it joins none, and the
-  person accepts one in Settings. If the lookup fails, sign-in still works and the
-  invitation stays pending.
+  person accepts one in Settings. If the lookup fails, or the person has meanwhile joined
+  another organization, sign-in still works and the invitation stays pending.
 - An existing account accepts the invitation, and the lookup runs then. Accepting
   answers 403 when the email is unverified, 404 when the invitation is for another
   email, and 503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`).
