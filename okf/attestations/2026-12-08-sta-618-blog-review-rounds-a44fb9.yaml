@@ -1,0 +1,7 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent5/sta-618"
+  at: "2026-12-08T10:05:16.047451Z"
+  kind: reread
+  status: pass
+  method: "Read the blog reviews and comments section against blog_reviews.py and the new mocked round, member, version and comment tests; other sections were not reverified."
+  details: "Added tests for reviewer membership, pinned versions, round summaries and comment access; SQL execution and concurrent locking were not exercised."
