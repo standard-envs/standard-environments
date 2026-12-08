@@ -324,5 +324,7 @@ The test enforces only marker presence rather than verifying the stated bound; p
 allowlisted revisions from on or before `2026-12-04` are pinned by total
 violation count per file rather than per-statement or standalone `while`-loop checks, while
 revisions outside the allowlist are checked per statement and for `while` loops.
+Since 2026-12-08 (`STA-645`) both tests run one case per migration file, so a failure
+names the file it found.
 The pre-cutoff plugin-history revision in PR #3403 has two full-table backfills;
 its source locks lasted at most 270 ms in a PostgreSQL 18 replay with 10,000 rows per source.
