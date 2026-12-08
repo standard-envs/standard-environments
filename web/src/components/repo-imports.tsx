@@ -364,6 +364,9 @@ export function useRepoImports(sourceId: string, manifestPath: string | null) {
   const fromZero = rows !== undefined;
   const base = rows ? rows.map(repoImportFromZero) : rest.data;
   const writes = usePendingWrites<RepoImport[] | undefined>(writeKey, rows);
+  // Review (CodeRabbit, PR 3683), by design: pending-writes ends the overlay at 10 s so an
+  // unconfirmed write cannot stay pinned, matching api-keys-hooks.ts and useRepoSources; any
+  // change belongs in the shared pending-writes store.
   const data = expired ? applyPending(rest.data ?? base, writes) : applyPending(base, writes);
   const running = data?.some(/** Whether any shown import is still running. */ (item) => item.state === "running") ?? false;
   useLiveSubjects([(!fromZero || expired) && running && liveSubject.repoImports(identity.userId)], queryKey);
