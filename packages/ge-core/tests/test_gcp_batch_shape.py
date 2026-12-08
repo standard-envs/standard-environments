@@ -6,6 +6,7 @@ from uuid import UUID
 
 import pytest
 
+import ge_core.gcp_batch.testing  # noqa: F401  # once for this file, not per case
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.gcp_batch.placement import PlacementCandidate
 from ge_core.gcp_batch.shape import (
@@ -933,6 +934,7 @@ async def test_a_refused_shape_leaves_the_quota_check_its_own_disk(
         await h.runner.submit(spec)
 
 
+@pytest.mark.usefixtures("provenance_contract")
 @pytest.mark.parametrize(
     "unread", ["no bundle", "corrupt", "image size", "unknown size", "no store"]
 )
@@ -969,6 +971,7 @@ async def test_a_launch_read_that_falls_back_leaves_no_need_to_keep(
     assert len(h.batch.requests) == 1
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_bundle_with_no_task_file_keeps_the_need_its_launch_uses(
     tmp_path, monkeypatch
 ):

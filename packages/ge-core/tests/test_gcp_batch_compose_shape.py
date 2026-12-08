@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import ge_core.gcp_batch.testing  # noqa: F401  # once for this file, not per case
 from ge_core.gcp_batch.placement import machine_vcpus
 from ge_core.gcp_batch.shape import declared_task, type_memory_mib
 
@@ -63,6 +64,7 @@ volumes:
 FULL = TAU.replace(b"cpus = 2\nmemory_mb = 6144", b"cpus = 4\nmemory_mb = 15360")
 
 
+@pytest.mark.usefixtures("provenance_contract")
 @pytest.mark.parametrize("in_place", [False, True])
 async def test_a_sidecars_limits_size_the_agent_vm(tmp_path, monkeypatch, in_place):
     """tau's 8-CPU sidecar needs a VM holding main and the sidecar, in place or not."""
