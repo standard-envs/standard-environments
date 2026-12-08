@@ -80,14 +80,14 @@ def test_no_catalog_service_holds_a_source_for_a_user_listed_row() -> None:
         (CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, True),
         (CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, True),
         (CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, False),
-        (CredentialProvider.OPENROUTER, CredentialKind.API_KEY, False),
+        (CredentialProvider.OPENROUTER, CredentialKind.API_KEY, True),
     ],
 )
 def test_settings_offers_refresh_models_only_on_a_key_a_cli_lists_with(
     provider: CredentialProvider, kind: CredentialKind, lists: bool
 ) -> None:
-    """Settings shows Refresh models from this flag; a key no row lists models with,
-    like an admin key or an OpenRouter key, has no per-key list."""
+    """Settings shows Refresh models from this flag. An OpenRouter API key lists
+    models; an admin key has no per-key list."""
     from uuid import uuid4
 
     from ge_api.db.tables import UserCredential
