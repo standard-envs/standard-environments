@@ -99,6 +99,32 @@ class _TerminalRunner(Protocol):
         ...
 
 
+class _ExitSubscriber:
+    """Chain one wait with the runner's other exit subscribers."""
+
+    def __init__(
+        self,
+        job_id: UUID,
+        loop: asyncio.AbstractEventLoop,
+        changed: asyncio.Event,
+        previous: Callable[[UUID], None] | None,
+    ) -> None:
+        """Capture this wait and the callback already installed."""
+        self.job_id = job_id
+        self.loop = loop
+        self.changed = changed
+        self.previous = previous
+        self.active = True
+
+    def __call__(self, job_id: UUID) -> None:
+        """Wake this job's active wait and forward the event."""
+        if self.active and job_id == self.job_id:
+            with contextlib.suppress(RuntimeError):
+                self.loop.call_soon_threadsafe(self.changed.set)
+        if self.previous is not None:
+            self.previous(job_id)
+
+
 async def await_terminal(
     runner: _TerminalRunner, handle: RunHandle, *, timeout: float = 10.0
 ) -> RunHandle:
@@ -108,17 +134,8 @@ async def await_terminal(
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     changed = asyncio.Event()
-    previous = runner.on_supervisor_exit
     expired: set[datetime] = set()
-
-    def notify(job_id: UUID) -> None:
-        """Wake this wait on its job and preserve the previous subscriber."""
-        if job_id == handle.job_id:
-            with contextlib.suppress(RuntimeError):
-                loop.call_soon_threadsafe(changed.set)
-        if previous is not None:
-            previous(job_id)
-
+    notify = _ExitSubscriber(handle.job_id, loop, changed, runner.on_supervisor_exit)
     runner.on_supervisor_exit = notify
     try:
         while loop.time() < deadline:
@@ -145,7 +162,12 @@ async def await_terminal(
                 break
         raise AssertionError(f"job never finished; last status {handle.status}")
     finally:
-        runner.on_supervisor_exit = previous
+        notify.active = False
+        if runner.on_supervisor_exit is notify:
+            previous = notify.previous
+            while isinstance(previous, _ExitSubscriber) and not previous.active:
+                previous = previous.previous
+            runner.on_supervisor_exit = previous
 
 
 __all__ = [

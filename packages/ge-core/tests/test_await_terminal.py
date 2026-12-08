@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Callable
 from uuid import UUID, uuid4
 
+import pytest
+
 import ge_core.pytest_isolation as isolation
 from ge_core.ports.runner import RunHandle, RunStatus
 
@@ -161,8 +163,6 @@ async def test_launch_expiry_rechecks_once_then_waits_until_deadline() -> None:
     """The same expired launch intent cannot cause repeated status reads."""
     from datetime import UTC, datetime, timedelta
 
-    import pytest
-
     job_id = uuid4()
     runner = FakeRunner(job_id)
     runner.current.next_look_at = datetime.now(UTC) + timedelta(milliseconds=5)
@@ -196,3 +196,58 @@ async def test_adopted_job_arms_before_observing_exit(monkeypatch) -> None:
     assert result.status is RunStatus.SUCCEEDED
     assert runner.arms == [job_id]
     assert len(runner.reads) == 1
+
+
+@pytest.mark.parametrize("finish_first_wait_first", [True, False])
+async def test_concurrent_waits_keep_each_exit_subscriber(
+    finish_first_wait_first: bool,
+) -> None:
+    """Finishing the first wait must leave the second job's subscriber armed."""
+    first_id, second_id = uuid4(), uuid4()
+    registered = asyncio.Event()
+    forwarded: list[UUID] = []
+
+    class MultiRunner:
+        """Model two independently published job states on one runner."""
+
+        def __init__(self) -> None:
+            self.on_supervisor_exit: Callable[[UUID], None] | None = forwarded.append
+            self.current = {
+                job_id: RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+                for job_id in (first_id, second_id)
+            }
+            self.reads: list[UUID] = []
+
+        def adopt_or_exited(self, job_id: UUID) -> bool:
+            """Arm a known job and report whether it has ended."""
+            return self.current[job_id].status is RunStatus.SUCCEEDED
+
+        async def status(self, handle: RunHandle) -> RunHandle:
+            """Read the requested job rather than a shared canned answer."""
+            self.reads.append(handle.job_id)
+            if len(self.reads) == 2:
+                registered.set()
+            return self.current[handle.job_id]
+
+        def exit(self, job_id: UUID) -> None:
+            """Publish one job's exit and wake the current subscriber."""
+            self.current[job_id] = RunHandle(job_id=job_id, status=RunStatus.SUCCEEDED)
+            assert self.on_supervisor_exit is not None
+            self.on_supervisor_exit(job_id)
+
+    runner = MultiRunner()
+    first = asyncio.create_task(
+        isolation.await_terminal(runner, RunHandle(job_id=first_id), timeout=0.1)
+    )
+    second = asyncio.create_task(
+        isolation.await_terminal(runner, RunHandle(job_id=second_id), timeout=0.1)
+    )
+    await asyncio.wait_for(registered.wait(), 0.05)
+    order = [(first_id, first), (second_id, second)]
+    if not finish_first_wait_first:
+        order.reverse()
+    for job_id, task in order:
+        runner.exit(job_id)
+        assert (await task).status is RunStatus.SUCCEEDED
+    assert forwarded == [job_id for job_id, _ in order]
+    assert runner.on_supervisor_exit == forwarded.append
