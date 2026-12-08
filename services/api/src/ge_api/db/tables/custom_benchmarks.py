@@ -60,6 +60,13 @@ class CustomBenchmark(Base):
         nullable=False,
         index=True,
     )
+    #: Organization it was made in, filled by `trg_custom_benchmarks_fill_organization`;
+    #: NULL means its owner's own.
+    organization_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     description: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
     visibility: Mapped[str] = mapped_column(

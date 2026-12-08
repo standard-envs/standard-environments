@@ -1,0 +1,39 @@
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-598-task-organization"
+  at: "2026-12-08T05:04:00.626507Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs (ADR-0014 status and decision 6, Tasks and benchmarks, the benchmark sentence) against migration 20261208_task_organization.py and the two table models; ran the migration up, down and up again on a throwaway local database and pushed, forked and created through ingest_bundle, fork_task and create_custom_benchmark there. The rest of each note was not re-read."
+  details: "Tasks and benchmarks record the organization they were made in."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-598-task-organization"
+  at: "2026-12-08T05:04:00.626507Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs (ADR-0014 status and decision 6, Tasks and benchmarks, the benchmark sentence) against migration 20261208_task_organization.py and the two table models; ran the migration up, down and up again on a throwaway local database and pushed, forked and created through ingest_bundle, fork_task and create_custom_benchmark there. The rest of each note was not re-read."
+  details: "Tasks and benchmarks record the organization they were made in."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-598-task-organization"
+  at: "2026-12-08T05:04:00.626507Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraphs (ADR-0014 status and decision 6, Tasks and benchmarks, the benchmark sentence) against migration 20261208_task_organization.py and the two table models; ran the migration up, down and up again on a throwaway local database and pushed, forked and created through ingest_bundle, fork_task and create_custom_benchmark there. The rest of each note was not re-read."
+  details: "Tasks and benchmarks record the organization they were made in."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-598-task-organization"
+  at: "2026-12-08T05:04:01.679690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md gained a paragraph on organization_id. Searched each for organization_id, billing organization, ADR-0014 and organizations.md and found none. None was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-598-task-organization"
+  at: "2026-12-08T05:04:01.679690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md gained a paragraph on organization_id. Searched each for organization_id, billing organization, ADR-0014 and organizations.md and found none. None was re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-598-task-organization"
+  at: "2026-12-08T05:04:01.679690Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md gained a paragraph on organization_id. Searched each for organization_id, billing organization, ADR-0014 and organizations.md and found none. None was re-read."
