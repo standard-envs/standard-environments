@@ -91,9 +91,11 @@ def test_a_copy_marked_the_wrong_way_fails():
 
 
 def test_a_copy_osv_clears_may_be_marked_vulnerable():
-    """A copy OSV clears may be marked vulnerable, since OSV can lack an advisory the maintainer published."""
-    found = GOOD.replace("8.12.3: not vulnerable", "8.12.3: vulnerable")
-    assert check_locked_copies(found, SCANS, ["undici"]).passed
+    """A copy OSV clears may be marked vulnerable by an advisory it names, which OSV can lack."""
+    named = GOOD.replace("8.12.3: not vulnerable", "8.12.3: vulnerable by GHSA-2xm2-c8xx-p9vh")
+    assert check_locked_copies(named, SCANS, ["undici"]).passed
+    unnamed = GOOD.replace("8.12.3: not vulnerable", "8.12.3: vulnerable")
+    assert "with its GHSA ID" in (check_locked_copies(unnamed, SCANS, ["undici"]).gap or "")
 
 
 def test_a_copy_marked_neither_way_fails():

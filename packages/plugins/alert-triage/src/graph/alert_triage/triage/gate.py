@@ -58,9 +58,11 @@ def check_locked_copies(markdown: str, scans: dict[str, list[dict[str, object]]]
             gaps.append(f"no line names {path} and {version}")
         elif row["vulnerable"] and not any("vulnerable" in line and "not vulnerable" not in line for line in lines):
             gaps.append(f"{path} {version} should read `vulnerable`")
-        # OSV lacked grpcio's GHSA-2xm2-c8xx-p9vh (2026-12-08), so triage may mark a copy it clears either way.
-        elif not any("vulnerable" in line for line in lines):
-            gaps.append(f"{path} {version} should read `vulnerable` or `not vulnerable`")
+        # OSV lacked grpcio's GHSA-2xm2-c8xx-p9vh (2026-12-08), so a copy it clears may still be vulnerable.
+        elif not row["vulnerable"] and not any(
+            "not vulnerable" in line or ("vulnerable" in line and "ghsa-" in line) for line in lines
+        ):
+            gaps.append(f"{path} {version} should read `not vulnerable`, or `vulnerable` with its GHSA ID")
     return Check(not gaps, "; ".join(gaps) or None)
 
 
