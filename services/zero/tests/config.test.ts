@@ -34,12 +34,11 @@ test('operator storage requires a configured writable replica directory', () => 
 test('zeroEnvironment sets fast single-container swap defaults parsed by Zero', /** Verify env names and parsed defaults against Zero options. */ () => {
   const env = zeroEnvironment({ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test'}, '/data/operators', 4912);
   assert.equal(env.ZERO_REPLICATION_LAG_REPORT_INTERVAL_MS, undefined);
-  assert.equal(env.ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS, undefined);
   const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env, argv: []});
   assert.equal(parsed.upstream.pgResumeOrphanedSlotGracePeriodMs, 0);
   assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 5000);
   assert.equal(parsed.replicationLag.reportIntervalMs, 10_000);
-  assert.equal(parsed.changeStreamer.startupDelayMs, 15_000);
+  assert.equal(parsed.changeStreamer.startupDelayMs, 600_000);
 });
 
 test("Zero's replication epoch is the generation of the publication state the launcher read", /** Verify the env name and value against Zero options. */ () => {
@@ -53,6 +52,7 @@ test('operator swap timing values override zeroEnvironment defaults', /** Verify
   const env = swapEnvironment({
     ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS: '2500',
     ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS: '1000',
+    ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS: '20000',
   });
   const parsedHelper = parseOptions(zeroOptions, {
     envNamePrefix: ZERO_ENV_VAR_PREFIX,
@@ -62,14 +62,17 @@ test('operator swap timing values override zeroEnvironment defaults', /** Verify
   });
   assert.equal(parsedHelper.upstream.pgResumeOrphanedSlotGracePeriodMs, 2500);
   assert.equal(parsedHelper.replicationLag.initialReadinessThresholdMs, 1000);
+  assert.equal(parsedHelper.changeStreamer.startupDelayMs, 20_000);
   const full = zeroEnvironment({
     ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test',
     ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS: '2500',
     ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS: '1000',
+    ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS: '20000',
   }, '/data/operators', 4912);
   const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env: full, argv: []});
   assert.equal(parsed.upstream.pgResumeOrphanedSlotGracePeriodMs, 2500);
   assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 1000);
+  assert.equal(parsed.changeStreamer.startupDelayMs, 20_000);
 });
 
 test('empty swap timing overrides fall back to Zero defaults', /** Verify blank operator values pass through to Zero defaults. */ () => {
@@ -77,8 +80,10 @@ test('empty swap timing overrides fall back to Zero defaults', /** Verify blank 
     ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test',
     ZERO_UPSTREAM_PG_RESUME_ORPHANED_SLOT_GRACE_PERIOD_MS: '',
     ZERO_REPLICATION_LAG_INITIAL_READINESS_THRESHOLD_MS: '',
+    ZERO_CHANGE_STREAMER_STARTUP_DELAY_MS: '',
   }, '/data/operators', 4912);
   const parsed = parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env: empty, argv: []});
   assert.equal(parsed.upstream.pgResumeOrphanedSlotGracePeriodMs, 20_000);
   assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 1000);
+  assert.equal(parsed.changeStreamer.startupDelayMs, 15_000);
 });
