@@ -20,6 +20,7 @@ from ge_api.services.ask_consumer import FIRST_BACKOFF_SECONDS
 from ge_api.services.plugin_events import (
     checked_renewal,
     event_launcher,
+    launched_now,
     load_issue_records,
     load_trigger_state,
     parse_renew_at,
@@ -33,6 +34,7 @@ from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.plugin_trigger import (
     RENEW_AT_KEY,
     Intake,
+    Refused,
     Renew,
     RenewResult,
     StateEntry,
@@ -41,6 +43,7 @@ from ge_core.plugin_trigger import (
     TriggerMessage,
     google_token,
     load_intake,
+    load_refused,
     load_renew,
     subscription_path,
 )
@@ -63,14 +66,26 @@ LAST_RENEW_BACKOFF_SECONDS = 3600.0
 Launch = Callable[[AsyncSession, str, TriggerEvent], Awaitable[Analysis]]
 
 
+#: The consumer's row holding the refusal a plugin's `refused` hook was last told, set
+#: to "" by the first new run (STA-446).
+_REFUSED_KEY = "trigger-refused"
+
+
+def _consumer(name: str) -> str:
+    """Where the consumer keeps its own rows for plugin *name*: plugins are named by
+    folder, which cannot hold "/", so no plugin's state shares it."""
+    return f"{name}/consumer"
+
+
 @dataclass(frozen=True)
 class Trigger:
-    """One triggered plugin: its name, the intake its manifest names, and the
-    subscription this deployment pulls for it."""
+    """One triggered plugin: its name, the intake its manifest names, the subscription
+    this deployment pulls for it, and the hook told of a refused launch."""
 
     plugin: str
     intake: Intake
     subscription: Subscription
+    refused: Refused | None = None
 
 
 class TriggerConsumer:
@@ -124,6 +139,11 @@ class TriggerConsumer:
             state = (
                 await load_trigger_state(session, trigger.plugin) if launcher else {}
             )
+            own = (
+                await load_trigger_state(session, _consumer(trigger.plugin))
+                if launcher
+                else {}
+            )
             issues = (
                 await load_issue_records(session, trigger.plugin) if launcher else {}
             )
@@ -131,19 +151,24 @@ class TriggerConsumer:
             logger.info("%s trigger not read: %s", trigger.plugin, why)
             await trigger.subscription.ack(ack_ids)
             return None
+        context = TriggerContext(
+            trigger.plugin, self._project, state, self._token, issues
+        )
         try:
             result = await asyncio.to_thread(
                 trigger.intake,
-                TriggerContext(
-                    trigger.plugin, self._project, state, self._token, issues
-                ),
+                context,
                 [TriggerMessage(m.attributes, m.data) for m in batch],
             )
-            launched = await self._launch_all(trigger.plugin, result.events)
-            if launched:
+            refused, told = await self._launch_all(
+                trigger.plugin, result.events, _told(own)
+            )
+            if refused is None:
                 async with self._sessions() as session:
                     await store_trigger_state(session, trigger.plugin, result.state)
                     await session.commit()
+            elif trigger.refused is not None and refused != told:
+                await self._tell(trigger.plugin, trigger.refused, context, refused)
         except Exception:
             await trigger.subscription.nack(ack_ids)
             raise
@@ -153,18 +178,45 @@ class TriggerConsumer:
         await trigger.subscription.ack(ack_ids)
         return None
 
-    async def _launch_all(self, name: str, events: Sequence[TriggerEvent]) -> bool:
-        """Launch each event in its own commit; False at the first refusal, which says
-        why in the log and leaves the later events for the next read."""
+    async def _launch_all(
+        self, name: str, events: Sequence[TriggerEvent], told: str
+    ) -> tuple[str | None, str]:
+        """Launch each event in its own commit; a new run clears a *told* refusal in it.
+        Return why a refusal stopped them (detail logged) and the refusal still told."""
         for event in events:
             try:
                 async with self._sessions() as session:
-                    await self._launch(session, name, event)
+                    run = await self._launch(session, name, event)
+                    # Only a new run passed the credential checks: `launch_event`
+                    # returns an older run before them, proving nothing.
+                    if told and await launched_now(session, run):
+                        await store_trigger_state(
+                            session, _consumer(name), {_REFUSED_KEY: ""}
+                        )
+                        told = ""
                     await session.commit()
             except PluginRunRefused as exc:
-                logger.warning("%s trigger refused: %s", name, scrub(str(exc)))
-                return False
-        return True
+                reason = scrub(f"{exc} ({exc.detail})" if exc.detail else str(exc))
+                logger.warning("%s trigger refused: %s", name, reason)
+                return reason, told
+        return None, told
+
+    async def _tell(
+        self, name: str, notice: Refused, context: TriggerContext, reason: str
+    ) -> None:
+        """Hand a new refusal to the plugin's hook, then keep it as told; a hook or a
+        write that raises fails the batch, and its redelivery tells it again."""
+        await asyncio.to_thread(notice, context, reason)
+        async with self._sessions() as session:
+            await store_trigger_state(session, _consumer(name), {_REFUSED_KEY: reason})
+            await session.commit()
+
+
+def _told(own: Mapping[str, StateEntry]) -> str:
+    """The refusal the plugin's hook was last told, from the consumer's own rows, or
+    "" once a new run has started."""
+    entry = own.get(_REFUSED_KEY)
+    return entry.value if entry is not None else ""
 
 
 def triggered_plugins() -> tuple[Plugin, ...]:
@@ -198,7 +250,12 @@ async def build_trigger_consumer(
         assert spec is not None
         path = subscription_path(project, spec.subscription, core_settings.deployment)
         triggers.append(
-            Trigger(item.name, load_intake(item), PubSubSubscription(client, path))
+            Trigger(
+                item.name,
+                load_intake(item),
+                PubSubSubscription(client, path),
+                load_refused(item),
+            )
         )
     return TriggerConsumer(
         sessionmaker, launch, project, google_token(credentials), triggers

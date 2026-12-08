@@ -392,8 +392,8 @@ class AnalysisEvent(Base):
 
 
 class PluginTriggerState(Base):
-    """A value a triggered plugin keeps between calls: the worker's intake cursor,
-    written after a batch's events launch, or the API's one-time sign-in states."""
+    """A value a triggered plugin keeps between calls (its intake cursor, the API's
+    sign-in states); rows under `<plugin>/consumer` belong to the trigger consumer."""
 
     __tablename__ = "plugin_trigger_state"
 

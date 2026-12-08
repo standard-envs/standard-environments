@@ -329,6 +329,9 @@ class TriggerSpec(_Strict):
     #: A source whose watch expires (Gmail's lasts 7 days) names the keepalive the
     #: worker calls before `renew-at`; a push source that never expires names none.
     renew: str | None = Field(default=None, pattern=ENTRY_PATTERN)
+    #: Called once for each new reason why the worker cannot launch the intake's events,
+    #: so an admin learns why they are held (STA-446).
+    refused: str | None = Field(default=None, pattern=ENTRY_PATTERN)
 
     @property
     def package(self) -> str:
@@ -773,7 +776,11 @@ def _load(folder: Path) -> Plugin:
                 f"{name}: editable file {relative!r} is not shipped"
             )
     if manifest.trigger is not None:
-        entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
+        entries = {
+            "intake": manifest.trigger.intake,
+            "renew": manifest.trigger.renew,
+            "refused": manifest.trigger.refused,
+        }
         if manifest.slack is not None:
             entries["slack action"] = manifest.slack.action
         for row in manifest.sign_ins:
@@ -783,7 +790,7 @@ def _load(folder: Path) -> Plugin:
             entries["sources read"] = manifest.sources.read
             entries["sources save"] = manifest.sources.save
             entries["sources suggest"] = manifest.sources.suggest
-        # Packages only, as for the intake, renew, Slack and sign-in entries: no
+        # Packages only, as for every other trigger, Slack and sign-in entry: no
         # plugin code is imported here, and a misnamed function fails when called.
         for role, function_entry in entries.items():
             if function_entry is None:

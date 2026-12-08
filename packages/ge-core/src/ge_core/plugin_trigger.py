@@ -196,6 +196,10 @@ class RenewResult:
 #: and any error, instead of raising, so state is stored either way.
 Renew = Callable[[TriggerContext], RenewResult]
 
+#: `refused(context, reason)`: run in a thread once for each new reason why the worker
+#: could not launch the intake's events; it raises when the notice was not delivered.
+Refused = Callable[[TriggerContext, str], object]
+
 
 def subscription_path(project: str, base: str, deployment: str) -> str:
     """The subscription a deployment pulls for a trigger named *base*."""
@@ -245,6 +249,14 @@ def load_renew(found: Plugin) -> Renew | None:
     if spec is None or spec.renew is None:
         return None
     return cast(Renew, load_plugin_function(found, spec.renew))
+
+
+def load_refused(found: Plugin) -> Refused | None:
+    """The `refused` hook named in *found*'s trigger, or None when it names none."""
+    spec = found.manifest.trigger
+    if spec is None or spec.refused is None:
+        return None
+    return cast(Refused, load_plugin_function(found, spec.refused))
 
 
 def load_slack_action(found: Plugin) -> SlackAction | None:
