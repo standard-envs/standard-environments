@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import os
+import sys
+import textwrap
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
 import pytest
-from test_gcp_batch_runner_live import _fake_live_harbor
 from test_gcp_batch_runner_script import _stage, _stores
 from test_source_token_phase import setup as setup_source_phase
 
@@ -23,6 +26,59 @@ from ge_core.gcp_batch.manifest import (
 from ge_core.gcp_batch.runner import run_phase
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.source_token_channel import PullToken, SourceTokenChannel
+
+
+class _Gate:
+    """An exclusive lock the test holds on *path*; the fake Harbor blocks on it."""
+
+    def __init__(self, path: Path) -> None:
+        """Take the lock before any child can start."""
+        self.path = path
+        self._fd: int | None = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(self._fd, fcntl.LOCK_EX)
+
+    def open(self) -> None:
+        """Let the child go by dropping the lock; a second call does nothing."""
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
+
+
+def _fake_live_harbor(tmp_path: Path, *, release: Path, secret: str) -> Path:
+    """A Harbor that writes a prose transcript line, then blocks on the test's lock on
+    *release* until the test opens it."""
+    script = tmp_path / "fake-live-harbor.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""\
+            import fcntl, json, pathlib, sys, yaml
+            args = sys.argv[1:]
+            config_path = pathlib.Path(args[args.index("-c") + 1])
+            config = yaml.safe_load(config_path.read_text())
+            job_dir = pathlib.Path(config["jobs_dir"]) / config["job_name"]
+            trial = job_dir / "trial-1"
+            (trial / "agent").mkdir(parents=True)
+            (trial / "config.json").write_text(
+                json.dumps({{"agent": {{"name": "antigravity-cli"}}}})
+            )
+            print("harbor started", flush=True)
+            (trial / "agent" / "antigravity-cli.txt").write_text(
+                "thinking with {secret} in hand\\n"
+            )
+            with open({str(release)!r}) as held:
+                fcntl.flock(held, fcntl.LOCK_SH)
+            (trial / "result.json").write_text(json.dumps({{"id": "t-1"}}))
+            (job_dir / "result.json").write_text(
+                json.dumps({{"id": config["job_name"]}})
+            )
+            raise SystemExit(0)
+            """
+        )
+    )
+    binary = tmp_path / "harbor-live"
+    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    binary.chmod(0o755)
+    return binary
 
 
 @pytest.mark.parametrize("repeat", range(3))
@@ -147,9 +203,9 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
 ) -> None:
     """Real child exit, Stop, and token failure wake both Batch phases."""
     options, _ = await setup_source_phase(tmp_path, monkeypatch, phase=phase)
-    release = tmp_path / "release-child"
+    gate = _Gate(tmp_path / "release-child")
     options["harbor_bin"] = str(
-        _fake_live_harbor(tmp_path, release=release, secret="no-secret")
+        _fake_live_harbor(tmp_path, release=gate.path, secret="no-secret")
     )
     stop = asyncio.Event()
     renew = asyncio.Event()
@@ -198,7 +254,7 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         path = channels[0].path
         cancellations.append(path is not None and not path.exists())
         if outcome == "watch-result":
-            release.write_text("go")
+            gate.open()
             await asyncio.wait_for(reaped.wait(), 10)
         return await original_cancel(self, handle)
 
@@ -285,7 +341,7 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         await asyncio.sleep(0.12)
         assert not task.done() and len(reads) == initial_reads
         if outcome == "exit":
-            release.write_text("go")
+            gate.open()
         elif outcome == "stop":
             stop.set()
         elif outcome == "renewal":
@@ -324,7 +380,7 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         assert channels[0].path is not None and not channels[0].path.parent.exists()
     finally:
         stop.set()
-        release.write_text("go")
+        gate.open()
         if not task.done() and submitted:
             await original_cancel(*submitted[0])
         await asyncio.gather(task, return_exceptions=True)
@@ -497,9 +553,9 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
 ) -> None:
     """A live phase retains its token until a receipt or watcher recovery."""
     options, _ = await setup_source_phase(tmp_path, monkeypatch)
-    release = tmp_path / "release-child"
+    gate = _Gate(tmp_path / "release-child")
     options["harbor_bin"] = str(
-        _fake_live_harbor(tmp_path, release=release, secret="no-secret")
+        _fake_live_harbor(tmp_path, release=gate.path, secret="no-secret")
     )
     started = asyncio.Event()
     cancelled = asyncio.Event()
@@ -562,7 +618,7 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
         if recover:
             allow_recovery = True
             await asyncio.wait_for(recovered.wait(), 5)
-        release.write_text("go")
+        gate.open()
         done = await asyncio.wait_for(asyncio.shield(task), 5)
         if not recover:
             assert not recovered.is_set()
@@ -570,7 +626,7 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
         assert channels[0].path is not None and not channels[0].path.parent.exists()
     finally:
         allow_recovery = True
-        release.write_text("go")
+        gate.open()
         await asyncio.gather(task, return_exceptions=True)
 
 
