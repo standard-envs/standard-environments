@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import nullcontext
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -35,6 +35,13 @@ INVITATION = UUID(int=2)
 OWNER, MEMBER = OrganizationRole.OWNER, OrganizationRole.MEMBER
 
 type Change = Callable[[Any], Awaitable[object]]
+
+
+@pytest.fixture(autouse=True)
+def board_keys() -> Iterator[AsyncMock]:
+    """The board-key lock a removal takes, which these sessions cannot hold."""
+    with patch.object(organizations, "lock_board_keys", AsyncMock()) as lock:
+        yield lock
 
 
 class _Books:
@@ -314,6 +321,40 @@ async def test_an_owner_who_cannot_sign_in_does_not_count() -> None:
     assert "NOT (EXISTS (SELECT * FROM identities, identity_deletions" in sql
 
 
+#: A sign-in that joins holds the account first; any other join must, or they deadlock.
+_LOCKS_ANN = (
+    "SELECT users.user_id FROM users WHERE users.user_id = 'ann' FOR NO KEY UPDATE"
+)
+
+
+async def test_creating_an_organization_locks_the_account_first() -> None:
+    """The account is held before the membership, whose new key is stored on it."""
+    session = AsyncMock()
+
+    await organizations.create_organization(session, "ann", "Acme")
+
+    lock, *inserts = (_sql(call.args[0]) for call in session.execute.await_args_list)
+    assert lock == _LOCKS_ANN
+    assert [sql.split(" (")[0] for sql in inserts] == [
+        "INSERT INTO organizations",
+        "INSERT INTO organization_members",
+    ]
+
+
+async def test_a_removal_locks_board_keys_before_it_writes(
+    board_keys: AsyncMock,
+) -> None:
+    """A board key write under way commits first, so the removal drops its key too."""
+    transaction = _Transaction(_Books(ann=OWNER, bob=MEMBER))
+    written: list[list[Any]] = []
+    board_keys.side_effect = lambda session: written.append(list(session.writes))
+
+    await _remove("ann", "bob")(transaction)
+
+    assert written == [[]]
+    assert transaction.writes == [("bob", None)]
+
+
 @pytest.mark.parametrize("invitation_id", [None, INVITATION])
 async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> None:
     """A join deletes the invitation it uses and keeps a role already held."""
@@ -326,8 +367,9 @@ async def test_joining_claims_that_emails_rows(invitation_id: UUID | None) -> No
         session, "ann", "ann@example.com", invitation_id=invitation_id
     )
 
-    claim, insert = (call.args[0] for call in session.execute.await_args_list)
+    lock, claim, insert = (call.args[0] for call in session.execute.await_args_list)
     assert joined == [ORGANIZATION]
+    assert _sql(lock) == _LOCKS_ANN
     assert _sql(claim).startswith(
         "DELETE FROM organization_invitations"
         " WHERE organization_invitations.email = 'ann@example.com'"

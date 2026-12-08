@@ -39899,7 +39899,7 @@
     },
     "/custom-benchmarks": {
       "get": {
-        "description": "Page owned live benchmarks, recipient benchmarks when shared=true, or the\npublished Community benchmarks when public=true.",
+        "description": "Page owned live benchmarks, recipient benchmarks when shared=true, published ones\nwhen public=true, or teammates' private ones when organization=true.",
         "operationId": "listCustomBenchmarks",
         "parameters": [
           {
@@ -39945,6 +39945,18 @@
               "default": false,
               "description": "Select published benchmarks, newest published first.",
               "title": "Public",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Select teammates' private benchmarks.",
+            "in": "query",
+            "name": "organization",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Select teammates' private benchmarks.",
+              "title": "Organization",
               "type": "boolean"
             }
           },
@@ -59615,7 +59627,7 @@
     },
     "/tasks": {
       "get": {
-        "description": "List task versions, filtered.\n\nYou see your own work, the curated benchmark corpus, anything published to\nthe catalog, anything explicitly shared with you, and the member tasks of a\npublished Community benchmark. Nothing else -- being\nreviewed no longer means being visible (D17, R1).\n\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree; and it\nis *the same* line in every read path, which is why it lives in\n`services.visibility` rather than being spelled out per route.",
+        "description": "List task versions, filtered.\n\nYou see your own work, the curated benchmark corpus, anything published to\nthe catalog, anything explicitly shared with you, the member tasks of a\npublished Community benchmark, and your shared organization's own tasks.\nNothing else -- being reviewed no longer means being visible (D17, R1).\n\nThat is a one-line rule here rather than a second endpoint, which is the\nwhole reason SPEC 6.2 collapses nine page trees into one route tree; and it\nis *the same* line in every read path, which is why it lives in\n`services.visibility` rather than being spelled out per route.",
         "operationId": "listTasks",
         "parameters": [
           {
@@ -59837,6 +59849,18 @@
               ],
               "description": "true: only forks (a forked_from_digest); false: none",
               "title": "Forked"
+            }
+          },
+          {
+            "description": "Only private tasks made by others in the caller's shared organization",
+            "in": "query",
+            "name": "organization",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only private tasks made by others in the caller's shared organization",
+              "title": "Organization",
+              "type": "boolean"
             }
           },
           {

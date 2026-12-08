@@ -548,6 +548,18 @@ export function useOwnTaskRows(
   });
 }
 
+/** Private tasks other members made in the caller's shared organization, *organizationId*, under the shared task-list prefix. */
+export function useOrganizationTasks(devUserId: string, organizationId: string, offset: number, limit: number) {
+  return useQuery({
+    // A re-read needs no mask: leaving the organization empties this list with a 200, never a refusal.
+    queryKey: ["tasks", devUserId, "organization", organizationId, offset, limit] as const,
+    queryFn: /** Read one page. */ ({ signal }) => datasetApi.fetchOrganizationTaskPage({ limit, offset }, signal),
+    staleTime: 30_000,
+    placeholderData: /** Keep the last page while the next loads, unless it was refused. */ (previous, previousQuery) =>
+      isQueryAccessRefused(previousQuery) ? undefined : previous,
+  });
+}
+
 /** Append the caller's task pages under the shared task-list invalidation prefix. */
 export function useInfiniteOwnTaskRows(
   devUserId: string,

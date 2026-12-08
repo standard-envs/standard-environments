@@ -22,7 +22,8 @@ def benchmark_read(row: OwnedBenchmark, principal: Principal) -> CustomBenchmark
         can_edit=can_edit,
         can_share=can_share,
         # The launcher follows Edit only where the grant takes effect, as it did before.
-        can_launch=live and (can_share or can_edit or is_published(benchmark)),
+        can_launch=live
+        and (can_share or can_edit or row.member or is_published(benchmark)),
         can_publish=principal.is_admin and (live or is_published(benchmark)),
         locked=is_published(benchmark) and not principal.is_admin,
         owner_name=row.owner_name,

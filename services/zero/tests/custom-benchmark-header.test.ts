@@ -133,45 +133,61 @@ test('benchmarkFlags matches custom_benchmark_reads rules across roles and lifec
   assert.deepEqual(
     benchmarkFlags({
       ownerId: 'u1', visibility: 'private', archivedAt: null, deletionStartedAt: null,
-      viewerUserId: 'u1', viewerRole: 'contributor', shareCanEdit: false,
+      viewerUserId: 'u1', viewerRole: 'contributor', shareCanEdit: false, member: false,
     }),
     {canEdit: true, canShare: true, canLaunch: true, canPublish: false, locked: false},
   );
   assert.deepEqual(
     benchmarkFlags({
       ownerId: 'u1', visibility: 'public', archivedAt: null, deletionStartedAt: null,
-      viewerUserId: 'u2', viewerRole: 'lab', shareCanEdit: true,
+      viewerUserId: 'u2', viewerRole: 'lab', shareCanEdit: true, member: false,
     }),
     {canEdit: false, canShare: false, canLaunch: true, canPublish: false, locked: true},
   );
   assert.deepEqual(
     benchmarkFlags({
       ownerId: 'u1', visibility: 'public', archivedAt: 123, deletionStartedAt: null,
-      viewerUserId: 'admin-1', viewerRole: 'dev', shareCanEdit: false,
+      viewerUserId: 'admin-1', viewerRole: 'dev', shareCanEdit: false, member: false,
     }),
     {canEdit: false, canShare: true, canLaunch: false, canPublish: true, locked: false},
   );
   assert.deepEqual(
     benchmarkFlags({
       ownerId: 'u1', visibility: 'private', archivedAt: null, deletionStartedAt: null,
-      viewerUserId: 'admin-1', viewerRole: 'dev', shareCanEdit: false,
+      viewerUserId: 'admin-1', viewerRole: 'dev', shareCanEdit: false, member: false,
     }),
     {canEdit: true, canShare: true, canLaunch: true, canPublish: true, locked: false},
   );
   assert.deepEqual(
     benchmarkFlags({
       ownerId: 'u1', visibility: 'private', archivedAt: null, deletionStartedAt: null,
-      viewerUserId: 'u2', viewerRole: 'contributor', shareCanEdit: true,
+      viewerUserId: 'u2', viewerRole: 'contributor', shareCanEdit: true, member: false,
     }),
     {canEdit: true, canShare: false, canLaunch: true, canPublish: false, locked: false},
   );
   assert.deepEqual(
     benchmarkFlags({
       ownerId: 'u1', visibility: 'private', archivedAt: null, deletionStartedAt: null,
-      viewerUserId: 'u2', viewerRole: 'contributor', shareCanEdit: false,
+      viewerUserId: 'u2', viewerRole: 'contributor', shareCanEdit: false, member: false,
     }),
     {canEdit: false, canShare: false, canLaunch: false, canPublish: false, locked: false},
   );
+  const asMember = /** The flags of a member of the private benchmark's organization. */ (archivedAt: number | null) => benchmarkFlags({
+    ownerId: 'u1', visibility: 'private', archivedAt, deletionStartedAt: null,
+    viewerUserId: 'u2', viewerRole: 'contributor', shareCanEdit: false, member: true,
+  });
+  assert.deepEqual(asMember(null), {canEdit: false, canShare: false, canLaunch: true, canPublish: false, locked: false});
+  assert.equal(asMember(123).canLaunch, false);
+});
+
+test('customBenchmarks.get returns only the organization keys the viewer holds', /** A member's row says so; a sharee's does not. */ async () => {
+  const {db, delegate} = replica();
+  for (const key of ['org_member:acme', 'org_member:other']) db.prepare('INSERT INTO "customBenchmarkKeys" VALUES (?, ?)').run(benchmarkId, key);
+  const held = /** The keys on the row a viewer holding *keys* reads. */ async (...keys: string[]) =>
+    [...(await readBenchmark(delegate, {userId: 'u', keys})).keys].map(/** The key alone. */ (row: any) => row.key);
+  assert.deepEqual(await held('user:u', 'org_member:acme'), ['org_member:acme']);
+  assert.deepEqual(await held('user:u', `bench:${benchmarkId}`), []);
+  assert.equal(await readBenchmark(delegate, {userId: 'u', keys: ['user:u', 'org_member:unrelated']}), undefined);
 });
 
 test('community returns only live public benchmarks in publication order', /** Read only current public rows. */ async () => {

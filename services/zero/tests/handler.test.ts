@@ -739,8 +739,11 @@ test('a client evaluating without the server keys keeps the rows the server sync
       {id: 'q4', name: 'analyzeBoards.parts', args: [{boardId: taskId}]}]],
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId: 'verified-account'}})});
   const [ast, jobs, groups, board] = (result as unknown as {queries: {ast: QueryAST}[]}).queries.map(query => query.ast);
-  // No viewer keys, so the one key test left is the scope's, under either key the server may have synced the row by.
-  assert.deepEqual(keyTests(ast, 'IN').map(condition => condition.related!.subquery.where!.right?.value), [[`cb:${benchmarkId}`, `cb:open:${benchmarkId}`]]);
+  // No viewer keys, so the one key test left is the scope's, under any key the server may have synced the row by.
+  assert.deepEqual(keyTests(ast, 'IN'), []);
+  const scopes = conjuncts(ast.where).filter(condition => condition.related?.subquery.table === 'run_list_keys');
+  assert.deepEqual(scopes.map(condition => [condition.related!.subquery.where!.type, condition.related!.subquery.where!.conditions!.map(inner => [inner.op, inner.right?.value])]),
+    [['or', [['IN', [`cb:${benchmarkId}`, `cb:open:${benchmarkId}`]], ['LIKE', `cb:org_member:%:${benchmarkId}`]]]]);
   assert.deepEqual(requiredKeys(ast), []);
   assert.deepEqual(keyTests(jobs, 'IN'), []);
   assert.deepEqual(keyTests(groups, 'IN'), []);

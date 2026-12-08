@@ -14,6 +14,7 @@ from ge_api.services.task_keys import (
     SIGNED_IN_KEY,
     SOURCES,
     task_key_sql,
+    task_run_key_sql,
 )
 from ge_core.models.review import ReviewState
 from ge_core.models.task import SHARE_SCOPED, TaskVisibility
@@ -53,6 +54,21 @@ def test_task_key_rows_gates_signed_in_and_private_keys_by_visibility() -> None:
     assert (
         f"SELECT 'bench:' || m.benchmark_id FROM custom_benchmark_tasks m "
         f"WHERE NOT audience.signed_in AND {unapproved_guard} AND m.task_id = t.task_id"
+    ) in held_sql
+
+
+@pytest.mark.parametrize("statements", [task_key_sql(), task_run_key_sql()])
+def test_a_shared_organizations_private_task_carries_its_members_key(
+    statements: tuple[str, ...],
+) -> None:
+    """Read and run keys name the task's own organization, only a shared one, and skip a
+    task open to everyone or awaiting security review."""
+    held_sql = " ".join(statements[0].split()).split("AS signed_in) audience", 1)[1]
+    assert (
+        "UNION SELECT 'org_member:' || o.organization_id FROM organizations o "
+        "WHERE NOT audience.signed_in "
+        f"AND t.generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}' "
+        "AND o.organization_id = t.organization_id AND o.kind = 'shared'"
     ) in held_sql
 
 
@@ -169,7 +185,7 @@ def test_task_keys_migration_matches_service_sql_without_db(
     executed = [call.args[0] for call in operations.execute.call_args_list]
     service_statements = task_key_sql()
     assert migration["SOURCES"] == SOURCES
-    assert migration["ROWS"] == service_statements[0]
+    # `test_member_access_keys_migration` pins the rows function to the service's.
     assert migration["REFRESH"] == service_statements[1]
     backfill_sql = " ".join(migration["BACKFILL"].split())
     catch_up_sql = " ".join(migration["CATCH_UP"].split())
@@ -177,7 +193,7 @@ def test_task_keys_migration_matches_service_sql_without_db(
     assert "DELETE FROM task_keys" in catch_up_sql
     assert "INSERT INTO task_keys (task_id, key)" in catch_up_sql
     assert executed == [
-        service_statements[0],
+        migration["ROWS"],
         service_statements[1],
         migration["BACKFILL"],
         *service_statements[2:],

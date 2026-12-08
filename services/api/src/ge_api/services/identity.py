@@ -135,6 +135,16 @@ async def ensure_personal_organization(session: AsyncSession, user_id: str) -> N
     )
 
 
+async def lock_joining_account(session: AsyncSession, user_id: str) -> None:
+    """Hold the account before it joins an organization, as a first sign-in does: the
+    join stores a key on it last, so two joins taking it last could deadlock."""
+    await session.execute(
+        sa.select(User.user_id)
+        .where(User.user_id == user_id)
+        .with_for_update(key_share=True)
+    )
+
+
 async def join_invited_organizations(
     session: AsyncSession,
     user_id: str,
@@ -156,6 +166,7 @@ async def join_invited_organizations(
         if len(ids) != 1:
             return []
         invitation_id = ids[0]
+    await lock_joining_account(session, user_id)
     # Review finding (whoever holds the email later can take its invitation), left as
     # is: only the platform owner can invite a new account (ADR-0010), every member
     # sees pending invitations, and an owner can revoke them.

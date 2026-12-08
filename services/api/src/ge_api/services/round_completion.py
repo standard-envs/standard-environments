@@ -1197,13 +1197,18 @@ async def _row_gap(
     current, names = await _current_tasks(
         session, source, page.task_keys, principal=principal, task_range=task_range
     )
-    # Review 1444: a key here is one the caller may see: a live page drops a member
-    # hidden from them (a hidden missing member reads as a complete round), and a stored
-    # page is refused to a caller who cannot see every key; the lookup filters anyway.
-    if absent := [names.get(key, key) for key in missing_keys if key not in current]:
+    # A member of the benchmark's organization may not read every task in it. A board
+    # of exact versions counts no other version of one they cannot read.
+    hidden = {key for key in missing_keys if names.get(key, key) is None}
+    absent = [key for key in missing_keys if key not in current]
+    if hidden and (not page.ignore_task_versions or hidden.intersection(absent)):
         raise RoundCompletionRefused(
-            f"{', '.join(absent)} is no longer in this benchmark, so the round"
-            " cannot be filled"
+            "this round has a task you cannot open, so you cannot fill it"
+        )
+    if absent:
+        raise RoundCompletionRefused(
+            f"{', '.join(names.get(key) or key for key in absent)} is no longer in this"
+            " benchmark, so the round cannot be filled"
         )
     missing = [current[key] for key in missing_keys]
     if task_range is not None:
@@ -1278,21 +1283,21 @@ async def _current_tasks(
     *,
     principal: Principal | None,
     task_range: tuple[int, int] | None = None,
-) -> tuple[dict[str, _CurrentTask], dict[str, str]]:
+) -> tuple[dict[str, _CurrentTask], dict[str, str | None]]:
     """Each scored task key's current task in `source` (the same task, else its family's
-    newest member, preferring one inside `task_range`), and every key's task name."""
+    newest member, preferring one in `task_range`), and its name, None when hidden."""
     # Review 1444: keys are task ids under Any version too; `comparison_members` puts
     # `*["org","name"]` in each value and keys a family by its first task id. An
     # Any-version private round plans with 200 (checked on worktree code, 2026-11-03).
-    keyed = {
-        str(task.task_id): task
-        for task in await session.scalars(
+    scored = (
+        await session.execute(
             # One array bind: a benchmark may hold more tasks than asyncpg binds.
-            sa.select(Task).where(
+            sa.select(Task, visible_to(principal)).where(
                 Task.task_id == sa.any_(uuid_array(UUID(key) for key in keys))
             )
         )
-    }
+    ).all()
+    keyed = {str(task.task_id): task for task, _ in scored}
     families = {(task.org, task.name) for task in keyed.values()}
     if source.custom_benchmark_id is not None:
         members = sa.select(Task, Task.name).join(
@@ -1340,7 +1345,7 @@ async def _current_tasks(
         if hit := (same or inside or family)[:1]:
             member, name = hit[0]
             current[key] = _CurrentTask(member.task_id, name, member.version)
-    return current, {key: task.name for key, task in keyed.items()}
+    return current, {str(t.task_id): t.name if read else None for t, read in scored}
 
 
 @dataclass(frozen=True, slots=True)

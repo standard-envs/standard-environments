@@ -13,8 +13,10 @@ status: stable
 sources:
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
+  - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/src/ge_api/services/identity.py"
   - "services/api/src/ge_api/services/launch_organization.py"
+  - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/services/organizations.py"
   - "services/api/src/ge_api/routers/organizations.py"
 related:
@@ -29,8 +31,8 @@ depends_on:
 
 ## Status
 
-Accepted. It is built in four PRs (STA-598). The first two, decisions 2 to 6, are in the
-code; nobody sees anything new until the third.
+Accepted. It is built in four PRs (STA-598). The first three are in the code: decisions 2 to
+6, and decision 1 for tasks and benchmarks. The fourth opens runs.
 
 | PR | What it builds |
 | --- | --- |
@@ -57,8 +59,17 @@ and a person has to know which without choosing it at every launch.
 
 1. **Public is everyone; private is everyone in the organization.** This covers runs, tasks
    and benchmarks. In a one-person organization, private is that person.
-   - Members see and run each other's private tasks and benchmarks. Editing and deleting
-     stay with whoever made one and anyone they gave edit access.
+   - Members see and run each other's private tasks and benchmarks, and may fork the tasks.
+     Editing and deleting stay with whoever made one and anyone they gave edit access.
+     Starting a task's gate or Harbor checks stays with its author and admins.
+   - Private means everything that is not public. A task shared with named people is private,
+     and so is one listed but not yet accepted.
+   - A fork belongs to whoever made it, and to their organization (decision 6). Someone
+     removed keeps their forks.
+   - Each task goes by its own organization, whatever benchmark holds it. A member's earlier
+     private task stays theirs inside the organization's benchmark.
+   - Archiving a benchmark, or starting to delete it, closes it to members. Its tasks stay
+     open to them.
    - Still hidden from members: drafts, owner-only runs, generated tasks that have not
      passed security review, and private analysis reports.
    - Someone who joins sees the organization's private work at once, including work from

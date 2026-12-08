@@ -212,6 +212,10 @@ async def list_custom_benchmarks(
         bool,
         Query(description="Select published benchmarks, newest published first."),
     ] = False,
+    organization: Annotated[
+        bool,
+        Query(description="Select teammates' private benchmarks."),
+    ] = False,
     q: Annotated[
         str | None,
         Query(max_length=200, description="With public: name or description text."),
@@ -224,13 +228,13 @@ async def list_custom_benchmarks(
         Query(max_length=128, description="With public: a capability key."),
     ] = None,
 ) -> Page[CustomBenchmarkRead]:
-    """Page owned live benchmarks, recipient benchmarks when shared=true, or the
-    published Community benchmarks when public=true."""
+    """Page owned live benchmarks, recipient benchmarks when shared=true, published ones
+    when public=true, or teammates' private ones when organization=true."""
     limit = min(limit, settings.max_page_size)
-    if shared and public:
+    if [shared, public, organization].count(True) > 1:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="choose shared or public, not both",
+            detail="choose one of shared, public or organization",
         )
     if public:
         rows, total = await list_published(
@@ -244,7 +248,12 @@ async def list_custom_benchmarks(
         )
     else:
         rows, total = await list_owned(
-            session, principal, limit=limit, offset=offset, shared=shared
+            session,
+            principal,
+            limit=limit,
+            offset=offset,
+            shared=shared,
+            organization=organization,
         )
     return Page(
         items=[benchmark_read(row, principal) for row in rows],

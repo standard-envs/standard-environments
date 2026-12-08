@@ -12,7 +12,7 @@ import { Chip } from "@/components/ui/chip";
 import type { CorpusTask } from "@/data/dataset-client";
 import type { PersonName } from "@/data/person-names-client";
 import { taskPageHref } from "@/lib/task-links";
-import { cn } from "@/lib/utils";
+import { cn, formatRelative } from "@/lib/utils";
 
 /** One extra column: its heading and how a row fills it. */
 export interface TaskSetColumn<Row> {
@@ -61,6 +61,15 @@ export function benchmarkColumn<Row extends { task: CorpusTask }>(): TaskSetColu
     heading: "Benchmark",
     cell: (row) => row.task.sourceBenchmark?.split("/").pop() ?? DASH,
     cellClassName: CELL,
+  };
+}
+
+/** When a version was made, shared so every page states it once. */
+export function updatedColumn<Row extends { task: CorpusTask }>(): TaskSetColumn<Row> {
+  return {
+    heading: "Updated",
+    cell: (row) => formatRelative(row.task.createdAt),
+    cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
   };
 }
 

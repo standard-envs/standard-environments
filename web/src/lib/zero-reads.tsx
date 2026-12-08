@@ -347,6 +347,8 @@ export type ZeroCustomBenchmark = {
   readonly updatedAt: number;
   readonly createdAt: number;
   readonly viewerShare: Iterable<{ readonly userId: string; readonly canEdit: boolean }>;
+  /** The viewer's own organization keys that open the row. */
+  readonly keys?: Iterable<{ readonly key: string }>;
   readonly unapprovedCounts?: Iterable<{ readonly key: string; readonly taskCount: number }>;
   readonly publicListing?: { readonly listedAt: number; readonly refreshedAt: number | null | undefined } | null;
   readonly behindForks?: { readonly ownerId: string; readonly hasUpdates: boolean } | null;
@@ -1169,7 +1171,7 @@ export function useZeroCustomMemberList(
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;
 /** Copy the related viewer rows while the replica view is live. */
 const pickCommunityBenchmark = (row: ZeroCustomBenchmark): ZeroCustomBenchmark => ({
-  ...row, viewerShare: [...(row.viewerShare ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
+  ...row, viewerShare: [...(row.viewerShare ?? [])], keys: [...(row.keys ?? [])], unapprovedCounts: [...(row.unapprovedCounts ?? [])],
 });
 /** Read all published benchmarks once, with a complete empty list as an answer. */
 export function useZeroCommunityBenchmarks(enabled: boolean) {

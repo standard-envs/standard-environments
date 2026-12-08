@@ -23,7 +23,7 @@ import {
   isSelectable,
   TaskRowActions,
   TaskSetTable,
-  type TaskSetColumn,
+  updatedColumn,
   type TaskSetSelection,
 } from "@/components/task-set-table";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -42,22 +42,13 @@ import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo
 import { BUILDER } from "@/components/task-qa/builder";
 import { useChatAccess } from "@/data/chat-access";
 import { useIdentity } from "@/lib/identity";
-import { formatRelative } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
+import { OrganizationWork } from "./organization-work";
 import { SelectionRun } from "./selection-run";
 
 type Row = { readonly task: CorpusTask };
-
-/** When a version was made, as the tables show it. */
-function updatedColumn(): TaskSetColumn<Row> {
-  return {
-    heading: "Updated",
-    cell: (row) => formatRelative(row.task.createdAt),
-    cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
-  };
-}
 
 /** The forks beside the header's count, which covers only the caller's own tasks. */
 function forkCount(total: number | undefined): string {
@@ -617,6 +608,8 @@ function IdentityTasksPage({
           <CustomBenchmarkCards benchmarks={sharedBenchmarks.data} />
         </section>
       ) : null}
+
+      <OrganizationWork identity={identity} />
 
       {drafts.data && drafts.data.length > 0 ? (
         <section aria-label="Drafts" className="surface-card mb-4 overflow-hidden">

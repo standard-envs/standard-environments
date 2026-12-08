@@ -5,7 +5,11 @@ from __future__ import annotations
 
 from ge_api.db.tables.activity import OWNER_AUDIENCE_KEY as OWNER_AUDIENCE_KEY
 from ge_api.services.key_triggers import trigger_sql
-from ge_api.services.run_visibility import OPEN_BENCHMARK_KEY, audience_keys
+from ge_api.services.run_visibility import (
+    MEMBER_KEY,
+    OPEN_BENCHMARK_KEY,
+    audience_keys,
+)
 from ge_api.services.task_access import edits_through_shares
 from ge_api.services.task_keys import BENCH_EDIT_KEY
 from ge_core.ports.identity import ADMIN_ROLES, Principal, Role, people_owner
@@ -26,6 +30,14 @@ SOURCES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "SELECT i.user_id FROM identities i\n"
         "                WHERE i.provider = r.provider AND i.subject = r.subject",
         ("provider", "subject"),
+    ),
+    (
+        "organization_members",
+        # Only a shared one gives keys, so a new account's personal one locks nothing.
+        "SELECT r.user_id FROM organizations o\n"
+        "                WHERE o.organization_id = r.organization_id"
+        " AND o.kind = 'shared'",
+        ("organization_id", "user_id"),
     ),
 )
 
@@ -81,6 +93,10 @@ LANGUAGE sql STABLE AS $$
                     FROM custom_benchmark_shares s
                     WHERE s.user_id = u.user_id AND s.can_edit
                         AND u.role IN ({editors}) ORDER BY 1)
+                || ARRAY(SELECT '{MEMBER_KEY}' || m.organization_id
+                    FROM organization_members m
+                    JOIN organizations o ON o.organization_id = m.organization_id
+                    WHERE m.user_id = u.user_id AND o.kind = 'shared' ORDER BY 1)
             END
         END
     FROM users u WHERE u.user_id = target

@@ -61,6 +61,7 @@ is titled `Settings`), and its detail guides are children by `parent_slug`. Sect
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
+The Organizations guide's What members share section (STA-598) lists what a shared organization's members can open and run, what stays hidden and what leaving changes; the Evaluations and Custom benchmarks guides link to it.
 The `mcp-catalog` starter guide (titled `MCP`, `position` 3 right after `harnesses` in `services/api/src/ge_api/docs_seed.json`, STA-475) covers catalogue columns, single-source file browsing and downloads, the `[[environment.mcp_servers]]` task TOML snippet, and the admin `se mcp push`/`pull` commands (STA-474), binding targets `mcp`, `mcp-library`, and `mcp-source`.
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 The CLI guide explains trace group discovery, local masking, named-folder upload,

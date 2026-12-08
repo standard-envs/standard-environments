@@ -417,14 +417,16 @@ async def list_prompt_tasks(
     *,
     budget: ManifestReadBudget | None = None,
 ) -> tuple[list[PromptTaskRead], list[PromptFileRead]]:
-    """Project complete listings while releasing full inputs between bounded batches."""
+    """Project each member the caller may read, since an organization's benchmark can
+    hold others, releasing full inputs between bounded batches."""
     budget = budget or ManifestReadBudget()
+    digests = await read_visible_task_digests(
+        session, principal, [row[1] for row in members], skip_hidden=True
+    )
+    members = [row for row in members if row[1] in digests]
     draft_ids = [drafts[row[0]].draft_id for row in members if row[0] in drafts]
     revisions = await _draft_revisions(session, draft_ids)
     assert len(revisions) == len(set(draft_ids))
-    digests = await read_visible_task_digests(
-        session, principal, [row[1] for row in members]
-    )
     tasks, unlisted = [], []
     for start in range(0, len(members), MAX_CONCURRENT_MANIFEST_READS):
         batch = members[start : start + MAX_CONCURRENT_MANIFEST_READS]

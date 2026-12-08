@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import * as identityStore from "@/lib/identity-store";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import type { ZeroCustomBenchmark } from "@/lib/zero-reads";
+import type { ZeroCustomBenchmark, ZeroCustomMemberPage } from "@/lib/zero-reads";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
 import { customBenchmark, zeroCustomBenchmark } from "./custom-benchmarks.test-support";
 import * as personNamesApi from "./person-names-client";
@@ -15,6 +15,7 @@ const zeroBenchmarkMock = vi.hoisted(
   /** Allocate mutable Zero custom benchmark stub state for header mapping tests. */
   () => ({
     value: undefined as typeof ZERO_PENDING | ZeroCustomBenchmark | { zeroReadRevokedAt: number } | undefined,
+    opened: undefined as typeof ZERO_PENDING | ZeroCustomMemberPage | undefined,
   }),
 );
 
@@ -27,6 +28,8 @@ vi.mock(
       ...actual,
       /** Return the stubbed Zero benchmark header state for hooks tests. */
       useZeroCustomBenchmark: () => zeroBenchmarkMock.value,
+      /** Return the stubbed count of tasks the viewer's keys open, when it is asked for. */
+      useZeroCustomMemberPage: (_query: unknown, enabled: boolean) => (enabled ? zeroBenchmarkMock.opened : undefined),
     };
   },
 );
@@ -35,6 +38,7 @@ afterEach(
   /** Clear stubbed Zero header state and restore spies between tests. */
   () => {
     zeroBenchmarkMock.value = undefined;
+    zeroBenchmarkMock.opened = undefined;
     vi.restoreAllMocks();
   },
 );
@@ -76,6 +80,28 @@ it("serves replicated header fields via Zero with 0 REST reads even when freshAf
     },
   );
   expect(read).not.toHaveBeenCalled();
+});
+
+it("lets a member of the benchmark's organization launch it and counts only the tasks open to them", /** A teammate's earlier private task stays out of the count. */ () => {
+  const row = zeroCustomBenchmark({ ownerId: "owner-1", approvedTaskCount: 5, keys: [{ key: "org_member:acme" }] });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Provide query cache wrapper for the member header test. */
+  function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  const read = /** The header *userId* reads of *shown*. */ (shown: ZeroCustomBenchmark, userId: string) => {
+    zeroBenchmarkMock.value = shown;
+    return renderHook(/** Render the header for one viewer. */ () => useCustomBenchmark(userId, shown.benchmarkId, 0), { wrapper: Wrapper }).result.current;
+  };
+
+  zeroBenchmarkMock.opened = ZERO_PENDING;
+  expect(read(row, "member-1")).toMatchObject({ isPending: true, data: undefined });
+  zeroBenchmarkMock.opened = { items: [], total: 3, next: null };
+  expect(read(row, "member-1").data).toMatchObject({ taskCount: 3, canLaunch: true, canEdit: false, canShare: false });
+  // The owner and someone the benchmark is shared with read every task, so theirs is the stored count.
+  expect(read(row, "owner-1").data).toMatchObject({ taskCount: 5, canEdit: true });
+  expect(read({ ...row, viewerShare: [{ userId: "viewer-2", canEdit: false }] }, "viewer-2").data?.taskCount).toBe(5);
+  expect(read({ ...row, keys: [] }, "stranger-1").data).toMatchObject({ taskCount: 5, canLaunch: false });
 });
 
 it("computes viewer-scoped taskCount from approvedTaskCount and matching unapprovedCounts", /** Verify taskCount totals for recipient, author, and admin viewers. */ () => {

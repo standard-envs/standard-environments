@@ -76,7 +76,7 @@ from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_visibility import graded_counts
 from ge_api.services.submission_eligibility import read_credential_provenance
-from ge_api.services.task_access import may_run_task
+from ge_api.services.task_access import may_run_task, teammates_task
 from ge_api.services.task_capabilities import read_task_capabilities
 from ge_api.services.task_reads import (
     attach_fork_origin,
@@ -156,6 +156,14 @@ async def list_tasks(
         bool | None,
         Query(description="true: only forks (a forked_from_digest); false: none"),
     ] = None,
+    organization: Annotated[
+        bool,
+        Query(
+            description=(
+                "Only private tasks made by others in the caller's shared organization"
+            )
+        ),
+    ] = False,
     profile_version: Annotated[str | None, Query()] = None,
     has_golden_trajectory: Annotated[bool | None, Query()] = None,
     include_superseded: Annotated[bool, Query()] = False,
@@ -165,9 +173,9 @@ async def list_tasks(
     """List task versions, filtered.
 
     You see your own work, the curated benchmark corpus, anything published to
-    the catalog, anything explicitly shared with you, and the member tasks of a
-    published Community benchmark. Nothing else -- being
-    reviewed no longer means being visible (D17, R1).
+    the catalog, anything explicitly shared with you, the member tasks of a
+    published Community benchmark, and your shared organization's own tasks.
+    Nothing else -- being reviewed no longer means being visible (D17, R1).
 
     That is a one-line rule here rather than a second endpoint, which is the
     whole reason SPEC 6.2 collapses nine page trees into one route tree; and it
@@ -255,6 +263,8 @@ async def list_tasks(
             if forked
             else Task.forked_from_digest.is_(None)
         )
+    if organization:
+        conditions.append(teammates_task(principal))
     if profile_version:
         conditions.append(Task.profile_version == profile_version)
     if has_golden_trajectory is not None:

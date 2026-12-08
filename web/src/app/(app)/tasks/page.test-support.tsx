@@ -10,6 +10,7 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
+import * as organizationsApi from "@/data/organizations-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as tracesApi from "@/data/traces-client";
@@ -79,6 +80,7 @@ export function mockPageDefaults() {
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchSharedCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  vi.spyOn(organizationsApi, "fetchBillingOrganizations").mockResolvedValue({ organizations: [], invitations: [] });
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
   // Production ships no trace-to-skill plugin, so launch-options answers it 404 `unknown_plugin`.

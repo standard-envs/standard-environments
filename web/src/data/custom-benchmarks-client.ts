@@ -106,7 +106,7 @@ export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly ownerName?: string | null;
   readonly canEdit?: boolean;
   readonly canShare?: boolean;
-  /** Edit access, or a published benchmark any signed-in account may run. */
+  /** Edit access, an organization's own benchmark, or a published one any signed-in account may run. */
   readonly canLaunch?: boolean;
   /** An admin, who may publish or unpublish it. */
   readonly canPublish?: boolean;
@@ -766,6 +766,11 @@ export async function fetchCommunityBenchmarks(
   if (filters.domain) query.domain = filters.domain;
   if (filters.capability) query.capability = filters.capability;
   return fetchBenchmarkPages(query, signal);
+}
+
+/** Every live private benchmark other members made in the account's shared organization. */
+export async function fetchOrganizationBenchmarks(signal?: AbortSignal) {
+  return fetchBenchmarkPages({ organization: "true" }, signal);
 }
 
 /** Every live benchmark explicitly shared with the current account. */

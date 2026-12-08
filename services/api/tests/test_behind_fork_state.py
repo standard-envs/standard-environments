@@ -55,7 +55,8 @@ def test_migration_sql_matches_service_and_round_trips_ddl(
     """Migration SQL matches `behind_fork_state` and upgrades/downgrades cleanly."""
     migration = _load_migration()
     assert migration.BEHIND_FORK_SUBJECT == behind_fork_state.BEHIND_FORK_SUBJECT
-    assert migration.BEHIND_FORK_SOURCES == behind_fork_state.SOURCES
+    # `test_member_access_keys_migration` pins the last source's triggers.
+    assert behind_fork_state.SOURCES[:-1] == migration.BEHIND_FORK_SOURCES
     assert _norm(migration.REFRESH_ASKS) == _norm(behind_fork_state._REFRESH)
     assert _norm(migration.PRUNE_FN) == _norm(behind_fork_state._PRUNE[0])
     assert _norm(migration.PRUNE_TRIGGER) == _norm(behind_fork_state._PRUNE[1])
@@ -107,7 +108,7 @@ def test_migration_sql_matches_service_and_round_trips_ddl(
 
 
 def test_triggers_cover_every_input_and_after_delete_prune() -> None:
-    """Triggers cover all 8 `has_behind_forks` source tables and AFTER DELETE prune."""
+    """Triggers cover all 9 `has_behind_forks` source tables and AFTER DELETE prune."""
     tables = [table for table, _named, _columns in behind_fork_state.SOURCES]
     assert tables == [
         "custom_benchmarks",
@@ -118,8 +119,16 @@ def test_triggers_cover_every_input_and_after_delete_prune() -> None:
         "task_run_returns",
         "fork_catchups",
         "users",
+        "organization_members",
     ]
-    tasks_sql = dict((t, sql) for t, sql, _c in behind_fork_state.SOURCES)["tasks"]
+    named = {t: sql for t, sql, _c in behind_fork_state.SOURCES}
+    # A join or removal moves what the person's own benchmarks can update from.
+    assert " ".join(named["organization_members"].split()) == (
+        "SELECT b.benchmark_id FROM organizations g "
+        "JOIN custom_benchmarks b ON b.owner_id = r.user_id "
+        "WHERE g.organization_id = r.organization_id AND g.kind = 'shared'"
+    )
+    tasks_sql = named["tasks"]
     # Origin-digest branch catches deleting the followed origin itself.
     assert "= r.digest" in tasks_sql
     # Returned-fork parent branch catches visibility flips on `task_run_returns`.

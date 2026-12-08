@@ -129,6 +129,14 @@ test('a custom benchmark scope lists its runs only to a reader of the benchmark,
     assert.deepEqual((await listed(unpublished, {scope}, reader(key))).map(r => r.id), [job(4)], key);
   }
   assert.deepEqual((await listed(replica([], [], {4: [`cb:open:${BENCHMARK}`]}), {scope})).map(r => r.id), [job(4)]);
+  const organization = replica([], [], {4: [`cb:org_member:acme:${BENCHMARK}`]});
+  assert.deepEqual((await listed(organization, {scope}, reader('org_member:acme'))).map(r => r.id), [job(4)], 'a member of its organization');
+  assert.deepEqual((await listed(organization, {scope}, reader('org_member:other'))).map(r => r.id), [], 'a member of another');
+  // The browser holds no keys and must keep the row under the one scope key the server sent it.
+  const synced = replica([], [5], {5: [`cb:org_member:acme:${BENCHMARK}`]});
+  assert.deepEqual((await listed(synced, {scope}, {userId: 'u'})).map(r => r.id), [job(5), job(4)]);
+  const closed = replica([], [4], {4: [`cb:org_member:acme:${BENCHMARK}`]});
+  assert.deepEqual((await listed(closed, {scope}, reader('org_member:acme'))).map(r => r.id), [], 'a teammate\'s run');
   // The scope opens nothing: a run no key of the viewer's opens stays out, published benchmark or not.
   const hidden = replica([], [4], {4: [`cb:open:${BENCHMARK}`]});
   assert.deepEqual((await listed(hidden, {scope})).map(r => r.id), []);

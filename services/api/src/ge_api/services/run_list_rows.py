@@ -43,12 +43,14 @@ from ge_api.services.board_keys import (
 )
 from ge_api.services.dataset_reads import run_datasets
 from ge_api.services.human_review_results import launch_preferences, regrade_sources
+from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_group_failures import failure_trials
 from ge_api.services.run_group_summaries import without_prose
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import (
     EVIDENCE_KEY,
     HARBOR_RUN_KIND,
+    MEMBER_KEY,
     SHARE_KEYS,
     run_audience_keys,
     run_family,
@@ -638,6 +640,26 @@ def _keys(job_ids: Collection[UUID]) -> sa.CompoundSelect:
             CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
         )
         .where(asked, public_benchmark()),
+        # The same for an organization's live benchmark, narrowed to its members; no
+        # account holds a key that starts with `cb:`, so it opens no run.
+        sa.select(
+            JobSubmission.job_id,
+            sa.literal(f"cb:{MEMBER_KEY}")
+            + sa.cast(CustomBenchmark.organization_id, sa.Text)
+            + sa.literal(":")
+            + sa.cast(CustomBenchmark.benchmark_id, sa.Text),
+        )
+        .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == JobSubmission.task_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(
+            asked,
+            shared_organization(CustomBenchmark.organization_id),
+            CustomBenchmark.archived_at.is_(None),
+            CustomBenchmark.deletion_started_at.is_(None),
+        ),
         sa.select(
             JobSubmission.job_id,
             sa.literal("family:") + family.c.org + "/" + family.c.name,

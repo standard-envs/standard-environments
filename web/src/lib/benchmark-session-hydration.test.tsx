@@ -11,7 +11,7 @@ vi.mock("@/components/read-intent-prefetch", () => ({ ReadIntentPrefetch: () => 
 vi.mock("@/components/app-shell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/lib/live-events", () => ({ LiveEventsProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/lib/viewer-cache", () => ({ ViewerQueryClient: ({ children }: { children: ReactNode }) => <>{children}</> }));
-vi.mock("@/lib/zero-reads", () => ({ ZeroReadProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
+vi.mock("@/lib/zero-reads", () => ({ ZeroReadProvider: ({ children }: { children: ReactNode }) => <>{children}</>, useZeroListChange: () => undefined }));
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 

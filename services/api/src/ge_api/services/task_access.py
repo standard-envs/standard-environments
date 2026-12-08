@@ -14,6 +14,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkTask,
 )
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
+from ge_api.services.organization_access import own_organizations
 from ge_core.models.review import ReviewState
 from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -107,6 +108,30 @@ def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
         )
         .where(public_benchmark(), ~unapproved_origin(CustomBenchmarkTask.task_id))
         .correlate(None)
+    )
+
+
+def member_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
+    """Whether the task belongs to a shared organization *principal* is in now and is no
+    unapproved generated task; members read and run it, and edit only by a share."""
+    return sa.and_(
+        Task.organization_id.in_(own_organizations(principal.user_id)),
+        Task.generated_origin.is_distinct_from(GENERATED_ORIGIN_UNAPPROVED),
+    )
+
+
+def teammates_task(principal: QueryViewer) -> sa.ColumnElement[bool]:
+    """Whether the task is another member's work in *principal*'s shared organization
+    and open to no one outside it but the people it is shared with."""
+    return sa.and_(
+        member_task(principal),
+        Task.contributor_id != principal.user_id,
+        Task.visibility != TaskVisibility.BENCHMARK,
+        ~sa.and_(
+            Task.visibility == TaskVisibility.LISTED,
+            Task.state == ReviewState.ACCEPTED,
+        ),
+        ~public_member(),
     )
 
 
@@ -219,6 +244,7 @@ def _task_access(
         shared,
         shared_task(principal, edit=benchmark_edit),
         public_member(),
+        member_task(principal),
     ]
     # Reading only: a returned run's page links here, but the fork stays unrunnable.
     readable.append(sa.false() if benchmark_edit else returned_fork())

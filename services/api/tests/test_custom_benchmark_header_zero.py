@@ -9,6 +9,7 @@ import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
+from runpy import run_path
 from uuid import uuid4
 
 from ge_api.db.tables import (
@@ -30,6 +31,7 @@ MIGRATION_PATH = (
     / "versions"
     / "20261130_custom_benchmark_header_zero.py"
 )
+MEMBER_KEYS_PATH = MIGRATION_PATH.with_name("20261208_member_access_keys.py")
 ZERO_PUBLICATION = Path(__file__).parents[2] / "zero" / "publication.json"
 BUNDLED_TAXONOMY = (
     Path(__file__).parents[3] / "web" / "src" / "data" / "taxonomy-registry.json"
@@ -163,9 +165,14 @@ def test_custom_benchmark_header_models_and_migration_parity() -> None:
     )
     assert migration.COUNT_SOURCES == custom_benchmark_keys.COUNT_SOURCES
     assert migration.PROMPT_SOURCES == custom_benchmark_keys.PROMPT_SOURCES
-    assert _norm(custom_benchmark_keys._rows_sql()) == _norm(migration.KEY_ROWS)
+    # `test_member_access_keys_migration` pins `KEY_ROWS` to the service's; the
+    # backfill ran before it added the members' key.
+    members = run_path(str(MEMBER_KEYS_PATH))["BENCHMARK_MEMBERS"]
+    assert members in custom_benchmark_keys.BACKFILL
     assert _norm(migration.REFRESH_KEYS) == _norm(custom_benchmark_keys._REFRESH)
-    assert _norm(migration.BACKFILL_KEYS) == _norm(custom_benchmark_keys.BACKFILL)
+    assert _norm(migration.BACKFILL_KEYS) == _norm(
+        custom_benchmark_keys.BACKFILL.replace(members, "")
+    )
     assert _norm(custom_benchmark_keys._count_rows_sql()) == _norm(
         migration.UNAPPROVED_COUNT_ROWS
     )
@@ -192,7 +199,6 @@ def test_custom_benchmark_header_models_and_migration_parity() -> None:
     )
 
     key_stmts = "\n".join(custom_benchmark_keys.custom_benchmark_key_sql())
-    assert _norm(migration.KEY_ROWS) in _norm(key_stmts)
     assert _norm(migration.REFRESH_KEYS) in _norm(key_stmts)
     assert (
         "CREATE TRIGGER custom_benchmark_keys_insert"
@@ -226,6 +232,20 @@ def test_benchmark_read_flags_match_ts_specification() -> None:
         owner_flags.can_publish,
         owner_flags.locked,
     ) == (True, True, True, False, False)
+
+    member_flags = benchmark_read(
+        OwnedBenchmark(
+            benchmark=live_private, task_count=0, owner_name="U1", member=True
+        ),
+        Principal(user_id="u3", role=Role.CONTRIBUTOR),
+    )
+    assert (
+        member_flags.can_edit,
+        member_flags.can_share,
+        member_flags.can_launch,
+        member_flags.can_publish,
+        member_flags.locked,
+    ) == (False, False, True, False, False)
 
     live_public = _make_benchmark(owner_id="u1", visibility="public")
     lab_sharee_flags = benchmark_read(

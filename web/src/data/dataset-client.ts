@@ -1197,10 +1197,28 @@ export async function fetchOwnTaskPage(
     offset: String(query.offset),
   });
   if (query.forked !== undefined) params.set("forked", String(query.forked));
+  return taskRows(params, query, signal);
+}
+
+/** One page of the private tasks other members made in the caller's shared organization. */
+export async function fetchOrganizationTaskPage(
+  window: { readonly limit: number; readonly offset: number },
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
+  const params = new URLSearchParams({ organization: "true", limit: String(window.limit), offset: String(window.offset) });
+  return taskRows(params, window, signal);
+}
+
+/** The page of corpus rows `GET /tasks` answers *params* with, checked against the *window* asked for. */
+async function taskRows(
+  params: URLSearchParams,
+  window: { readonly limit: number; readonly offset: number },
+  signal?: AbortSignal,
+): Promise<CorpusTaskPage> {
   const wire = taskPageWireSchema.parse(
     await datasetJson(`/tasks?${params.toString()}`, signal),
   );
-  if (wire.offset !== query.offset || wire.limit !== query.limit) {
+  if (wire.offset !== window.offset || wire.limit !== window.limit) {
     throw new Error("Task page does not match the requested window");
   }
   return {

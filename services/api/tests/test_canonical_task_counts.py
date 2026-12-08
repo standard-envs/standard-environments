@@ -375,6 +375,50 @@ async def test_candidate_user_ids_avoids_triple_outer_join() -> None:
     assert "deletion_started_at" not in stmt_sql
 
 
+#: The join from an organization's members to its tasks.
+_MEMBERS = (
+    "FROM organization_members JOIN tasks ON tasks.organization_id ="
+    " organization_members.organization_id"
+)
+
+
+@pytest.mark.asyncio
+async def test_a_member_is_not_counted_with_a_look_alike_outside() -> None:
+    """Two accounts with the same shares count apart when one is in an organization."""
+
+    async def execute(statement):
+        """Both accounts' shares, and the membership when the statement asks for it."""
+        sql = str(statement)
+        rows = [("bm_share", user, "bench") for user in ("inside", "outside")]
+        if "organizations.kind" in sql and "organization_members.user_id" in sql:
+            rows.append(("member", "inside", "organization"))
+        return SimpleNamespace(all=lambda: rows)
+
+    signatures = await canonical_task_counts._viewer_access_signatures(
+        SimpleNamespace(execute=execute),  # type: ignore[arg-type]
+        [(user, Role.CONTRIBUTOR) for user in ("inside", "outside")],
+    )
+    assert signatures["inside"] != signatures["outside"]
+
+
+@pytest.mark.asyncio
+async def test_members_count_a_run_that_moved_to_their_version() -> None:
+    """Counting a task's runs, or one account's, includes the members of the shared
+    organization whose version a retry or regrade moved a run onto."""
+    session = AsyncMock()
+    session.scalars.return_value = _scalars_result([])
+    session.execute.return_value = SimpleNamespace(all=list)
+    await canonical_task_counts._candidate_user_ids(session, [("o", "t")])
+    await canonical_task_counts.refresh_user_canonical_task_counts(session, "u")
+    for call in (session.scalars, session.execute):
+        sql = " ".join(str(call.await_args.args[0]).split())
+        assert _MEMBERS in sql
+        _, _, members = sql.partition(_MEMBERS)
+        assert "organizations.kind" in members
+        assert "retry_of_trial_id" in members
+        assert "IS DISTINCT FROM" in members or "IS NOT DISTINCT FROM" in members
+
+
 @pytest.mark.asyncio
 async def test_startup_reconcile_only_reads_pending_readiness(
     monkeypatch: pytest.MonkeyPatch,

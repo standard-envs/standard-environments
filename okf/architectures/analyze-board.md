@@ -21,6 +21,7 @@ covers:
   - "services/api/migrations/versions/20261106_dataset_stored_pages.py"
   - "services/api/migrations/versions/20261126_heal_holed_group_boards.py"
   - "services/api/migrations/versions/20261202_benchmark_access_marks_boards.py"
+  - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
@@ -397,6 +398,16 @@ the commit (see "Marks and the rebuild"). The writers:
   version (`visible_to`) and every group that is not owner-only
   (`benchmark_evaluation_access`), so the role decides that owner's private group scope.
   Any other role change queues nothing.
+- **An account joins or leaves a shared organization.** Since STA-598 a row added to,
+  removed from or moved in `organization_members` queues drain-only rows for that account's
+  own benchmarks: each slot family of their run groups of which another account has a
+  version in that organization. Membership lets the owner read that version (`visible_to`),
+  so a regrade on it counts while they are a member and stops counting when they leave.
+  It also queues a family for that account's stored run count (`user:<id>` in
+  `canonical_task_viewer_counts`) when a run was retried or regraded on such a version
+  and the family is in a run group of a benchmark that is theirs, shared with them or
+  published. Other families queue nothing, and neither does a member's change of role
+  (`20261208_member_access_keys.py`).
 - **A benchmark is published, unpublished, archived or deleted.** An update that changes
   whether a `custom_benchmarks` row is public and live queues the family of every member
   (all jobs). Public and live is `public_benchmark()`: `visibility` is `public`, with no

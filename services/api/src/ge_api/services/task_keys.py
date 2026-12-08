@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.key_triggers import trigger_sql
-from ge_api.services.run_visibility import EVIDENCE_KEY, audience_keys
+from ge_api.services.run_visibility import EVIDENCE_KEY, MEMBER_KEY, audience_keys
 from ge_core.models.review import ReviewState
 from ge_core.models.task import SHARE_SCOPED, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -90,6 +90,9 @@ def _keys_select(named: str, *, runnable: bool = False) -> str:
             WHERE NOT audience.signed_in AND t.visibility IN ({scoped})
                 AND s.task_id = t.task_id
         UNION SELECT {benchmarks}
+        UNION SELECT '{MEMBER_KEY}' || o.organization_id FROM organizations o
+            WHERE NOT audience.signed_in AND {approved}
+                AND o.organization_id = t.organization_id AND o.kind = 'shared'
     ) held(key)
     WHERE {named}"""
 

@@ -17,10 +17,14 @@ covers:
   - "services/api/migrations/versions/20261207_organization_invitations.py"
   - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/migrations/versions/20261208_task_organization.py"
+  - "services/api/migrations/versions/20261208_member_access_keys.py"
   - "services/api/src/ge_api/routers/organizations.py"
   - "services/api/src/ge_api/services/launch_organization.py"
+  - "services/api/src/ge_api/services/organization_access.py"
   - "services/api/src/ge_api/services/organizations.py"
   - "services/api/tests/test_launch_organization.py"
+  - "services/api/tests/test_member_access_keys_migration.py"
+  - "services/api/tests/test_organization_access.py"
   - "services/api/tests/test_organization_members.py"
   - "services/api/tests/test_organizations_automatic_filing.py"
   - "services/api/tests/test_organizations_identity.py"
@@ -31,6 +35,10 @@ covers:
   - "services/zero/tests/billing-organizations.test.ts"
   - "web/src/app/(app)/settings/organizations.tsx"
   - "web/src/app/(app)/settings/organizations.test.tsx"
+  - "web/src/app/(app)/tasks/organization-work.tsx"
+  - "web/src/app/(app)/tasks/organization-work.test.tsx"
+  - "web/src/data/access-reset.tsx"
+  - "web/src/data/access-reset.test.tsx"
   - "web/src/data/organizations-client.ts"
   - "web/src/data/organizations-hooks.ts"
   - "web/src/data/organizations-hooks.test.ts"
@@ -167,7 +175,8 @@ can itemize by user name.
 `tasks` and `custom_benchmarks` each have a nullable `organization_id`, added by
 `20261208_task_organization.py` with a foreign key `ON DELETE RESTRICT`. It records the
 organization a row was made in ([ADR-0014](../adrs/adr-0014-private-means-organization.md),
-decision 6). No code reads it yet, and Zero does not replicate it.
+decision 6). Zero does not replicate the column; it compares the keys described under What
+members can use.
 
 Two `BEFORE INSERT` triggers fill it, so no writer sets it:
 
@@ -183,6 +192,59 @@ brand-new task gets its admin's `internal`. A dataset publish marks it as it add
 
 A later version copies an empty value so that a private task from before its maker joined an
 organization does not move into it at the next push.
+
+## What members can use (STA-598)
+
+For the members of a `shared` organization, its private tasks and benchmarks work as
+published ones do for everyone. Members read and run them and may fork the tasks, but cannot
+edit or delete them. A `personal` or `internal` organization opens nothing.
+
+| Row | Opens to members while |
+| --- | --- |
+| Task | Its `organization_id` is their organization, and it is not a generated task awaiting security review |
+| Benchmark | Its `organization_id` is their organization, and it is neither archived nor being deleted |
+
+- **Each task goes by its own row.** A task someone made before joining stays theirs, even
+  inside the organization's benchmark. Other members' task list, counts and Prompts for that
+  benchmark leave it out, and so does a run they launch over the whole benchmark
+  (`_select_custom_tasks`, `services/run_groups.py`). It is stored like a run of picked
+  tasks, so it never passes for the whole benchmark. The owner, and anyone it is shared with,
+  still gets a 409 over a task they cannot run. Completing a leaderboard round that lacks such
+  a task gets a 409 that does not name it, unless the board counts any version and the
+  benchmark holds a version they can open.
+- **No run opens.** Runs, scores, reports and human review still go by who launched a run and
+  who it was shared with, and a member's leaderboard counts only the runs they may open. A
+  member's own run on a teammate's benchmark is open to that benchmark's owner and the people
+  it is shared with, as any run on it is.
+- **Unsaved drafts stay hidden**, and only a task's author or an admin starts its gate or
+  Harbor checks.
+
+The rule is written twice, and the two must agree:
+
+- **REST** reads the tables on each request: `member_task` (`services/task_access.py`) and
+  `member_benchmark` (`services/benchmark_access.py`), both through `own_organizations`
+  (`services/organization_access.py`).
+- **Zero** compares stored keys. The task or benchmark holds `org_member:<organization id>`,
+  and so does each member's account, in `users.permissions`.
+
+`20261208_member_access_keys.py` puts triggers on `organization_members`, so joining or
+leaving rewrites that account's keys in the same transaction. They also queue three things
+for the worker: the fork facts that depend on what the account can read
+([Zero display sync](zero-display-sync.md)), the leaderboards of its own benchmarks that
+hold a task a teammate has a version of, and its run counts on tasks where a run was retried
+or regraded on a teammate's version ([Analyze board](analyze-board.md)).
+
+**Where members find it.** Evaluations (`/tasks`) has a My organization section
+(`organization-work.tsx`). Only someone in a shared organization gets it, and only once a
+teammate has made something private. It reads `GET /custom-benchmarks?organization=true` and
+`GET /tasks?organization=true`.
+
+**Open pages update.** When an account's keys change, its tabs run their Zero queries
+again. `AccessReset` (`web/src/data/access-reset.tsx`) asks REST again for each task and
+benchmark on screen, and drops its cached answers for the rest. Archiving a benchmark changes no
+account's keys, so its card stays in a section already open until that list is next read.
+Nor does a teammate making a task or benchmark, so My organization shows the new one after a
+reload, as My tasks does with one made in another tab.
 
 ## Batch labels and metering accounts (step 2, PR C)
 
@@ -255,6 +317,16 @@ invitations (`FOR UPDATE`) before it reads who else is a member:
 - A join under way finishes first, and the owner is refused unless the newcomer is an owner.
 - A join that comes second finds no invitation. Accepting gets 404, and a first sign-in joins
   nothing.
+
+**Locks around a membership.** Joining or leaving a shared organization rewrites the
+account's `users` row, through the key trigger above, as the last step.
+
+- Accepting an invitation and creating an organization lock that row first
+  (`lock_joining_account`), as a first sign-in does. Two joins that took it last could
+  deadlock.
+- Removing a member takes the board-key lock (`lock_board_keys`) before it deletes the
+  membership, as ending a benchmark share does. A board key written from the old membership is
+  then committed in time to be dropped with the account's other keys.
 
 **One shared organization.** The trigger `trg_organization_members_one_shared` (function
 `one_shared_organization()`) runs before each insert into `organization_members`. For a
@@ -361,9 +433,9 @@ run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
 
 ## Rollout boundary
 
-Launches are filed under the launcher's shared organization, but its members see nothing of
-each other's yet: [ADR-0014](../adrs/adr-0014-private-means-organization.md) lists the PRs
-that open private tasks, benchmarks and runs to them. Settings → Compute usage groups
-attempts by the organization stored on them, for the platform owner only
+Launches are filed under the launcher's shared organization, and its members use its private
+tasks and benchmarks. They do not see each other's private runs yet:
+[ADR-0014](../adrs/adr-0014-private-means-organization.md) lists the PR that opens those.
+Settings → Compute usage groups attempts by the organization stored on them, for the platform owner only
 ([compute usage](compute-usage-metering.md)). Also still to come: organization owners' own
 usage, and per-user invoice line items.
