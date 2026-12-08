@@ -1,4 +1,4 @@
-"""Add nullable owner_id to plugin_history_runs ahead of PR B's trigger update.
+"""Add nullable owner_id to plugin_history_runs for owner-scoped run summaries.
 Revision ID: f3b9c4a1d72e."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add nullable owner_id (NULL on every shared row until PR B updates the sync)."""
+    """Add nullable owner_id (NULL on existing shared rows until the sync trigger populates it)."""
     op.add_column(
         "plugin_history_runs", sa.Column("owner_id", sa.Text(), nullable=True)
     )
