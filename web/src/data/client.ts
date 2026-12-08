@@ -766,6 +766,7 @@ export function requestErrorDetail(
     | "Task"
     | "Credential"
     | "Model catalog"
+    | "Harness releases"
     | "Endpoint"
     | "Gate run"
     | "Harbor checks"
@@ -2100,6 +2101,15 @@ export async function refreshCredentialCatalog(): Promise<readonly string[]> {
     );
   }
   return catalogRefreshWireSchema.parse(payload).cleared;
+}
+
+/** Refresh one harness's published CLI versions. */
+export async function refreshHarnessReleases(harness: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/agents/harness-releases/${encodeURIComponent(harness)}/refresh`, { method: "POST" });
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(/** Keep an unreadable error body empty. */ () => null);
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Harness releases"), response.status);
+  }
 }
 
 /* ── self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */

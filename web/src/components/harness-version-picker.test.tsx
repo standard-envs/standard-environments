@@ -1,8 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import { HarnessVersionPicker } from "./harness-version-picker";
+import * as api from "@/data/client";
 
 const versions = {
   versions: ["0.156.1", "0.155.0"],
@@ -11,6 +13,37 @@ const versions = {
 };
 
 describe("HarnessVersionPicker", () => {
+  it("lets an admin refresh this harness and rereads its cards", async () => {
+    const refresh = vi.spyOn(api, "refreshHarnessReleases").mockResolvedValue();
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    render(<QueryClientProvider client={client}><HarnessVersionPicker harness="codex" versions={versions}
+      value={undefined} onChange={vi.fn()} admin devUserId="operator" /></QueryClientProvider>);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refresh).toHaveBeenCalledExactlyOnceWith("codex");
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["agents", "operator", "models", "codex"] });
+    refresh.mockRestore();
+  });
+
+  it("does not offer refresh to a non-admin", () => {
+    render(<HarnessVersionPicker harness="codex" versions={versions} value={undefined} onChange={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+  });
+
+  it("disables admin refresh on a locked card", async () => {
+    const refresh = vi.spyOn(api, "refreshHarnessReleases").mockResolvedValue();
+    const client = new QueryClient();
+    const { rerender } = render(<QueryClientProvider client={client}><HarnessVersionPicker harness="codex" versions={versions}
+      value={undefined} onChange={vi.fn()} admin devUserId="operator" disabled /></QueryClientProvider>);
+    const button = screen.getByRole("button", { name: "Refresh" });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(refresh).not.toHaveBeenCalled();
+    rerender(<QueryClientProvider client={client}><HarnessVersionPicker harness="codex" versions={versions}
+      value={undefined} onChange={vi.fn()} admin devUserId="operator" /></QueryClientProvider>);
+    expect(button).toBeEnabled();
+    refresh.mockRestore();
+  });
   it.each([
     ["comparison", "Enter a cataloged release for this comparison card."],
   ] as const)(

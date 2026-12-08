@@ -1,11 +1,48 @@
 import { useId, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import type { HarnessVersions } from "@/contracts";
+import { refreshHarnessReleases } from "@/data/client";
 
 // Review #2845: Code rule 2 requires docstrings on functions, methods and classes.
 const requiredVersionHint = {
   comparison: "Enter a cataloged release for this comparison card.",
 };
+
+/** Reread every card for this harness after a refresh or an explicit retry. */
+function rereadHarness(client: QueryClient, devUserId: string, harness: string) {
+  return client.invalidateQueries({ queryKey: ["agents", devUserId, "models", harness] });
+}
+
+/** Retry a failed card read without changing its version. */
+function RetryHarness({ harness, devUserId }: { harness: string; devUserId: string }) {
+  const client = useQueryClient();
+  return <button type="button" className="rounded-sm border border-accent px-2 py-1 text-xs text-accent"
+    onClick={/** Reread this harness after a feed outage. */ () => void rereadHarness(client, devUserId, harness)}>Try again</button>;
+}
+
+/** Refresh this card even when the fetched release list did not change. */
+function RefreshHarness({ harness, devUserId, disabled }: { harness: string; devUserId: string; disabled: boolean }) {
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  return <>
+    <button type="button" className="rounded-sm border border-accent px-2 py-1 text-xs text-accent disabled:opacity-50" disabled={disabled || refreshing}
+      onClick={/** Refresh this harness and reread its cards. */ async () => {
+        setRefreshing(true);
+        setRefreshError(null);
+        try {
+          await refreshHarnessReleases(harness);
+          await rereadHarness(queryClient, devUserId, harness);
+        } catch (error) {
+          setRefreshError(error instanceof Error ? error.message : "Refresh failed");
+        } finally {
+          setRefreshing(false);
+        }
+      }}>{refreshing ? "Refreshing…" : "Refresh"}</button>
+    {refreshError ? <span role="alert" className="text-xs text-err">{refreshError}</span> : null}
+  </>;
+}
 
 /** The harness CLI release on one card; untouched, it shows the newest, which the launch pins. */
 export function HarnessVersionPicker({
@@ -13,15 +50,23 @@ export function HarnessVersionPicker({
   versions,
   value,
   error,
+  retryable = false,
   pinRequiredFor,
   onChange,
+  admin = false,
+  devUserId,
+  disabled = false,
 }: {
   harness: string;
   versions: HarnessVersions;
   value: string | undefined;
   error?: string;
+  retryable?: boolean;
   pinRequiredFor?: keyof typeof requiredVersionHint;
   onChange: (version: string | undefined) => void;
+  admin?: boolean;
+  devUserId?: string;
+  disabled?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -56,6 +101,7 @@ export function HarnessVersionPicker({
         aria-describedby={description || undefined}
         autoComplete="off"
         spellCheck={false}
+        disabled={disabled}
         className="h-7 w-full max-w-48 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
         value={draft ?? value ?? newest ?? ""}
         onChange={(event) => {
@@ -95,6 +141,8 @@ export function HarnessVersionPicker({
           {error}
         </span>
       ) : null}
+      {retryable && !disabled && devUserId ? <RetryHarness harness={harness} devUserId={devUserId} /> : null}
+      {admin && devUserId ? <RefreshHarness harness={harness} devUserId={devUserId} disabled={disabled} /> : null}
       {synced ? (
         <span className="font-mono text-[10px] text-faint">
           releases as of {synced}

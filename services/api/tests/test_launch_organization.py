@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.routers import campaigns as campaign_router
 from ge_api.routers import jobs as job_router
 from ge_api.routers import run_groups as group_router
@@ -158,7 +159,11 @@ def payers(monkeypatch: pytest.MonkeyPatch) -> list[UUID | None]:
 
 def _session() -> MagicMock:
     """A session in which Alice is a member of the organization."""
-    return MagicMock(scalar=AsyncMock(return_value=ORGANIZATION), execute=AsyncMock())
+    return MagicMock(
+        scalar=AsyncMock(return_value=ORGANIZATION),
+        execute=AsyncMock(),
+        get=AsyncMock(return_value=MagicMock(spec=HarnessReleaseRow)),
+    )
 
 
 async def _launch(kind: str, **fields: Any) -> None:

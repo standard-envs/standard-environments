@@ -1,12 +1,13 @@
 """Sync each harness's stable releases (npm, GitHub or a channel pointer) into
-`harness_releases` and read them back for the version picker; not on the launch path."""
+`harness_releases` and read them back for the version picker."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import asyncio
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import sqlalchemy as sa
@@ -18,10 +19,14 @@ from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_core.adapters.release_sources import fetch_releases
 from ge_core.harbor.harness_releases import (
     HARNESS_RELEASES,
+    CatalogRelease,
     HarnessRelease,
     harness_release,
     release_digests_value,
 )
+
+if TYPE_CHECKING:
+    from ge_api.schemas import JobSubmitRequest, RunGroupLaunchRequest
 
 __all__ = [
     "HarnessVersionRefused",
@@ -56,6 +61,22 @@ class HarnessSyncReport:
         return tuple(o.harness for o in self.outcomes if o.error is not None)
 
 
+class HarnessCatalogUnavailable(RuntimeError):
+    """The harnesses whose release feeds could not be refreshed."""
+
+    def __init__(self, report: HarnessSyncReport) -> None:
+        """Retain failures so a start pass retries only those feeds."""
+        self.report = report
+        self.failed = report.failed
+        super().__init__(
+            "; ".join(
+                f"{o.harness}: {o.error}"
+                for o in report.outcomes
+                if o.error is not None
+            )
+        )
+
+
 def _digests(artifact: Mapping[str, Any]) -> dict[str, str]:
     """Every digest an artifact records, keyed by what it covers."""
     return {"listing": artifact["digest"], **artifact.get("platform_digests", {})}
@@ -85,24 +106,15 @@ def _with_new_platforms(
     return {**recorded, "platform_digests": {**digests, **held}}
 
 
-async def _sync_one(
+async def _write_releases(
     session: AsyncSession,
     *,
     row: HarnessRelease,
-    http: httpx.AsyncClient,
+    releases: list[CatalogRelease],
+    fetched_at: datetime,
 ) -> HarnessSyncOutcome:
+    """Apply one fetched listing under its harness lock."""
     harness, package, source = row.harness, row.package, row.source.value
-    fetched_at = await database_now(session)
-    try:
-        releases = await fetch_releases(row, http)
-    except (ValueError, httpx.HTTPError) as exc:
-        return HarnessSyncOutcome(harness=harness, synced=None, error=str(exc))
-    if not releases:
-        # Fail closed like the CheaperInference sync: a transient empty
-        # or unparseable listing must not retire the working catalog.
-        return HarnessSyncOutcome(
-            harness=harness, synced=None, error=f"{package} lists no stable release"
-        )
     # Overlapping syncs apply one at a time, and a body fetched before the last
     # applied one is stale: `last_seen_at` records when each applied body was fetched.
     await session.execute(
@@ -121,11 +133,15 @@ async def _sync_one(
     if newest_fetch is not None and newest_fetch >= fetched_at:
         return HarnessSyncOutcome(harness=harness, synced=0)
     listed = await session.execute(
-        sa.select(HarnessReleaseRow.version, HarnessReleaseRow.artifact).where(
-            HarnessReleaseRow.harness == harness
-        )
+        sa.select(
+            HarnessReleaseRow.version,
+            HarnessReleaseRow.artifact,
+            HarnessReleaseRow.withdrawn_at,
+        ).where(HarnessReleaseRow.harness == harness)
     )
-    recorded = {version: artifact for version, artifact in listed.all()}
+    rows = listed.all()
+    recorded = {version: artifact for version, artifact, _ in rows}
+    live_before = {version for version, _, withdrawn in rows if withdrawn is None}
     swapped = sorted(
         r.version for r in releases if _swapped(recorded.get(r.version), r.artifact)
     )
@@ -138,6 +154,9 @@ async def _sync_one(
         )
     now = await database_now(session)
     seen_versions = {release.version for release in releases}
+    live_after = {release.version for release in releases if not release.deprecated}
+    if not row.source.lists_every_release:
+        live_after |= live_before - seen_versions
     for release in releases:
         withdrawn_at = now if release.deprecated else None
         stmt = insert(HarnessReleaseRow).values(
@@ -169,6 +188,10 @@ async def _sync_one(
             },
         )
         await session.execute(stmt)
+    if live_before != live_after:
+        from ge_api.services.live_changes import notify_platform_model_pages
+
+        await notify_platform_model_pages(session)
     if not row.source.lists_every_release:
         return HarnessSyncOutcome(harness=harness, synced=len(releases))
     # A release the registry body no longer lists is withdrawn, never deleted;
@@ -185,23 +208,85 @@ async def _sync_one(
     return HarnessSyncOutcome(harness=harness, synced=len(releases))
 
 
-async def sync_harness_releases(
-    sessions: async_sessionmaker[AsyncSession], *, http: httpx.AsyncClient | None = None
-) -> HarnessSyncReport:
-    """Sync every `HARNESS_RELEASES` row, each in its own transaction, so one
-    harness's failure never stops the rest."""
+async def _sync_one(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    row: HarnessRelease,
+    http: httpx.AsyncClient | None,
+) -> HarnessSyncOutcome:
+    """Stamp, fetch without a DB session, then apply a harness listing."""
+    async with sessions() as session:
+        fetched_at = await database_now(session)
     owned = http is None
     client = http or httpx.AsyncClient(timeout=15.0)
-    outcomes: list[HarnessSyncOutcome] = []
     try:
-        for row in HARNESS_RELEASES.values():
-            async with sessions() as session, session.begin():
-                outcome = await _sync_one(session, row=row, http=client)
-            outcomes.append(outcome)
-        return HarnessSyncReport(outcomes=tuple(outcomes))
+        try:
+            releases = await fetch_releases(row, client)
+        except (ValueError, httpx.HTTPError) as exc:
+            return HarnessSyncOutcome(harness=row.harness, synced=None, error=str(exc))
     finally:
         if owned:
             await client.aclose()
+    if not releases:
+        return HarnessSyncOutcome(
+            harness=row.harness,
+            synced=None,
+            error=f"{row.package} lists no stable release",
+        )
+    async with sessions() as session, session.begin():
+        return await _write_releases(
+            session, row=row, releases=releases, fetched_at=fetched_at
+        )
+
+
+_inflight: dict[tuple[Any, str], asyncio.Task[HarnessSyncOutcome]] = {}
+
+
+async def cancel_inflight_harness_syncs() -> None:
+    """Stop shared downloads before the process disposes its database engine."""
+    tasks = tuple(_inflight.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _shared_sync(
+    sessions: async_sessionmaker[AsyncSession],
+    row: HarnessRelease,
+    http: httpx.AsyncClient | None,
+) -> HarnessSyncOutcome:
+    """Share only the running sync for this database and harness."""
+    bind = getattr(sessions, "kw", {}).get("bind", sessions)
+    key = (bind, row.harness)
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.create_task(_sync_one(sessions, row=row, http=http))
+        _inflight[key] = task
+
+        def forget(finished: asyncio.Task[HarnessSyncOutcome]) -> None:
+            """Discard the task on completion, including when all waiters have left."""
+            if _inflight.get(key) is finished:
+                del _inflight[key]
+            if not finished.cancelled():
+                finished.exception()
+
+        task.add_done_callback(forget)
+    return await asyncio.shield(task)
+
+
+async def sync_harness_releases(
+    sessions: async_sessionmaker[AsyncSession],
+    *,
+    http: httpx.AsyncClient | None = None,
+    harnesses: Collection[str] | None = None,
+) -> HarnessSyncReport:
+    """Sync each selected harness independently, sharing any in-flight sync."""
+    outcomes: list[HarnessSyncOutcome] = []
+    for row in HARNESS_RELEASES.values():
+        if harnesses is not None and row.harness not in harnesses:
+            continue
+        outcomes.append(await _shared_sync(sessions, row, http))
+    return HarnessSyncReport(outcomes=tuple(outcomes))
 
 
 def _ordered_live_releases(harness: str) -> sa.Select[tuple[HarnessReleaseRow]]:
@@ -246,6 +331,74 @@ async def newest_release(
 async def is_cataloged(session: AsyncSession, harness: str, version: str) -> bool:
     """Whether *version* was ever synced for *harness*, withdrawn or not."""
     return await session.get(HarnessReleaseRow, (harness, version)) is not None
+
+
+async def refresh_harness_on_miss(session: AsyncSession, harness: str) -> None:
+    """Refresh one harness in a separate transaction before rechecking a pick."""
+    sessions = async_sessionmaker(session.bind, expire_on_commit=False)
+    report = await sync_harness_releases(sessions, harnesses=(harness,))
+    if report.failed:
+        raise HarnessCatalogUnavailable(report)
+
+
+async def refresh_missing_picks(
+    session: AsyncSession,
+    picks: Sequence[Mapping[str, str]],
+    *,
+    enabled: bool,
+) -> None:
+    """Refresh admitted unknown picks before a caller takes launch locks."""
+    if not enabled:
+        return
+    attempted: set[str] = set()
+    for requested in picks:
+        for harness, pick in requested.items():
+            row = harness_release(harness)
+            if (
+                harness not in attempted
+                and row is not None
+                and row.admits(pick)
+                and not await is_cataloged(session, harness, pick)
+            ):
+                attempted.add(harness)
+    if attempted:
+        await session.commit()
+        # Review finding shown invalid (2026-12-07): Code rule 12 forbids a cap
+        # without a measured incident. Shared in-flight syncs allow one per harness
+        # per process (six harnesses); npm feeds measured 21.9, 2.4 and 1.7 MB.
+        # A miss cache or cooldown would also violate Code rules 12 and 13.
+        results = await asyncio.gather(
+            *(
+                refresh_harness_on_miss(session, harness)
+                for harness in sorted(attempted)
+            ),
+            return_exceptions=True,
+        )
+        failures: list[HarnessSyncOutcome] = []
+        for result in results:
+            if isinstance(result, HarnessCatalogUnavailable):
+                failures.extend(result.report.outcomes)
+            elif isinstance(result, BaseException):
+                raise result
+        if failures:
+            raise HarnessCatalogUnavailable(HarnessSyncReport(tuple(failures)))
+
+
+def _launch_harnesses(targets: Sequence[str], agents: Sequence[str]) -> Sequence[str]:
+    """Use target harnesses when present, otherwise the requested agents."""
+    return targets or agents
+
+
+def selected_launch_picks(
+    run: JobSubmitRequest | RunGroupLaunchRequest,
+) -> dict[str, str]:
+    """Keep version picks only for harnesses the launch will run."""
+    selected = _launch_harnesses(
+        [target.harness for target in run.targets or ()], run.agents
+    )
+    return {
+        name: pick for name, pick in run.harness_versions.items() if name in selected
+    }
 
 
 async def last_synced_at(session: AsyncSession, harness: str) -> datetime | None:
@@ -350,7 +503,7 @@ async def freeze_launch_versions(
     try:
         return await freeze_harness_versions(
             session,
-            harnesses=list(targets) or list(agents),
+            harnesses=_launch_harnesses(targets, agents),
             requested=requested,
             enabled=enabled,
         )

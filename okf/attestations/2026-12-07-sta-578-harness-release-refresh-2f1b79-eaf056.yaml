@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:01:17.347585Z"
+  kind: reread
+  status: unknown
+  method: "Searched for usePickerRoster, loadAgentModels, readCardRow, version-specific reads, harness versions, and release 422 refusals; the matches describe stored outcomes and round or group data, not picker retry behavior. Other sections were not reread."
+  details: "Picker card reads stop retrying a versioned 422 while retaining configured retries for other errors.\nRetraction: The original entry recorded a search, not a reread; specific source passages are now checked separately."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:01:17.347585Z"
+  kind: reread
+  status: unknown
+  method: "Searched for usePickerRoster, loadAgentModels, readCardRow, version-specific reads, harness versions, and release 422 refusals; the matches describe stored outcomes and round or group data, not picker retry behavior. Other sections were not reread."
+  details: "Picker card reads stop retrying a versioned 422 while retaining configured retries for other errors.\nRetraction: The original entry recorded a search, not a reread; specific source passages are now checked separately."

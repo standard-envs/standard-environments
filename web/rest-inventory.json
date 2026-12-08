@@ -20,6 +20,7 @@
     {"method":"POST","path":"/admin/runs/purge/preview","tag":"admin","summary":"Preview Run Purge","kind":"page-read","files":["src/data/run-purge-client.ts"]},
     {"method":"GET","path":"/agents","tag":"agents","summary":"List native Harbor agents and caller-specific availability","kind":"page-read","files":["src/data/client.ts"]},
     {"method":"GET","path":"/agents/catalog","tag":"agents","summary":"List agent provenance and integration status","kind":"page-read","files":["src/data/agent-catalog-client.ts"]},
+    {"method":"POST","path":"/agents/harness-releases/{harness}/refresh","tag":"agents","summary":"Refresh Harness Release","kind":"write","files":["src/data/client.ts"]},
     {"method":"GET","path":"/agents/openrouter/models","tag":"agents","summary":"Search the caller's full retained OpenRouter model catalog","kind":"page-read","files":["src/data/client.ts"]},
     {"method":"POST","path":"/agents/reprobe","tag":"agents","summary":"Re-probe the caller's stale public endpoints after the response","kind":"write","files":["src/data/client.ts"]},
     {"method":"GET","path":"/analyses","tag":"datasets","summary":"A target's or benchmark's published analyses, newest first","kind":"page-read","files":["src/data/analyses-client.ts"]},

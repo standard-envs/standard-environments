@@ -265,7 +265,7 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
 The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.
-The Run setup guide describes when a launch through a saved API key uses a
+The Run setup guide describes admin refresh of a harness release card, the startup sync and the single refresh on an admitted unknown pick. It also describes when a launch through a saved API key uses a
 stored OpenRouter price and when it refreshes the list before refusing. Tasks in
 one launch share the list for each key and still check that key for each task.
 The Workbench guide's Harbor checks AI judge paragraph says only a press on the presser's own pick may name a judge key or judge settings, as `harbor_checks.enqueue_harbor_checks` refuses another admin's (SEC-1808, 2026-11-21).

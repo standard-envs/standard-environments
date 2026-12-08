@@ -34,7 +34,6 @@ def test_campaign_reconcile_row_retired_across_deployments() -> None:
         WorkerSettings(
             secret_gc_interval_seconds=0,
             usage_close_enabled=False,
-            harness_release_sync_interval_seconds=0,
             reconcile_interval_seconds=0,
         )
     )

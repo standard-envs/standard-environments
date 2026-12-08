@@ -8,7 +8,9 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, status
 
 from ge_api.adapters.harbor_roster import native_agent_definitions
+from ge_api.db.session import get_sessionmaker
 from ge_api.deps import (
+    Admin,
     ApiConfig,
     CoreServices,
     CurrentUser,
@@ -28,6 +30,8 @@ from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.harness_releases import (
     UncatalogedHarnessVersion,
     freeze_harness_versions,
+    refresh_missing_picks,
+    sync_harness_releases,
 )
 from ge_api.services.model_catalogs import (
     ListingVersionRefused,
@@ -42,6 +46,24 @@ from ge_core.harbor.harness_releases import harness_release
 from ge_core.ports.model_gateway import CatalogModel
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+@router.post(
+    "/harness-releases/{harness}/refresh", status_code=status.HTTP_204_NO_CONTENT
+)
+async def refresh_harness_release(
+    harness: str, request: Request, principal: Admin
+) -> None:
+    """Refresh one harness's stored versions for administrators."""
+    del principal
+    if harness_release(harness) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown harness")
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    report = await sync_harness_releases(sessions, harnesses=(harness,))
+    if report.failed:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"Could not refresh {harness} releases"
+        )
 
 
 @router.get(
@@ -107,6 +129,10 @@ async def list_agents(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "version needs the agent it picks"
         )
     versions_enabled = services.settings.harness_versions_enabled
+    if agent is not None and version is not None:
+        await refresh_missing_picks(
+            session, [{agent: version}], enabled=versions_enabled
+        )
     if (
         agent is not None
         and version is not None

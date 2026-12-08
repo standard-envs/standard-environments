@@ -33,7 +33,6 @@ def test_folded_schedule_rows_removed_while_entry_points_stay_callable() -> None
     unconditional = housekeeping(
         WorkerSettings(
             secret_gc_interval_seconds=0,
-            harness_release_sync_interval_seconds=0,
             reconcile_interval_seconds=0,
         )
     )

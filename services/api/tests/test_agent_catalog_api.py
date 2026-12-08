@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
@@ -20,7 +21,11 @@ from ge_api.schemas import (
 )
 from ge_api.services import agent_catalog as catalog_service
 from ge_api.services.agent_catalog import list_agent_catalog
-from ge_api.services.harness_releases import UncatalogedHarnessVersion
+from ge_api.services.harness_releases import (
+    HarnessSyncOutcome,
+    HarnessSyncReport,
+    UncatalogedHarnessVersion,
+)
 from ge_api.services.model_catalogs import ListingVersionRefused
 from ge_core.agent_catalog import load_agent_catalog
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
@@ -110,6 +115,30 @@ def test_catalog_route_has_documented_response_and_requires_identity():
         "200"
     ]["content"]["application/json"]["schema"]
     assert response_schema == {"$ref": "#/components/schemas/AgentCatalog"}
+
+
+def test_harness_refresh_requires_admin_and_refreshes_only_requested_feed(monkeypatch):
+    """Only an administrator can request a refresh for one harness."""
+    app = FastAPI()
+    app.include_router(agents.router)
+    app.state.sessionmaker = object()
+    sync = AsyncMock(return_value=HarnessSyncReport((HarnessSyncOutcome("codex", 1),)))
+    monkeypatch.setattr(agents, "sync_harness_releases", sync)
+    app.dependency_overrides[get_current_user] = lambda: Principal(
+        user_id="a", role=Role.CONTRIBUTOR
+    )
+    client = TestClient(app)
+    assert client.post("/agents/harness-releases/codex/refresh").status_code == 403
+    sync.assert_not_awaited()
+    app.dependency_overrides[get_current_user] = lambda: Principal(
+        user_id="a", role=Role.ADMIN
+    )
+    assert client.post("/agents/harness-releases/codex/refresh").status_code == 204
+    assert sync.await_args.kwargs["harnesses"] == ("codex",)
+    app.dependency_overrides[get_current_user] = lambda: Principal(
+        user_id="d", role=Role.DEV
+    )
+    assert client.post("/agents/harness-releases/codex/refresh").status_code == 204
 
 
 def _named_agent(name: str) -> SimpleNamespace:
@@ -273,6 +302,13 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
     )
     monkeypatch.setattr(agents, "harness_release", lambda name: object())
     monkeypatch.setattr(deps, "get_sessionmaker", lambda: "default-maker")
+    seen_refresh: list[tuple[object, object, bool]] = []
+
+    async def fake_refresh(sess, picks, *, enabled):
+        """Record the typed release check before the catalog freeze."""
+        seen_refresh.append((sess, picks, enabled))
+
+    monkeypatch.setattr(agents, "refresh_missing_picks", fake_refresh)
 
     seen_freeze: dict[str, object] = {}
 
@@ -334,6 +370,7 @@ async def test_list_agents_freeze_versions_and_errors(monkeypatch) -> None:
         "requested": {"codex": "2.0.0"},
         "enabled": True,
     }
+    assert seen_refresh == [("sess", [{"codex": "2.0.0"}], True)]
     assert seen_roster == {"only": "codex", "harness_version": "2.0.0"}
     assert seen_reprobe == {"sessions": "default-maker"}
     assert [item.name for item in out.items] == ["codex"]

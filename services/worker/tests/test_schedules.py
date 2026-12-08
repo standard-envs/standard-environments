@@ -511,8 +511,8 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
     assert {"remote-lane-reconcile", "plugin-trigger-renew", "secret-gc"} <= {
         row.schedule_id for row in rows
     }
-    assert "harness-release-sync" in {row.schedule_id for row in rows}
     assert "workos-identity" not in {row.schedule_id for row in rows}
+    assert "harness-release-sync" not in {row.schedule_id for row in rows}
 
 
 def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
@@ -567,7 +567,6 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     unconditional = housekeeping(
         WorkerSettings(
             secret_gc_interval_seconds=0,
-            harness_release_sync_interval_seconds=0,
             reconcile_interval_seconds=0,
         )
     )
@@ -577,7 +576,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ).read_text()
     note = " ".join(note.split())
 
-    assert len(unconditional) == 1 and gated == 3
+    assert len(unconditional) == 1 and gated == 2
     assert {
         "relay-lapses",
         "campaign-reconcile",
@@ -586,7 +585,7 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
         "usage-close",
         "workos-identity",
     }.isdisjoint({row.schedule_id for row in _every_row()})
-    assert "one unconditional row and three settings-gated rows" in note
+    assert "one unconditional row and two settings-gated rows" in note
     assert "a settings revoke canceled queued plugin rows" in note
     assert "now it asks after commit even with no chat mark" in note
     assert (
@@ -611,15 +610,18 @@ def test_live_events_note_matches_the_reconcile_registry_and_revocation_paths() 
     ) in note
 
 
-def test_the_harness_release_catalog_is_synced_hourly_unless_disabled() -> None:
-    """Nothing ran `sync_harness_releases`, so launches ran unpinned on an image's
-    stale baked CLI (codex 0.153.4 refused gpt-6.1-sol); one hourly row keeps it."""
+def test_harness_release_catalog_has_no_hourly_row() -> None:
+    """Start and explicit refresh replace the hourly release sync."""
     rows = {row.schedule_id: row for row in housekeeping(WorkerSettings())}
+    assert "harness-release-sync" not in rows
 
-    assert rows["harness-release-sync"].every == timedelta(hours=1)
-    assert rows["harness-release-sync"].method == "sync_harness_releases"
-    disabled = housekeeping(WorkerSettings(harness_release_sync_interval_seconds=0))
-    assert "harness-release-sync" not in {row.schedule_id for row in disabled}
+
+def test_removed_release_interval_environment_is_ignored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An old deployment value cannot stop a worker after removing the setting."""
+    monkeypatch.setenv("GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS", "old")
+    assert isinstance(WorkerSettings(), WorkerSettings)
 
 
 def test_no_row_polls_a_public_provider_list() -> None:

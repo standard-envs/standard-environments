@@ -1192,6 +1192,26 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() => expect(submit.mock.calls[0]?.[0].run.harnessVersions).toEqual({ codex: "0.155.0" }));
   });
 
+  it("keeps the version field editable when the release catalog is unavailable", async () => {
+    const { models, row } = stubCodexVersionRoster();
+    const detail = "Release catalog unavailable for codex; try again.";
+    models.mockImplementation(async (_harness, _signal, version) => {
+      if (version === "9.9.9") throw new api.ApiRequestError(detail, 503);
+      return version ? { ...row, listedVersion: version } : row;
+    });
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "codex");
+    await typeHarnessVersion(user, await screen.findByRole("combobox", { name: "codex version" }), "9.9.9");
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+    expect(screen.getByRole("combobox", { name: "codex version" })).toHaveValue("9.9.9");
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+  });
+
   it.each([false, true])("launches one harness-version comparison and handles refusal=%s", async (refused) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

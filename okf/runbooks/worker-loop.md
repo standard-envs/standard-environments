@@ -447,8 +447,7 @@ workflow, so an import started there before the split finishes. All of it runs o
 namespace, and on the control queue it starts the one `reconcile.<deployment>` workflow (or hands the
 running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
-disables, and the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
-`GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables) and starts the dispatcher. Since
+disables) and starts the dispatcher. Harness releases refresh at control-worker startup, on an admin card refresh, and on an admitted unknown pick. Since
 2026-11-27 no row records completed rounds: a commit that marks a dataset asks the control
 queue's `RoundRegistryWorkflow`, which the control worker serves (temporal-orchestration.md,
 Round registry). The API

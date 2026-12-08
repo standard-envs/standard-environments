@@ -105,7 +105,7 @@ async def test_create_job_returns_409_before_resolve_sandbox_starts_a_publish(
         judge_credential_id=None,
         targets=None,
         agents=["claude-code"],
-        harness_versions=None,
+        harness_versions={},
         sandbox=None,
     )
     with pytest.raises(HTTPException) as refused:

@@ -315,6 +315,27 @@ async def test_shutdown_consumer_failure_propagates_after_cleanup(lifecycle):
     ]
 
 
+async def test_harness_syncs_stop_before_worker_engine(lifecycle, monkeypatch):
+    """The worker cancels shared refreshes before disposing its engine."""
+    monkeypatch.setattr(
+        main,
+        "cancel_inflight_harness_syncs",
+        AsyncMock(side_effect=lambda: lifecycle.events.append("sync stopped")),
+    )
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.started.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    assert lifecycle.events.index("sync stopped") < lifecycle.events.index(
+        "engine disposed"
+    )
+
+
 @pytest.mark.parametrize("scope", ["control", "shared", "host", "imports"])
 async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
     """Each non-control scope polls without starting a display consumer."""

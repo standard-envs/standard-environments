@@ -4769,6 +4769,34 @@ describe("usePickerRoster", () => {
       Object.entries(row(name)).filter(([key]) => key !== "modelCatalog"),
     ) as unknown as AgentVerdict;
 
+  it("tries a versioned 422 once and a 502 or 503 twice in both card reads", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+    for (const [status, expected] of [[422, 1], [502, 2], [503, 2]] as const) {
+      const refusal = new api.ApiRequestError("listing refused", status);
+      const models = vi.spyOn(api, "fetchAgentModels").mockRejectedValue(refusal);
+      const client = createQueryClient();
+      client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+      const Wrapper = ({ children }: { children: ReactNode }) => (
+        <LiveQueryProvider client={client}>{children}</LiveQueryProvider>
+      );
+      const picked = renderHook(
+        () => usePickerRoster("dev-contributor", [{ harness: "codex", harnessVersion: "9.9.9" }]),
+        { wrapper: Wrapper },
+      );
+      await waitFor(() => expect(picked.result.current.rowErrors.get("codex@9.9.9")).toBe(refusal));
+      expect(models).toHaveBeenCalledTimes(expected);
+      picked.unmount();
+      models.mockClear();
+      const explicit = renderHook(() => usePickerRoster("dev-contributor", []), { wrapper: Wrapper });
+      await act(async () => {
+        await expect(explicit.result.current.loadAgentModels("codex", "", "9.9.9")).rejects.toBe(refusal);
+      });
+      expect(models).toHaveBeenCalledTimes(expected);
+      explicit.unmount();
+      models.mockRestore();
+    }
+  });
+
   it("preserves the actual start order when a later pick shares an in-flight roster read", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
     let answer!: (value: AgentRosterEntry) => void;

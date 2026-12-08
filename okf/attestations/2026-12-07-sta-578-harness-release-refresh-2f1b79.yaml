@@ -1,0 +1,238 @@
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:36:55.683673Z"
+  kind: reread
+  status: pass
+  method: "Read each changed harness release, event, schedule, launch, picker, campaign or guide passage against the sync, startup, router and picker code; other sections were not reread."
+  details: "Refresh release catalogs at worker start, on admin request and for an admitted unknown typed pick; remove the hourly row."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.453765Z"
+  kind: reread
+  status: unknown
+  method: "Searched for harness release refresh, refreshHarnessReleases and the added route; existing refresh hits cover endpoint or conversation behavior, not this release catalog. Other sections were not reread."
+  details: "client.ts adds only the harness release refresh request and error label.\nRetraction: The original entry recorded a search, not a reread; specific source passages are now checked separately."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.453765Z"
+  kind: reread
+  status: unknown
+  method: "Searched for harness release refresh, refreshHarnessReleases and the added route; existing refresh hits cover endpoint or conversation behavior, not this release catalog. Other sections were not reread."
+  details: "client.ts adds only the harness release refresh request and error label.\nRetraction: The original entry recorded a search, not a reread; specific source passages are now checked separately."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.457342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness-release-sync, harness release and platform_models after live-events and temporal notes changed; no changed claim in these notes. Other sections were not reread."
+  details: "Only dependent event and schedule notes changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T17:37:12.457342Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for harness-release-sync, harness release and platform_models after live-events and temporal notes changed; no changed claim in these notes. Other sections were not reread."
+  details: "Only dependent event and schedule notes changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:39.645798Z"
+  kind: reread
+  status: pass
+  method: "Read the recorded replay status passage against hooks.ts withRecordedVersion; complete and error retain recorded status with no phase while running rows remain live. The picker retry helper is separate. Other sections were not reread."
+  details: "No outcome replay behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:40.756881Z"
+  kind: reread
+  status: pass
+  method: "Read the held-round leaderboard progress paragraph against useDatasetLeaderboard in hooks.ts: the held round is in the progress key and reads, and the dataset event invalidates the shared key. Other sections were not reread."
+  details: "The picker retry helper changes no dataset leaderboard read."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:41.844808Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load UI mapping passage against client.ts endpointModel wire parsing: load_options maps to loadOptions and its requested and observed values. Other sections were not reread."
+  details: "The client change adds a harness release refresh request, not a Studio model mapping."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:10:43.115249Z"
+  kind: reread
+  status: pass
+  method: "Read the composer refusal paragraph against conversation.tsx send, task-qa-client.ts qaRequest and client.ts requestErrorDetail: failures retain the request id and show retry guidance. Other sections were not reread."
+  details: "The new Harness releases error subject does not alter Task QA refusals."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:15:29.984104Z"
+  kind: reread
+  status: pass
+  method: "Read the harness version and OpenAPI export passages against the agents refresh route and generated openapi.json path and responses; other sections were not reread."
+  details: "The generated API contract declares the new administrator harness release refresh route."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:26:49.528417Z"
+  kind: reread
+  status: pass
+  method: "Read the registry count and settings-gated row passage against schedules.housekeeping and test_schedules: remote lane reconcile is unconditional; secret GC, plugin renewal and WorkOS identity are gated. Other sections were not reread."
+  details: "The removed harness release schedule leaves three settings-gated rows."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T18:49:52.458855Z"
+  kind: reread
+  status: pass
+  method: "Read the call-site and kind rules against the generated inventory row, OpenAPI POST and client.ts refreshHarnessReleases call; the route is a write with that client file. Other sections were not reread."
+  details: "The refresh endpoint adds one generated inventory row."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T19:16:38.293718Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh transaction, concurrent sharing, cancellation and event passages against _sync_one, _shared_sync, refresh_missing_picks and _write_releases; the separate-process advisory lock and database clock ordering remain. Other sections were not reread."
+  details: "Release the request and clock sessions before download and share only the in-flight harness sync within a process."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-578"
+  at: "2026-12-07T19:41:53.453603Z"
+  kind: reread
+  status: pass
+  method: "After rebasing STA-577, read the registry-count and recovery passages against housekeeping and test_schedules: remote lane reconcile is unconditional; secret GC and plugin renewal are gated, while WorkOS deletion and revocation recovery run within reconcile. Other sections were not reread."
+  details: "With both WorkOS identity and harness-release schedule rows retired, two settings-gated rows remain."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:07:54.947801Z"
+  kind: reread
+  status: pass
+  method: "Read the launch attribution passage against the five launch routes, refuse_key_organization and test_launch_organization; other sections were not checked against their code."
+  details: "The organization test fixture now supplies cataloged releases and asserts API-key refusal precedes catalog reads."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:39:56.042413Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh and 422 passages against refresh_missing_picks, _shared_sync, API and worker shutdown, and their focused tests; other passages were not checked."
+  details: "Clarify which picks refresh, and cancel and await shared syncs before shutdown disposes the engine."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:39:56.042413Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh and 422 passages against refresh_missing_picks, _shared_sync, API and worker shutdown, and their focused tests; other passages were not checked."
+  details: "Clarify which picks refresh, and cancel and await shared syncs before shutdown disposes the engine."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:51:24.537948Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh, concurrent missing-pick, shutdown and 422 passages against refresh_missing_picks, _shared_sync, both shutdown paths and focused tests; other passages were not checked."
+  details: "Distinct missing harnesses refresh together after one commit; clarify the refused-pick behavior and cancel shared syncs on shutdown."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T00:51:24.537948Z"
+  kind: reread
+  status: pass
+  method: "Read the refresh, concurrent missing-pick, shutdown and 422 passages against refresh_missing_picks, _shared_sync, both shutdown paths and focused tests; other passages were not checked."
+  details: "Distinct missing harnesses refresh together after one commit; clarify the refused-pick behavior and cancel shared syncs on shutdown."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T01:21:01.146630Z"
+  kind: reread
+  status: pass
+  method: "Read the launch-pick and refresh passage against selected_launch_picks, freeze_launch_versions, all five launch routes and the mocked regression test; other passages were not checked."
+  details: "Refresh only selected launch harnesses while retaining the refusal for any extra version pick."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T02:10:46.604880Z"
+  kind: reread
+  status: pass
+  method: "Read the missing-pick, outage, response and retry passages against refresh_missing_picks, the API exception handler, roster and job routes, picker retry policy and focused tests; other passages were not checked."
+  details: "Failed feeds return retryable 503 for uncataloged picks, while known picks and confirmed refusals retain their existing behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T02:10:46.604880Z"
+  kind: reread
+  status: pass
+  method: "Read the missing-pick, outage, response and retry passages against refresh_missing_picks, the API exception handler, roster and job routes, picker retry policy and focused tests; other passages were not checked."
+  details: "Failed feeds return retryable 503 for uncataloged picks, while known picks and confirmed refusals retain their existing behavior."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T02:39:52.107209Z"
+  kind: reread
+  status: pass
+  method: "Read the 422 and 503 version fallback passage against useVersionFallbackRows, retryCardRead, the launcher card and the focused regression; other passages were not checked."
+  details: "Keep the version field editable after a 503 as well as a 422 while retaining the refused row for admission."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T03:22:17.779257Z"
+  kind: reread
+  status: pass
+  method: "Read version-specific roster and card error handling against useVersionFallbackRows, AgentSelector and HarnessVersionPicker; other sections were not reread."
+  details: "A 503 on an unlocked card offers Try again to reread that harness without changing its version."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-578"
+  at: "2026-12-08T03:31:04.225666Z"
+  kind: reread
+  status: pass
+  method: "Read the locked version-card controls against AgentSelector and HarnessVersionPicker; other sections were not reread."
+  details: "An admin cannot refresh a locked version card."

@@ -288,7 +288,8 @@ It reads the roster twice, both through `GET /agents` and one assembly
   `harness` names another agent). An unknown name is a 404. With `version=`, a
   stored CLI list reads at the picked release instead of the newest. A `version`
   without `agent` is a 422. With version picking enabled, a pickable harness
-  refuses an uncataloged release before reading any model list, including when it
+  refreshes the harness once for an admitted but uncataloged release, then refuses
+  it if it is still missing before reading any model list, including when it
   shares one list across releases. With version picking off, and for harnesses
   without a release row, the request follows the ordinary model-list rules.
   A version-specific user-listed catalog still checks the supplied version when
@@ -780,13 +781,13 @@ identity; unresolved evidence remains explicitly unresolved.
 
 `AgentRosterRead.harness_versions.versions` lists every live catalog release for the harness, newest first. `newest_version` is the release a launch with no pick freezes. `synced_at` is the last successful catalog sync. The roster returns `harness_versions: null` while `GE_HARNESS_VERSIONS_ENABLED` is off, when models are deferred, or when the harness installer ignores a version. A pickable harness with an empty catalog returns an empty list and null for the other fields. The launch card uses these releases as suggestions and sends the exact version you type or select to launch admission.
 
-When a version-specific model read returns 422, the launcher uses the harness's unversioned row to keep the fields editable and shows the refusal under Version. Launch stays disabled until the exact row loads for a corrected pick.
+When a version-specific model read returns 422, the launcher does not retry that refusal. The API attempts a refresh only for an admitted, uncataloged pick; other rejected picks do not trigger one. If the feed is unavailable, the API returns a retryable 503 instead of claiming the release is absent. For a 422 or 503, the launcher uses the harness's unversioned row to keep the fields editable and shows the error under Version. An unlocked card with a 503 offers Try again to reread the harness's cards without changing the pick; an admin's Refresh is disabled on a locked card. Launch stays disabled until the exact row loads for the chosen pick. Other errors retain the configured retry policy.
 
 A picker with no live suggestions still accepts an exact cataloged version, including a recorded withdrawn release. An ordinary run can leave Version blank and submit without a pin when no live release exists. A campaign start requires an exact cataloged release in that case.
 
 After the roster accepts a recorded release, the launcher can add a comparison card for another recorded release even when the live list is empty. Each card needs a valid pin before launch.
 
-The per-agent endpoint validates every exact release against the same catalog rule as launch before reading models. This also applies to harnesses that share one model list across releases. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.
+The per-agent endpoint refreshes once for an admitted missing release, then validates every exact release against the same catalog rule as launch before reading models, including for harnesses that share one model list across releases. An admin can refresh a card; a changed live list notifies open cards and the requesting card rereads even if unchanged. When the only missing data is a usable sign-in's default model list and there is no live release, a new card opens with Version editable so the user can enter a recorded release.
 
 ## Platform routes are the owner's (2026-09-25)
 
@@ -796,8 +797,8 @@ A non-owner outside `local` also gets `gateway_models: null`: the launcher offer
 
 ## OpenAPI export and custom benchmarks (2026-09-30)
 
-`openapi.json` gains the custom benchmark, fork and private-version routes and
-`custom_benchmark_id` on run groups. The agent roster's schemas and routes in the
-export are unchanged.
+`openapi.json` includes the custom benchmark, fork and private-version routes and
+`custom_benchmark_id` on run groups. It also declares the admin harness-release refresh
+route; the agent roster schemas are unchanged.
 
 The export also declares [owned-version append](../datasets/custom-benchmarks.md#owned-generated-tasks), with `AppendOwnedTasks` and `OwnedTaskReference`. Since 2026-10-12 the create body is `CustomBenchmarkCreate`, which may carry `tasks`, a list of `OwnedTaskReference`.
