@@ -87,3 +87,10 @@
   status: pass
   method: "Added the sentence on a cards_version mark to 'Stored plugin-pick cards' after re-reading agentPickCards.own in services/zero/src/queries.ts and the marks in migration b6d41f9c27ae. Nothing was run. The other sections were not re-read."
   details: "A cards_version mark hides no card: the one from before the change shows until the rebuild."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T10:40:22.576626Z"
+  kind: reread
+  status: pass
+  method: "Rewrote the sentences of 'Stored plugin-pick cards' on a card mark that lands during a verdict rebuild, against rebuild_viewer in services/agent_verdict_rows.py and write_cards in services/agent_pick_cards.py. Nothing was run on a database. The other sections were not re-read."
+  details: "A verdict rebuild writes the cards it built even when a card mark landed meanwhile; it no longer deletes the account's cards then."

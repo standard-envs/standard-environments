@@ -432,8 +432,8 @@ async def rebuild_viewer(
     now: datetime,
     cards_version: UUID | None = None,
 ) -> bool:
-    """Write one viewer's changed cards, and with a *version* its verdicts, each only
-    while its marker still holds what the pass read."""
+    """Write one viewer's changed cards, and with a *version* its verdicts, while the
+    marker holds that version, or without one the *cards_version* the pass read."""
     role = await session.scalar(sa.select(User.role).where(User.user_id == user_id))
     if role is None:
         return False
@@ -499,9 +499,9 @@ async def rebuild_viewer(
     if version is not None:
         await _write_verdicts(session, user_id, built, now)
         built_marks |= {"dirty_version": None, "next_at": deadline}
-    # A card mark that landed during the build leaves the cards to the next pass. The
-    # stored ones go: they predate the mark cleared here, which may be a revoked key's.
-    await write_cards(session, user_id, cards if cards_hold else {}, now)
+    # Written even when a card mark landed during the build, for the next pass to take:
+    # the stored cards may name a key whose revoke set the mark cleared here.
+    await write_cards(session, user_id, cards, now)
     if cards_hold:
         built_marks |= {"cards_version": None}
     await session.execute(

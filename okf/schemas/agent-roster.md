@@ -558,10 +558,10 @@ A card mark only updates a marker that exists, since a marker without a `dirty_v
 as a built, empty roster. The worker's pass takes either mark. A rebuild for `cards_version`
 alone builds no verdict and leaves `dirty_version`, `next_at` and the verdict rows as they are.
 The two marks are checked separately under the marker's lock. A card mark that lands during a
-verdict rebuild is left to the next pass. That rebuild still writes the verdicts and clears
-`dirty_version`, so it deletes the account's stored cards: they predate the change that set
-`dirty_version`, such as a revoked key, and the page would show them again. Either mark landing
-during a cards-only rebuild leaves all of it to the next pass.
+verdict rebuild stays set for the next pass. That rebuild still writes its verdicts and cards
+and clears `dirty_version`. Its cards replace the stored ones, which may name a key whose revoke
+set `dirty_version`; until the next pass they may lack the change behind the card mark. Either
+mark landing during a cards-only rebuild leaves all of it to the next pass.
 
 Card marks lock the markers in `user_id` order, as the verdict marks do. A listing sweep
 (`claim_listings`) and the worker's start pass (`request_unlisted_groups`) each write several
