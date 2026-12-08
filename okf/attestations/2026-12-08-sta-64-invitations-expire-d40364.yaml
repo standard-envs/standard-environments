@@ -1,0 +1,42 @@
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-64-invitations-expire"
+  at: "2026-12-08T16:52:21.673267Z"
+  kind: reread
+  status: pass
+  method: "Re-read Members and invitations (the pending-invitation, expiry and joining paragraphs) and Live reads against join_invited_organizations, invitation_open, list_members, check_invite and invite in the API, the billingOrganizations queries in services/zero/src/queries.ts, and a local run of the API, Zero and the Organizations page with invitations dated a minute either side of 7 days. The rest of the note was not re-read."
+  details: "STA-64: an organization's invitation expires after 7 days."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-64-invitations-expire"
+  at: "2026-12-08T16:52:22.760136Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passage on organization invitations in each (the STA-65 publication paragraph, the Organization invitations row, decision 5) against join_invited_organizations and invitation_open in the API and the billingOrganizations queries in services/zero/src/queries.ts. The rest of each note was not re-read."
+  details: "STA-64: an organization's invitation expires after 7 days."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-64-invitations-expire"
+  at: "2026-12-08T16:52:22.760136Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passage on organization invitations in each (the STA-65 publication paragraph, the Organization invitations row, decision 5) against join_invited_organizations and invitation_open in the API and the billingOrganizations queries in services/zero/src/queries.ts. The rest of each note was not re-read."
+  details: "STA-64: an organization's invitation expires after 7 days."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-64-invitations-expire"
+  at: "2026-12-08T16:52:22.760136Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the passage on organization invitations in each (the STA-65 publication paragraph, the Organization invitations row, decision 5) against join_invited_organizations and invitation_open in the API and the billingOrganizations queries in services/zero/src/queries.ts. The rest of each note was not re-read."
+  details: "STA-64: an organization's invitation expires after 7 days."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-64-invitations-expire"
+  at: "2026-12-08T16:52:23.806849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both for invitations, billingOrganizations and zero-display-sync. Neither mentions invitations. The hits are their source entries for zero-display-sync.md and, in campaigns.md, links to it about campaign boards and stored run summaries. The notes were not read in full."
+  details: "STA-64: zero-display-sync.md now says two queries leave out expired invitations."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-64-invitations-expire"
+  at: "2026-12-08T16:52:23.806849Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both for invitations, billingOrganizations and zero-display-sync. Neither mentions invitations. The hits are their source entries for zero-display-sync.md and, in campaigns.md, links to it about campaign boards and stored run summaries. The notes were not read in full."
+  details: "STA-64: zero-display-sync.md now says two queries leave out expired invitations."

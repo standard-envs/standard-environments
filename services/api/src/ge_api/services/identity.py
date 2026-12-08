@@ -135,6 +135,18 @@ async def ensure_personal_organization(session: AsyncSession, user_id: str) -> N
     )
 
 
+#: How long an organization's invitation can be accepted, the same as WorkOS's own.
+ORGANIZATION_INVITATION_LIFETIME = timedelta(days=7)
+
+
+def invitation_open() -> sa.ColumnElement[bool]:
+    """Whether an organization's invitation can still be accepted."""
+    return (
+        OrganizationInvitation.created_at
+        > sa.func.now() - ORGANIZATION_INVITATION_LIFETIME
+    )
+
+
 async def lock_joining_account(session: AsyncSession, user_id: str) -> None:
     """Hold the account before it joins an organization, as a first sign-in does: the
     join stores a key on it last, so two joins taking it last could deadlock."""
@@ -152,13 +164,13 @@ async def join_invited_organizations(
     *,
     invitation_id: UUID | None = None,
 ) -> list[UUID]:
-    """Turn *invitation_id*, or else the email's only invitation, into a membership.
+    """Turn *invitation_id*, or else the email's only open one, into a membership.
 
     Deleting the row claims it, so a revoke or a second accept finds nothing."""
     if invitation_id is None:
         waiting = await session.scalars(
             sa.select(OrganizationInvitation.invitation_id).where(
-                OrganizationInvitation.email == verified_email
+                OrganizationInvitation.email == verified_email, invitation_open()
             )
         )
         # A person joins only one, so with several waiting they pick which to accept.
@@ -168,11 +180,12 @@ async def join_invited_organizations(
         invitation_id = ids[0]
     await lock_joining_account(session, user_id)
     # Review finding (whoever holds the email later can take its invitation), left as
-    # is: only the platform owner can invite a new account (ADR-0010), every member
-    # sees pending invitations, and an owner can revoke them.
+    # is: it expires after 7 days, only the platform owner can invite a new account
+    # (ADR-0010), every member sees pending invitations, and an owner can revoke them.
     taken = sa.delete(OrganizationInvitation).where(
         OrganizationInvitation.email == verified_email,
         OrganizationInvitation.invitation_id == invitation_id,
+        invitation_open(),
     )
     invitations = (
         await session.execute(

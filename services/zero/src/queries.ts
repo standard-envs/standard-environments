@@ -113,6 +113,8 @@ const pluginSourcesArgs = z.strictObject({plugin: z.string()});
 const agentVerdictArgs = z.strictObject({plugin: z.boolean()});
 /** How long a GitHub App grant proves org membership; `GITHUB_MEMBERSHIP_LIFETIME` in `services/api/src/ge_api/services/orgs.py` is the API's authority. */
 export const GITHUB_MEMBERSHIP_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long an organization's invitation can be accepted; `ORGANIZATION_INVITATION_LIFETIME` in `services/api/src/ge_api/services/identity.py` is the API's authority. */
+export const ORGANIZATION_INVITATION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Whether the viewer may read org lists, as `GET /orgs` requires Contributor; the browser's local context carries no role, so the server decides. */
 function mayReadOrganizations(ctx?: SyncContext): boolean | undefined {
@@ -751,18 +753,21 @@ export const queries = defineQueries({
         ...(ctx.role === undefined || isAdminRole(ctx.role) ? [cmp('kind', 'internal')] : [])))
       .related('members', /** The viewer's own row only. */ member => member.where('userId', ctx.userId))
       .orderBy('createdAt', 'asc').orderBy('organizationId', 'asc')),
-    // One organization the viewer is in, with every member and pending invitation; the internal one's rows are not kept current.
+    // Review finding (a wrong browser clock shows or hides an invitation), left as is: the server applies its own clock before it
+    // sends a row, so a slow one shows nothing extra; a fast one hides it early, as it does a GitHub grant, and the API decides Accept.
+    // One organization the viewer is in, with every member and open invitation; the internal one's rows are not kept current.
     detail: defineQuery(billingOrganizationArgs, /** The organization, for its members alone. */ ({args, ctx}) => zql.billingOrganizations
       .where('organizationId', args.organizationId).where('kind', '!=', 'internal')
       .whereExists('members', /** The viewer's own row. */ member => member.where('userId', ctx.userId))
       .related('members', /** Every member by name, in the order they joined. */ members =>
         members.related('user').orderBy('createdAt', 'asc').orderBy('userId', 'asc'))
-      .related('invitations', /** Every pending invitation, oldest first. */ invitations =>
-        invitations.orderBy('createdAt', 'asc').orderBy('invitationId', 'asc'))
+      .related('invitations', /** Every open invitation, oldest first. */ invitations =>
+        invitations.where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).orderBy('createdAt', 'asc').orderBy('invitationId', 'asc'))
       .one()),
-    // Invitations to the viewer's own email; a viewer with none matches no row, as no invitation's email is empty.
+    // Open invitations to the viewer's own email; a viewer with none matches no row, as no invitation's email is empty.
     received: defineQuery(viewerArgs, /** The viewer's invitations, oldest first, each with its organization. */ ({ctx}) =>
-      zql.billingOrganizationInvitations.where('email', ctx.email ?? '').related('organization')
+      zql.billingOrganizationInvitations.where('email', ctx.email ?? '')
+        .where('createdAt', '>', Date.now() - ORGANIZATION_INVITATION_MS).related('organization')
         .orderBy('createdAt', 'asc').orderBy('invitationId', 'asc')),
   },
   people: {

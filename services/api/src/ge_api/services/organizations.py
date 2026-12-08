@@ -31,6 +31,7 @@ from ge_api.schemas import (
 from ge_api.services.board_keys import lock_board_keys
 from ge_api.services.identity import (
     can_sign_in,
+    invitation_open,
     join_invited_organizations,
     joined_another,
     lock_joining_account,
@@ -55,10 +56,11 @@ def _membership(organization_id: UUID, user_id: str) -> tuple[Any, ...]:
 
 
 def _sent_to(user_id: str) -> tuple[Any, ...]:
-    """The conditions that pick the invitations to one user's stored email."""
+    """The conditions that pick the open invitations to one user's stored email."""
     return (
         OrganizationInvitation.email == sa.func.lower(User.email),
         User.user_id == user_id,
+        invitation_open(),
     )
 
 
@@ -255,7 +257,10 @@ async def list_members(
     )
     invitations = await session.scalars(
         sa.select(OrganizationInvitation)
-        .where(OrganizationInvitation.organization_id == organization_id)
+        .where(
+            OrganizationInvitation.organization_id == organization_id,
+            invitation_open(),
+        )
         .order_by(OrganizationInvitation.created_at)
     )
     return OrganizationMembersRead(
@@ -276,6 +281,7 @@ async def check_invite(
     invited = sa.exists().where(
         OrganizationInvitation.email == email,
         OrganizationInvitation.organization_id == organization_id,
+        invitation_open(),
     )
     if await session.scalar(sa.select(invited)):
         raise OrganizationRefused("that email is already invited")
@@ -304,6 +310,14 @@ async def invite(
 ) -> OrganizationInvitationRead:
     """Record one pending invitation for a lowercased email; an owner's act."""
     await _require_owner(session, user_id, organization_id)
+    # An expired one still holds the email's place in the unique index.
+    await session.execute(
+        sa.delete(OrganizationInvitation).where(
+            OrganizationInvitation.organization_id == organization_id,
+            OrganizationInvitation.email == email,
+            sa.not_(invitation_open()),
+        )
+    )
     invitation = await session.scalar(
         pg_insert(OrganizationInvitation)
         .values(
@@ -330,6 +344,8 @@ async def revoke_invitation(
 ) -> None:
     """Withdraw a pending invitation; an owner's act."""
     await _require_owner(session, user_id, organization_id)
+    # Review finding (refuse an expired one), shown invalid: a page opened before it
+    # expired still offers Withdraw, and deleting the row is what the owner asked for.
     revoked = await session.scalar(
         sa.delete(OrganizationInvitation)
         .where(

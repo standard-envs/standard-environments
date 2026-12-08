@@ -277,7 +277,7 @@ an API key gets 403 (`deps.require_session`).
 
 | Route | Who may call it | What it does |
 | --- | --- | --- |
-| `GET /organizations` | any account | Lists the caller's organizations, and the invitations sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
+| `GET /organizations` | any account | Lists the caller's organizations, and the pending invitations sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
 | `POST /organizations` | any account in no `shared` organization | Creates a `shared` organization the caller owns |
 | `GET /organizations/{id}/members` | any member, but not of `internal` | Lists members by name, never email, and pending invitations with their email |
 | `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
@@ -338,24 +338,34 @@ refused create leaves no organization and a refused accept leaves its invitation
 Sending an invitation to someone in another organization is not refused.
 
 **Pending invitations** are rows of `organization_invitations`, one per organization
-and lowercased email, and do not expire. `people_invitations` cannot hold them,
-because its sync deletes accepted rows. Joining and withdrawing both delete the row,
-so only one of them can take it.
+and lowercased email. `people_invitations` cannot hold them, because its sync deletes
+accepted rows. Joining and withdrawing both delete the row, so only one of them can take it.
+
+**An invitation expires 7 days after it is sent** (`ORGANIZATION_INVITATION_LIFETIME` in
+`services/identity.py`), which is how long WorkOS's own last. From then on:
+
+- Accepting it answers 404, and a first sign-in does not join by it.
+- Neither the person invited nor the organization's members see it, over REST or Zero.
+- An owner can invite that email again. `invite` deletes the expired row, which still holds
+  the email's place in `uq_organization_invitations_email`, and adds a new one.
+
+Nothing deletes an expired row before then, and no timer runs. A page opened before the
+invitation expired shows it until the page is opened again; Accept there gets the 404.
 
 **Joining needs an email WorkOS has verified.** `email_verified` comes from WorkOS's
 user record, and anything but a literal `true` counts as unverified. The invitation is
 matched to the email in that same record.
 
 - A brand-new account joins during its first sign-in, which already makes that lookup,
-  when exactly one invitation waits for its email. With several it joins none, and the
-  person accepts one in Settings. If the lookup fails, or the person has meanwhile joined
+  when exactly one pending invitation waits for its email. With several it joins none, and
+  the person accepts one in Settings. If the lookup fails, or the person has meanwhile joined
   another organization, sign-in still works and the invitation stays pending.
 - An existing account accepts the invitation, and the lookup runs then. Accepting
   answers 403 when the email is unverified, 404 when the invitation is for another
   email, and 503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`).
-  It never changes a role the account already has. An invitation that is not to
-  the account's stored email is a 404 before WorkOS is asked, and the lookup holds no
-  database connection.
+  It never changes a role the account already has. An invitation that has expired or is
+  not to the account's stored email is a 404 before WorkOS is asked, and the lookup holds
+  no database connection. One that expires during the lookup is a 404 after it.
 
 **Accounts stay invite-only** ([ADR-0010](../adrs/adr-0010-invite-only-hosted-dev.md)).
 When the platform owner invites an email with no account, to an organization they own,
@@ -372,11 +382,14 @@ rows as the two REST reads above:
 | --- | --- | --- |
 | `billingOrganizations.usable` | any account | Their organizations, each with their own member row; `internal` for an admin or dev only |
 | `billingOrganizations.detail` | a member, but not of `internal` | One organization, its members by name, and its pending invitations with their email |
-| `billingOrganizations.received` | the invited account | The invitations sent to their stored email, each with its organization |
+| `billingOrganizations.received` | the invited account | The pending invitations sent to their stored email, each with its organization |
 
 `internal` goes by the viewer's stored role. A demotion also changes their permission
 list, so an open tab asks for a new token and Zero runs its queries again
 (`okf/architectures/zero-display-sync.md`).
+
+`detail` and `received` leave out expired invitations by `ORGANIZATION_INVITATION_MS`, which
+`services/zero/tests/billing-organizations.test.ts` checks against the API's lifetime.
 
 For `received`, the query server reads the viewer's own `users.email`, which is in no
 publication. The browser runs the same query with its session's email, so when the two

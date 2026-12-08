@@ -469,7 +469,7 @@ class OrganizationMember(Base):
 
 
 class OrganizationInvitation(Base):
-    """One pending invitation to a shared organization; joining or revoking deletes it.
+    """One invitation to a shared organization, kept until joined, revoked or replaced.
 
     `people_invitations` cannot hold it: its sync deletes accepted rows."""
 
