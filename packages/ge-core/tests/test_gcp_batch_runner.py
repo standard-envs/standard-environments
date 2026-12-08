@@ -7050,6 +7050,7 @@ async def test_collect_on_another_worker_recovers_from_the_durable_handle(
     assert not replica.job_dir(spec.job_id).exists()
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_every_phase_ships_the_workers_own_code_to_the_shared_cas(
     tmp_path: Path,
 ) -> None:
@@ -7072,6 +7073,7 @@ async def test_every_phase_ships_the_workers_own_code_to_the_shared_cas(
     assert await h.tree_cas.get_bytes(h.wheel.digest) == h.wheel.path.read_bytes()
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_wheel_already_in_the_store_is_not_uploaded_again(
     tmp_path: Path,
 ) -> None:
@@ -7092,6 +7094,7 @@ async def test_a_wheel_already_in_the_store_is_not_uploaded_again(
     assert len(h.batch.requests) == 2
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_worker_that_cannot_build_its_code_fails_the_phase(
     tmp_path: Path,
 ) -> None:
@@ -7397,6 +7400,7 @@ async def test_a_failed_batch_phase_is_recorded_under_its_own_stage(
     assert (agent.failure_stage, agent.failure_reason) == ("agent", "batch_job_failed")
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_inspection_refuses_an_image_that_starts_another_providers_runner(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -7497,6 +7501,7 @@ async def test_the_gcp_provider_guard_tracks_the_registered_runner_module(
 
 @pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize("fault", ["missing", "transport"])
+@pytest.mark.usefixtures("provenance_contract")
 async def test_the_gcp_metadata_read_keeps_its_fault_policy(
     tmp_path: Path, refresh: bool, fault: str
 ) -> None:
@@ -7585,6 +7590,7 @@ async def test_ingest_recognises_the_tree_the_runner_itself_materialised(
 
 @pytest.mark.parametrize("published", [True, False])
 @pytest.mark.parametrize("trusted", [True, False])
+@pytest.mark.usefixtures("provenance_contract")
 async def test_a_missing_configured_image_adopts_a_verified_publication(
     tmp_path, published, trusted
 ):
@@ -7594,27 +7600,57 @@ async def test_a_missing_configured_image_adopts_a_verified_publication(
     from ge_core.gcp_batch.registry import ImageMissingError
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:old"
+    repository = tag.rsplit(":", 1)[0]
+    contract = "b7f4423fa649428e"
+    pin = repository + "@sha256:" + "e" * 64
+    published_tag = f"{repository}:toolchain-{contract}-gcpbatch"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
-    h.runner.publication_verifier = AsyncMock(return_value=trusted)
+
+    async def verify(provider, candidate_repository, candidate_contract, digest):
+        """Trust only the requested publication when this case enables trust."""
+        return trusted and (
+            provider,
+            candidate_repository,
+            candidate_contract,
+            digest,
+        ) == ("gcpbatch", repository, contract, pin)
+
+    verifier = AsyncMock(side_effect=verify)
+    h.runner.publication_verifier = verifier
 
     class Publications(FreshFakeImages):
         """The old reference is gone; the contract tag may exist."""
 
         async def digest_for(self, reference):
             """Only a published toolchain or its immutable digest resolves."""
-            if reference == tag or ("toolchain-" in reference and not published):
+            if reference != published_tag or not published:
                 raise ImageMissingError("manifest missing")
             return await super().digest_for(reference)
 
+        async def confirm(self, reference):
+            """Only the published immutable digest exists."""
+            if reference != pin or not published:
+                raise ImageMissingError("manifest missing")
+            await super().confirm(reference)
+
+        async def metadata_for(self, reference):
+            """Read metadata only for the published immutable digest."""
+            if reference != pin or not published:
+                raise ImageMissingError("manifest missing")
+            return await super().metadata_for(reference)
+
     h.images = Publications("sha256:" + "e" * 64)
+    reason, digest = await _inspect_reason(h.runner)
+    if published:
+        verifier.assert_awaited_once_with("gcpbatch", repository, contract, pin)
+    else:
+        verifier.assert_not_awaited()
     if not published or not trusted:
-        reason, digest = await _inspect_reason(h.runner)
         assert reason is not None and "runner_image_missing" in reason
         assert digest is None
         return
-    reason, digest = await _inspect_reason(h.runner)
     assert reason is None
-    assert digest == tag.rsplit(":", 1)[0] + "@sha256:" + "e" * 64
+    assert digest == pin
     assert h.runner.runner_image_reference == tag
 
 
@@ -8007,10 +8043,13 @@ async def test_preparation_and_quota_pauses_do_not_double_credit_placement(tmp_p
     assert h.runner._budget_expired(typed) is True
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_fresh_runner_inspection_rechecks_configured_tag_availability(
     tmp_path, monkeypatch
 ):
     """Deleted compatible tags must not release preparation through a cached digest."""
+    from unittest.mock import call
+
     from ge_core.gcp_batch.registry import ImageMissingError, RegistryImageResolver
 
     monkeypatch.setattr(
@@ -8020,15 +8059,39 @@ async def test_fresh_runner_inspection_rechecks_configured_tag_availability(
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=batch_settings(runner_image=tag))
     resolver = RegistryImageResolver(token=AsyncMock(return_value="token"))
-    resolver._head = AsyncMock(return_value="sha256:" + "e" * 64)
-    resolver.metadata_for = AsyncMock(return_value=gcp_metadata(image_labels(SAME_PIN)))
+    digest_value = "sha256:" + "e" * 64
+    pin = tag.rsplit(":", 1)[0] + "@" + digest_value
+    available = {"main": digest_value, digest_value: digest_value}
+
+    async def head(host, path, reference):
+        """Resolve only existing references in the configured repository."""
+        if (host, path) != ("us-east1-docker.pkg.dev", "proj/ge/batch-runner"):
+            raise ImageMissingError("repository missing")
+        if reference not in available:
+            raise ImageMissingError("manifest missing")
+        return available[reference]
+
+    async def metadata(reference):
+        """Return metadata only for the surviving immutable image."""
+        if reference != pin:
+            raise ImageMissingError("manifest missing")
+        return gcp_metadata(image_labels(SAME_PIN))
+
+    resolver._head = AsyncMock(side_effect=head)
+    resolver.metadata_for = AsyncMock(side_effect=metadata)
     h.images = resolver
     reason, digest = await _inspect_reason(h.runner)
     assert reason is None and digest is not None
-    resolver._head.side_effect = ImageMissingError("manifest missing")
+    del available["main"]
     reason, digest = await _inspect_reason(h.runner)
     assert reason is not None and "runner_image_missing" in reason
     assert digest is None
+    assert (
+        resolver._head.await_args_list.count(
+            call("us-east1-docker.pkg.dev", "proj/ge/batch-runner", "main")
+        )
+        == 2
+    )
 
 
 def gcp_metadata(labels: dict[str, str]) -> ImageMetadata:
@@ -8331,6 +8394,7 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
     assert h.batch.requests[1].image == repository + "@" + new
 
 
+@pytest.mark.usefixtures("provenance_contract")
 async def test_fifty_simultaneous_launches_keep_exact_pins_and_call_counts(
     tmp_path, monkeypatch
 ):
