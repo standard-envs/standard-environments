@@ -16,8 +16,21 @@ import { usePersonNames } from "@/data/person-names-hooks";
 /** The private benchmarks and tasks others made in the caller's shared organization; nobody else reads or sees them. */
 export function OrganizationWork({ identity }: { identity: Identity }) {
   const mine = useBillingOrganizations(identity.userId, identity.email);
-  const shared = mine.data?.organizations.some(/** One people are invited to. */ (each) => each.kind === "shared") ?? false;
+  if (!mine.data) return mine.isError ? <ReadFailure retry={() => void mine.refetch()} /> : null;
+  const shared = mine.data.organizations.some(/** One people are invited to. */ (each) => each.kind === "shared");
   return shared ? <TeammatesWork userId={identity.userId} /> : null;
+}
+
+/** Says the section could not be read, with a way to read it again. */
+function ReadFailure({ retry }: { retry: () => void }) {
+  return (
+    <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
+      Could not load your organization&apos;s work.{" "}
+      <button type="button" className="underline" onClick={retry}>
+        Retry
+      </button>
+    </p>
+  );
 }
 
 /** The section itself, once a teammate has made something. */
@@ -36,14 +49,7 @@ function TeammatesWork({ userId }: { userId: string }) {
   const failed = [benchmarks, tasks].filter(/** A read to try again. */ (read) => read.isError);
   return (
     <>
-      {failed.length > 0 ? (
-        <p role="alert" className="mb-4 font-mono text-[11.5px] text-err">
-          Could not load your organization&apos;s work.{" "}
-          <button type="button" className="underline" onClick={() => failed.forEach((read) => void read.refetch())}>
-            Retry
-          </button>
-        </p>
-      ) : null}
+      {failed.length > 0 ? <ReadFailure retry={() => failed.forEach((read) => void read.refetch())} /> : null}
       {benchmarks.data?.length || page?.total ? (
         <section aria-label="My organization" className="surface-card mb-4 overflow-hidden">
           <h2 className="section-label border-b border-border-soft bg-elev/65 px-4 py-2.5">My organization</h2>

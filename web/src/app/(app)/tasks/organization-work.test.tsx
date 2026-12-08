@@ -95,3 +95,14 @@ it("says the lists could not be read, and reads the failed one again", async () 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(customBenchmarksApi.fetchOrganizationBenchmarks).toHaveBeenCalledTimes(1);
 });
+
+it("says so when the organizations themselves could not be read, and reads them again", async () => {
+  vi.spyOn(organizationsApi, "fetchBillingOrganizations").mockRejectedValueOnce(new Error("down"));
+  renderWork("shared");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your organization's work.");
+  expect(datasetApi.fetchOrganizationTaskPage).not.toHaveBeenCalled();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("Task 0")).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
