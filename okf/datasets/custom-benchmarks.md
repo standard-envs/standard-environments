@@ -39,6 +39,7 @@ sources:
   - "services/api/tests/test_leaderboard_settings_decisions.py"
   - "services/api/tests/test_leaderboard_group_decisions.py"
   - "services/api/tests/test_leaderboard_model_group_decisions.py"
+  - "services/api/tests/test_leaderboard_model_group_settings.py"
   - "services/api/tests/test_public_benchmark_decisions.py"
   - "services/api/src/ge_api/services/round_completion.py"
   - "services/api/src/ge_api/routers/round_completion_http.py"
@@ -1693,6 +1694,10 @@ judge settings. Public benchmark pages are unchanged. See
 
 Database-free decision tests cover competition rank ties, pass@k eligibility, per-task
 usage means, and first-version selection for an any-version task family.
+`test_leaderboard_model_group_settings.py` covers a model setup's owner context and edit
+authority, its saved families and version token, the editor read's task versions and model
+identities, a save's insert, group reuse and delete, and the stored page's reader rule and
+Building answer.
 
 Private list/detail reads, leaderboard pages and saved group summaries use the
 [shared browser benchmark read client](../architectures/run-outcome-classification.md#browser-benchmark-reads).
