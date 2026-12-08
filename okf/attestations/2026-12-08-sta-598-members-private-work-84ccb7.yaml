@@ -123,3 +123,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because account-scoped-shell.tsx changed, which now also mounts AccessReset. Read the passage on the authenticated shell and identity changes, which still holds. The rest was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:20:13.887198Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passage on member run counts against canonical_task_counts.py (_member_run_tasks, _candidate_user_ids, _viewer_access_signatures) and BOARD_FAMILIES in 20261208_member_access_keys.py, and against a local run of both; the rest of the note was not reread."
+  details: "A member's stored run counts are kept apart from a non-member's, and a join or removal recounts them."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:20:14.943961Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passage on member run counts against canonical_task_counts.py (_member_run_tasks, _candidate_user_ids, _viewer_access_signatures) and BOARD_FAMILIES in 20261208_member_access_keys.py, and against a local run of both; the rest of the note was not reread."
+  details: "A member's stored run counts are kept apart from a non-member's, and a join or removal recounts them."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T07:20:15.983820Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passage on member run counts against canonical_task_counts.py (_member_run_tasks, _candidate_user_ids, _viewer_access_signatures) and BOARD_FAMILIES in 20261208_member_access_keys.py, and against a local run of both; the rest of the note was not reread."
+  details: "A member's stored run counts are kept apart from a non-member's, and a join or removal recounts them."

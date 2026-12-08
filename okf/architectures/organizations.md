@@ -225,10 +225,11 @@ The rule is written twice, and the two must agree:
   and so does each member's account, in `users.permissions`.
 
 `20261208_member_access_keys.py` puts triggers on `organization_members`, so joining or
-leaving rewrites that account's keys in the same transaction. They also queue two things for
-the worker: the fork facts that depend on what the account can read
-([Zero display sync](zero-display-sync.md)), and the leaderboards of its own benchmarks that
-hold a task a teammate has a version of ([Analyze board](analyze-board.md)).
+leaving rewrites that account's keys in the same transaction. They also queue three things
+for the worker: the fork facts that depend on what the account can read
+([Zero display sync](zero-display-sync.md)), the leaderboards of its own benchmarks that
+hold a task a teammate has a version of, and its run counts on tasks where a run was retried
+or regraded on a teammate's version ([Analyze board](analyze-board.md)).
 
 **Where members find it.** Evaluations (`/tasks`) has a My organization section
 (`organization-work.tsx`). Only someone in a shared organization gets it, and only once a

@@ -400,8 +400,11 @@ the commit (see "Marks and the rebuild"). The writers:
   own benchmarks: each slot family of their run groups of which another account has a
   version in that organization. Membership lets the owner read that version (`visible_to`),
   so a regrade on it counts while they are a member and stops counting when they leave.
-  Every other family reads the same either way and queues nothing. A member's change of
-  role queues nothing either (`20261208_member_access_keys.py`).
+  It also queues a family for that account's stored run count (`user:<id>` in
+  `canonical_task_viewer_counts`) when a run was retried or regraded on such a version
+  and the family is in a run group of a benchmark that is theirs, shared with them or
+  published. Other families queue nothing, and neither does a member's change of role
+  (`20261208_member_access_keys.py`).
 - **A benchmark is published, unpublished, archived or deleted.** An update that changes
   whether a `custom_benchmarks` row is public and live queues the family of every member
   (all jobs). Public and live is `public_benchmark()`: `visibility` is `public`, with no
