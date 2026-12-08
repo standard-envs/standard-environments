@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -15,9 +16,11 @@ from sqlalchemy.dialects import postgresql
 from ge_api.db.tables import CustomBenchmark, Task, TaskShare
 from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.routers import custom_benchmarks, tasks
+from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import (
     custom_benchmark_keys,
     round_completion,
+    run_groups,
     run_list_rows,
 )
 from ge_api.services.benchmark_access import (
@@ -322,3 +325,87 @@ async def test_a_round_names_no_task_hidden_from_the_member(
 
     assert str(refused.value) == refusal.format(key=old.task_id)
     assert ["organization_members" in sql for sql in keyed] == [True]
+
+
+def _where(table: Any, clause: Any) -> str:
+    """The clause as it compiles inside a query of *table*."""
+    return _compile(sa.select(table).where(clause)).split(" WHERE ", 1)[1]
+
+
+def _launch_session(
+    monkeypatch: pytest.MonkeyPatch, runnable: Sequence[bool], opened: Sequence[int]
+) -> tuple[Any, list[UUID]]:
+    """A session over a benchmark whose tasks run as *runnable* says, and their ids; a
+    member who launches by no other right opens those at *opened*."""
+    rows = [
+        SimpleNamespace(task_id=uuid4(), digest=f"d{i}") for i in range(len(runnable))
+    ]
+    ids = [row.task_id for row in rows]
+    records = [(i, *each) for i, each in enumerate(zip(rows, runnable, strict=True))]
+    monkeypatch.setattr(run_groups, "load_launchable", AsyncMock())
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: records)),
+        scalars=AsyncMock(return_value=[ids[i] for i in opened]),
+    )
+    return session, ids
+
+
+def _whole_run(benchmark_id: UUID) -> RunGroupSubmitRequest:
+    """A launch over every task of the benchmark."""
+    return RunGroupSubmitRequest.model_validate(
+        {
+            "custom_benchmark_id": str(benchmark_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": "whole",
+            "run": {"agents": ["nop"], "sandbox": {"provider": "docker"}},
+        }
+    )
+
+
+async def test_a_members_whole_run_launches_the_tasks_they_can_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One hidden from them is left out, and still counts in the benchmark's size and
+    snapshot, so the run never passes for the whole benchmark."""
+    session, ids = _launch_session(monkeypatch, [True, False, True], opened=[0, 2])
+    body = _whole_run(uuid4())
+
+    found = await run_groups.select_tasks(session, MEMBER, body)
+
+    assert [row.task.task_id for row in found.tasks] == [ids[0], ids[2]]
+    assert found.total_task_count == 3
+    assert [task for task, _ in found.benchmark_snapshot or ()] == [str(i) for i in ids]
+    asked = _compile(session.scalars.await_args.args[0])
+    assert f"custom_benchmarks.benchmark_id = '{body.custom_benchmark_id}'" in asked
+    assert MEMBER_BENCHMARK in asked
+    edits = _where(CustomBenchmark, benchmark_access(MEMBER, edit=True))
+    assert f" AND NOT ({edits}) AND " in asked
+    assert " AND NOT (custom_benchmarks.visibility = 'public' AND " in asked
+    assert asked.endswith(f" AND ({_where(Task, visible_to(MEMBER))})")
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [pytest.param([], id="not-only-a-member"), pytest.param([0, 1], id="open")],
+)
+async def test_a_whole_run_is_refused_over_a_task_its_caller_cannot_run(
+    monkeypatch: pytest.MonkeyPatch, opened: list[int]
+) -> None:
+    """An owner or editor launches all or nothing, and so does a member who can open a
+    task but not run it."""
+    session, _ = _launch_session(monkeypatch, [True, False], opened)
+
+    with pytest.raises(run_groups.RunGroupRefused, match="not runnable"):
+        await run_groups.select_tasks(session, MEMBER, _whole_run(uuid4()))
+
+
+async def test_a_whole_run_of_runnable_tasks_asks_nothing_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A launch that is refused nothing makes no membership read."""
+    session, ids = _launch_session(monkeypatch, [True, True], opened=[0])
+
+    found = await run_groups.select_tasks(session, MEMBER, _whole_run(uuid4()))
+
+    assert [row.task.task_id for row in found.tasks] == ids
+    session.scalars.assert_not_awaited()

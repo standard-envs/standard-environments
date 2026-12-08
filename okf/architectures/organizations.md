@@ -206,9 +206,11 @@ edit or delete them. A `personal` or `internal` organization opens nothing.
 
 - **Each task goes by its own row.** A task someone made before joining stays theirs, even
   inside the organization's benchmark. Other members' task list, counts and Prompts for that
-  benchmark leave it out. Launching the whole benchmark would include it, so that gets a 409.
-  The page sends the tasks the member ticked instead, up to `MAX_SUBSET_TASKS`. Completing a
-  leaderboard round that lacks such a task gets a 409 that does not name it.
+  benchmark leave it out, and so does a run they launch over the whole benchmark
+  (`_select_custom_tasks`, `services/run_groups.py`). It is stored like a run of picked
+  tasks, so it never passes for the whole benchmark. The owner, and anyone it is shared with,
+  still gets a 409 over a task they cannot run. Completing a leaderboard round that lacks such
+  a task gets a 409 that does not name it.
 - **No run opens.** Runs, scores, reports and human review still go by who launched a run and
   who it was shared with, and a member's leaderboard counts only the runs they may open. A
   member's own run on a teammate's benchmark is open to that benchmark's owner and the people

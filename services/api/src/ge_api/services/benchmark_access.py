@@ -93,6 +93,16 @@ def launch_access(principal: Principal) -> sa.ColumnElement[bool]:
     )
 
 
+def launches_as_member(principal: Principal) -> sa.ColumnElement[bool]:
+    """Whether *principal* may launch over the benchmark only as its organization's
+    member, with neither Edit access nor a publication to launch by."""
+    return sa.and_(
+        member_benchmark(principal),
+        ~benchmark_access(principal, edit=True),
+        ~public_benchmark(),
+    )
+
+
 def may_launch(benchmark: CustomBenchmark, *, can_edit: bool, member: bool) -> bool:
     """`launch_access` for one loaded benchmark; the launch checks liveness itself."""
     return can_edit or member or is_published(benchmark)

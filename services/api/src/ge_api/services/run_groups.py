@@ -85,6 +85,7 @@ from ge_api.schemas import (
 )
 from ge_api.services.benchmark_access import (
     benchmark_evaluation_access,
+    launches_as_member,
     shared_group,
     slot_version_readable,
 )
@@ -145,7 +146,7 @@ from ge_api.services.trial_policy import (
     leaderboard_counted_trial,
     outcome_class,
 )
-from ge_api.services.visibility import runnable_to
+from ge_api.services.visibility import runnable_to, visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
@@ -752,6 +753,28 @@ def selection_runnable(principal: Principal, *, pinned: bool) -> sa.ColumnElemen
     return sa.true() if pinned else runnable_to(principal)
 
 
+async def _member_task_ids(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID
+) -> set[UUID]:
+    """The benchmark's tasks *principal* can open when only membership of its
+    organization lets them launch; empty for anyone else."""
+    return set(
+        await session.scalars(
+            sa.select(Task.task_id)
+            .join(CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id)
+            .join(
+                CustomBenchmark,
+                CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+            )
+            .where(
+                CustomBenchmark.benchmark_id == benchmark_id,
+                launches_as_member(principal),
+                visible_to(principal),
+            )
+        )
+    )
+
+
 async def _select_custom_tasks(
     session: AsyncSession,
     principal: Principal,
@@ -761,8 +784,8 @@ async def _select_custom_tasks(
     *,
     for_share: bool = True,
 ) -> TaskSelection:
-    """Retain the full membership digest and snapshot while checking selected tasks.
-    Refuse any selected non-member or task without current execution authority."""
+    """Keep the full membership digest and snapshot, refusing a non-member or unrunnable
+    task; an organization member's whole run leaves out the tasks hidden from them."""
     try:
         # Review finding shown invalid: `load_launchable(campaign=...)` refuses a pinned
         # launch on an unpublished benchmark, even an admin's, as
@@ -812,6 +835,8 @@ async def _select_custom_tasks(
     members = tuple(SelectedTask(ordinal, task) for ordinal, task, _ in records)
     # Execution rights gate the selection without shrinking the source snapshot.
     runnable_ids = {task.task_id for _, task, runnable in records if runnable}
+    if selected_ids is None and pinned_to is None and len(runnable_ids) < len(members):
+        selected_ids = await _member_task_ids(session, principal, benchmark_id) or None
     rows = tuple(
         row
         for row in members

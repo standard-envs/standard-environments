@@ -144,3 +144,10 @@
   status: pass
   method: "Read the edited passage on member run counts against canonical_task_counts.py (_member_run_tasks, _candidate_user_ids, _viewer_access_signatures) and BOARD_FAMILIES in 20261208_member_access_keys.py, and against a local run of both; the rest of the note was not reread."
   details: "A member's stored run counts are kept apart from a non-member's, and a join or removal recounts them."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-598-members-private-work"
+  at: "2026-12-08T08:23:27.239350Z"
+  kind: reread
+  status: pass
+  method: "Read the Each task goes by its own row bullet against _select_custom_tasks and _member_task_ids (run_groups.py), launches_as_member (benchmark_access.py) and round_completion.py, and launched the whole benchmark as a member, its owner, a View and an Edit sharee, a removed member and an outsider on a throwaway local database. The rest of the note was not re-read."
+  details: "A member's run of the whole benchmark leaves out the tasks hidden from them, where it was refused."

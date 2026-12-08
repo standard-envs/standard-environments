@@ -885,9 +885,7 @@ function MemberTable({
   // Over the cap the header cannot select, but once any row is picked, blocked ones too, it clears them.
   const headerCannotFit = runnableSetOverCap && selected.size === 0;
   const overLimit = !allSelected && launchIds.length > MAX_SUBSET_TASKS;
-  // An organization's member may not read every task, and a whole run over one hidden from them is refused.
-  const readsAsMember = benchmark.canEdit === false && benchmark.canShare === false && benchmark.visibility === "private";
-  const liveSelection = allSelected && !(readsAsMember && launchIds.length <= MAX_SUBSET_TASKS)
+  const liveSelection = allSelected
     ? ({ mode: "all" } as const)
     : ({ mode: "subset", taskIds: launchIds } as const);
   const liveKey = JSON.stringify(liveSelection);
