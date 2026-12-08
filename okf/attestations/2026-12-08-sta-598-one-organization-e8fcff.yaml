@@ -1,0 +1,13 @@
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-598-one-organization"
+  at: "2026-12-08T02:41:41.616058Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 2 to 5 and the consequences against migration 20261208_one_shared_organization.py, join_invited_organizations in services/identity.py, _joining, create_organization, accept_invitation and _keep_an_owner in services/organizations.py, the create and accept routes, and launch_organization.py; ran the migration up, down and up again on a throwaway local database and called those functions there, concurrent joins included. Decision 1 states what later PRs build, so there is no code to read it against yet."
+  details: "New ADR: private means everyone in the organization, with one shared organization per person and launches filed there."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-598-one-organization"
+  at: "2026-12-08T02:41:42.703096Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for settings-api-keys, settings-billing, API key and organization; no hit describes the paragraph this PR changes in the API keys guide. The note was not read."

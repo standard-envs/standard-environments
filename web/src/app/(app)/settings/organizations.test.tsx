@@ -274,6 +274,25 @@ it("opens with the create form and no explanatory note above it", /** The in-app
   expect(screen.queryByText(/who pays for compute/i)).not.toBeInTheDocument();
 });
 
+it.each(["owner", "member"] as const)("hides the create form from a shared organization's %s", /** A person can be in only one, so the server would refuse a second. */ (role) => {
+  noFetch();
+  holdAcme(role);
+
+  mount();
+
+  expect(screen.getByRole("article", { name: "Organization Acme" })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Create an organization" })).toBeNull();
+});
+
+it("holds the create form back until the list answers", /** Shown sooner, it would vanish again for someone in a shared organization. */ () => {
+  serve("pending");
+
+  mount();
+
+  expect(screen.getByText("Loading…")).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Create an organization" })).toBeNull();
+});
+
 it("states a message once when the list read and a write fail with the same one", /** An API that is down fails both, and the single error line must not repeat itself. */ async () => {
   replica.usable = undefined;
   replica.received = undefined;
@@ -334,30 +353,23 @@ it("keeps a create pending when its name is edited, and shows its refusal when i
   expect(field).toHaveValue("Acme2");
 });
 
-it("clears a created name only while the field still holds the name sent", /** A name typed while the create ran was not sent. */ async () => {
-  const release = holdPost();
-  const user = userEvent.setup();
-  mount();
-
-  const field = screen.getByRole("textbox", { name: "Organization name" });
-  await user.type(field, "Acme");
-  await user.click(screen.getByRole("button", { name: "Create organization" }));
-  await user.type(field, "2");
-  release(response({ organization_id: ACME, name: "Acme", kind: "shared", role: "owner" }, 201));
-
-  expect(await screen.findByRole("article", { name: "Organization Acme" })).toBeInTheDocument();
-  expect(field).toHaveValue("Acme2");
-});
+/** Put a pending invitation from Acme to the viewer in the replica. */
+function holdReceived() {
+  replica.received = [{
+    invitationId: "inv-9", organizationId: ACME, email: "me@example.test", role: "member", createdAt: T0,
+    organization: { organizationId: ACME, name: "Acme", kind: "shared", createdAt: T0 },
+  }];
+}
 
 it("keeps a create pending when another action resets the changes", /** A running request keeps its button and its outcome across another button's click. */ async () => {
   const release = holdPost();
-  holdAcme("owner");
+  holdReceived();
   const user = userEvent.setup();
   mount();
 
   await user.type(screen.getByRole("textbox", { name: "Organization name" }), "Newco");
   await user.click(screen.getByRole("button", { name: "Create organization" }));
-  await user.click(screen.getByRole("button", { name: "Withdraw invitation to carol@example.test" }));
+  await user.click(screen.getByRole("button", { name: "Accept invitation to Acme" }));
 
   expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
   release(response({ detail: "name taken" }, 409));
@@ -419,10 +431,7 @@ it("shows the server's reason when the last owner tries to leave", /** The last-
 it("lists a received invitation, and shows WorkOS's refusal when accepting fails", /** Accept needs a verified email; its 503 detail reaches the page. */ async () => {
   const fetchMock = vi.fn().mockResolvedValue(response({ detail: "WorkOS could not confirm your email" }, 503));
   vi.stubGlobal("fetch", fetchMock);
-  replica.received = [{
-    invitationId: "inv-9", organizationId: ACME, email: "me@example.test", role: "member", createdAt: T0,
-    organization: { organizationId: ACME, name: "Acme", kind: "shared", createdAt: T0 },
-  }];
+  holdReceived();
   const user = userEvent.setup();
   mount();
 
@@ -433,7 +442,7 @@ it("lists a received invitation, and shows WorkOS's refusal when accepting fails
   expect((fetchMock.mock.calls[0][1] as RequestInit).method).toBe("POST");
 });
 
-it("keeps a created organization on screen while the replica still lacks it", /** A write's answer outlives a lagging replica. */ async () => {
+it("keeps a created organization on screen, its form gone, while the replica still lacks it", /** A write's answer outlives a lagging replica. */ async () => {
   const fetchMock = vi.fn().mockResolvedValue(response({ organization_id: ACME, name: "Acme", kind: "shared", role: "owner" }, 201));
   vi.stubGlobal("fetch", fetchMock);
   const user = userEvent.setup();
@@ -445,7 +454,7 @@ it("keeps a created organization on screen while the replica still lacks it", /*
 
   expect(await screen.findByRole("article", { name: "Organization Acme" })).toBeInTheDocument();
   expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body))).toEqual({ name: "Acme" });
-  expect(screen.getByRole("textbox", { name: "Organization name" })).toHaveValue("");
+  expect(screen.queryByRole("textbox", { name: "Organization name" })).toBeNull();
 });
 
 /** Answer the organizations read as *mode* says. */

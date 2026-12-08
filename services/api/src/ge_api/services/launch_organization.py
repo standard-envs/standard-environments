@@ -1,4 +1,4 @@
-"""Which billing organization a launch may run under."""
+"""Organization attribution for launches derived from an existing run."""
 
 from typing import Protocol
 from uuid import UUID
@@ -7,8 +7,6 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Organization, OrganizationMember
-from ge_api.services.account_profile import write_account_profile
-from ge_api.services.organizations import OrganizationNotFound
 from ge_core.ports.identity import OrganizationKind
 
 OrganizationCache = dict[tuple[str | None, UUID], UUID | None]
@@ -45,27 +43,6 @@ async def _allowed_organization(
             ),
         )
     )
-
-
-async def chosen_organization(
-    session: AsyncSession, user_id: str, organization_id: UUID | None
-) -> UUID | None:
-    """The organization a launch names, refused unless the user may launch under it."""
-    if organization_id is None:
-        return None
-    if await _allowed_organization(session, user_id, organization_id) is None:
-        raise OrganizationNotFound("no such organization")
-    return organization_id
-
-
-async def remember_organization(
-    session: AsyncSession, user_id: str, chosen: UUID | None
-) -> None:
-    """Store the organization a new launch chose as the account's last used."""
-    if chosen is not None:
-        await write_account_profile(
-            session, user_id, last_launch_organization_id=chosen
-        )
 
 
 async def retry_organization(

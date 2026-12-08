@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
@@ -141,17 +142,27 @@ async def join_invited_organizations(
     *,
     invitation_id: UUID | None = None,
 ) -> list[UUID]:
-    """Turn the email's invitations, or just *invitation_id*, into memberships.
+    """Turn *invitation_id*, or else the email's only invitation, into a membership.
 
     Deleting the row claims it, so a revoke or a second accept finds nothing."""
+    if invitation_id is None:
+        waiting = await session.scalars(
+            sa.select(OrganizationInvitation.invitation_id).where(
+                OrganizationInvitation.email == verified_email
+            )
+        )
+        # A person joins only one, so with several waiting they pick which to accept.
+        ids = waiting.all()
+        if len(ids) != 1:
+            return []
+        invitation_id = ids[0]
     # Review finding (whoever holds the email later can take its invitation), left as
     # is: only the platform owner can invite a new account (ADR-0010), every member
     # sees pending invitations, and an owner can revoke them.
     taken = sa.delete(OrganizationInvitation).where(
-        OrganizationInvitation.email == verified_email
+        OrganizationInvitation.email == verified_email,
+        OrganizationInvitation.invitation_id == invitation_id,
     )
-    if invitation_id is not None:
-        taken = taken.where(OrganizationInvitation.invitation_id == invitation_id)
     invitations = (
         await session.execute(
             taken.returning(
@@ -180,6 +191,12 @@ async def join_invited_organizations(
             )
         )
     return [organization_id for organization_id, _ in invitations]
+
+
+def joined_another(refused: IntegrityError) -> bool:
+    """Whether a join was refused because the person is in a shared organization."""
+    # 23505 is unique_violation: in a join, only `one_shared_organization` raises it.
+    return getattr(refused.orig, "sqlstate", None) == "23505"
 
 
 async def _create_identity(
@@ -519,9 +536,15 @@ class DatabasePrincipalRepository:
                 # Review finding (join at a later sign-in when this lookup fails), left
                 # as is: only a new account joins by itself; others accept.
                 if created and profile.verified_email is not None:
-                    await join_invited_organizations(
-                        session, user_id, profile.verified_email
-                    )
+                    try:
+                        async with session.begin_nested():
+                            await join_invited_organizations(
+                                session, user_id, profile.verified_email
+                            )
+                    except IntegrityError as exc:
+                        # They joined another meanwhile, so the invitation waits.
+                        if not joined_another(exc):
+                            raise
         async with self._sessions() as session, session.begin():
             return await self.locked_principal(
                 session, user_id, session_revoked=revoked

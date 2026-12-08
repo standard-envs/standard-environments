@@ -61,7 +61,7 @@ async def read_organizations(
     )
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, responses={409: _REFUSALS[409]})
 async def create_organization(
     body: OrganizationCreate, session: DbSession, principal: SessionUser
 ) -> OrganizationRead:
@@ -69,9 +69,12 @@ async def create_organization(
     # Review finding (limit the name's size and how many one person creates) shown
     # invalid: Code rule 12 needs a dated incident for a new cap, and none is
     # recorded. Every API request through the app already has one body limit.
-    return await organizations.create_organization(
-        session, principal.user_id, body.name
-    )
+    try:
+        return await organizations.create_organization(
+            session, principal.user_id, body.name
+        )
+    except OrganizationRefused as exc:
+        raise _refused(exc) from exc
 
 
 @router.get("/{organization_id}/members", responses=_NOT_FOUND)
@@ -168,6 +171,7 @@ async def revoke_organization_invitation(
     responses={
         403: {"description": "WorkOS has not verified the caller's email"},
         404: {"description": "No such invitation to the caller's verified email"},
+        409: _REFUSALS[409],
         503: {"description": "WorkOS is unreachable or unconfigured"},
     },
 )
@@ -200,7 +204,7 @@ async def accept_organization_invitation(
         return await organizations.accept_invitation(
             session, principal.user_id, invitation_id, profile.verified_email
         )
-    except OrganizationNotFound as exc:
+    except (OrganizationNotFound, OrganizationRefused) as exc:
         raise _refused(exc) from exc
 
 

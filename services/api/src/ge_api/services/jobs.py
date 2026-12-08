@@ -4307,7 +4307,6 @@ def _incompatible_active_fields(
     gateway_secret_ref: str | None = None,
     gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
-    organization_id: UUID | None = None,
 ) -> list[str]:
     """The intent fields on which a replay differs from *active*; empty when none."""
     fields: list[str] = []
@@ -4424,9 +4423,6 @@ def _incompatible_active_fields(
         )
         if active_identity != requested_identity:
             fields.append("model_route")
-    # A replay that names no organization asks for no particular payer.
-    if organization_id is not None and active.organization_id != organization_id:
-        fields.append("organization")
     return fields
 
 
@@ -5355,7 +5351,6 @@ async def submit_task_job(
                 else None
             ),
             environment_kwargs=environment_kwargs,
-            organization_id=organization_id,
         )
         if prepared_route is not None:
             # Release the transaction-scoped advisory lock before adapter cleanup;

@@ -1,0 +1,101 @@
+---
+type: adr
+title: "ADR-0014: Private Means Everyone in the Organization"
+description: "A private run, task or benchmark is visible to everyone in its organization; a person is in at most one shared organization, and everything they launch is filed there without a choice."
+resource: "services/api/migrations/versions/20261208_one_shared_organization.py"
+tags:
+  - adr
+  - identity
+  - organizations
+  - visibility
+timestamp: "2026-12-07T22:00:00Z"
+status: stable
+sources:
+  - "services/api/migrations/versions/20261208_one_shared_organization.py"
+  - "services/api/src/ge_api/services/identity.py"
+  - "services/api/src/ge_api/services/launch_organization.py"
+  - "services/api/src/ge_api/services/organizations.py"
+  - "services/api/src/ge_api/routers/organizations.py"
+related:
+  - "okf/architectures/organizations.md"
+  - "okf/architectures/run-submission.md"
+  - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+depends_on:
+  - "okf/architectures/organizations.md"
+---
+
+# ADR-0014: Private Means Everyone in the Organization
+
+## Status
+
+Accepted. It is built in four PRs (STA-598). The first, decisions 2 to 5, is in the code;
+nobody sees anything new until the third.
+
+| PR | What it builds |
+| --- | --- |
+| 1 | One shared organization per person, with launches filed there |
+| 2 | Tasks and benchmarks record their organization |
+| 3 | Members see and run the organization's private tasks and benchmarks |
+| 4 | Members see each other's private runs |
+
+## Date
+
+2026-12-07
+
+## Context
+
+People who work together need to see each other's private work. Until now private meant one
+person, and a shared [billing organization](../architectures/organizations.md) decided only
+who pays. An account could be in any number of them, its launches were filed under its
+personal one, and a launch request could name another, though no page sent one.
+
+If private work is to be visible to an organization, each piece of work needs exactly one,
+and a person has to know which without choosing it at every launch.
+
+## Decision
+
+1. **Public is everyone; private is everyone in the organization.** This covers runs, tasks
+   and benchmarks. In a one-person organization, private is that person.
+   - Members see and run each other's private tasks and benchmarks. Editing and deleting
+     stay with whoever made one and anyone they gave edit access.
+   - Still hidden from members: drafts, owner-only runs, generated tasks that have not
+     passed security review, and private analysis reports.
+   - Someone who joins sees the organization's private work at once, including work from
+     before they joined. Their own earlier work stays private to them, and so does a later
+     run of an earlier private task, though the organization pays for that run.
+   - Someone removed stops seeing the others' private work at once. They still see what they
+     made, and the organization keeps it too.
+2. **A person is in at most one shared organization.** Creating or accepting a second is
+   refused with a 409. A trigger on `organization_members` enforces it, so two requests at
+   once cannot both pass. Sending an invitation is not refused: the person invited may leave
+   their organization first. Their personal organization, and `internal` for an admin or dev,
+   do not count.
+3. **Launches are filed without a choice.** A launch goes to the launcher's shared
+   organization, or to their personal one if they are in none. An admin's or dev's goes to
+   `internal` as before. No request or API key can name another. One SQL function,
+   `launch_organization`, decides this for every kind of launch.
+4. **Earlier work keeps its organization.** Nothing already filed moves when its owner joins
+   or leaves. A retry or rerun stays with its source's organization while its submitter may
+   still use it, so a rerun of a run from before joining stays personal.
+5. **A first sign-in joins only when one invitation waits.** With several it joins none, and
+   the person accepts one in Settings → Organizations.
+
+## Alternatives considered
+
+- **Choose an organization at each launch.** The API for this was built and no page used it.
+  Removed: with one shared organization there is nothing to choose, and a wrong choice would
+  show private work to the wrong people.
+- **Refuse the invitation instead of the join.** The inviter would learn that the email is in
+  another organization, and an invitation to someone about to leave could not be sent.
+- **Check for a second organization in the API alone.** Two requests at once could both pass
+  the check before either committed.
+
+## Consequences
+
+- An organization's only member cannot leave it, because an organization keeps an owner who
+  can sign in and no route deletes one. Someone who makes one alone therefore cannot join
+  another.
+- Someone already in two when the trigger was added would stay in both, and file under the one
+  they joined first. On 2026-12-07 production had no shared organizations.
+- `account_profile_rows.last_launch_organization_id` is unused. A later migration drops it,
+  because migrations run before the deploy and the code running then still reads it.

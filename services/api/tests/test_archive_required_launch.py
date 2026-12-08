@@ -107,7 +107,6 @@ async def test_create_job_returns_409_before_resolve_sandbox_starts_a_publish(
         agents=["claude-code"],
         harness_versions=None,
         sandbox=None,
-        organization_id=None,
     )
     with pytest.raises(HTTPException) as refused:
         await jobs_router.create_job(
@@ -120,7 +119,6 @@ async def test_create_job_returns_409_before_resolve_sandbox_starts_a_publish(
             body=body,
             image_publisher=Mock(),
             image_liveness=Mock(),
-            by_api_key=False,
         )
     assert refused.value.status_code == 409
     assert refused.value.detail == REFUSED

@@ -6,6 +6,7 @@ status: draft
 tags: [architecture, billing, identity, organizations]
 related:
   - "okf/architectures/compute-usage-metering.md"
+  - "okf/adrs/adr-0014-private-means-organization.md"
   - "okf/architectures/task-orgs.md"
   - "okf/runbooks/workos-auth-foundation.md"
 depends_on: []
@@ -14,11 +15,13 @@ covers:
   - "services/api/migrations/versions/20261203_organizations_launch_cols.py"
   - "services/api/migrations/versions/20261207_last_launch_organization.py"
   - "services/api/migrations/versions/20261207_organization_invitations.py"
+  - "services/api/migrations/versions/20261208_one_shared_organization.py"
   - "services/api/src/ge_api/routers/organizations.py"
   - "services/api/src/ge_api/services/launch_organization.py"
   - "services/api/src/ge_api/services/organizations.py"
   - "services/api/tests/test_launch_organization.py"
   - "services/api/tests/test_organization_members.py"
+  - "services/api/tests/test_organizations_automatic_filing.py"
   - "services/api/tests/test_organizations_identity.py"
   - "services/api/tests/test_organizations_launch_cols.py"
   - "packages/ge-core/tests/test_organizations_metering_label.py"
@@ -68,7 +71,8 @@ share a table, enum, Batch label, ledger prefix, or URL segment.
   one `personal` organization per `created_by` user, and a check constraint
   (`ck_organizations_personal_has_creator`) forbids a `NULL` `created_by`.
 - `shared`: multi-user customer organization, made and managed through the
-  `/organizations` routes (step 3, below).
+  `/organizations` routes (step 3, below). A person is in at most one
+  ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 - `internal`: singleton platform organization (`Standard Environments`),
   enforced by `uq_organizations_internal_singleton`. `created_by` is nullable
   so the migration seeds it cleanly even on an empty `users` table.
@@ -115,8 +119,10 @@ can itemize by user name.
 - **Single SQL resolution (`launch_organization(p_user_id text)` and `attempt_organization(p_subject_kind text, p_subject_id text, p_user_id text)`):**
   `launch_organization` returns `NULL` for platform launches (`p_user_id IS NULL`),
   the singleton `internal` organization (`Standard Environments`) for
-  `users.role IN ('admin', 'dev')`, and the user's `personal` organization
-  (`created_by = p_user_id`) otherwise. `attempt_organization` first copies the
+  `users.role IN ('admin', 'dev')`, and otherwise the user's `shared` organization,
+  or their `personal` one (`created_by = p_user_id`) when they are in none. The
+  `shared` branch came with `20261208_one_shared_organization.py` (STA-598), which
+  moved no existing row. `attempt_organization` first copies the
   saved `organization_id` from the parent `job_submissions` (`subject_kind = 'job'`)
   or `analyses` (`subject_kind = 'analysis'`) row when `subject_id` is a valid
   UUID, falling back to `launch_organization(p_user_id)` only when no saved
@@ -129,7 +135,7 @@ can itemize by user name.
   populate `NEW.organization_id` only when `NEW.organization_id IS NULL` and the
   launcher column (`submitted_by` / `user_id`) is non-null, covering every
   existing and future writer while preserving explicit `organization_id` values
-  passed by step 3's launch chooser or PR C.
+  passed by a retry, a rerun or PR C.
 - **Retries and reruns:** Agent retries, regrades, run-group retries and the
   oracle's quality check copy their source job's organization when the new
   job has the same submitter and that person may still launch under it. The
@@ -138,23 +144,14 @@ can itemize by user name.
   alone is insufficient: the current role must make it the default. Run-group
   reruns, comparison reruns and campaign rejoins apply the same rule to the
   source group and pass it to both the new group and its child jobs. Otherwise
-  the insert trigger selects the new submitter's default organization.
-- **A launch can name its organization:** the request for a single job, run group,
-  version comparison, campaign start or campaign join may send `organization_id`.
-  The caller must be allowed to launch under it, by the rule retries use
-  (`launch_organization.py`). Any other id, including one that does not exist,
-  answers 404 "no such organization" and launches nothing. An API key that sends
-  one gets 403. Leaving it out, or sending null, keeps the default.
-  - A comparison runs every version under the one organization. A campaign pledge
-    keeps the organization it named while it waits for the campaign to fill.
-  - Repeating a group's or comparison's idempotency key with a different
-    organization is refused, as any other changed request is, and so is naming a
-    different one for a single job that is still pending or running. A repeated
-    campaign start or join returns the group it already launched, whichever it names.
-  - A new launch that names one saves it as
-    `account_profile_rows.last_launch_organization_id`. A repeat of a single job
-    saves the one it named too; other repeats, retries and reruns leave it alone.
-    Deleting the organization clears it. Nothing reads it yet.
+  the insert trigger selects the new submitter's default organization. A
+  submitter's personal organization always qualifies, so a retry or rerun of a
+  run from before they joined a shared one stays personal.
+- **No launch names its organization:** nothing in a request, from a browser or an
+  API key, picks it (STA-598 removed the choice STA-65 had added). A launch that
+  sends `organization_id` gets a 422, as any unknown field does.
+  `account_profile_rows.last_launch_organization_id`, which the choice wrote, is
+  unused, and a later migration drops it.
 - **Historical backfill:** updates all four tables in the same migration
   transaction, disabling and re-enabling `trg_compute_usage_attempts_append_only`
   inside that transaction (same pattern as `20260821_0000_108_draft_gate_subject.py`).
@@ -193,7 +190,7 @@ an API key gets 403 (`deps.require_session`).
 | Route | Who may call it | What it does |
 | --- | --- | --- |
 | `GET /organizations` | any account | Lists the caller's organizations, and the invitations sent to their stored email. An admin or dev also gets `internal`, whether or not they have a member row; nobody else gets it |
-| `POST /organizations` | any account | Creates a `shared` organization the caller owns |
+| `POST /organizations` | any account in no `shared` organization | Creates a `shared` organization the caller owns |
 | `GET /organizations/{id}/members` | any member, but not of `internal` | Lists members by name, never email, and pending invitations with their email |
 | `POST /organizations/{id}/invitations` | an owner | Invites an email as `owner` or `member` |
 | `DELETE /organizations/{id}/invitations/{invitation_id}` | an owner | Withdraws an invitation |
@@ -206,6 +203,7 @@ Anyone asking who is in `internal` gets 404 too, because a role change does not 
 its member rows.
 A 409 with the reason refuses:
 
+- creating or accepting a second `shared` organization;
 - every membership change to a `personal` or `internal` organization;
 - an owner's change made by a plain member;
 - an email that is already invited or already a member;
@@ -217,6 +215,16 @@ A 409 with the reason refuses:
 row (`FOR NO KEY UPDATE`), then reads the caller's role and the owners. When two
 owners remove each other at once, the second waits for the first to commit and is
 judged on what is left. That lock does not block the foreign key check a launch makes.
+Because no route deletes an organization, its only member cannot leave it.
+
+**One shared organization.** The trigger `trg_organization_members_one_shared` (function
+`one_shared_organization()`) runs before each insert into `organization_members`. For a
+`shared` organization it takes an advisory lock on the person, held until the transaction
+ends, then raises `unique_violation` (23505) if they are already in another. When one person
+joins two at once, the second waits for the first to commit and is refused. `_joining()` in
+`services/organizations.py` turns that error into the 409. The request rolls back, so a
+refused create leaves no organization and a refused accept leaves its invitation pending.
+Sending an invitation to someone in another organization is not refused.
 
 **Pending invitations** are rows of `organization_invitations`, one per organization
 and lowercased email, and do not expire. `people_invitations` cannot hold them,
@@ -227,8 +235,10 @@ so only one of them can take it.
 user record, and anything but a literal `true` counts as unverified. The invitation is
 matched to the email in that same record.
 
-- A brand-new account joins during its first sign-in, which already makes that lookup.
-  If the lookup fails, sign-in still works and the invitation stays pending.
+- A brand-new account joins during its first sign-in, which already makes that lookup,
+  when exactly one invitation waits for its email. With several it joins none, and the
+  person accepts one in Settings. If the lookup fails, or the person has meanwhile joined
+  another organization, sign-in still works and the invitation stays pending.
 - An existing account accepts the invitation, and the lookup runs then. Accepting
   answers 403 when the email is unverified, 404 when the invitation is for another
   email, and 503 when WorkOS is down or sign-in is not WorkOS (local `dev_header`).
@@ -277,8 +287,9 @@ the viewer's role. An admin or dev may have no role in `internal`.
 | `personal` | The name, kind and role. No member read is made |
 | `internal` | The name and kind. No member read is made, because the list is a 404 for everyone |
 
-A create form sits above the cards, and an Invitations to you list with Accept appears
-when the viewer's stored email has any. The page offers only what the viewer's role
+A create form sits above the cards unless the viewer is in a shared organization; it waits
+for the list to load, and shows if that read fails. An Invitations to you list with Accept
+appears when the viewer's stored email has any. The page offers only what the viewer's role
 permits, and the API still decides each change: a refusal (409, 403, 503) shows its
 `detail` in one red line, a message that several failed list reads and writes share shows once
 there, a card's own failed members read shows on that card, and typed text stays in place. A create or invite still running keeps its disabled button and its own result when its field is edited or another action runs, and on success its field empties only if it still holds the text that was sent. Names, member names and emails wrap inside their card. The in-app guide is `settings-billing-organizations`
@@ -311,7 +322,9 @@ run reaches only the 503 refusal from `/organizations/invitations/{id}/accept`.
 
 ## Rollout boundary
 
-A launch request accepts `organization_id`, but no page sends it yet. Settings → Compute
-usage groups attempts by the organization stored on them, for the platform owner only
-([compute usage](compute-usage-metering.md)). Still to come: the launch chooser,
-organization-visible runs, organization owners' own usage, and per-user invoice line items.
+Launches are filed under the launcher's shared organization, but its members see nothing of
+each other's yet: [ADR-0014](../adrs/adr-0014-private-means-organization.md) lists the PRs
+that open private tasks, benchmarks and runs to them. Settings → Compute usage groups
+attempts by the organization stored on them, for the platform owner only
+([compute usage](compute-usage-metering.md)). Also still to come: organization owners' own
+usage, and per-user invoice line items.
