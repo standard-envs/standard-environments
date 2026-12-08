@@ -5013,6 +5013,14 @@ async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
     monkeypatch.setattr(
         "ge_core.adapters.local_runner.subprocess.Popen", hold_supervisor
     )
+    loop = asyncio.get_running_loop()
+    ended: asyncio.Future[UUID] = loop.create_future()
+
+    def notify_ended(job_id: UUID) -> None:
+        """Deliver the supervisor exit callback onto the running event loop."""
+        loop.call_soon_threadsafe(ended.set_result, job_id)
+
+    runner.on_supervisor_exit = notify_ended
     handle = await runner.submit(_spec())
     # The killed stand-in never publishes an exit code, so cancel's wait runs out.
     clock = _Clock()
@@ -5026,7 +5034,7 @@ async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
     cancelled = await runner.cancel(handle)
 
     assert cancelled.status is RunStatus.RUNNING
-    assert await pid_dead(int(str(handle.external_ref)))
+    assert await asyncio.wait_for(ended, timeout=10) == handle.job_id
     settled = await runner.status(handle)
     assert settled.status is RunStatus.CANCELLED
     assert settled.error is None

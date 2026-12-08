@@ -20,7 +20,7 @@ async def pid_dead(
         if proc.is_dir():
             try:
                 stat = (proc / str(pid) / "stat").read_text()
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 return True
             if stat.rsplit(")", 1)[1].split()[0] == "Z":
                 return True
