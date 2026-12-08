@@ -17,6 +17,8 @@ export function AccessReset() {
     if (generation === undefined) return;
     for (const root of ROOTS) {
       client.removeQueries({ queryKey: [root], type: "inactive" });
+      // A refused re-read leaves nothing on screen: a task or fork comparison page shows only its error, a benchmark page
+      // drops its data, and a list answers 200 without what the viewer lost.
       void client.invalidateQueries({ queryKey: [root] });
     }
   }, [client, generation]);
