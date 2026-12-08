@@ -37,7 +37,7 @@ test("privacy policy states how the service handles information", /** Checks the
   assert.doesNotMatch(terms, /\b(?:Harbor|vendor)\b/i);
   assert.doesNotMatch(privacy, /redact|bucket|turning recording off|turn off recording|self-service/i);
   assert.doesNotMatch(privacy, /<a\b(?=[^>]*\bclass="button")[^>]*>/s);
-  assert.match(terms, /<a href="\/privacy\/">privacy policy<\/a>/);
+  assert.match(terms, /<a href="\/privacy\/">Privacy Policy<\/a>/);
   assert.doesNotMatch(terms, /<a\b(?=[^>]*\bclass="button")[^>]*>/s);
   assert.match(siteFooter, /\{ label: "Privacy", href: "\/privacy\/" \}/);
   assert.doesNotMatch(siteFooter, /class="button"/);
