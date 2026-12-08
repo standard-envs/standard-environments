@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-453-merge-check-mocks"
+  at: "2026-12-08T07:35:44.605903Z"
+  kind: reread
+  status: unknown
+  method: "Read the Merge-result check section end to end against scripts/merge_check.py (all 280 lines, including the embedded gate runner) and the _diff_changes, node_packages, run_node_packages and execute_gate paths in scripts/run_touched_tests.py; checked the rewritten test paragraph against cli/tests/test_merge_check_decisions.py (48 tests pass) and a scratch survey of 90 mutants of those two scripts. The rest of the note was not re-read."
+  details: "The test paragraph names what the mocked decision tests cover and what they do not establish.\nRetraction: Retracted: its counts (48 tests, 90 mutants) predate the redesign of the process doubles."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-453-merge-check-mocks"
+  at: "2026-12-08T08:08:00.765368Z"
+  kind: reread
+  status: pass
+  method: "Read the test paragraph of the Merge-result check section against cli/tests/test_merge_check_decisions.py (52 tests pass) and the post-gate branch and tip reads in scripts/merge_check.py check(), unchanged by this PR except one comment; 99 scratch mutants of merge_check.py and run_touched_tests.py all die. The rest of the note was not re-read."
+  details: "The test paragraph now says the process doubles raise on a failing exit under check=True and the branch and tip are read on each side of the gate."
