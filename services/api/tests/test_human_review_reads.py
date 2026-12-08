@@ -107,9 +107,10 @@ def _opened_round(revealed):
     )
 
 
-def _entry(state, reason=None):
+def _entry(state, reason=None, *, slot_id=None):
     """Build the coverage a round stores for one slot."""
-    return {"slot_id": str(uuid4()), "state": state, "reason": reason}
+    entry = {"slot_id": str(slot_id or uuid4()), "state": state}
+    return entry if reason is None else {**entry, "reason": reason}
 
 
 def _job_row(status, *, retries=0, group=None):
@@ -306,6 +307,31 @@ async def test_a_round_counts_only_the_runs_the_reader_can_open(monkeypatch, wor
         result.unavailable_count,
     ) == (1, 1, 0)
     assert result.coverage == [{"state": "eligible", "reason": None, "count": 1}]
+
+
+@pytest.mark.parametrize(
+    "newer", [_entry("running"), _entry("unavailable", "runner_crashed")]
+)
+@pytest.mark.parametrize("opened", [True, False])
+async def test_a_samples_slot_shows_its_newer_run_only_to_who_can_open_it(
+    monkeypatch, world, opened, newer
+):
+    """A slot that took a newer run since the round froze shows a reader who cannot
+    open that run the sample they can."""
+    first, second = world.samples
+    replaced = {**newer, "slot_id": str(first.slot_id)}
+    coverage = [replaced, _entry("eligible", slot_id=second.slot_id)]
+    monkeypatch.setattr(
+        reads, "_collection", _returning(_collection(coverage=coverage))
+    )
+    session = _session(
+        scalars=[_visible(world), [first.slot_id] if opened else []],
+        scalar=[None],
+    )
+    result = await reads.read_human_review(session, REVIEWER, GROUP_ID, TASK_ID)
+    assert (result.intended_count, result.eligible_count) == (3, 2)
+    states = {item["state"]: item["count"] for item in result.coverage}
+    assert states == ({newer["state"]: 1, "eligible": 1} if opened else {"eligible": 2})
 
 
 @pytest.mark.parametrize(
@@ -601,7 +627,7 @@ async def test_export_keeps_each_trial_to_its_own_rewards(monkeypatch, world):
     ]
     monkeypatch.setattr(reads, "read_human_review", _returning(_opened_round(True)))
     monkeypatch.setattr("ge_api.services.runs.trial_reward_summaries", trial_summaries)
-    mine = {**_entry("eligible"), "slot_id": str(first.slot_id)}
+    mine = _entry("eligible", slot_id=first.slot_id)
     theirs = _entry("unavailable", "not_visible")
     session = _session(
         get=_collection(coverage=[mine, theirs]),

@@ -590,14 +590,21 @@ async def _open_coverage(
     coverage: list[dict[str, Any]],
     samples: list[HumanReviewSample],
 ) -> list[dict[str, Any]]:
-    """Keep a round's coverage of its *samples*, which every reader of it can open, and
-    of the other runs the caller can open."""
+    """Keep a round's coverage of the runs the caller can open; each of its *samples*,
+    which every reader can, stays eligible when its slot now holds a closed run."""
     # Review finding (a purged run's slot still counts) shown invalid: an entry is a
-    # slot id, a state and a fixed reason word, so it shows nothing from the run.
-    opened = {sample.slot_id for sample in samples}
-    others = {UUID(item["slot_id"]) for item in coverage} - opened
-    opened |= await _open_slots(session, principal, others)
-    return [item for item in coverage if UUID(item["slot_id"]) in opened]
+    # slot id, a state and a fixed reason word, so it shows none of the purged files.
+    slots = {UUID(item["slot_id"]): item for item in coverage}
+    frozen = {
+        sample.slot_id: {"slot_id": str(sample.slot_id), "state": "eligible"}
+        for sample in samples
+    }
+    asked = {slot for slot, item in slots.items() if item != frozen.get(slot)}
+    opened = await _open_slots(session, principal, asked)
+    shown = (
+        item if slot in opened else frozen.get(slot) for slot, item in slots.items()
+    )
+    return [item for item in shown if item is not None]
 
 
 def _blind_coverage(coverage: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -257,6 +257,9 @@ def _open_run(organization_id: Any) -> sa.ColumnElement[bool]:
     """Whether the members of *organization_id* may read the selected run: its task is
     open to them, it ran no draft, and both hold for the run a regrade grades."""
     # A regrade shows its agent's work, which may be on another version of the task.
+    # Review finding (an old regrade names its source only by trial) shown invalid: each
+    # has named its source job since 2026-09-23, before any shared organization, and
+    # older work never moves into one (ADR-0014).
     shown = aliased(JobSubmission, name="shown")
     shows_closed_task = (
         sa.exists()

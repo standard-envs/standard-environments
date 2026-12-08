@@ -405,7 +405,8 @@ report `collecting_runs`, and two finished successes (or every slot final) repor
 lane, the read and the export count a slot only when the reader can open the run it holds
 now, purged or not, so a run closed to them is left out and the launch's other runs still
 count. A round's own samples always count, since nobody reads a round without access to
-each of them. A launch the
+each of them; one whose slot now holds a run closed to the reader counts as eligible, and
+that run's state is left out. A launch the
 inventory refuses (no captured contract, or repeat attempts) reads `unsupported`, while
 preparing and opening it still answer 409. A ready round counts its samples and a
 non-ready one counts eligible coverage entries.
