@@ -8,6 +8,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from source_scan_support import marked_lines, spans
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = ("services/*/src", "packages/*/src")
@@ -104,8 +105,10 @@ def _is_key_patch(node: ast.AST) -> bool:
 
 
 def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
-    """Every (enclosing function, kind) in *source* that writes a payload whole or in
-    place, other than through `patched`."""
+    """Each (enclosing function, kind) in *source* writing a payload whole or in place,
+    not by `patched`, on lines naming it, so a split or escaped name is missed."""
+    if not (marked := marked_lines(source, PAYLOAD)):
+        return []
     found: list[tuple[str, str]] = []
     scope: list[str] = []
     # Review finding shown invalid: the column is plain JSONB (no `MutableDict`, no
@@ -124,6 +127,11 @@ def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
 
     class Walk(ast.NodeVisitor):
         """Collects the writes while tracking the function it is inside."""
+
+        def visit(self, node: ast.AST) -> None:
+            """Visit *node* when its lines name the payload, as a write's lines do."""
+            if spans(node, marked):
+                super().visit(node)
 
         def add(self, kind: str | None) -> None:
             """Record one write under the current function."""

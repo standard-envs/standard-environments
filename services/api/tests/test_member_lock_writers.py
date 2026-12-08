@@ -262,18 +262,27 @@ def _scan(
     return writes, functions
 
 
-def _services() -> tuple[dict[str, list[int]], dict[str, Any]]:
-    """`_scan` over every module in `ge_api/services`."""
-    writes: dict[str, list[int]] = {}
-    functions: dict[str, Any] = {}
-    for path in sorted(SERVICES.rglob("*.py")):
-        if not _MARKED.search(text := path.read_text()):
-            continue
-        module = ".".join(path.relative_to(SERVICES).with_suffix("").parts)
-        found, defined = _scan(ast.parse(text), module)
-        writes.update(found)
-        functions.update(defined)
-    return writes, functions
+def _module(path: Path) -> str:
+    """The dotted name `_scan` gives the services module at *path*."""
+    return ".".join(path.relative_to(SERVICES).with_suffix("").parts)
+
+
+def _scanned() -> list[str]:
+    """Each services module `_MARKED` finds a write shape in, and each holding a
+    `COVERED` writer; collection runs that regex alone and parses nothing."""
+    paths = sorted(SERVICES.rglob("*.py"))
+    marked = {_module(path) for path in paths if _MARKED.search(path.read_text())}
+    modules = [_module(path) for path in paths]
+    return sorted(
+        marked
+        | {
+            next(
+                (m for m in modules if name.startswith(f"{m}.")),
+                name.rpartition(".")[0],
+            )
+            for name in COVERED
+        }
+    )
 
 
 _ROOTS = ((SERVICES, ""), (SERVICES.parent / "routers", "routers."))
@@ -540,18 +549,34 @@ def _unlocked(
     return sorted(late)
 
 
-def test_every_trigger_source_writer_names_its_lock() -> None:
+@pytest.mark.parametrize("module", _scanned())
+def test_every_trigger_source_writer_names_its_lock(module: str) -> None:
     """Each service write to a member-trigger source table is registered, and a call the
     registry names comes before it in its transaction."""
-    writes, functions = _services()
-    assert set(writes) == set(COVERED)
+    path = SERVICES.joinpath(*module.split(".")).with_suffix(".py")
+    text = path.read_text() if path.exists() else ""
+    marked = _MARKED.search(text)
+    writes, functions = _scan(ast.parse(text), module) if marked else ({}, {})
+    assert set(writes) == {name for name in COVERED if name.startswith(f"{module}.")}
     late = {
         name: lines
-        for name, cover in COVERED.items()
-        if cover.isidentifier()
+        for name in writes
+        if (cover := COVERED[name]).isidentifier()
         and (lines := _unlocked(functions[name], cover, writes[name]))
     }
     assert late == {}
+
+
+def test_a_registered_writer_whose_file_is_gone_fails_its_modules_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `COVERED` writer whose module file is gone still gets that module's case, which
+    fails naming the writer, as the registry-wide compare did."""
+    monkeypatch.setitem(globals(), "SERVICES", tmp_path)
+    monkeypatch.setitem(globals(), "COVERED", {"gone.writer": "lock_task_writes"})
+    assert _scanned() == ["gone"]
+    with pytest.raises(AssertionError, match="gone.writer"):
+        test_every_trigger_source_writer_names_its_lock("gone")
 
 
 def _calls(spellings: Collection[str], node: ast.AST) -> bool:
