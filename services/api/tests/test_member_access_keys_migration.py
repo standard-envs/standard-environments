@@ -98,7 +98,8 @@ def test_a_membership_change_queues_its_holders_boards(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Joining or leaving queues, for the drain alone, each family in a slot of the
-    account's own benchmarks that another member has a version of."""
+    account's own benchmarks that another member has a version of, and each whose
+    runs the account reads and one of which moved to such a version."""
     written = re.compile(
         r"CREATE TRIGGER score_refresh_(\w+) AFTER (\w+) ON organization_members"
         r" REFERENCING (.+) FOR EACH STATEMENT EXECUTE FUNCTION"
@@ -126,5 +127,14 @@ def test_a_membership_change_queues_its_holders_boards(
         "JOIN tasks v ON v.org = t.org AND v.name = t.name"
         " AND v.organization_id = c.organization_id"
         " AND v.contributor_id IS DISTINCT FROM c.user_id",
+        " UNION SELECT v.org, v.name, NULL::uuid FROM changed c",
+        "JOIN tasks v ON v.organization_id = c.organization_id",
+        "JOIN job_submissions p ON p.job_id IN"
+        " (j.retry_of_job_id, j.source_agent_job_id, s.job_id)"
+        " AND p.task_id IS DISTINCT FROM v.task_id",
+        "JOIN custom_benchmarks b ON b.benchmark_id = g.custom_benchmark_id"
+        " AND (b.owner_id = c.user_id OR b.visibility = ''public''"
+        " OR EXISTS (SELECT 1 FROM custom_benchmark_shares x"
+        " WHERE x.benchmark_id = b.benchmark_id AND x.user_id = c.user_id))",
     ):
         assert rule in families

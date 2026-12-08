@@ -39,6 +39,9 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkShare,
     CustomBenchmarkTask,
 )
+from ge_api.db.tables.identity import OrganizationMember
+from ge_api.services.benchmark_access import lineage_parent, same_task_step
+from ge_api.services.organization_access import shared_organization
 from ge_api.services.run_admission import run_readiness
 from ge_api.services.run_visibility import (
     AUDIENCES,
@@ -285,6 +288,25 @@ def _family_task_ids_select(
     return sa.union(direct, returned)
 
 
+def _member_run_tasks(*columns: Any) -> sa.Select[Any]:
+    """*columns* of each shared organization's members and its versions that a run on
+    another version was retried or regraded on, which its members alone may count."""
+    run, parent = sa.orm.aliased(JobSubmission), sa.orm.aliased(JobSubmission)
+    source = sa.orm.aliased(Trial)
+    return (
+        sa.select(*columns)
+        .select_from(OrganizationMember)
+        .join(Task, Task.organization_id == OrganizationMember.organization_id)
+        .join(run, run.task_id == Task.task_id)
+        .outerjoin(source, source.trial_id == run.retry_of_trial_id)
+        .join(parent, lineage_parent(run, parent, source))
+        .where(
+            shared_organization(Task.organization_id),
+            ~same_task_step(run, parent, source),
+        )
+    )
+
+
 async def _candidate_user_ids(
     session: AsyncSession, families: Sequence[Family]
 ) -> set[str]:
@@ -337,6 +359,9 @@ async def _candidate_user_ids(
             sa.select(family_benchmarks.c.benchmark_id)
         )
     )
+    members = _member_run_tasks(OrganizationMember.user_id).where(
+        Task.task_id.in_(family_tids)
+    )
     existing_overrides = sa.select(
         sa.func.substr(CanonicalTaskViewerCount.key, 6).label("user_id")
     ).where(
@@ -356,6 +381,7 @@ async def _candidate_user_ids(
             task_authors,
             benchmark_owners,
             benchmark_sharees,
+            members,
             existing_overrides,
         )
     )
@@ -454,10 +480,24 @@ async def _viewer_access_signatures(
         CustomBenchmarkShare.user_id.label("uid"),
         sa.cast(CustomBenchmarkShare.benchmark_id, sa.Text).label("ref"),
     ).where(CustomBenchmarkShare.user_id == sa.any_(uids))
+    member = sa.select(
+        sa.literal("member").label("kind"),
+        OrganizationMember.user_id.label("uid"),
+        sa.cast(OrganizationMember.organization_id, sa.Text).label("ref"),
+    ).where(
+        OrganizationMember.user_id == sa.any_(uids),
+        shared_organization(OrganizationMember.organization_id),
+    )
     grant_rows: Sequence[Any] = (
         await session.execute(
             sa.union_all(
-                own_jobs, own_trials, authored_tasks, task_shares, bm_own, bm_share
+                own_jobs,
+                own_trials,
+                authored_tasks,
+                task_shares,
+                bm_own,
+                bm_share,
+                member,
             )
         )
     ).all()
@@ -476,6 +516,7 @@ async def _viewer_access_signatures(
             tuple(sorted(info.get("task", ()))),
             tuple(sorted(info.get("bm_own", ()))),
             tuple(sorted(info.get("bm_share", ()))),
+            tuple(sorted(info.get("member", ()))),
         )
     return sigs
 
@@ -1108,6 +1149,9 @@ async def refresh_user_canonical_task_counts(
                 from_regraded_trials,
                 from_task_shares,
                 from_authored_tasks,
+                _member_run_tasks(Task.org, Task.name).where(
+                    OrganizationMember.user_id == user_id
+                ),
                 _benchmark_families_select(user_benchmarks),
             )
         )

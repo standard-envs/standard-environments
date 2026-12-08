@@ -259,6 +259,25 @@ BOARD_FAMILIES = (
     " JOIN tasks v ON v.org = t.org AND v.name = t.name"
     " AND v.organization_id = c.organization_id"
     " AND v.contributor_id IS DISTINCT FROM c.user_id"
+    # And each, in a benchmark whose runs the account reads, with a run retried or
+    # regraded on such a version: its stored count includes it only while a member.
+    " UNION SELECT v.org, v.name, NULL::uuid FROM changed c"
+    " JOIN organizations o ON o.organization_id = c.organization_id"
+    " AND o.kind = 'shared'"
+    " JOIN tasks v ON v.organization_id = c.organization_id"
+    " AND v.contributor_id IS DISTINCT FROM c.user_id"
+    " JOIN job_submissions j ON j.task_id = v.task_id"
+    " LEFT JOIN trials s ON s.trial_id = j.retry_of_trial_id"
+    " JOIN job_submissions p ON p.job_id IN"
+    " (j.retry_of_job_id, j.source_agent_job_id, s.job_id)"
+    " AND p.task_id IS DISTINCT FROM v.task_id"
+    " JOIN tasks t ON t.org = v.org AND t.name = v.name"
+    " JOIN run_group_tasks m ON m.task_id = t.task_id"
+    " JOIN run_groups g ON g.group_id = m.group_id"
+    " JOIN custom_benchmarks b ON b.benchmark_id = g.custom_benchmark_id"
+    " AND (b.owner_id = c.user_id OR b.visibility = 'public'"
+    " OR EXISTS (SELECT 1 FROM custom_benchmark_shares x"
+    " WHERE x.benchmark_id = b.benchmark_id AND x.user_id = c.user_id))"
 )
 BOARD_EVENTS = (
     ("INSERT", _BOARDS["NEW"]),
