@@ -454,6 +454,8 @@ async def rebuild_viewer(
     # Review (a card's model list ages out with no write), shown invalid: its lists are
     # stored rows, read as fresh at any age; the one that expires by the clock, the
     # self-hosted list, reaches no card.
+    # Review (build no cards for a `dirty_version` mark alone), shown invalid: keys,
+    # roles, the registry and a deployment change cards too, and the mark names none.
     cards = await viewer_cards(
         session, reads, Principal(user_id=user_id, role=Role(role)), credentials
     )

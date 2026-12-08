@@ -80,3 +80,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because web/src/data/client.ts, web/src/data/hooks.ts, run-submission or zero-display-sync changed. Searched each for plugin picks, user_plugin_picks, Settings Plugins, GET /agents, usePickerRoster, agent_verdict and pick cards; read the matching lines in task-qa, self-hosted-model-relay and dataset-taxonomy-publication, and none says how a saved pick's row is read. None was otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-230-cards-read"
+  at: "2026-12-08T09:50:29.857290Z"
+  kind: reread
+  status: pass
+  method: "Added the sentence on a cards_version mark to 'Stored plugin-pick cards' after re-reading agentPickCards.own in services/zero/src/queries.ts and the marks in migration b6d41f9c27ae. Nothing was run. The other sections were not re-read."
+  details: "A cards_version mark hides no card: the one from before the change shows until the rebuild."

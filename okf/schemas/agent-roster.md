@@ -576,6 +576,8 @@ last rebuild: a release sync that finds nothing new marks no one.
 Zero publishes a card's `user_id`, `harness` and `card`. The query `agentPickCards.own` gives an
 account its own cards, and only while its marker's `dirty_version` is null, so a card from
 before a key was revoked, replaced or used does not reach the page while the rebuild is due.
+A `cards_version` mark hides nothing: until its rebuild the page shows the card from before the
+pick, list or release changed.
 `usePickerRoster` puts each card under the query key of its pick's `GET /agents` and does not
 send that GET. It sends the GET when:
 

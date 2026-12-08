@@ -654,6 +654,8 @@ export const queries = defineQueries({
   },
   agentPickCards: {
     // A query of its own: joined to `agentVerdicts.list`, the cards would reach an open page whose schema lacks them.
+    // Review (hide cards while `cards_version` is set too), shown invalid: that mark is a changed pick, list or release, never
+    // a revoked key, so the card from before it shows until the rebuild, and hiding it would send a GET for each one.
     own: defineQuery(viewerArgs, /** Read the viewer's cards while their marker is clean; revoking a key dirties it in the same commit. */ ({ctx}) =>
       zql.agentVerdictViewers.where('userId', ctx.userId).where('dirtyVersion', 'IS', null).related('cards')),
   },
