@@ -397,7 +397,8 @@ async def retained_log(
     """A shipped tree's logs, scrubbed whole and cut to their tail: the manifest's
     sizes decide `too_large` before any byte moves, and each log is verified."""
     try:
-        # A new lane client mints its token and opens its connection on this first GET.
+        # On a lane client opened for this request, this GET also mints its token
+        # and opens its connection.
         with measure_stage("bucket_ms"):
             raw = await read_layer_manifest(
                 storage, digest, max_bytes=MAX_MANIFEST_BYTES

@@ -279,7 +279,8 @@ async def load_stored_tree(reference: JobOutputReference) -> StoredTree | None:
     object raises FileNotFoundError; a corrupt or unreadable one raises too."""
     if reference.digest is None or reference.storage is None:
         return None
-    # A new lane client mints its token and opens its connection on this first GET.
+    # On a lane client opened for this request, this GET also mints its token
+    # and opens its connection.
     with measure_stage("bucket_ms"):
         raw = await read_layer_manifest(
             reference.storage, reference.digest, max_bytes=MAX_LAYER_MANIFEST_BYTES
