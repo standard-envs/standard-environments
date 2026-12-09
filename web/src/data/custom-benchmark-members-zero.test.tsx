@@ -618,6 +618,20 @@ it("keeps the whole member list on screen while a reconnect's first page arrives
   await waitFor(/** The fresh whole list unlocks selection again. */ () => expect(screen.getByRole("checkbox", { name: "Select Gamma Task" })).not.toBeDisabled());
 });
 
+it("keeps a whole REST member list on screen while a reconnect's first page arrives", /** REST's list is kept like Zero's. */ async () => {
+  const rows = [restMember(0, TASK_A, "alpha", "Alpha Task"), restMember(1, TASK_B, "beta", "Beta Task"), restMember(2, TASK_C, "gamma", "Gamma Task")];
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({ items: rows, total: 3, limit: 500, offset: 0 });
+  zeroMocks.memberList.mockReturnValue(undefined);
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Wait for the REST list. */ () => expect(pager().getByText("1–3 of 3")).toBeTruthy());
+
+  // Zero comes back, and its view's first window lands before the rest.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  expect(screen.getByText("Gamma Task")).toBeTruthy();
+  expect(pager().getByText("1–3 of 3")).toBeTruthy();
+});
+
 it("starts no Task QA chat from a kept member list until a fresh whole list confirms it", /** Task QA waits whenever the table's selection waits. */ async () => {
   qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(/** Hold the disconnect's REST read open. */ () => new Promise(() => {}));
