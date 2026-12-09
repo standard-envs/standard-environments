@@ -193,7 +193,7 @@ The plugin runs on the GCP Batch lane (`lane = "gcpbatch"`, `run-analysis-plugin
 
 ## The eval
 
-The plugin has no eval. The five single-step Harbor tasks under `evals/tasks/`, their generator, cases, verifier, oracle and replay drivers, and their tests were deleted on 2026-12-06: no real agent had run them, and the eval is to be rebuilt as one long multi-agent task in the shape of [multi-agent-coordination-bench](https://github.com/bespokelabsai/multi-agent-coordination-bench).
+The plugin has no eval. The five single-step Harbor tasks under `evals/tasks/`, their generator, cases, verifier, oracle and replay drivers, and their tests were deleted on 2026-12-06: no real agent had run them. The rebuild's decisions, agreed on 2026-12-06, are recorded as ADRs: one multi-step task over six real cases ([ADR-0021](../adrs/adr-0021-alert-triage-eval-one-multi-step-task.md)), apps as MCP servers of our own ([ADR-0022](../adrs/adr-0022-alert-triage-eval-apps-are-our-mcp-servers.md)), grading from world state with tiered rubrics ([ADR-0023](../adrs/adr-0023-alert-triage-eval-graded-from-world-state.md)), live seats over messaging with no needs-you ending ([ADR-0024](../adrs/adr-0024-alert-triage-seats-talk-over-messaging.md)), and the sandbox configured by the task's spec on Linux ([ADR-0025](../adrs/adr-0025-alert-triage-sandbox-from-the-task-spec.md)). [multi-agent-coordination-bench](https://github.com/bespokelabsai/multi-agent-coordination-bench) was studied for its multi-seat design; its harness is not used.
 
 What stays is `packages/plugins/alert-triage/evals/apps/`, the fake outside apps, kept for that rebuild:
 
@@ -201,7 +201,7 @@ What stays is `packages/plugins/alert-triage/evals/apps/`, the fake outside apps
 - `contracts/`, one note per app: each call the plugin makes, what it reads from the answer, the state the fake keeps and the vendor behavior it copies.
 - `fetch_github_schema.py`, which rewrites `github.graphql` from GitHub's docs.
 
-They are HTTP fakes of the real hosts, not MCP servers, and nothing has run an agent against them. Their tests are `tests/test_app_*.py` and `tests/test_apps_*.py`, loaded through `at_support.app_module`. `evals/goal.md` is the end state a triaged alert should reach, kept for the rebuild's grader.
+They are HTTP fakes of the real hosts, not MCP servers, and nothing has run an agent against them; under ADR-0022 they lend their contracts and vendor behavior to the eval's MCP servers instead of serving the eval themselves. Their tests are `tests/test_app_*.py` and `tests/test_apps_*.py`, loaded through `at_support.app_module`. `evals/goal.md` is the end state a triaged alert should reach, kept for the rebuild's grader.
 
 ## Known gaps
 

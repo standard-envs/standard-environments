@@ -1,0 +1,14 @@
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/docs-adr-alert-triage-eval"
+  at: "2026-12-06T17:21:26.484413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because CLAUDE.md changed; its only change adds Plans rule 4 (an agreed architecture decision becomes an ADR in okf/adrs/ in the same session, linking where it was agreed). Searched both notes for adr, decision and the Plans section: no hits, so neither describes this rule. The rest of each note was not reread."
+  details: "No note text changes: the rule lives in CLAUDE.md, and the ADRs it produced are okf/adrs/adr-0021 to adr-0025."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/docs-adr-alert-triage-eval"
+  at: "2026-12-06T17:21:26.484413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because CLAUDE.md changed; its only change adds Plans rule 4 (an agreed architecture decision becomes an ADR in okf/adrs/ in the same session, linking where it was agreed). Searched both notes for adr, decision and the Plans section: no hits, so neither describes this rule. The rest of each note was not reread."
+  details: "No note text changes: the rule lives in CLAUDE.md, and the ADRs it produced are okf/adrs/adr-0021 to adr-0025."

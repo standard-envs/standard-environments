@@ -156,6 +156,11 @@ Immutable historical records of key engineering decisions:
 - [ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role](adrs/adr-0013-self-service-api-keys.md)
 - [ADR-0014: Private Means Everyone in the Organization](adrs/adr-0014-private-means-organization.md)
 - [ADR-0020: Accounts See What They Are Charged, Never Our Cost](adrs/adr-0020-accounts-see-charges-not-cost.md)
+- [ADR-0021: The Alert-Triage Eval Is One Multi-Step Harbor Task Over Six Real Cases](adrs/adr-0021-alert-triage-eval-one-multi-step-task.md)
+- [ADR-0022: The Alert-Triage Eval's Apps Are MCP Servers We Write](adrs/adr-0022-alert-triage-eval-apps-are-our-mcp-servers.md)
+- [ADR-0023: The Alert-Triage Eval Is Graded From World State With Tiered Rubrics](adrs/adr-0023-alert-triage-eval-graded-from-world-state.md)
+- [ADR-0024: Alert-Triage Seats Run Live and Talk Over Messaging, With No Needs-You Ending](adrs/adr-0024-alert-triage-seats-talk-over-messaging.md)
+- [ADR-0025: The Alert-Triage Eval's Sandbox Comes From the Task's Sandbox Spec, on Linux](adrs/adr-0025-alert-triage-sandbox-from-the-task-spec.md)
 
 ### 3. [Runbooks](runbooks/)
 Operational procedures, validation checklists, and execution workflows:
