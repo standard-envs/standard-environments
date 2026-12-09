@@ -449,6 +449,28 @@ Admission tests use a controlled clock to separate principal and process slot
 waits from the subsequent read time. Required and optional authentication
 dependencies are checked through HTTP with a controlled identity-call duration.
 
+Since 2026-12-09 the same GC callback also keeps each full collection (generation 2) that
+any API thread runs, because a pass on another thread holds the GIL against the loop too.
+The callback only records the pass: a write from inside it could re-enter the stream whose
+allocation set the pass off. The loop's next task step, or the timer's removal, logs one
+`gc_full_pass` record per pass through the same logger at INFO level:
+
+- `wall_ms`: the pass's wall time.
+- `user_ms`, `system_ms`, `major_faults`, `minor_faults`, `voluntary_switches`,
+  `involuntary_switches` and `blocks_in`: the change in the collecting thread's
+  `getrusage(RUSAGE_THREAD)` across the pass, each null where the platform has no
+  per-thread usage, as on macOS.
+- `collected` and `uncollectable`: what the pass found, from `gc.callbacks`.
+- `allocated_blocks`: `sys.getallocatedblocks()` after the pass, standing in for heap size.
+  It is used because an exact count of tracked objects took about 22% of a full pass's own
+  time when measured on a synthetic heap.
+- `loop`: whether the loop thread ran the pass.
+
+When wall time is close to user plus system time, the heap's size is the cost. Voluntary
+switches or block reads point to blocking, major faults to paging, and involuntary switches
+to CPU contention inside the VM. Wall time far above CPU time with few switches suggests
+the hypervisor took the CPU. The record measures and changes no behaviour.
+
 Revision `8c12e7d4a690` adds partial indexes for current task pages, ordered by
 `created_at DESC, task_id DESC`, with a second index led by `contributor_id` for
 My Tasks. Both exclude superseded versions. Builds use PostgreSQL's concurrent

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import httpx
 
+from ge_api import performance
 from ge_api.performance import (
     SLOW_STEP_CPU_SECONDS,
     RequestTimingMiddleware,
@@ -347,3 +348,121 @@ async def test_a_second_timer_on_one_loop_leaves_the_first_in_charge(caplog):
     assert len(_slow_steps(caplog)) == 1
     assert loop.get_task_factory() is None
     assert _count_gc not in gc.callbacks
+
+
+def _full_pass_lines(caplog) -> list[dict]:
+    """The fields of each `gc_full_pass` line, in the order they were logged."""
+    return [
+        json.loads(record.getMessage().removeprefix("gc_full_pass "))
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+        and record.getMessage().startswith("gc_full_pass ")
+    ]
+
+
+def _usage(user, system, majflt, minflt, nvcsw, nivcsw, inblock):
+    """One `getrusage` reading with the fields `gc_full_pass` differences."""
+    return types.SimpleNamespace(
+        ru_utime=user,
+        ru_stime=system,
+        ru_majflt=majflt,
+        ru_minflt=minflt,
+        ru_nvcsw=nvcsw,
+        ru_nivcsw=nivcsw,
+        ru_inblock=inblock,
+    )
+
+
+def _two_readings(monkeypatch) -> None:
+    """Give the timer per-thread usage that reads two known values, one per call."""
+    readings = iter(
+        [_usage(1.0, 0.5, 10, 100, 3, 4, 7), _usage(1.25, 0.6, 12, 150, 6, 9, 15)]
+    )
+    monkeypatch.setattr(performance, "_THREAD_USAGE", 1)
+    monkeypatch.setattr(
+        performance,
+        "resource",
+        types.SimpleNamespace(getrusage=lambda _: next(readings)),
+    )
+
+
+async def test_a_full_collection_logs_one_gc_full_pass_line_with_its_thread_usage(
+    caplog, monkeypatch
+):
+    """A full pass logs one `gc_full_pass` line when its step ends, with the collecting
+    thread's usage across the pass; a young pass logs none."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    _two_readings(monkeypatch)
+    logged_by_the_next_step: list[int] = []
+
+    async def collects() -> None:
+        """Run a young pass and a full pass in separate steps."""
+        gc.collect(0)
+        await asyncio.sleep(0)
+        gc.collect(2)
+        await asyncio.sleep(0)
+        logged_by_the_next_step.append(len(_full_pass_lines(caplog)))
+
+    gc.disable()
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(collects())
+    finally:
+        stop()
+        gc.enable()
+    assert logged_by_the_next_step == [1]
+    (line,) = _full_pass_lines(caplog)
+    assert line["wall_ms"] > 0 and line["allocated_blocks"] > 0
+    assert line["collected"] >= 0 and line["uncollectable"] == 0
+    del line["wall_ms"], line["allocated_blocks"], line["collected"]
+    assert line == {
+        "uncollectable": 0,
+        "loop": True,
+        "user_ms": 250.0,
+        "system_ms": 100.0,
+        "major_faults": 2,
+        "minor_faults": 50,
+        "voluntary_switches": 3,
+        "involuntary_switches": 5,
+        "blocks_in": 8,
+    }
+
+
+async def test_a_full_collection_on_another_thread_is_logged_off_the_loop(
+    caplog, monkeypatch
+):
+    """A full pass another thread runs still holds the GIL against the loop, so it is
+    logged too, flagged as not the loop's."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    _two_readings(monkeypatch)
+    gc.disable()
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(asyncio.to_thread(gc.collect, 2))
+    finally:
+        stop()
+        gc.enable()
+    (line,) = _full_pass_lines(caplog)
+    assert line["loop"] is False
+    assert line["involuntary_switches"] == 5
+
+
+async def test_without_per_thread_usage_a_full_pass_logs_its_usage_as_null(
+    caplog, monkeypatch
+):
+    """Where the platform has no `RUSAGE_THREAD`, as on macOS, the line still logs the
+    pass, with every usage field null."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    monkeypatch.setattr(performance, "_THREAD_USAGE", None)
+    gc.disable()
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        await asyncio.create_task(asyncio.to_thread(gc.collect, 2))
+    finally:
+        stop()
+        gc.enable()
+    (line,) = _full_pass_lines(caplog)
+    assert line["wall_ms"] > 0
+    usage = ("user_ms", "system_ms", "major_faults", "minor_faults")
+    usage += ("voluntary_switches", "involuntary_switches", "blocks_in")
+    assert {name: line[name] for name in usage} == dict.fromkeys(usage)
