@@ -52,3 +52,10 @@
   status: pass
   method: "Reread the runs.list sentences of line 611 from 'Since 2026-12-09' to the handler.test.ts fallback list against runDrivers and runPlan in services/zero/src/queries.ts and the planned list in run-paging.test.ts; did not measure a lagging replica."
   details: "The sentence on what each side reads now says the runs-driven bound holds only on a replica holding the runs the count saw, and that a lagging replica can read past it, at worst every run within the since and cursor bounds, with no limit added (Code rule 12)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T11:59:02.360472Z"
+  kind: reread
+  status: pass
+  method: "reread the runs.list sentences one by one against queries.ts, permissions.ts, handler.ts, run_list_rows.py, run_visibility.py, run_list_reads.py and harbor.py"
+  details: "Round 4: named cb:<id> and cb:open:<id>; at most two reads, none with no list to size; a list no single key could start; the log's no-code branch; the public-catalog fact for the dataset key."

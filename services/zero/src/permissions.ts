@@ -20,8 +20,8 @@ export function permissionsReader(sql: postgres.Sql): PermissionsReader {
   };
 }
 
-// Review finding (counts share the permission reads' connections) left as is: each count is one range of `ix_run_list_keys_key`,
-// and no measured incident shows the shared pool running short.
+// Review finding (counts share the permission reads' connections) left as is: a count reads one range of `ix_run_list_keys_key` per key,
+// a walk reads at most as many runs as its fewest key holds, and no measured incident shows the shared pool running short.
 /** Count each key's runs through the key index (`ix_run_list_keys_key`), and walk a list's runs through the submitted index
  *  (`ix_run_list_rows_submitted`) no further than *within* runs, each kept run found by the key table's primary key. */
 export function runCountReader(sql: postgres.Sql): RunCountReader {

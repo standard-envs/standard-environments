@@ -33,7 +33,7 @@ async function heldAccess(access: Access, userId: string): Promise<ViewerAccess 
 }
 
 /** What starts each of this request's run lists, chosen from stored rows (`runDrivers`), or nothing when no list can be sized or a read fails,
- *  which leaves the planner to choose with no retry; the log names the error and its database code, no key. */
+ *  which leaves the planner to choose with no retry; the log gives the database code and the error's name, or with no code its name and message. */
 async function runListDrivers(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<SyncContext['runDrivers']> {
   if (!access.counts) return undefined;
   try {
@@ -118,9 +118,9 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
   const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
-  // Review finding (the count read races no deadline) left as is: the count reads add no timer of their own, and the reader's `statement_timeout`
-  // (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; a count read waits unsent, with
-  // that timeout not yet started, only while every connection is opening or held full, as `readerClient`'s note says.
+  // Review finding (the count read races no deadline) left as is: the count and walk reads add no timer of their own, and the reader's
+  // `statement_timeout` (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; either read waits
+  // unsent, with that timeout not yet started, only while every connection is opening or full, as `readerClient`'s note says.
   ctx.runDrivers = await runListDrivers(access, body.data[1], ctx);
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,

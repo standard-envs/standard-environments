@@ -400,6 +400,10 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
 }
+// Review finding (a scope key's count times runs the viewer cannot read) left as is: a dataset has no owner or audience column (`datasets`), and REST
+// filters runs by the same `dataset:` key with no access check (`run_list_reads._conditions`); for a benchmark, `cb:<id>` is counted only for a viewer
+// whose list opens it or an operator, else `cb:open:<id>`, which only a published one's runs hold, so a count's duration gives at most a coarse run
+// total for a scope the viewer can already open, never who ran which run or what it holds.
 /** The keys a runs list checks one at a time (not in an `IN` list), any of which could start its read: its scope's (none when a column or several keys hold the scope),
  *  its submitter's `user:` key, which the API writes exactly when a run's `submitted_by` names them, and its agent's. */
 function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {scope?: string; user?: string; agent?: string} {
@@ -420,14 +424,12 @@ export type RunWalk = {sets: string[][]; order: 'asc' | 'desc'; since?: number; 
  *  among its first *within* runs (`permissions.ts` reads both in Postgres). */
 export type RunCountReader = {keys: (keys: string[]) => Promise<Record<string, number>>; fills: (walk: RunWalk, within: number) => Promise<boolean>};
 /** The keys that could start a runs list, and its walk. A list no single key could start, one filtered or sorted by a column the walk does not read (status, graded,
- *  task, rank or reward), or one naming a submitter or agent key the viewer does not hold, whose count's duration reveals runs it cannot read, gets none. */
+ *  task, status rank or reward), or one naming a submitter or agent key the viewer does not hold, whose count's duration reveals runs it cannot read, gets none. */
 function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers: string[]; walk: RunWalk} | undefined {
   const driving = runDriverKeys(args, ctx), drivers = Object.values(driving).filter(key => key !== undefined);
   const {datasetId, customBenchmarkId, taskId, grouped} = args.scope;
   if (!ctx.keys || !drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
   const {keys} = ctx;
-  // Review finding (a scope key's count times runs the viewer cannot read) left as is: its timing gives at most a coarse run total for a scope
-  // the viewer can already open, never who ran which run or what it holds; a submitter or agent key is counted only when the viewer holds it.
   if ([driving.user, driving.agent].some(key => key !== undefined && !keys.includes(key))) return undefined;
   const scope: string[][] = [];
   if (datasetId) scope.push([datasetKey(datasetId)]);

@@ -7,7 +7,7 @@ import {signingSecret} from './token.ts';
 
 const upstream = process.env.ZERO_UPSTREAM_DB;
 if (!upstream) throw new Error('ZERO_UPSTREAM_DB is required');
-// The database zero-cache replicates from, where the API's triggers keep each list and each run's keys; it connects at the first read.
+// The database zero-cache replicates from, where the API's triggers keep each list and its run pass each run's keys; it connects at the first read.
 const reader = readerClient(upstream);
 const access: Access = {secret: signingSecret(), held: permissionsReader(reader), counts: runCountReader(reader)};
 /** Serve health checks and bounded query requests, each filtered to its viewer's stored permission list. */
