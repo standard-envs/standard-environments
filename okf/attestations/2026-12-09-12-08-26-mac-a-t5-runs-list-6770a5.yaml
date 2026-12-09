@@ -1,0 +1,61 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:14:15.677597Z"
+  kind: reread
+  status: unknown
+  method: "Read the parts of the run-list rows paragraph (line 611) that name runs.list, runs.active, flip or the planner, and the text added there, against queries.ts runs.list, runDriverKeys, keyJoins, benchmarkKeys, benchmarkRuns and scopedRuns, handler.ts runCounts, permissions.ts runCountReader and the ix_run_list_keys_key migration (20261114_run_list_rows.py:522). The rest of the paragraph and of the note was not re-read."
+  details: "runs.list now picks which side starts its read from per-key run counts the query server reads in Postgres once per request; the note says how it chooses, what the planner did before (7,781 ms, 7,936 rows), and when the planner still chooses.\nRetraction: Retracted: this reread named handler.ts runCounts and the reltuples share, which design C removed; superseded by the 07:5x reread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:14:16.703672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for runs.list, flip, run_list_keys, planner and runList; the only hits are their links to zero-display-sync.md and campaigns.md:169 and :252 (campaign_readable and stored run summaries), unrelated to how a run list joins. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:14:16.703672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for runs.list, flip, run_list_keys, planner and runList; the only hits are their links to zero-display-sync.md and campaigns.md:169 and :252 (campaign_readable and stored run summaries), unrelated to how a run list joins. Neither note was re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:24:52.263907Z"
+  kind: reread
+  status: unknown
+  method: "Reread the runs.list count sentences of the run-list rows paragraph (line 611), including the new fallback list, against runs.list, runDriverKeys and keyJoins in services/zero/src/queries.ts and runCounts in handler.ts; the rest of the paragraph was not reread."
+  details: "With no counts the planner chooses as before, now also for a list filtered by status, graded only, task, or since under a status or reward sort.\nRetraction: Retracted: its fallback list (since under a status or reward sort) is gone; the walk now reads since and cursor bounds. Superseded by the 07:5x reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:53:58.758940Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list sentences of the run-list rows paragraph (line 611), from 'Since 2026-12-09' to the handler.test.ts fallback list, against services/zero/src/queries.ts (runDriverKeys, RunWalk, runPlan, runDrivers, keyJoins, runs.list), handler.ts runListDrivers and permissions.ts runCountReader (keys and fills). The rest of the paragraph and of the note was not reread."
+  details: "runs.list now counts each driver key once per request and, for a list whose fewest key holds over 51 runs, walks its runs in window order (since, cursor, grouped and purged applied) no further than that count; the runs start the read when 51 are there, else that key does. Dataset tabs (grouped: false) are sized; status, graded, task and non-time sorts leave the planner to choose."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T10:19:05.903692Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list sentences of the run-list rows paragraph (line 611), from 'Since 2026-12-09' to the handler.test.ts fallback list, against runDrivers, runPlan and runDriverKeys in services/zero/src/queries.ts and runCountReader in permissions.ts; the rest of the paragraph was not reread."
+  details: "The window-order walk now runs once for all the lists of one request that walk the same runs (runDrivers keys each walk by its bounds and count)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T10:53:45.651791Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole run-list rows paragraph (line 611), and its runs.list sentences from 'Since 2026-12-09' to the handler.test.ts fallback list against runPlan, runDriverKeys and runDrivers in services/zero/src/queries.ts and the reader keys test in handler.test.ts."
+  details: "A submitter's or agent's key is now counted only when the viewer's stored list holds it, and a list filtered by any other submitter or agent is left to the planner; the scope's key is still counted for every viewer, with the reason."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T11:21:49.211148Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list sentences of line 611 from 'Since 2026-12-09' to the handler.test.ts fallback list against runDrivers and runPlan in services/zero/src/queries.ts and the planned list in run-paging.test.ts; did not measure a lagging replica."
+  details: "The sentence on what each side reads now says the runs-driven bound holds only on a replica holding the runs the count saw, and that a lagging replica can read past it, at worst every run within the since and cursor bounds, with no limit added (Code rule 12)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T11:59:02.360472Z"
+  kind: reread
+  status: pass
+  method: "reread the runs.list sentences one by one against queries.ts, permissions.ts, handler.ts, run_list_rows.py, run_visibility.py, run_list_reads.py and harbor.py"
+  details: "Round 4: named cb:<id> and cb:open:<id>; at most two kinds of read (one key count, and one walk per distinct walk), none with no list to size; a list no single key could start; the log's no-code branch; the public-catalog fact for the dataset key."

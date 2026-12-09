@@ -2,16 +2,17 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, queries} from './queries.ts';
-import {schema} from './schema.ts';
+import {KEYED_QUERIES, queries, runDrivers, type RunCountReader} from './queries.ts';
+import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
 /** One account's stored permission list, role and email (to find the invitations sent to it); empty keys when no row holds the account (`permissions.ts` has the reader). */
 export type ViewerAccess = {keys: string[]; role: string; email?: string | null};
 export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
-/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline. */
-export type Access = {secret: string; held: PermissionsReader; deadlineMs?: number};
+/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline;
+ *  `counts` reads what chooses where a run list starts, and a handler without it leaves Zero's planner to choose. */
+export type Access = {secret: string; held: PermissionsReader; counts?: RunCountReader; deadlineMs?: number};
 /** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
 /** The viewer's stored list and role, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
@@ -28,6 +29,19 @@ async function heldAccess(access: Access, userId: string): Promise<ViewerAccess 
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** What starts each of this request's run lists, chosen from stored rows (`runDrivers`), or nothing when no list can be sized or a read fails,
+ *  which leaves the planner to choose with no retry; the log gives the database code and the error's name, or with no code its name and message. */
+async function runListDrivers(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<SyncContext['runDrivers']> {
+  if (!access.counts) return undefined;
+  try {
+    return await runDrivers(access.counts, asked.filter(({name}) => name === 'runs.list').map(({args}) => args[0]), ctx);
+  } catch (error) {
+    const {name, message, code} = (error ?? {}) as {name?: string; message?: string; code?: string};
+    console.error('run count read failed:', code ?? name ?? 'unknown', code ? name : message);
+    return undefined;
   }
 }
 
@@ -103,8 +117,13 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
+  const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
+  // Review finding (the count read races no deadline) left as is: the count and walk reads add no timer of their own, and the reader's
+  // `statement_timeout` (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; either read waits
+  // unsent, with that timeout not yet started, only while every connection is opening or full, as `readerClient`'s note says.
+  ctx.runDrivers = await runListDrivers(access, body.data[1], ctx);
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId, keys: viewer.keys, role: viewer.role, email: viewer.email}})});
+    handler: /** Build the named query with this request's context. */ (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }

@@ -1,5 +1,6 @@
 import postgres from 'postgres';
 import {HELD_DEADLINE_MS, type PermissionsReader} from './handler.ts';
+import {RUN_WINDOW, type RunCountReader} from './queries.ts';
 
 /** The reader's database client: the server ends a read at the request's own deadline (`statement_timeout`),
  *  so a read the request stopped waiting for gives its connection back. */
@@ -16,5 +17,33 @@ export function permissionsReader(sql: postgres.Sql): PermissionsReader {
   return async (/** Read the account's stored list, role and lower-cased email. */ userId) => {
     const rows = await sql<{permissions: string[]; role: string; email: string | null}[]>`SELECT permissions, role, lower(email) AS email FROM public.users WHERE user_id = ${userId}`;
     return {keys: rows[0]?.permissions ?? [], role: rows[0]?.role ?? '', email: rows[0]?.email ?? null};
+  };
+}
+
+// Review finding (counts share the permission reads' connections) left as is: a count reads one range of `ix_run_list_keys_key` per key,
+// a walk reads at most as many runs as its fewest key holds, and no measured incident shows the shared pool running short.
+/** Count each key's runs through the key index (`ix_run_list_keys_key`), and walk a list's runs through the submitted index
+ *  (`ix_run_list_rows_submitted`) no further than *within* runs, each kept run found by the key table's primary key. */
+export function runCountReader(sql: postgres.Sql): RunCountReader {
+  return {
+    keys: async (/** Count the stored runs each key holds. */ keys) => {
+      const [row] = await sql<{keys: Record<string, number>}[]>`SELECT coalesce(json_object_agg(key, held), '{}') AS keys
+        FROM (SELECT key, count(*) AS held FROM public.run_list_keys WHERE key IN ${sql(keys)} GROUP BY key) AS counted`;
+      return row?.keys ?? {};
+    },
+    fills: async (/** Whether the walk keeps a window's last run among its first *within*. */ {sets, order, since, start, grouped, includePurged}, within) => {
+      const [direction, bound] = order === 'desc' ? [sql`DESC`, sql`<=`] : [sql`ASC`, sql`>=`];
+      // Review finding (whole-millisecond cursors miss microsecond timestamps) does not hold: Zero reads timestamptz as fractional
+      // milliseconds (`timestampToFpMillis`), and to_timestamp of that over 1000 lands on the stored microsecond (Postgres's rounding, simulated on 2,000,000 timestamps, missed none).
+      const at = /** The stored timestamp a Zero millisecond value names. */ (ms: number) => sql`to_timestamp(${ms}::float8 / 1000)`;
+      const [row] = await sql<{fills: boolean}[]>`SELECT EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows
+          WHERE ${since === undefined ? sql`TRUE` : sql`submitted_at >= ${at(since)}`} AND ${start ? sql`submitted_at ${bound} ${at(start.submittedAt)}
+            AND (submitted_at <> ${at(start.submittedAt)} OR job_id < ${start.jobId}::uuid)` : sql`TRUE`}
+          ORDER BY submitted_at ${direction}, job_id DESC LIMIT ${within}) AS walked
+        WHERE ${grouped === undefined ? sql`TRUE` : sql`walked.grouped = ${grouped}`} AND ${includePurged ? sql`TRUE` : sql`NOT walked.purged`}
+          ${sets.map(set => sql`AND EXISTS (SELECT 1 FROM public.run_list_keys AS held
+          WHERE held.job_id = walked.job_id AND held.key IN ${sql(set)})`)} OFFSET ${RUN_WINDOW - 1}) AS fills`;
+      return row?.fills ?? false;
+    },
   };
 }
