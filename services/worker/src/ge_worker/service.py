@@ -318,6 +318,7 @@ from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 from ge_core.harbor.task_env import required_host_vars
+from ge_core.harbor.team_environment import is_team_job_config
 from ge_core.harbor.trajectory_metrics import checked_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import (
@@ -339,6 +340,7 @@ from ge_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_model,
 )
+from ge_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token
@@ -962,6 +964,48 @@ def _preparation_due(job: JobSubmission) -> datetime | None:
     return expiry
 
 
+def _per_million(usd_per_token: Decimal | float) -> float:
+    """USD per 1M tokens, exactly: no float noise, and no rate rounded to zero."""
+    return float(Decimal(str(usd_per_token)) * 1_000_000)
+
+
+# Review finding note (PR #3686): ModelPrice and JobGatewayRoute store no separate
+# cache_write_1h column; _merged_proxy_pricing preserves upstream cache_write_1h tiers
+# for paid models while overriding GE's input/output/cache_read/cache_write rates.
+def _model_price_to_per_million(price: ModelPrice) -> dict[str, float]:
+    """Convert per-token `ModelPrice` fields into USD-per-1M-token proxy rates."""
+    rates: dict[str, float] = {
+        "input": _per_million(price.input_usd_per_token),
+        "output": _per_million(price.output_usd_per_token),
+    }
+    if price.input_cache_read_usd_per_token is not None:
+        rates["cache_read"] = _per_million(price.input_cache_read_usd_per_token)
+    if price.input_cache_write_usd_per_token is not None:
+        rates["cache_write"] = _per_million(price.input_cache_write_usd_per_token)
+    return rates
+
+
+# Review finding shown invalid (PR #3686): upstream metering.py:11,52-64 meters only
+# TOKEN_KINDS with no per-request fee field in pricing.json; LiteLLM meters
+# input_cost_per_request authoritatively, and refusing nonzero request_cost violates
+# CLAUDE.md Code rule 14.
+def _team_route_pricing(row: JobGatewayRoute) -> dict[str, float] | None:
+    """Return USD-per-1M-token rates stored on *row*, or zero for free/self-hosted."""
+    if row.input_cost_per_token is not None and row.output_cost_per_token is not None:
+        rates: dict[str, float] = {
+            "input": _per_million(row.input_cost_per_token),
+            "output": _per_million(row.output_cost_per_token),
+        }
+        if row.cache_read_input_token_cost is not None:
+            rates["cache_read"] = _per_million(row.cache_read_input_token_cost)
+        if row.cache_creation_input_token_cost is not None:
+            rates["cache_write"] = _per_million(row.cache_creation_input_token_cost)
+        return rates
+    if row.model.endswith(":free") or is_self_hosted_model(row.model):
+        return {"input": 0.0, "output": 0.0}
+    return None
+
+
 class JobService:
     """Owns the lifecycle of every job this worker is responsible for."""
 
@@ -1371,12 +1415,18 @@ class JobService:
                     api_base=byok_row.upstream.api_base,
                     api_key=api_key,
                 )
+            team_aliases: dict[str, str] = {}
+            if is_team_job_config(job.harbor_job_config) and "/" in row.model:
+                short = row.model.split("/")[-1]
+                if short and short != row.model:
+                    team_aliases[short] = row.deployment_alias or row.model
             activated = await lifecycle.prepare(
                 GatewayRouteRequest(
                     job_id=job.job_id,
                     user_id=job.submitted_by,
                     model=row.model,
                     deployment_alias=row.deployment_alias,
+                    aliases=team_aliases,
                 )
             )
             if (
@@ -1404,12 +1454,66 @@ class JobService:
             protocol = GatewayProtocol(row.protocol)
         except ValueError:
             raise RuntimeError("gateway route protocol is unsupported") from None
+        budget_usd: float | None = None
+        agent_budget_usd: float | None = None
+        model_pricing: dict[str, float] | None = None
+        if is_team_job_config(job.harbor_job_config):
+            env_kw = (job.harbor_job_config.get("environment") or {}).get(
+                "kwargs"
+            ) or {}
+            raw_budget = env_kw.get("budget_usd")
+            if raw_budget is not None:
+                budget_usd = float(raw_budget)
+            raw_agent_budget = env_kw.get("agent_budget_usd")
+            if raw_agent_budget is not None:
+                agent_budget_usd = float(raw_agent_budget)
+            model_pricing = await self._resolve_team_route_pricing(row)
         return replace(
             runtime,
             protocol=protocol,
             # Compaction off carries no window, so the launch sends no setting.
             context_length=row.model_context_length if row.compaction else None,
+            budget_usd=budget_usd,
+            agent_budget_usd=agent_budget_usd,
+            model_pricing=model_pricing,
         )
+
+    async def _resolve_team_route_pricing(
+        self, row: JobGatewayRoute
+    ) -> dict[str, float] | None:
+        """Return USD-per-1M-token rates for a team route from row or catalog."""
+        direct = _team_route_pricing(row)
+        if direct is not None:
+            return direct
+        try:
+            provider = gateway_provider_for_model(row.model)
+        except ValueError:
+            return None
+        prefix = f"{provider.id}/"
+        provider_model_id = row.model.removeprefix(prefix)
+        try:
+            # Review finding (require a fresh catalog) shown invalid: without our last
+            # known price the hub has only the table bundled with the upstream package.
+            catalog = await self._model_catalogs.catalog(provider.id)
+        except Exception as exc:  # noqa: BLE001 -- best-effort pricing overlay
+            logger.warning(
+                "no price of ours for team route %s, so its hub uses bundled rates: %s",
+                row.model,
+                shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+            )
+            return None
+        for entry in catalog.models:
+            if (
+                entry.provider_model_id == provider_model_id
+                or entry.harbor_model_name == row.model
+            ) and entry.price is not None:
+                return _model_price_to_per_million(entry.price)
+        logger.warning(
+            "no price of ours for team route %s, so its hub uses bundled rates: "
+            "the catalog lists none",
+            row.model,
+        )
+        return None
 
     def _require_lane_reaches_gateway(self, job: JobSubmission) -> None:
         """Refuse a cloud lane the deployment's gateway address cannot serve."""

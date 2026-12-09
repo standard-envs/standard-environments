@@ -16645,6 +16645,16 @@
               }
             ],
             "title": "Task Id"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TeamLaunchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "JobSubmitRequest",
@@ -31899,6 +31909,68 @@
           "definition"
         ],
         "title": "TaxonomyTermRead",
+        "type": "object"
+      },
+      "TeamLaunchConfig": {
+        "additionalProperties": false,
+        "description": "Per-job team runner sizing and hub proxy dollar caps (`TeamEnvironment`).",
+        "properties": {
+          "agent_budget_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Budget Usd"
+          },
+          "budget_usd": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Budget Usd"
+          },
+          "hub_cpus": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hub Cpus"
+          },
+          "hub_memory_mb": {
+            "anyOf": [
+              {
+                "minimum": 512.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hub Memory Mb"
+          },
+          "n_agents": {
+            "default": 2,
+            "minimum": 1.0,
+            "title": "N Agents",
+            "type": "integer"
+          }
+        },
+        "title": "TeamLaunchConfig",
         "type": "object"
       },
       "TraceFolderDetailRead": {

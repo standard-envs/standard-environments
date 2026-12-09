@@ -1,0 +1,147 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:37.825041Z"
+  kind: reread
+  status: pass
+  method: "Re-read every added section line-by-line against gateway_route.py, litellm_proxy.py, litellm_route_lifecycle.py, local_runner.py, team_environment.py, schemas.py, routers/jobs.py, services/jobs.py, and ge_worker/service.py after applying all Claude /review high fixes. The rest of each note was not re-read."
+  details: "STA-571 PR 2a (post-review): hub-proxy GE gateway bridge keeping 0600 team-gateway.json for multi-trial discard_secrets cleanup, short_model virtual-key alias, catalog pricing fallback for paid platform routes, explicit-only budget_usd, POST /jobs team-agent (harness/orchestration/agent_names/max_turns) + TeamLaunchConfig (n_agents/hub_cpus/hub_memory_mb/budget_usd/agent_budget_usd) with codex/claude-code parity, budget_usd * trial_count floor, and cleared team compaction."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:37.825041Z"
+  kind: reread
+  status: pass
+  method: "Re-read every added section line-by-line against gateway_route.py, litellm_proxy.py, litellm_route_lifecycle.py, local_runner.py, team_environment.py, schemas.py, routers/jobs.py, services/jobs.py, and ge_worker/service.py after applying all Claude /review high fixes. The rest of each note was not re-read."
+  details: "STA-571 PR 2a (post-review): hub-proxy GE gateway bridge keeping 0600 team-gateway.json for multi-trial discard_secrets cleanup, short_model virtual-key alias, catalog pricing fallback for paid platform routes, explicit-only budget_usd, POST /jobs team-agent (harness/orchestration/agent_names/max_turns) + TeamLaunchConfig (n_agents/hub_cpus/hub_memory_mb/budget_usd/agent_budget_usd) with codex/claude-code parity, budget_usd * trial_count floor, and cleared team compaction."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:37.825041Z"
+  kind: reread
+  status: pass
+  method: "Re-read every added section line-by-line against gateway_route.py, litellm_proxy.py, litellm_route_lifecycle.py, local_runner.py, team_environment.py, schemas.py, routers/jobs.py, services/jobs.py, and ge_worker/service.py after applying all Claude /review high fixes. The rest of each note was not re-read."
+  details: "STA-571 PR 2a (post-review): hub-proxy GE gateway bridge keeping 0600 team-gateway.json for multi-trial discard_secrets cleanup, short_model virtual-key alias, catalog pricing fallback for paid platform routes, explicit-only budget_usd, POST /jobs team-agent (harness/orchestration/agent_names/max_turns) + TeamLaunchConfig (n_agents/hub_cpus/hub_memory_mb/budget_usd/agent_budget_usd) with codex/claude-code parity, budget_usd * trial_count floor, and cleared team compaction."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/runbooks/incident-response.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/sta-571-team-runner-pr2a"
+  at: "2026-12-08T01:21:39.633968Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: verified PR 2a changes are scoped to team-agent gateway routing, hub key isolation, POST /jobs team-agent admission, openapi.json, and run-setup.json block; none of these notes' governed behaviors changed and they were not re-read."
+  details: "Dependency-only (STA-571 PR 2a): team-agent gateway bridge, POST /jobs TeamLaunchConfig, and run-setup.json guide entry are documented in platform-gateway.md, run-submission.md, and two-vm-gcp-batch.md; these governed notes' own behaviors did not change."

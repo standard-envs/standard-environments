@@ -359,9 +359,31 @@ def main() -> int:
         hub = client.create(
             image=args.image, cpu=1.0, memory_mb=512, backend_options=hub_opts
         )
+        hub_key_sentinel = "sk-ge-sentinel-hub-key-xyz"
         hub.write_file(
             "/run/multi-agent-harness/board.env",
             "BOARD_ADMIN_TOKEN=SECRET_HUB_TOKEN_XYZ\n",
+        )
+        hub.write_file(
+            "/run/multi-agent-harness/proxy.env",
+            f"OPENAI_API_KEY={hub_key_sentinel}\n",
+        )
+        hub.execute_command(
+            "chown 0:0 /run/multi-agent-harness /run/multi-agent-harness/* "
+            "&& chmod 700 /run/multi-agent-harness "
+            "&& chmod 600 /run/multi-agent-harness/*"
+        )
+        hub_stat = hub.execute_command(
+            "stat -c '%a %u:%g' /run/multi-agent-harness/proxy.env"
+        )
+        checks.append(
+            CheckResult(
+                "isolation:hub_proxy_env_0600_root",
+                _status(
+                    hub_stat.exit_code == 0 and hub_stat.stdout.strip() == "600 0:0"
+                ),
+                f"rc={hub_stat.exit_code} stat={hub_stat.stdout.strip()!r}",
+            )
         )
         _start_http_in_sandbox(hub, 8080, "HUB_HEALTHZ_OK")
         _start_http_in_sandbox(hub, 9999, "HUB_PRIVATE_PORT")
@@ -508,15 +530,42 @@ def main() -> int:
                 )
             )
 
-        # (F) agent-1 has no hub secrets
-        sec = agent1.execute_command("test ! -e /run/multi-agent-harness/board.env")
-        checks.append(
-            CheckResult(
-                "isolation:agent1_has_no_hub_secrets",
-                _status(sec.exit_code == 0),
-                f"rc={sec.exit_code}",
+        # (F) agents hold no hub secrets and zero hub-key matches in env or /workspace
+        for label, agent in (("agent1", agent1), ("agent2", agent2)):
+            sec = agent.execute_command(
+                "test ! -e /run/multi-agent-harness/board.env "
+                "&& test ! -e /run/multi-agent-harness/proxy.env"
             )
-        )
+            env_scan = agent.execute_command(
+                "tmp=$(env) || exit 3; "
+                f"printf '%s\\n' \"$tmp\" | grep -Fq '{hub_key_sentinel}'"
+            )
+            proc_scan = agent.execute_command(
+                "tmp=$(tr '\\0' '\\n' < /proc/1/environ) || exit 3; "
+                f"printf '%s\\n' \"$tmp\" | grep -Fq '{hub_key_sentinel}'"
+            )
+            ws_exists = agent.execute_command("test -d /workspace").exit_code == 0
+            ws_scan_rc = (
+                agent.execute_command(
+                    f"grep -RqsF '{hub_key_sentinel}' /workspace"
+                ).exit_code
+                if ws_exists
+                else 1
+            )
+            # GNU grep returns 1 for no match, 0 for match, >=2 for scan error.
+            scans_clean = (
+                env_scan.exit_code == 1 and proc_scan.exit_code == 1 and ws_scan_rc == 1
+            )
+            checks.append(
+                CheckResult(
+                    f"isolation:{label}_has_no_hub_key",
+                    _status(sec.exit_code == 0 and scans_clean),
+                    f"no_secret_files_rc={sec.exit_code} "
+                    f"env_rc={env_scan.exit_code} "
+                    f"proc1_rc={proc_scan.exit_code} "
+                    f"ws_rc={ws_scan_rc}",
+                )
+            )
 
         # (G) Dynamic set_network on hub and agent-1 (only when supported)
         if args.backend == "ge-docker":

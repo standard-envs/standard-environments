@@ -41,7 +41,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 from functools import partial
@@ -97,12 +97,14 @@ from ge_core.harbor.task_env import (
     verifier_fills,
 )
 from ge_core.harbor.team_environment import (
+    GE_GATEWAY_FILE_KWARG,
     TEAM_AGENT_IMPORT_PATH,
     TEAM_AGENT_NAME,
     TEAM_ENVIRONMENT_IMPORT_PATH,
     admit_team_agent_kwargs,
     is_team_job_config,
     team_environment_kwargs,
+    team_inner_harness,
 )
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.harbor_runtime import (
@@ -162,6 +164,7 @@ _EVIDENCE_HANDOFF_FILE = LOCAL_HANDOFF_FILE
 _AGENT_CHANNEL_FILE = "agent-channel.json"
 _VERIFIER_CHANNEL_FILE = "verifier-channel.json"
 _SERVICE_CHANNEL_FILE = "service-channel.json"
+_TEAM_GATEWAY_FILE = "team-gateway.json"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
@@ -640,6 +643,7 @@ class LocalHarborRunner:
     # -- submit ----------------------------------------------------------
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
+        """Render the Harbor job config with agent, environment, and gateway fields."""
         from ge_core.harbor.custom_agent_loader import (
             custom_agent_binding,
             load_custom_agent_class,
@@ -728,9 +732,14 @@ class LocalHarborRunner:
             # unconditionally stages sidecar_local_name() on every Batch VM, and
             # _stage_frozen_images() already stages any sidecar passed in images.
             environment["import_path"] = TEAM_ENVIRONMENT_IMPORT_PATH
-            environment["kwargs"] = team_environment_kwargs(
-                environment.get("kwargs") or {}
-            )
+            team_env_kw = team_environment_kwargs(environment.get("kwargs") or {})
+            if spec.gateway_runtime is not None:
+                team_env_kw[GE_GATEWAY_FILE_KWARG] = str(
+                    (
+                        self.job_dir(spec.job_id) / _SECRETS_SUBDIR / _TEAM_GATEWAY_FILE
+                    ).resolve()
+                )
+            environment["kwargs"] = team_env_kw
         else:
             environment["import_path"] = (
                 "ge_core.harbor.source_environment:SourceDockerEnvironment"
@@ -753,7 +762,7 @@ class LocalHarborRunner:
             if agent["name"] in {"oracle", "nop"}:
                 continue
             host_agent = (
-                (agent.get("kwargs") or {}).get("harness")
+                team_inner_harness(agent)
                 if agent["name"] == TEAM_AGENT_NAME
                 else agent["name"]
             )
@@ -768,11 +777,13 @@ class LocalHarborRunner:
                 )
             setup_hosts.extend(hosts.setup)
             model_hosts.update(hosts.inference)
-            agent["extra_allowed_hosts"] = list(
-                dict.fromkeys(
-                    [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
+            if not team_job:
+                # A team job's agents reach only the hub; only it reaches the gateway.
+                agent["extra_allowed_hosts"] = list(
+                    dict.fromkeys(
+                        [*(agent.get("extra_allowed_hosts") or []), *hosts.inference]
+                    )
                 )
-            )
         # One environment serves every agent: no agent's model host is a setup host.
         setup_hosts = [host for host in setup_hosts if host not in model_hosts]
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
@@ -1044,23 +1055,33 @@ class LocalHarborRunner:
         """
         agent_kwargs: dict[str, Any] = {}
         per_agent: dict[str, dict[str, Any]] = {}
+        team_job = is_team_job_config(spec.harbor_job_config)
         if spec.gateway_runtime is not None:
             if spec.credential is not None:
                 raise UnsafeModelRoute(
                     "a platform gateway run cannot also carry an agent credential"
                 )
             channel, gateway_model = self._gateway_delivery(spec)
-            platform_env = spec.gateway_runtime.as_env()
-            # An agent-less config (the batch regrade) gets no agent channel.
-            agent_platform_env = (
-                spec.gateway_runtime.as_env(channel) if channel is not None else {}
-            )
-            if channel is not None and gateway_model is not None:
-                agent_kwargs = channel.agent_kwargs_for(
-                    base_url=spec.gateway_runtime.base_url,
-                    gateway_model=gateway_model,
+            if team_job:
+                # Hub-only gateway delivery: write the key to a 0600 per-job file
+                # consumed by GeTeamEnvironment; agents receive only hub proxy tokens.
+                self._write_team_gateway_file(
+                    job_dir, spec.gateway_runtime, gateway_model, spec.harbor_job_config
                 )
-                per_agent = self._compaction_values(spec, channel, gateway_model)
+                platform_env = {}
+                agent_platform_env = {}
+            else:
+                platform_env = spec.gateway_runtime.as_env()
+                # An agent-less config (the batch regrade) gets no agent channel.
+                agent_platform_env = (
+                    spec.gateway_runtime.as_env(channel) if channel is not None else {}
+                )
+                if channel is not None and gateway_model is not None:
+                    agent_kwargs = channel.agent_kwargs_for(
+                        base_url=spec.gateway_runtime.base_url,
+                        gateway_model=gateway_model,
+                    )
+                    per_agent = self._compaction_values(spec, channel, gateway_model)
         elif spec.litellm_key:
             platform_env = {
                 "OPENAI_API_KEY": spec.litellm_key,
@@ -1255,7 +1276,12 @@ class LocalHarborRunner:
                     entry["name"],
                 )
                 try:
-                    channel = gateway_channel_for(entry["name"])
+                    harness_name = (
+                        team_inner_harness(entry)
+                        if entry["name"] == TEAM_AGENT_NAME
+                        else entry["name"]
+                    )
+                    channel = gateway_channel_for(harness_name)
                 except ValueError as exc:
                     raise UnsafeModelRoute(str(exc)) from exc
             model = entry.get("model_name")
@@ -1347,6 +1373,45 @@ class LocalHarborRunner:
                 composed.pop(name, None)
             composed[credential_file.path_env] = str(path)
         return composed
+
+    def _write_team_gateway_file(
+        self,
+        job_dir: Path,
+        runtime: Any,
+        gateway_model: str | None,
+        job_config: Mapping[str, Any],
+    ) -> Path:
+        """Write the hub-only `0600` gateway file read by `GeTeamEnvironment`."""
+        secrets_dir = job_dir / _SECRETS_SUBDIR
+        secrets_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(secrets_dir, 0o700)
+        env_kw = (job_config.get("environment") or {}).get("kwargs") or {}
+        budget_usd = (
+            runtime.budget_usd
+            if runtime.budget_usd is not None
+            else env_kw.get("budget_usd")
+        )
+        agent_budget_usd = (
+            runtime.agent_budget_usd
+            if runtime.agent_budget_usd is not None
+            else env_kw.get("agent_budget_usd")
+        )
+        payload: dict[str, Any] = {
+            "key": runtime.key,
+            "base_url": runtime.base_url,
+            "protocol": runtime.protocol.value,
+            "model": gateway_model,
+            "budget_usd": budget_usd,
+            "agent_budget_usd": agent_budget_usd,
+            "model_pricing": (
+                dict(runtime.model_pricing)
+                if runtime.model_pricing is not None
+                else None
+            ),
+        }
+        path = secrets_dir / _TEAM_GATEWAY_FILE
+        self._write_private_file(path, json.dumps(payload).encode("utf-8"))
+        return path
 
     @staticmethod
     def _write_channel(path: Path, channel: RoleCredentialChannel) -> Path | None:

@@ -31,6 +31,8 @@ from ge_core.ports.secrets import ReservedSecretStore
 
 
 class LiteLlmRouteLifecycle:
+    """Prepare, read, and release job-scoped LiteLLM virtual-key routes."""
+
     def __init__(
         self,
         *,
@@ -80,16 +82,15 @@ class LiteLlmRouteLifecycle:
         await self._proxy.revoke_virtual_key_alias(key_alias)
         grant = None
         try:
+            aliases = dict(request.aliases)
+            if request.deployment_alias is not None:
+                aliases[request.model] = request.deployment_alias
             grant = await self._proxy.mint_virtual_key(
                 VirtualKeyRequest(
                     job_id=request.job_id,
                     user_id=request.user_id,
                     model=request.model,
-                    aliases=(
-                        {request.model: request.deployment_alias}
-                        if request.deployment_alias is not None
-                        else {}
-                    ),
+                    aliases=aliases,
                 )
             )
             secret_ref = self.secret_ref(request.job_id)

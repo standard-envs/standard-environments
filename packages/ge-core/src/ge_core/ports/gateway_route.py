@@ -186,16 +186,27 @@ class GatewayRoutePlan:
         return self.channel
 
 
+#: LiteLLM wildcard identifiers that must never enter a scoped key's `models` list.
+RESERVED_LITELLM_MODEL_ALIASES = frozenset(
+    {"all-proxy-models", "all-team-models", "no-default-models", "*"}
+)
+
+
 @dataclass(frozen=True)
 class GatewayRouteRequest:
+    """Request to mint a scoped LiteLLM virtual key for one job."""
+
     job_id: UUID
     user_id: str
     #: The model name the run asks for; on an own-key route it is the real model.
     model: str
     #: An own-key route's gateway entry; the key serves `model` from it.
     deployment_alias: str | None = None
+    #: Extra model aliases allowed on the minted key (e.g. team short_model -> model).
+    aliases: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        """Validate non-empty route fields and normalize optional model aliases."""
         if not self.user_id or not self.model:
             raise ValueError("gateway route user and model must be nonempty")
         # Review (own-key routing PR): a route admitted before 2026-10-05 names
@@ -205,6 +216,17 @@ class GatewayRouteRequest:
             not self.deployment_alias or self.deployment_alias == self.model
         ):
             raise ValueError("gateway route entry must differ from the model name")
+        cleaned_aliases: dict[str, str] = {}
+        for alias, target in self.aliases.items():
+            if not alias or not target:
+                raise ValueError("gateway route aliases must be nonempty")
+            alias_str = str(alias)
+            if alias_str.strip().lower() in RESERVED_LITELLM_MODEL_ALIASES:
+                raise ValueError(
+                    f"gateway route alias {alias_str!r} is a reserved LiteLLM wildcard"
+                )
+            cleaned_aliases[alias_str] = str(target)
+        object.__setattr__(self, "aliases", cleaned_aliases)
 
 
 @dataclass(frozen=True)
@@ -260,16 +282,43 @@ class GatewayRoute:
 
 @dataclass(frozen=True, repr=False)
 class GatewayRuntime:
+    """Runtime gateway credentials, endpoint, and optional team proxy controls."""
+
     key: str
     base_url: str
     protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
     #: The run's frozen context window when its agents are told to compact
     #: against it; None sends no compaction setting.
     context_length: int | None = None
+    #: Optional trial-wide dollar cap for the team hub proxy (`PROXY_BUDGET_USD`).
+    budget_usd: float | None = None
+    #: Optional per-agent dollar cap for the team hub proxy (`PROXY_AGENT_BUDGET_USD`).
+    agent_budget_usd: float | None = None
+    #: Optional per-1M-token pricing map (`input`, `output`, ...) for the hub proxy.
+    model_pricing: dict[str, float] | None = None
 
     def __post_init__(self) -> None:
+        """Validate non-empty key/URL and finite numeric budget and pricing fields."""
         if not self.key or not self.base_url:
             raise ValueError("gateway runtime key and base URL must be nonempty")
+        for label, cap in (
+            ("budget_usd", self.budget_usd),
+            ("agent_budget_usd", self.agent_budget_usd),
+        ):
+            if cap is not None and (
+                isinstance(cap, bool) or not isfinite(cap) or cap <= 0
+            ):
+                raise ValueError(f"gateway runtime {label} must be finite and positive")
+        if self.model_pricing is not None:
+            cleaned: dict[str, float] = {}
+            for kind, rate in self.model_pricing.items():
+                if isinstance(rate, bool) or not isfinite(rate) or rate < 0:
+                    raise ValueError(
+                        "gateway runtime model_pricing rates must be "
+                        "finite and nonnegative"
+                    )
+                cleaned[str(kind)] = float(rate)
+            object.__setattr__(self, "model_pricing", cleaned)
 
     def as_env(self, channel: GatewayChannel | None = None) -> dict[str, str]:
         delivery = channel or gateway_protocol_definition(self.protocol)
