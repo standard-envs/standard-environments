@@ -2016,6 +2016,24 @@ describe("BenchmarkDetail sectors", () => {
     expect(screen.getByRole("combobox", { name: "Domain" })).toHaveValue("Investment Banking");
   });
 
+  it("shows an unknown count for a selected option missing from held facet data until the narrowed answer settles", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    let resolveDomains: (value: datasetApi.TaxonomyFacets) => void = () => undefined;
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation((_id, field, _signal, filters) => {
+      if (field === "category") return Promise.resolve({ items: [{ value: "Analysis & Reasoning", taskCount: 7 }], total: 7, derived: false, truncated: false });
+      if (filters?.category) return new Promise((resolve) => { resolveDomains = resolve; });
+      return Promise.resolve({ items: [{ value: "Law & Public Policy", taskCount: 7 }], total: 7, derived: false, truncated: false });
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 0, 0));
+    renderDetail(APEX_AGENTS_ID, "Investment Banking");
+    expect(await screen.findByRole("option", { name: "Investment Banking · 0" })).toBeInTheDocument();
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Capability" }), "Analysis & Reasoning");
+    expect(screen.getByRole("option", { name: "Investment Banking · —" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Domain" })).toHaveValue("Investment Banking");
+    resolveDomains({ items: [], total: 0, derived: false, truncated: false });
+    expect(await screen.findByRole("option", { name: "Investment Banking · 0" })).toBeInTheDocument();
+  });
+
   it("hides Select entire benchmark while dataset header is pending under a capability filter instead of showing the narrowed total", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(

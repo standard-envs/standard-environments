@@ -23,6 +23,7 @@ import {
   knownLicense,
   type CorpusTask,
   type DatasetSummary,
+  type TaxonomyFacets,
 } from "@/data/dataset-client";
 import {
   useBenchmarkTaxonomyFacets,
@@ -50,6 +51,17 @@ import { catalogViews } from "./catalog-views";
 /** Avoid duplicating the org prefix already present in qualified wire names. */
 function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
+}
+
+/** A filter's loaded options plus the selected value they lack: counted 0 once settled, unknown (null) while a placeholder shows. */
+function withSelectedOption(
+  facets: { readonly data?: TaxonomyFacets; readonly isPlaceholderData: boolean },
+  selected: string,
+): readonly { readonly value: string; readonly taskCount: number | null }[] {
+  const items = facets.data?.items ?? [];
+  return selected && facets.data && !items.some((item) => item.value === selected)
+    ? [...items, { value: selected, taskCount: facets.isPlaceholderData ? null : 0 }]
+    : items;
 }
 
 
@@ -187,14 +199,8 @@ function BenchmarkDetailForDataset({
     }
     sourceRef.current = tasks.source;
   }, [tasks.source]);
-  const domainItems = domains.data?.items ?? [];
-  const categoryItems = categories.data?.items ?? [];
-  const domainOptions = domain && domains.data && !domainItems.some((item) => item.value === domain)
-    ? [...domainItems, { value: domain, taskCount: 0 }]
-    : domainItems;
-  const categoryOptions = category && categories.data && !categoryItems.some((item) => item.value === category)
-    ? [...categoryItems, { value: category, taskCount: 0 }]
-    : categoryItems;
+  const domainOptions = withSelectedOption(domains, domain);
+  const categoryOptions = withSelectedOption(categories, category);
   const hasDomains = domainOptions.length > 0;
   const hasCategories = categoryOptions.length > 0;
 
@@ -503,7 +509,7 @@ function BenchmarkDetailForDataset({
               <select className="input max-w-64" value={domain} onChange={(event) => filter({ domain: event.target.value })}>
                 <option value="">All domains · {domains.data?.total ?? "—"}</option>
                 {domainOptions.map((item) => (
-                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
+                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount ?? "—"}</option>
                 ))}
               </select>
             </label>
@@ -516,7 +522,7 @@ function BenchmarkDetailForDataset({
               <select className="input max-w-64" value={category} onChange={(event) => filter({ category: event.target.value })}>
                 <option value="">All capabilities · {categories.data?.total ?? "—"}</option>
                 {categoryOptions.map((item) => (
-                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
+                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount ?? "—"}</option>
                 ))}
               </select>
             </label>

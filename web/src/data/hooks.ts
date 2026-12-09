@@ -978,8 +978,8 @@ export function useTaxonomyFacets(
   });
 }
 
-/** Domain or category counts for one benchmark: Zero's groups when they are complete, else `GET /tasks/facets`.
- *  A pending replica, or a revocation until its fresh REST read, keeps them hidden; the derived corpus stays on REST. */
+/** Domain or category counts for one benchmark: Zero's groups when they are complete, else `GET /tasks/facets`, with the last settled
+ *  counts as placeholder until then. A pending replica, a revocation until its fresh REST read, or an error hides them; the derived corpus stays on REST. */
 export function useBenchmarkTaxonomyFacets(
   datasetId: string,
   field: datasetApi.TaxonomyField,
@@ -988,6 +988,9 @@ export function useBenchmarkTaxonomyFacets(
   filters?: { readonly domain?: string; readonly category?: string },
 ) {
   const derived = datasetId === datasetApi.DERIVED_CORPUS_ID;
+  // The last settled counts for this benchmark, axis and viewer, whichever source answered and under whichever other filter.
+  const [retained, setRetained] = useState<{ readonly scope: string; readonly data: datasetApi.TaxonomyFacets } | undefined>(undefined);
+  const scope = JSON.stringify([datasetId, field, devUserId]);
   const otherValue = (field === "domain" ? filters?.category : filters?.domain)?.trim() || "";
   const otherFilter = otherValue
     ? (field === "domain" ? { category: otherValue } : { domain: otherValue })
@@ -1026,6 +1029,12 @@ export function useBenchmarkTaxonomyFacets(
     staleTime: revokedAt !== undefined ? 0 : 5 * 60_000,
   });
   const revocationGate = useZeroRevocationGate({ queryKey, revokedAt, resetting, enabled: restEnabled, rest });
+  const dropRetained = !enabled || revokedAt !== undefined || revocationGate.awaitingFreshRest || revocationGate.maskCachedData || (restEnabled && rest.isError);
+  const settled = facets !== undefined && !zeroHeld
+    ? facets
+    : restEnabled && rest.data !== undefined && !rest.isPlaceholderData ? rest.data : undefined;
+  if (settled !== undefined && !dropRetained && (retained?.scope !== scope || retained.data !== settled)) setRetained({ scope, data: settled });
+  else if (retained !== undefined && (dropRetained || retained.scope !== scope)) setRetained(undefined);
   // Review finding (refetch on a Zero answer still calls GET /tasks/facets) stands invalid:
   // the Tasks tab reads only `.data`, and no caller refetches this result. The spread keeps
   // the query shape the pending and REST branches already return.
@@ -1040,6 +1049,12 @@ export function useBenchmarkTaxonomyFacets(
     };
   }
   if (revocationGate.maskCachedData) return { ...rest, data: undefined };
+  // Zero's held rows past the deadline hand off to a REST read with no answer yet; the select keeps the last settled counts meanwhile.
+  if (rest.data === undefined && !dropRetained && retained?.scope === scope) {
+    return {
+      ...rest, data: retained.data, error: null, isPending: false, isError: false, isPlaceholderData: true, status: "success" as const,
+    };
+  }
   return rest;
 }
 

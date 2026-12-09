@@ -183,3 +183,65 @@ it("marks held Zero groups as placeholderData and clears placeholderData when fr
     fetchFacets.mockRestore();
   }
 });
+
+it("retains the settled Zero counts through a narrowed REST handoff, then shows the fresh result", async () => {
+  const fresh = { items: [{ value: "auth", taskCount: 2 }], total: 2, derived: false, truncated: false };
+  let resolveRest: (value: typeof fresh) => void = () => undefined;
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+    () => new Promise((resolve) => { resolveRest = resolve; }),
+  );
+  zeroFacets.mockReturnValue({ rows: [{ count: 9, domain: "auth" }], held: false });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Expose the currently shown total and whether its answer belongs to the active filter. */
+  function Probe({ category }: { category?: string }) {
+    const read = useBenchmarkTaxonomyFacets(DATASET, "domain", "dev-contributor", true, category ? { category } : undefined);
+    return <span data-testid="out">{`${read.isPlaceholderData}:${read.data?.total ?? "none"}`}</span>;
+  }
+  const view = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+  try {
+    expect(screen.getByTestId("out")).toHaveTextContent("false:9");
+    expect(fetchFacets).not.toHaveBeenCalled();
+    zeroFacets.mockReturnValue({ rows: undefined, held: false });
+    view.rerender(<QueryClientProvider client={client}><Probe category="reasoning" /></QueryClientProvider>);
+    await waitFor(() => expect(fetchFacets).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("out")).toHaveTextContent("true:9");
+    resolveRest(fresh);
+    await waitFor(() => expect(screen.getByTestId("out")).toHaveTextContent("false:2"));
+  } finally {
+    view.unmount();
+    fetchFacets.mockRestore();
+  }
+});
+
+it.each(["error", "revocation", "scope", "disabled"] as const)("clears retained Zero counts on %s during REST handoff", async (boundary) => {
+  let rejectRest: (error: Error) => void = () => undefined;
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+    () => new Promise((_resolve, reject) => { rejectRest = reject; }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Expose facet data and error state, with independent identity and activation controls. */
+  function Probe({ category, viewer = "dev-contributor", enabled = true }: { category?: string; viewer?: string; enabled?: boolean }) {
+    const read = useBenchmarkTaxonomyFacets(DATASET, "domain", viewer, enabled, category ? { category } : undefined);
+    return <span data-testid="out">{`${read.isError}:${read.data?.total ?? "none"}`}</span>;
+  }
+  zeroFacets.mockReturnValue({ rows: [{ count: 9, domain: "auth" }], held: false });
+  const view = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+  try {
+    expect(screen.getByTestId("out")).toHaveTextContent("false:9");
+    zeroFacets.mockReturnValue({ rows: undefined, held: false });
+    view.rerender(<QueryClientProvider client={client}><Probe category="reasoning" /></QueryClientProvider>);
+    await waitFor(() => expect(fetchFacets).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("out")).toHaveTextContent("false:9");
+    if (boundary === "error") {
+      rejectRest(new Error("facet read failed"));
+      await waitFor(() => expect(screen.getByTestId("out")).toHaveTextContent("true:none"));
+    } else {
+      if (boundary === "revocation") zeroFacets.mockReturnValue({ rows: { zeroReadRevokedAt: 50 }, held: false });
+      view.rerender(<QueryClientProvider client={client}><Probe category="reasoning" viewer={boundary === "scope" ? "another-viewer" : undefined} enabled={boundary !== "disabled"} /></QueryClientProvider>);
+      expect(screen.getByTestId("out")).toHaveTextContent("false:none");
+    }
+  } finally {
+    view.unmount();
+    fetchFacets.mockRestore();
+  }
+});
