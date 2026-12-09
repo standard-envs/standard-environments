@@ -1101,14 +1101,16 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
             else {}
         )
         if change.behaves_differently:
-            direct = {
-                **_through_routes(current, change),
-                **_aimed_at(current, aimed, change.path, change.names),
-                **_through_package(current, change.path),
-            }
+            # A review asked to skip through-users for a file 100 or more tests link to.
+            # That is a cap with no dated incident (Code rule 12), and none of the 60
+            # merges replayed on 2026-12-09 widened through such a file.
             found = (
-                direct
-                or _through_users(current, aimed, change)
+                {
+                    **_through_users(current, aimed, change),
+                    **_through_routes(current, change),
+                    **_aimed_at(current, aimed, change.path, change.names),
+                    **_through_package(current, change.path),
+                }
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )

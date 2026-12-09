@@ -540,6 +540,53 @@ def test_an_importer_leaves_the_fallback_when_no_test_is_aimed_at_the_file() -> 
     assert _chosen(current, _names("count")) == {direct, helped}
 
 
+def test_a_test_aimed_at_a_user_of_a_changed_name_runs_beside_the_files_own_test() -> (
+    None
+):
+    """#3637: attempt_outcome.py had a test of its own, so the through-users rule never
+    ran and the test aimed at the file calling the changed function merged red."""
+    outcome = "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
+    own = "packages/ge-core/tests/test_attempt_outcome.py"
+    caller = "services/api/tests/test_cli_run_artifacts.py"
+    current = _map(
+        {
+            outcome: "def collect_agent_model_call_evidence(trial_dir): ...\n",
+            "services/api/src/ge_api/services/cli_run_import.py": (
+                "def _validate_typed_call_source(artifact):\n"
+                "    from ge_core.harbor.attempt_outcome import (\n"
+                "        collect_agent_model_call_evidence,\n"
+                "    )\n\n"
+                "    return collect_agent_model_call_evidence(artifact.trial_dir)\n"
+            ),
+            # trials.py imports the file, not the changed name, so its test stays out.
+            "services/api/src/ge_api/routers/trials.py": (
+                "from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY\n\n\n"
+                "async def list_trials(trial):\n"
+                "    return trial.harbor_payload[ATTEMPT_OUTCOME_KEY]\n"
+            ),
+        },
+        {
+            own: "def test_it(): ...\n",
+            caller: (
+                "def test_admin_typed_call_binding_rejects_same_byte_symlink():\n"
+                "    from ge_api.services.cli_run_import import (\n"
+                "        _validate_typed_call_source,\n"
+                "    )\n"
+            ),
+            "services/api/tests/test_trial_list.py": (
+                "from ge_api.routers.trials import list_trials\n"
+            ),
+        },
+    )
+    change = sm.Change(
+        outcome,
+        frozenset({"collect_agent_model_call_evidence"}),
+        behaves_differently=True,
+    )
+    chosen = sm.select(current, [change])[outcome]
+    assert chosen == {own: "named", caller: "through-user"}
+
+
 def test_an_import_of_a_shared_dotted_name_selects_only_the_file_it_links() -> None:
     """Two scripts named `run` share a dotted name, and a test importing `run` links to
     only one of them, so a change to the other neither selects it nor crashes."""
