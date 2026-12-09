@@ -880,6 +880,8 @@ def collect_team_checkout_failure(trial_dir: TaskPath) -> str | None:
     # Upstream `workdir.seed()` always seeds `refs/heads/main`, so an empty agent
     # submission still passes `checkout_main` and scores 0.0; only checkout faults fail.
     path = trial_dir / _TEAM_LEDGER_NAME
+    if not path.is_file():
+        return None
     try:
         with open_confined_bytes(path, root=trial_dir) as handle:
             raw = handle.read(_MAX_TRAJECTORY_BYTES + 1)
