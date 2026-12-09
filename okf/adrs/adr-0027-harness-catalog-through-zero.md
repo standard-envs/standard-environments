@@ -36,9 +36,9 @@ build the Performance project's tickets (STA-470).
 `/harnesses` and `/harnesses/<name>` read `GET /agents/catalog` on every visit, and the catalog is
 built from installed code (Harbor's factory and `okf/agents/catalog.json`), so it changes only with a
 release. The source page opened every harness on its original view, and 20 originals cannot be browsed
-here, so `claude-code` and its kind opened on a 404 shown as a warning. Of those 20, the two Hugging Face
-harnesses (`pathology-json-agent`, `digital-hospital-role-agent`) have no Harbor adapter either, and 12
-benchmark harnesses have an original but no adapter.
+here: 18 Harbor built-ins such as `claude-code` opened on a 404 shown as a warning, and the two Hugging Face
+originals (`pathology-json-agent`, `digital-hospital-role-agent`) on the muted outside-GitHub notice. Those
+two have no Harbor adapter either, and 12 benchmark harnesses have an original but no adapter.
 
 ## Decision
 

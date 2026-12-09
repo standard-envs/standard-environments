@@ -103,3 +103,10 @@
   status: pass
   method: "Read the added degraded-discovery and empty-table sentences against _confirmed_catalog and publish_harness_catalog in services/harness_catalog.py and useZeroRowsHeld in web/src/lib/zero-reads.tsx (an empty complete answer leaves rows undefined; rows gone after being seen read as withdrawn); the rest of each note was not re-read for this stamp."
   details: "STA-470 review round (local): a start with degraded Harbor discovery removes the stored rows, and an empty table sends the read to REST."
+- note: "okf/adrs/adr-0027-harness-catalog-through-zero.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T19:06:11.347767Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against the code at the branch head: Decision 1 against publish_harness_catalog, _confirmed_catalog and catalog_row (services/harness_catalog.py) and the migration; 2 against _unavailable and the /agents/catalog response model; 3 against useAgentCatalog and useZeroRowsHeld; 4 against source.tsx (defaultView, unavailable, sourceReady); the counts against the stored rows on the local stack (74 rows: 18 Harbor and 2 benchmark originals unbrowsable, 14 adapters unbrowsable)."
+  details: "STA-470: new ADR; its Context now separates the 18 Harbor 404s from the two Hugging Face notices."
