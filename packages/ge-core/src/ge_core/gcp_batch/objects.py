@@ -16,6 +16,7 @@ import google.auth
 from google.api_core.exceptions import NotFound
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
+from ge_core.storage_stream import run_blocking
 
 
 class NamedObjectMissing(FileNotFoundError):
@@ -150,7 +151,7 @@ class GcsNamedObjectStore:
     async def read(self, name: str) -> bytes:
         blob = self._bucket.blob(name)
         try:
-            return await asyncio.to_thread(blob.download_as_bytes)
+            return await run_blocking(blob.download_as_bytes)
         except NotFound as exc:
             raise NamedObjectMissing(name) from exc
 

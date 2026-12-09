@@ -21,6 +21,7 @@ artifact of every run it touches, not just the run that used it.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
@@ -173,6 +174,7 @@ __all__ = [
     "CredentialValidationUnavailable",
     "list_credentials",
     "lock_credential_admission_scope",
+    "current_secrets",
     "live_secrets",
     "preferred_credential",
     "publish_rotated_sign_in",
@@ -2491,22 +2493,52 @@ async def read_current_secret(
 ) -> tuple[str, str]:
     """A loaded credential's ref and secret, following the stored row when a replacement
     deleted the secret it was loaded with."""
+    try:
+        return credential.secret_ref, await store.get(credential.secret_ref)
+    except SecretNotFound:
+        return await _replacing_secret(session, store, credential)
+
+
+async def _replacing_secret(
+    session: AsyncSession, store: SecretStore, credential: UserCredential
+) -> tuple[str, str]:
+    """The ref and secret the stored row names once the loaded ref proved missing."""
     ref = credential.secret_ref
     while True:
-        try:
-            return ref, await store.get(ref)
-        except SecretNotFound:
-            # Nothing replaces a revoked credential's secret.
-            if credential.revoked_at is not None:
-                raise
-            current = await session.scalar(
-                sa.select(UserCredential.secret_ref).where(
-                    UserCredential.credential_id == credential.credential_id
-                )
+        # Nothing replaces a revoked credential's secret.
+        if credential.revoked_at is not None:
+            raise SecretNotFound(ref)
+        current = await session.scalar(
+            sa.select(UserCredential.secret_ref).where(
+                UserCredential.credential_id == credential.credential_id
             )
-            if current is None or current == ref:
-                raise
-            ref = current
+        )
+        if current is None or current == ref:
+            raise SecretNotFound(ref)
+        ref = current
+        with contextlib.suppress(SecretNotFound):
+            return ref, await store.get(ref)
+
+
+async def current_secrets(
+    session: AsyncSession, store: SecretStore, credentials: Sequence[UserCredential]
+) -> list[str]:
+    """Each credential's current secret, missing ones skipped. The loaded refs are read
+    together, then each miss's row is read again on the session, one at a time."""
+    reads = await asyncio.gather(
+        *(store.get(credential.secret_ref) for credential in credentials),
+        return_exceptions=True,
+    )
+    secrets: list[str] = []
+    for credential, read in zip(credentials, reads, strict=True):
+        if isinstance(read, SecretNotFound):
+            with contextlib.suppress(SecretNotFound):
+                secrets.append((await _replacing_secret(session, store, credential))[1])
+        elif isinstance(read, BaseException):
+            raise read
+        else:
+            secrets.append(read)
+    return secrets
 
 
 async def resolve_for_run(
@@ -2612,14 +2644,7 @@ async def live_secrets(
     credentials = await list_credentials(
         session, user_id=user_id, include_revoked=include_revoked
     )
-    secrets: list[str] = []
-    for credential in credentials:
-        try:
-            _, secret = await read_current_secret(session, store, credential)
-        except SecretNotFound:
-            continue
-        secrets.append(secret)
-    return secrets
+    return await current_secrets(session, store, credentials)
 
 
 def refusal_reason(exc: CredentialTooShort) -> str:

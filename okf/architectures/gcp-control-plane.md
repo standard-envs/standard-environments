@@ -413,9 +413,13 @@ and the vault-read count `scrubber_secrets`.
   `credential_scrubber` and `_missing_source_scrubber`, which every route's build goes
   through. It includes the build's own SQL, which `db_ms` also counts, and its vault
   reads: each secret's blob GET and its KMS decrypt. None of that is in `bucket_ms`.
-- `scrubber_secrets` counts the vault reads those builds attempted. A malformed reference
-  or a deleted blob raises `SecretNotFound` before the decrypt, so KMS decrypts can be
-  fewer than the count.
+  A build reads its keys in batches. The keys of a credential list and a run's gateway
+  keys are each read together, on the shared storage pool (`run_blocking`). A key missing from the vault is then traced to its replacement
+  through the session, one key at a time. Capture contexts are still read one by one.
+- `scrubber_secrets` counts the distinct references a build read. A build reads each
+  reference once, so a bound key that is also in its owner's list counts once. A
+  regrade's two builds share their reads. A malformed reference or a deleted blob raises
+  `SecretNotFound` before the decrypt, so KMS decrypts can be fewer than the count.
 - `bucket_ms` covers two steps. The first is `_phase_bucket`, a gcpbatch lane's
   credential and client build. It mints no token. The impersonated credentials mint
   theirs on the client's first request. The second is the manifest GET in

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -186,3 +187,67 @@ class _Session:
 def _sessions() -> _Session:
     """A new session."""
     return _Session()
+
+
+class TogetherVault(Vault):
+    """A vault whose every read waits until *expected* reads have started, so only
+    reads made together can finish."""
+
+    def __init__(self, blobs: Mapping[str, str], expected: int) -> None:
+        """Hold these blobs and wait for *expected* reads."""
+        super().__init__(blobs)
+        self.started: list[str] = []
+        self._expected = expected
+        self._all_started = asyncio.Event()
+
+    async def get(self, ref: str) -> str:
+        """Note the read, wait for the rest to start, then answer."""
+        self.started.append(ref)
+        if len(self.started) == self._expected:
+            self._all_started.set()
+        await self._all_started.wait()
+        return await super().get(ref)
+
+
+async def test_an_owners_keys_are_read_together(monkeypatch) -> None:
+    """Every saved key's read starts before any ends; a revoked miss is still skipped
+    without reading its row."""
+    owned = [
+        SimpleNamespace(
+            credential_id=uuid4(), user_id="owner", secret_ref=ref, revoked_at=None
+        )
+        for ref in ("file:a", "file:b", "file:gone")
+    ]
+    owned[2].revoked_at = datetime(2026, 12, 7, tzinfo=UTC)
+    monkeypatch.setattr(credentials, "list_credentials", AsyncMock(return_value=owned))
+    session = SimpleNamespace(scalar=AsyncMock())
+    vault = TogetherVault({"file:a": "A", "file:b": CURRENT}, expected=3)
+
+    masked = await asyncio.wait_for(
+        credentials.live_secrets(session, vault, user_id="owner"), 0.5
+    )
+
+    assert masked == ["A", CURRENT]
+    session.scalar.assert_not_awaited()
+
+
+async def test_a_replaced_sign_in_reads_its_old_ref_once(monkeypatch) -> None:
+    """Following a replacement starts from the miss already read, never reading it
+    again."""
+    credential, session = _loaded("file:new")
+    monkeypatch.setattr(
+        credentials, "list_credentials", AsyncMock(return_value=[credential])
+    )
+    vault = Vault({"file:new": CURRENT})
+    reads: list[str] = []
+    read = vault.get
+
+    async def noting(ref: str) -> str:
+        """Note each ref read."""
+        reads.append(ref)
+        return await read(ref)
+
+    vault.get = noting  # type: ignore[method-assign]
+
+    assert await credentials.live_secrets(session, vault, user_id="owner") == [CURRENT]
+    assert reads == ["file:old", "file:new"]

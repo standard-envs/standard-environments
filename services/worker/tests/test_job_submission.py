@@ -836,6 +836,58 @@ async def test_live_preview_scrubber_masks_bound_key_when_submitter_is_null(
 
 
 @pytest.mark.anyio
+async def test_worker_reads_a_runs_bound_keys_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each bound key's read starts before any ends, as the API's builds read them."""
+    from ge_core.models.credential import CredentialRole
+    from ge_worker import service as worker_service
+
+    keys = {
+        role: SimpleNamespace(
+            credential_id=uuid4(),
+            user_id="owner",
+            secret_ref=f"vault:{role.value}",
+            revoked_at=None,
+        )
+        for role in (CredentialRole.AGENT, CredentialRole.JUDGE)
+    }
+    by_id = {key.credential_id: key for key in keys.values()}
+    started: list[str] = []
+    all_started = asyncio.Event()
+
+    async def together(ref: str) -> str:
+        """Answer only once every bound key's read has started."""
+        started.append(ref)
+        if len(started) == len(keys):
+            all_started.set()
+        await all_started.wait()
+        return f"Bound{ref.removeprefix('vault:').title()}7xZ9N2pQ6rT4uV8wA1bC5d"
+
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="owner",
+        gateway_route=None,
+        credential_for=lambda role: keys[role].credential_id if role in keys else None,
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(side_effect=lambda table, credential_id: by_id[credential_id]),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [])),
+    )
+    svc = object.__new__(JobService)
+    svc._services = SimpleNamespace(secrets=SimpleNamespace(get=together))
+    monkeypatch.setattr(
+        worker_service, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(worker_service, "live_secrets", AsyncMock(return_value=[]))
+
+    secrets = await asyncio.wait_for(svc._run_redaction_secrets(session, job), 0.5)
+
+    assert sorted(started) == ["vault:agent", "vault:judge"]
+    assert len(secrets) == 2
+
+
+@pytest.mark.anyio
 async def test_worker_redaction_scrubs_judge_secret_ref_and_plugin_route(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

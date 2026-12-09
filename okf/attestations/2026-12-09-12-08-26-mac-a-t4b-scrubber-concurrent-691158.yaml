@@ -1,0 +1,129 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:02.051162Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against the diff: gcp-control-plane lines 399-432 (api_request stage times) against job_logs._CountedSecrets, _timed_build, _build_run_scrubber, credential_scrubber and gateway_redaction_materials; content-addressed-storage lines 114-126 (blocking pool) against objects.GcsNamedObjectStore.read, kms_secrets and factory.build_secret_store; oidc-byok-vaulting line 219 (row re-reads) against credentials.read_current_secret and current_secrets. The rest of each note was not read."
+  details: "Vault reads in a scrubber build run in batches on the shared storage pool, each ref read once per build with a regrade's builds sharing reads, so scrubber_secrets counts distinct refs; a named object's read and the KMS calls moved to run_blocking and the KMS session keeps http_pool_size connections; the log maskers read through current_secrets."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:02.051162Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against the diff: gcp-control-plane lines 399-432 (api_request stage times) against job_logs._CountedSecrets, _timed_build, _build_run_scrubber, credential_scrubber and gateway_redaction_materials; content-addressed-storage lines 114-126 (blocking pool) against objects.GcsNamedObjectStore.read, kms_secrets and factory.build_secret_store; oidc-byok-vaulting line 219 (row re-reads) against credentials.read_current_secret and current_secrets. The rest of each note was not read."
+  details: "Vault reads in a scrubber build run in batches on the shared storage pool, each ref read once per build with a regrade's builds sharing reads, so scrubber_secrets counts distinct refs; a named object's read and the KMS calls moved to run_blocking and the KMS session keeps http_pool_size connections; the log maskers read through current_secrets."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:02.051162Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against the diff: gcp-control-plane lines 399-432 (api_request stage times) against job_logs._CountedSecrets, _timed_build, _build_run_scrubber, credential_scrubber and gateway_redaction_materials; content-addressed-storage lines 114-126 (blocking pool) against objects.GcsNamedObjectStore.read, kms_secrets and factory.build_secret_store; oidc-byok-vaulting line 219 (row re-reads) against credentials.read_current_secret and current_secrets. The rest of each note was not read."
+  details: "Vault reads in a scrubber build run in batches on the shared storage pool, each ref read once per build with a regrade's builds sharing reads, so scrubber_secrets counts distinct refs; a named object's read and the KMS calls moved to run_blocking and the KMS session keeps http_pool_size connections; the log maskers read through current_secrets."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/12-08-26-mac-a-t4b-scrubber-concurrent"
+  at: "2026-12-09T22:01:07.033799Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for read_current_secret, live_secrets, current_secrets, credential_scrubber, _run_redaction_secrets, gateway_redaction_materials, to_thread, run_blocking, AuthorizedSession, download_as_bytes, GcsNamedObjectStore, pool_maxsize, scrubber_secrets and scrubber_ms. Read the matching passages in run-submission (3622-3645, 3690-3698), platform-gateway (452-460) and worker-loop (218-224); they still hold. Matches in dataset-loading-pipeline (616) and security-threat-model (478) were read as the matching line only. The rest of these notes was not read."

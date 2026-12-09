@@ -282,12 +282,20 @@ def build_secret_store(settings: Settings) -> EnumerableSecretStore:
         case SecretsBackend.FILE:
             return LocalFileSecretStore(settings.secrets_root)
         case SecretsBackend.KMS:
+            from requests.adapters import HTTPAdapter
+
             from ge_core.gcp_batch.objects import GcsNamedObjectStore
 
             vault = settings.secrets
             credentials, _ = google.auth.default(
                 scopes=("https://www.googleapis.com/auth/cloud-platform",),
                 quota_project_id=vault.kms_project,
+            )
+            # Decrypts run together on the shared storage pool, so the KMS session keeps
+            # as many connections as the vault bucket's client.
+            kms = AuthorizedSession(credentials)
+            kms.mount(
+                "https://", HTTPAdapter(pool_maxsize=settings.storage.http_pool_size)
             )
             return KmsSecretStore(
                 key=str(vault.kms_key),
@@ -296,7 +304,7 @@ def build_secret_store(settings: Settings) -> EnumerableSecretStore:
                     project=vault.kms_project,
                     http_pool_size=settings.storage.http_pool_size,
                 ),
-                session=AuthorizedSession(credentials),
+                session=kms,
             )
 
 
