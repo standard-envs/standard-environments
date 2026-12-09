@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-08-26-mac-a-sta-674-b-phase-timing"
+  at: "2026-12-09T18:54:07.384330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for statement_timeout, readerClient, pipelin, 'connection is', 'opening or', max_lifetime, 'query request ms', 'cloud sql proxy', 'stream open', 'query server', 'permission read' and 'connection': no hit in campaigns.md; zero-comparison's two 'connection' lines (25, 29) describe its 2026-10-20 study setup, not the reader pool. Neither note was read in full."
+  details: "zero-display-sync.md corrects when a reader read waits unsent and names the two new timing log lines"
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/12-08-26-mac-a-sta-674-b-phase-timing"
+  at: "2026-12-09T18:54:07.384330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for statement_timeout, readerClient, pipelin, 'connection is', 'opening or', max_lifetime, 'query request ms', 'cloud sql proxy', 'stream open', 'query server', 'permission read' and 'connection': no hit in campaigns.md; zero-comparison's two 'connection' lines (25, 29) describe its 2026-10-20 study setup, not the reader pool. Neither note was read in full."
+  details: "zero-display-sync.md corrects when a reader read waits unsent and names the two new timing log lines"

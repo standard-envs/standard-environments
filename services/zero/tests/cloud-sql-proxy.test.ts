@@ -193,6 +193,24 @@ test('a pair that closes without an error is not logged, and a reset still is', 
   assert.deepEqual(logged.mock.calls[0]!.arguments, ['cloud sql proxy: a connection ended: read ECONNRESET']);
 });
 
+/** A read can wait for a new Cloud SQL connection to open; logging each stream's open time beside a slow request shows whether that request waited for one. */
+test('each Cloud SQL stream logs once how long its open took and how many pairs are open', async t => {
+  const {path, served, upstreams} = await proxy(t);
+  const logged = t.mock.method(console, 'log', () => {});
+  const [first] = await client(path, served);
+  const [second] = await client(path, served);
+  t.after(/** Close both clients. */ () => {first.destroy(); second.destroy();});
+  await new Promise(resolve => setTimeout(resolve, 30));
+  for (const upstream of [upstreams[0]!, upstreams[1]!, upstreams[1]!]) upstream.emit('secureConnect');
+  const lines = logged.mock.calls.map(call => call.arguments);
+  assert.equal(lines.length, 2, 'a handshake is logged once per stream');
+  for (const [line] of lines) assert.match(String(line), /^cloud sql proxy: stream open ms \d+, open pairs 2$/);
+  // Review finding (the 25 ms floor and `open pairs 2` may flake) shown invalid: `client()` waits for the server's `connection` event,
+  // whose first listener, the proxy's own callback, adds the pair to `open`; both clients close only after the test, and 40 repeated
+  // runs passed every time.
+  assert.ok(Number(/ms (\d+)/.exec(String(lines[0]![0]))![1]) >= 25, 'the 30 ms before the handshake is in its open time');
+});
+
 test('the launcher quiets the proxy before it stops the Zero children and closes it only after they exit',
   /** Check the launcher's call order and three out-of-order samples. */ () => {
   assert.equal(quietsBeforeStoppingChildren(readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8')), true);

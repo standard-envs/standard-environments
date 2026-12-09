@@ -449,7 +449,7 @@ export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: 
   const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]), walks = new Map<string, Promise<boolean>>();
   // Review finding (bound or refuse the walks one request reads) left as is: a limit is a cap no measured incident backs (Code rule 12)
   // and a refusal is a new gate (rule 14); lists sharing a walk read it once, each walk reads no more runs than its fewest key holds,
-  // `statement_timeout` ends each read, and a read waits unsent only while every connection is opening or full (`readerClient`).
+  // `statement_timeout` ends each read, and a read waits unsent only while its connection opens or every connection is full (`readerClient`).
   /** Whether *walk* fills a window within *within* runs, read once per request however many lists share it. */
   const fills = (walk: RunWalk, within: number) => {
     const id = JSON.stringify([walk, within]);
