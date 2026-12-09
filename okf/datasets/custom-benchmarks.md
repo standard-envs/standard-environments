@@ -2445,7 +2445,8 @@ exposes twelve decimals in its title. Pass@k is secondary: the solved flag (the 
 separate binary indicator to Harbor's pass@k estimator and supported k selection,
 plus k equal to the fewest attempts any selected task has (Harbor's ladder skips values such as 3).
 No fractional reward is overwritten and no pass/fail task status is introduced.
-Unavailable k values remain absent. Rows expose configuration details and per-task
+Unavailable k values remain absent. The shared Standard and Model groups table offers Columns to hide or show each column,
+initially all visible on each mount without saving the choice. Rows expose configuration details and per-task
 round grades linked to their trials and groups. The API paginates ranked rows and
 returns incomplete coverage and unresolved group references separately. The view
 reads once per comparison and never on a timer (2026-11-03): Zero's stored page is its
