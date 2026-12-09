@@ -177,14 +177,14 @@ async def test_overlapping_reserved_writes_are_thread_serialized(
 
 
 def test_reserved_writes_are_serialized_across_processes(tmp_path: Path) -> None:
-    """A write in progress in one process refuses another's until it lands.
-
-    The children fork before any lock exists, so they share only the kernel flock.
-    """
+    """A write in progress in one process refuses another's until it lands."""
     root = tmp_path / "secrets"
     store = LocalFileSecretStore(root)
     ref = store.reference_for("gateway:job-7")
     target = root / ref.removeprefix("file:")
+    # Fork, not spawn: a spawned child spends about 1.1 s importing ge_core.adapters.
+    # They fork before any lock exists, so they share only the kernel flock; fcntl
+    # already rules out Windows, and on macOS they make only file and pipe calls.
     context = multiprocessing.get_context("fork")
     holder, holder_end = context.Pipe()
     prober, prober_end = context.Pipe()
