@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-708-note-fallback-finding"
+  at: "2026-12-09T13:47:54.046089Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because scripts/run_touched_tests.py and cli/tests/test_repo_scans.py changed. Searched the note for the own-package fallback ('above its own folder', 'own package') and read that paragraph against _shared_guard_readers: it already says an undeclared scanner runs only for its own package, which this change keeps. The rest of the note was not read."
+  details: "Adds a review-finding-invalid comment at the own-package fallback and four detector cases; behaviour is unchanged."

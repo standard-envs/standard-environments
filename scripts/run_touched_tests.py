@@ -1585,6 +1585,9 @@ def _shared_guard_readers(path: str) -> list[str]:
     ]
     # A fallback test's own package is under cli/, packages/ or services/.
     undeclared = _undeclared_scanners(tree) if python_surface(path) else []
+    # Review finding invalid (#3799: reach past the guard's package, or refuse an
+    # undeclared scan): the STA-708 ruling keeps this to its own package, a scan beyond
+    # it declares `SCANS`, and a refusal would add a check (Code 14).
     trees = [
         test
         for test in undeclared
