@@ -836,6 +836,10 @@ Terraform runs when its path is absolute; Terraform resolves a relative path aft
 tests each of these cases. The gate's temp names are unchanged: the worktree's folder
 name is the user's choice, so no name length is safe.
 
+Zero's Cloud SQL proxy and driver socket tests instead make private socket directories
+under `~/.cache/ge-zero-sockets` (STA-728, 2026-12-09); their paths no longer include
+the gate's worktree name. The production socket directory is unchanged.
+
 ## Merge-result check
 
 Git rule 14 stopped running this check before merges on 2026-11-30, so a merge

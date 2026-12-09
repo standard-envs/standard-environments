@@ -1,0 +1,28 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-728-zero-test-socket"
+  at: "2026-12-09T19:08:24.373874Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Unix-socket gate paragraph against scripts/suite_lock.py:634-654, scripts/run_zero_tests.py:12-18, and both Zero Cloud SQL test files and their shared socket-directory helper; the rest was not re-read."
+  details: "Zero socket fixtures now use unique directories under ~/.cache/ge-zero-sockets regardless of the worktree-derived TMPDIR; production is unchanged."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-728-zero-test-socket"
+  at: "2026-12-09T19:09:01.536737Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Cloud SQL socket and transport paragraphs against launcher.ts, config.ts, cloud-sql-proxy.ts and the two socket tests with socket-directory.ts; the rest was not re-read."
+  details: "The transport and proxy tests share a short cache socket directory fixture; no change to production."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-728-zero-test-socket"
+  at: "2026-12-09T19:09:26.133296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Cloud SQL, Unix socket, TMPDIR, socket-directory and zero-display-sync references; the dependency change only documents test fixture paths and changes no app behavior. Neither note was re-read."
+  details: "No changes to campaign or comparison behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-728-zero-test-socket"
+  at: "2026-12-09T19:09:26.133296Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Cloud SQL, Unix socket, TMPDIR, socket-directory and zero-display-sync references; the dependency change only documents test fixture paths and changes no app behavior. Neither note was re-read."
+  details: "No changes to campaign or comparison behavior."
