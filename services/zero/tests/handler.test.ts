@@ -21,7 +21,7 @@ function request(name: string, args: unknown, token = TOKEN): Request {
 
 type Predicate = {type: string; conditions?: Predicate[]; op?: string;
   related?: {correlation: {parentField: string[]; childField: string[]}; subquery: QueryAST};
-  left?: {type: string; name: string}; right?: {type: string; value: unknown}};
+  left?: {type: string; name: string}; right?: {type: string; value: unknown}; flip?: boolean};
 type QueryAST = {table: string; where?: Predicate};
 
 /** Keep only effective conjuncts; a predicate hidden under OR cannot satisfy a guard. */
@@ -798,6 +798,19 @@ test('the runs in flight are every pending or running run, newest first, with no
   requireScalar(active, 'submitted_by', '=', 'someone');
   assert.deepEqual(active.orderBy, [['submitted_at', 'desc'], ['job_id', 'desc']]);
   assert.equal(active.limit, undefined);
+});
+
+/** The few runs in flight drive each key check, scoped or not, rather than one key driving through every run it holds. */
+test('the runs in flight read by their status rank, both ends, and drive every key check', async () => {
+  const {asts} = await runsAsts([{name: 'runs.active', args: {}}, {name: 'runs.active', args: {scope: {customBenchmarkId: benchmarkId}}},
+    {name: 'runs.active', args: {scope: {datasetId: benchmarkId}, submittedBy: 'someone'}}]);
+  for (const active of asts) {
+    requireScalar(active, 'status_rank', '>=', 1);
+    requireScalar(active, 'status_rank', '<=', 2);
+    const checks = [...keyTests(active, 'IN'), ...keyTests(active, '=')];
+    assert.ok(checks.length > 0, 'the strip checks the stored keys');
+    assert.deepEqual(checks.map(check => check.flip), checks.map(() => false));
+  }
 });
 
 /** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */

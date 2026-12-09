@@ -16,19 +16,30 @@ const job = (n: number) => `abcdef00-0000-4000-8000-${String(n).padStart(12, '0'
 /** The task runs 1 and 2 belong to, the dataset run 3 is keyed to and the custom benchmark run 4 is keyed to, each as stored (lower case). */
 const TASK = 'fedcba00-0000-4000-8000-000000000001', DATASET = 'fedcba00-0000-4000-8000-000000000002', BENCHMARK = 'fedcba00-0000-4000-8000-000000000003';
 
+/** The Postgres `run_status` enum's labels in order; a stored run's `statusRank` is its status's place here, counted from 1. */
+const RUN_STATUSES = ['pending', 'running', 'succeeded', 'failed', 'cancelled'];
+
 /** An in-memory replica of the run tables and their jobs under the schema's own names, holding RUNS and their keys, the *running* ones
  *  in flight; a *hidden* run lacks the public key, and *held* names the keys a run holds beside it. Job 6 has no run row and no key. */
 function replica(running: number[] = [], hidden: number[] = [], held: Record<number, string[]> = {}): QueryDelegate {
+  return new QueryDelegate(silent, replicaDatabase(running, hidden, held), schema);
+}
+
+/** `replica`'s SQLite database, with the indexes Zero copies from Postgres; *statuses* sets a run's status, and its rank with it. */
+function replicaDatabase(running: number[] = [], hidden: number[] = [], held: Record<number, string[]> = {}, statuses: Record<number, string> = {}) {
   const db = new Database(silent, ':memory:');
   db.exec(`CREATE TABLE "runList" ("jobId" TEXT PRIMARY KEY, "row" TEXT, "submittedBy" TEXT, "submittedAt" REAL, "status" TEXT, "statusRank" REAL,
     "hasReward" INTEGER, "bestReward" REAL, "taskId" TEXT, "grouped" INTEGER, "graded" INTEGER, "purged" INTEGER, "computedAt" REAL)`);
+  db.exec('CREATE INDEX "ix_run_list_rows_submitted" ON "runList" ("submittedAt" DESC, "jobId" DESC)');
+  db.exec('CREATE INDEX "ix_run_list_rows_status_rank" ON "runList" ("statusRank", "jobId")');
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
+  db.exec('CREATE INDEX "ix_run_list_keys_key" ON "runListKeys" ("key", "jobId")');
   db.exec('CREATE TABLE "runListParts" ("jobId" TEXT, "part" TEXT, "key" TEXT, "hasPreference" INTEGER, "preference" TEXT, "hasOutcomes" INTEGER, "outcomes" TEXT, PRIMARY KEY ("jobId", "part", "key"))');
   db.exec('CREATE TABLE "jobs" ("jobId" TEXT PRIMARY KEY, "taskId" TEXT, "kind" TEXT, "status" TEXT, "submittedAt" REAL, "startedAt" REAL, "finishedAt" REAL)');
   for (const [n, reward] of RUNS) {
-    const status = running.includes(n) ? 'running' : 'succeeded';
-    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, 2, ?, ?, ?, 0, 0, 0, 0)`)
-      .run(job(n), 1000 + n, status, reward === null ? 0 : 1, reward, n <= 2 ? TASK : null);
+    const status = statuses[n] ?? (running.includes(n) ? 'running' : 'succeeded');
+    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', NULL, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0)`)
+      .run(job(n), 1000 + n, status, RUN_STATUSES.indexOf(status) + 1, reward === null ? 0 : 1, reward, n <= 2 ? TASK : null);
     db.prepare(`INSERT INTO "jobs" VALUES (?, NULL, 'harbor_run', ?, ?, NULL, NULL)`).run(job(n), status, 1000 + n);
     for (const key of [...(hidden.includes(n) ? [] : ['audience:public']), ...(n === 3 ? [`dataset:${DATASET}`] : []), ...(n === 4 ? [`cb:${BENCHMARK}`] : []), ...(held[n] ?? [])]) {
       db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
@@ -39,7 +50,7 @@ function replica(running: number[] = [], hidden: number[] = [], held: Record<num
   db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'submitter_part', 'user:bob', 1, JSON.stringify({human_preference: null}));
   db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'share_part', `live:${job(4)}`, 1, JSON.stringify({human_preference: {preferred_count: 7}}));
   db.prepare('INSERT INTO "runListParts" ("jobId", "part", "key", "hasPreference", "preference", "hasOutcomes") VALUES (?, ?, ?, ?, ?, 0)').run(job(1), 'evidence_part', 'audience:evidence', 0, null);
-  return new QueryDelegate(silent, db, schema);
+  return db;
 }
 
 /** Each run query returns only the viewer's preference, including explicit nulls. */
@@ -78,9 +89,9 @@ async function byIds(delegate: QueryDelegate, jobIds: string[], context: object 
   return rows.map(row => row.jobId as string).sort();
 }
 
-/** The runs `runs.active` returns on the replica, in its order. */
-async function active(delegate: QueryDelegate, context: object = ctx) {
-  const rows = await delegate.run(mustGetQuery(queries, 'runs.active').fn({args: {} as any, ctx: context as any}) as any) as any[];
+/** The runs `runs.active` returns on the replica for *args*, in its order. */
+async function active(delegate: QueryDelegate, context: object = ctx, args: object = {}) {
+  const rows = await delegate.run(mustGetQuery(queries, 'runs.active').fn({args: args as any, ctx: context as any}) as any) as any[];
   return rows.map(row => row.jobId as string);
 }
 
@@ -195,5 +206,45 @@ test('paging by reward from every row, including the last with a reward and the 
       const next = await listed(delegate, {sort: 'reward', order, start: cursor});
       assert.deepEqual(next.map(r => r.id), all.slice(i + 1).map(r => r.id), `${order} after ${cursor.jobId} (hasReward ${cursor.hasReward}, bestReward ${cursor.bestReward})`);
     }
+  }
+});
+
+/** The strip is every run in flight: no other status reaches it, however it is asked for. */
+test('runs.active returns every pending or running run and no other, newest first, with or without a scope or a submitter', async () => {
+  // Run 3 is pending and keyed to the dataset, run 4 running and keyed to the benchmark; the other three have finished.
+  const db = replicaDatabase([], [], {}, {1: 'failed', 2: 'succeeded', 3: 'pending', 4: 'running', 5: 'cancelled'});
+  db.prepare('UPDATE "runList" SET "submittedBy" = ? WHERE "jobId" IN (?, ?)').run('alice', job(1), job(3));
+  const delegate = new QueryDelegate(silent, db, schema);
+  const reader = {userId: 'u', keys: ['audience:public', `bench:${BENCHMARK}`]};
+  for (const [args, shown] of [[{}, [4, 3]], [{submittedBy: 'alice'}, [3]], [{scope: {datasetId: DATASET}}, [3]],
+    [{scope: {customBenchmarkId: BENCHMARK}}, [4]], [{scope: {customBenchmarkId: BENCHMARK}, submittedBy: 'alice'}, []]] as const) {
+    assert.deepEqual(await active(delegate, reader, args), shown.map(job), JSON.stringify(args));
+  }
+});
+
+/** SQLite's plan for each statement `runs.active` sends to the run table, on a replica planned as production's run table is. */
+async function runTablePlans(args: object, context: object): Promise<string[]> {
+  const db = replicaDatabase([3, 4]);
+  // Production's row count (about 19,490 in Zero's log, 2026-12-09) over five ranks, and no stat4: Zero analyzes under a limit.
+  db.exec('ANALYZE');
+  db.exec(`DELETE FROM sqlite_stat1 WHERE tbl = 'runList'`);
+  db.exec('DELETE FROM sqlite_stat4');
+  for (const [index, stat] of [['ix_run_list_rows_submitted', '19490 1 1'], ['ix_run_list_rows_status_rank', '19490 3898 1'], ['sqlite_autoindex_runList_1', '19490 1']]) {
+    db.prepare(`INSERT INTO sqlite_stat1 VALUES ('runList', ?, ?)`).run(index, stat);
+  }
+  db.exec('ANALYZE sqlite_schema');
+  const sent: string[] = [], prepare = db.prepare.bind(db);
+  db.prepare = (sql: string) => (/^SELECT [^]*? FROM "runList" /.test(sql) && sent.push(sql), prepare(sql));
+  await new QueryDelegate(silent, db, schema).run(mustGetQuery(queries, 'runs.active').fn({args: args as any, ctx: context as any}) as any);
+  return sent.map(sql => prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array(sql.split('?').length - 1).fill(null)).map((step: any) => step.detail).join(' | '));
+}
+
+/** On 2026-12-09 the strip held Zero's one sync worker for 10.7 s: SQLite cannot size Zero's status list, so it read every stored run. */
+test('runs.active reads the run table only through its rank index, in every form it is asked in', async () => {
+  const reader = {userId: 'u', keys: ['audience:public', `bench:${BENCHMARK}`]};
+  for (const args of [{}, {submittedBy: 'alice'}, {scope: {customBenchmarkId: BENCHMARK}}, {scope: {datasetId: DATASET}}]) {
+    const plans = await runTablePlans(args, reader);
+    assert.ok(plans.length > 0, `${JSON.stringify(args)} sent no statement to the run table`);
+    for (const plan of plans) assert.match(plan, /^SEARCH runList USING INDEX ix_run_list_rows_status_rank /, `${JSON.stringify(args)}: ${plan}`);
   }
 });
