@@ -404,9 +404,13 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
  *  its submitter's `user:` key, which the API writes exactly when a run's `submitted_by` names them, and its agent's. */
 function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {scope?: string; user?: string; agent?: string} {
   const {datasetId, customBenchmarkId} = args.scope;
-  const benchmark = customBenchmarkId && ctx.keys ? benchmarkKeys(customBenchmarkId, ctx.keys) : [];
-  return {scope: datasetId ? datasetKey(datasetId) : benchmark.length === 1 ? benchmark[0] : undefined,
-    user: args.submittedBy && `user:${args.submittedBy}`, agent: args.agent && `agent:${args.agent}`};
+  let scope: string | undefined;
+  if (datasetId) scope = datasetKey(datasetId);
+  else if (customBenchmarkId && ctx.keys) {
+    const benchmark = benchmarkKeys(customBenchmarkId, ctx.keys);
+    if (benchmark.length === 1) scope = benchmark[0];
+  }
+  return {scope, user: args.submittedBy && `user:${args.submittedBy}`, agent: args.agent && `agent:${args.agent}`};
 }
 /** A runs list read in window order, submitted time first and job id last: the runs within its bounds, kept when they hold one key of every set,
  *  match *grouped* when it is set and, unless purged runs are asked for, are not purged. */
@@ -421,7 +425,9 @@ function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers
   const driving = runDriverKeys(args, ctx), drivers = Object.values(driving).filter(key => key !== undefined);
   const {datasetId, customBenchmarkId, taskId, grouped} = args.scope;
   if (!ctx.keys || !drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
-  const scope = datasetId ? [[datasetKey(datasetId)]] : customBenchmarkId ? [benchmarkKeys(customBenchmarkId, ctx.keys)] : [];
+  const scope: string[][] = [];
+  if (datasetId) scope.push([datasetKey(datasetId)]);
+  else if (customBenchmarkId) scope.push(benchmarkKeys(customBenchmarkId, ctx.keys));
   const {order, since, start, includePurged} = args;
   return {drivers, walk: {sets: [...scope, ...[driving.user, driving.agent].flatMap(key => key ? [[key]] : []), ctx.keys], order, since,
     start: start && {submittedAt: start.submittedAt, jobId: start.jobId}, grouped, includePurged}};
@@ -434,10 +440,18 @@ export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: 
     return plan ? [{id: JSON.stringify(args), ...plan}] : [];
   });
   if (!plans.length) return undefined;
-  const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]);
+  const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]), walks = new Map<string, Promise<boolean>>();
+  // Review finding (bound or refuse the walks one request reads) left as is: a limit is a cap no measured incident backs (Code
+  // rule 12) and a refusal is a new gate (rule 14); lists sharing a walk read it once, and `statement_timeout` ends each read.
+  /** Whether *walk* fills a window within *within* runs, read once per request however many lists share it. */
+  const fills = (walk: RunWalk, within: number) => {
+    const id = JSON.stringify([walk, within]);
+    if (!walks.has(id)) walks.set(id, reader.fills(walk, within));
+    return walks.get(id) as Promise<boolean>;
+  };
   return Object.fromEntries(await Promise.all(plans.map(/** One list's id and what starts it. */ async ({id, drivers, walk}) => {
     const runs = drivers.map(key => held[key] ?? 0), fewest = Math.min(...runs);
-    return [id, fewest > RUN_WINDOW && await reader.fills(walk, fewest) ? null : drivers[runs.indexOf(fewest)]];
+    return [id, fewest > RUN_WINDOW && await fills(walk, fewest) ? null : drivers[runs.indexOf(fewest)]];
   })));
 }
 /** How each key check of a runs list joins: the key chosen to start it gets `flip: true` and every other check `flip: false` (all of them when

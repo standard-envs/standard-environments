@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
-import {KEYED_QUERIES, pageKey, queries, type RunCountReader, type RunWalk} from '../src/queries.ts';
+import {KEYED_QUERIES, pageKey, queries, runDrivers, type RunCountReader, type RunWalk} from '../src/queries.ts';
 import type {Access} from '../src/handler.ts';
 import {ACCOUNT, KEYS, SECRET, TOKEN, access, handleRequest, signedToken} from './access.ts';
 
@@ -846,6 +846,18 @@ test('a runs list starts from its key holding fewest runs unless reading in wind
   for (const [n, ast] of filtered.entries()) {
     assert.deepEqual(keyJoinsOf(ast), [[`cb:open:${benchmarkId}`, undefined], [KEYS, undefined]], `${JSON.stringify(unsized[n])} is not the walk's to size`);
   }
+});
+
+/** A request can name one list twice, or lists whose arguments parse alike, and each distinct walk is read once however many share it. */
+test('lists that share a walk read it once', async () => {
+  const walked: number[] = [], scope = {customBenchmarkId: benchmarkId};
+  const counts: RunCountReader = {
+    keys: /** The benchmark holds more than a window. */ async () => ({[`cb:open:${benchmarkId}`]: 9000}),
+    fills: /** Every walk fills a window. */ async (_walk, within) => (walked.push(within), true),
+  };
+  const chosen = await runDrivers(counts, [{scope}, {scope, sort: 'submittedAt'}, {scope}, {scope, since: 1}], {userId: 'someone', keys: KEYS});
+  assert.deepEqual(walked, [9000, 9000], 'the three lists with no since share one walk, and the one with since reads its own');
+  assert.deepEqual(Object.values(chosen ?? {}), [null, null]);
 });
 
 /** When a read fails, the list sends the query it sent before any count was read. */

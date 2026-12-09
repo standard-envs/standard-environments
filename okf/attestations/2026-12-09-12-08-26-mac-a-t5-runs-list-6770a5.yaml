@@ -31,3 +31,10 @@
   status: pass
   method: "Reread the runs.list sentences of the run-list rows paragraph (line 611), from 'Since 2026-12-09' to the handler.test.ts fallback list, against services/zero/src/queries.ts (runDriverKeys, RunWalk, runPlan, runDrivers, keyJoins, runs.list), handler.ts runListDrivers and permissions.ts runCountReader (keys and fills). The rest of the paragraph and of the note was not reread."
   details: "runs.list now counts each driver key once per request and, for a list whose fewest key holds over 51 runs, walks its runs in window order (since, cursor, grouped and purged applied) no further than that count; the runs start the read when 51 are there, else that key does. Dataset tabs (grouped: false) are sized; status, graded, task and non-time sorts leave the planner to choose."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T10:19:05.903692Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list sentences of the run-list rows paragraph (line 611), from 'Since 2026-12-09' to the handler.test.ts fallback list, against runDrivers, runPlan and runDriverKeys in services/zero/src/queries.ts and runCountReader in permissions.ts; the rest of the paragraph was not reread."
+  details: "The window-order walk now runs once for all the lists of one request that walk the same runs (runDrivers keys each walk by its bounds and count)."

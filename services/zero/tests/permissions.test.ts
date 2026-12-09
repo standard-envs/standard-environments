@@ -42,7 +42,8 @@ type Fragment = {strings: readonly string[]; values: unknown[]};
 /** A postgres.js stand-in: each awaited statement is recorded with its fragments inlined and every other value bound as `?`, and answers *row*;
  *  `sql(list)` returns the list it would bind. */
 function rendering(row: object, statements: string[], bound: unknown[][]): postgres.Sql {
-  const isFragment = (value: unknown): value is Fragment => typeof value === 'object' && value !== null && 'strings' in value;
+  const isFragment = /** Whether *value* is a fragment postgres.js inlines, not a value it binds. */ (value: unknown): value is Fragment =>
+    typeof value === 'object' && value !== null && 'strings' in value;
   /** A fragment's text, its nested fragments inlined and its values collected in order. */
   const render = ({strings, values}: Fragment, collected: unknown[]): string => strings.reduce((text, part, n) => {
     const value = values[n - 1], fragments = [value].flat();
@@ -50,7 +51,7 @@ function rendering(row: object, statements: string[], bound: unknown[][]): postg
       : (collected.push(value), '?')) + part;
   });
   return (/** Build a fragment, which runs when awaited. */ (strings: TemplateStringsArray | string[], ...values: unknown[]) => 'raw' in strings
-    ? {strings, values, then(resolve: (rows: object[]) => void) {
+    ? {strings, values, /** Record the statement as it would be sent, and answer *row*. */ then(resolve: (rows: object[]) => void) {
       const collected: unknown[] = [];
       statements.push(render({strings, values}, collected).replace(/\s+/g, ' '));
       bound.push(collected);
@@ -72,6 +73,7 @@ test('the walk reads runs in window order on the submitted index, no further tha
   const reader = runCountReader(rendering({fills: true}, statements, bound)), sets = [['cb:a'], ['audience:public', 'user:b']];
   assert.equal(await reader.fills({sets, order: 'desc', grouped: false, includePurged: false}, 7693), true);
   assert.equal(await reader.fills({sets, order: 'asc', since: 1000, start: {submittedAt: 2000, jobId: 'j'}, includePurged: true}, 70), true);
+  /** The walk's SQL, bounded by *where*, read in *order* and keeping runs by *kept* before the key checks. */
   const walk = (where: string, order: string, kept: string) => 'SELECT EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows '
     + `WHERE ${where} ORDER BY submitted_at ${order}, job_id DESC LIMIT ?) AS walked WHERE ${kept} AND EXISTS (SELECT 1 FROM public.run_list_keys AS held `
     + 'WHERE held.job_id = walked.job_id AND held.key IN ?) AND EXISTS (SELECT 1 FROM public.run_list_keys AS held '

@@ -255,8 +255,13 @@ function plannedReplica() {
   const runs: {id: string; submitter: string; keys: string[]; grouped: boolean}[] = [];
   for (let n = 1; n <= PLANNED_RUNS; n++) {
     const big = n % 2 === 0, small = !big && n % 400 === 1;
-    const submitter = big ? (n % 400 === 0 ? 'u3' : n % 50 === 0 ? 'u2' : 'u1') : n % 5 === 0 ? 'u2' : 'u1';
-    const scope = big ? [`cb:${BIG}`] : [`dataset:${small ? SMALL : n < 1000 ? OLD : n >= 1600 ? RECENT : `fedcba00-0000-4000-8000-0000000001${String(n % 60).padStart(2, '0')}`}`];
+    let submitter = 'u1', dataset = `fedcba00-0000-4000-8000-0000000001${String(n % 60).padStart(2, '0')}`;
+    if (big && n % 400 === 0) submitter = 'u3';
+    else if (n % (big ? 50 : 5) === 0) submitter = 'u2';
+    if (small) dataset = SMALL;
+    else if (n < 1000) dataset = OLD;
+    else if (n >= 1600) dataset = RECENT;
+    const scope = big ? [`cb:${BIG}`] : [`dataset:${dataset}`];
     const keys = [...scope, `user:${submitter}`, `family:acme/task${n % 300}`, `agent:agent${n % 8}`, 'audience:public'];
     const running = n % 400 === 200, grouped = scope[0] === `dataset:${RECENT}` && n % 10 === 3;
     db.prepare(`INSERT INTO "runList" VALUES (?, '{}', ?, ?, ?, ?, 0, NULL, NULL, ?, 0, 0, 0)`).run(job(n), submitter, 1000 + n, running ? 'running' : 'succeeded', running ? 2 : 3,
