@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-705-native-watch-scope"
+  at: "2026-12-09T05:26:41.039532Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md changed. Searched in-app-docs.md for runtime config, runtime job, harbor_process, pipe link, native watch, cancellation and live-events; the cancellation passages concern storage and decoding. The rest of the note was not reread."
+  details: "The Harbor supervisor moves its transient pipe link outside the standard runner watch tree; in-app documentation behavior is unaffected."

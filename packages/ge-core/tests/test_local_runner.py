@@ -3404,10 +3404,14 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     assert all(resolved["verifier"].values())
     assert agent_secret not in resolved["verifier"].values()
     assert judge_secret not in resolved["agent"].values()
-    assert harbor_argv[:6] == [
-        "run",
-        "-c",
-        ".runtime-job.yaml",
+    job_dir = runner.job_dir(spec.job_id)
+    assert harbor_argv[:2] == ["run", "-c"]
+    runtime_config = Path(harbor_argv[2])
+    assert runtime_config.is_absolute()
+    assert runtime_config.name == ".runtime-job.yaml"
+    assert not runtime_config.parent.resolve().is_relative_to(job_dir.parent.resolve())
+    assert not runtime_config.parent.exists()
+    assert harbor_argv[3:6] == [
         "--yes",
         "--plugin",
         "ge_harbor_plugin:PlatformEvidencePlugin",
@@ -3424,7 +3428,6 @@ pathlib.Path({str(recorder)!r}).write_text(json.dumps({{
     assert agent_secret not in outer_argv
     assert judge_secret not in outer_argv
 
-    job_dir = runner.job_dir(spec.job_id)
     persisted = "\n".join(
         path.read_text(errors="replace")
         for path in (
@@ -3700,18 +3703,23 @@ def test_signal_pending_during_wait_does_not_authorize_child_exit() -> None:
     }
 
 
+@pytest.mark.parametrize("launch_fails", [False, True])
 def test_ephemeral_supervisor_runs_without_worker_runtime_arguments(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, launch_fails: bool
 ) -> None:
+    """The ephemeral supervisor reads its pipe outside the runner's watched tree."""
     from ge_core.harbor_process import main
 
-    config = tmp_path / "job.yaml"
+    runner_root = tmp_path / "runner"
+    job_dir = runner_root / "job"
+    job_dir.mkdir(parents=True)
+    config = job_dir / "job.yaml"
     config.write_text(yaml.safe_dump({"agents": [{"name": "oracle"}]}))
     channel = tmp_path / "verifier-channel.json"
     channel.write_text(
         json.dumps({"env": {"REWARDKIT_MODEL": "test-model"}, "unset": []})
     )
-    runtime_config = tmp_path / ".runtime-job.yaml"
+    runtime_config = job_dir / ".runtime-job.yaml"
     log = tmp_path / "harbor.log"
     exit_code = tmp_path / "exit_code"
     observed_config = tmp_path / "observed-config.json"
@@ -3730,6 +3738,20 @@ pathlib.Path({str(observed_config)!r}).write_text(json.dumps(config))
 """
     )
     harbor.chmod(0o755)
+    observed_links: list[tuple[Path, int, bool]] = []
+    real_popen = subprocess.Popen
+
+    def observe_popen(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        """Record the live link and its directory permissions at child launch."""
+        link = Path(command[command.index("-c") + 1])
+        observed_links.append(
+            (link, stat.S_IMODE(link.parent.stat().st_mode), link.is_symlink())
+        )
+        if launch_fails:
+            raise OSError("stub launch failed")
+        return real_popen(command, **kwargs)
+
+    monkeypatch.setattr("ge_core.harbor_process.subprocess.Popen", observe_popen)
     monkeypatch.setattr(
         sys,
         "argv",
@@ -3752,17 +3774,26 @@ pathlib.Path({str(observed_config)!r}).write_text(json.dumps(config))
     )
 
     assert main() == 0
-    assert exit_code.read_text() == "0"
+    assert exit_code.read_text() == ("1" if launch_fails else "0")
     assert not channel.exists()
-    assert json.loads(observed_config.read_text()) == {
-        "agents": [{"name": "oracle"}],
-        "verifier": {"env": {"REWARDKIT_MODEL": "test-model"}},
-    }
+    assert len(observed_links) == 1
+    link, mode, is_symlink = observed_links[0]
+    assert not link.parent.resolve().is_relative_to(runner_root.resolve())
+    assert link.suffix == ".yaml"
+    assert mode == 0o700
+    assert is_symlink
+    assert not link.parent.exists()
+    if not launch_fails:
+        assert json.loads(observed_config.read_text()) == {
+            "agents": [{"name": "oracle"}],
+            "verifier": {"env": {"REWARDKIT_MODEL": "test-model"}},
+        }
 
 
 def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The durable launch publishes intent and passes the private pipe link."""
     from ge_core.harbor_process import main
     from ge_core.harbor_runtime import write_launch_intent
 
@@ -3777,14 +3808,20 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     output_dir = tmp_path / "jobs" / str(job_id)
     run_id = str(uuid4())
     state_at_popen: list[RuntimeState] = []
+    links_at_popen: list[Path] = []
     real_popen = subprocess.Popen
     write_launch_intent(runtime_state, run_id)
 
-    def observe_popen(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+    def observe_popen(command: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        """Observe the published intent and link before starting the child."""
         state_at_popen.append(probe_runtime_state(runtime_state))
         assert stat.S_IMODE(runtime_state.stat().st_mode) == 0o600
         assert run_id in runtime_state.read_text()
-        read_fd = kwargs["pass_fds"][0]  # type: ignore[index]
+        link = Path(command[command.index("-c") + 1])
+        assert link.is_symlink()
+        assert stat.S_IMODE(link.parent.stat().st_mode) == 0o700
+        links_at_popen.append(link)
+        read_fd = kwargs["pass_fds"][0]
         return real_popen(
             ["/bin/cat", f"/dev/fd/{read_fd}"],
             **kwargs,
@@ -3825,6 +3862,11 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
 
     assert main() == 0
     assert state_at_popen == [RuntimeState.UNKNOWN]
+    assert len(links_at_popen) == 1
+    assert (
+        not links_at_popen[0].parent.resolve().is_relative_to(tmp_path.parent.resolve())
+    )
+    assert not links_at_popen[0].parent.exists()
     recovered = RunHandle.model_validate_json(recovery_handle.read_text())
     assert recovered.job_id == job_id
     assert recovered.output_dir == output_dir
