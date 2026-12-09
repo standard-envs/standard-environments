@@ -1354,13 +1354,23 @@ export async function fetchBenchmarkTaxonomyFacets(
   datasetId: string,
   field: TaxonomyField,
   signal?: AbortSignal,
+  filters?: { readonly domain?: string; readonly category?: string },
 ): Promise<TaxonomyFacets> {
+  const domain = field === "category" ? filters?.domain?.trim() || undefined : undefined;
+  const category = field === "domain" ? filters?.category?.trim() || undefined : undefined;
   if (datasetId === DERIVED_CORPUS_ID) {
-    return deriveTaxonomyFacetsByWalking({}, field, signal);
+    return deriveTaxonomyFacetsByWalking(
+      { ...(domain ? { domain } : {}), ...(category ? { category } : {}) },
+      field,
+      signal,
+    );
   }
+  const params = new URLSearchParams({ field, dataset_id: datasetId });
+  if (domain) params.set("domain", domain);
+  if (category) params.set("category", category);
   const wire = facetWireSchema.parse(
     await datasetJson(
-      `/tasks/facets?field=${field}&dataset_id=${encodeURIComponent(datasetId)}`,
+      `/tasks/facets?${params.toString()}`,
       signal,
     ),
   );

@@ -196,10 +196,12 @@ const canonicalTaskArgs = z.object({
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
-/** Domain or category, the two fields used by benchmark task facets. */
+/** Domain or category, the two fields used by benchmark task facets, optionally narrowed by the other filter. */
 const taskFacetArgs = z.object({
   datasetId: lowerUuid,
   field: z.enum(['domain', 'category']),
+  domain: z.string().trim().min(1).optional(),
+  category: z.string().trim().min(1).optional(),
 }).strict();
 type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datasetId: string};
 /** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
@@ -509,7 +511,7 @@ export const queries = defineQueries({
     // benchmark-visible member is open to the viewer. Treating empty as pending would send
     // that benchmark to GET /tasks/facets on every visit.
     taskFacets: defineQuery(taskFacetArgs, /** Benchmark-visible domain or category counts for tasks the viewer can open. */ ({args, ctx}) => {
-      const rows = canonicalTaskRows({datasetId: args.datasetId}, ctx.keys).where('visibility', 'benchmark');
+      const rows = canonicalTaskRows({datasetId: args.datasetId, domain: args.domain, category: args.category}, ctx.keys).where('visibility', 'benchmark');
       return rows.groupBy(args.field).count();
     }),
   },

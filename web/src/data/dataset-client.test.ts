@@ -18,6 +18,7 @@ import {
   fetchRoundGap,
   type RoundTarget,
   fetchDatasets,
+  fetchBenchmarkTaxonomyFacets,
   fetchTaxonomyFacets,
   fetchTaskBundleUrl,
   fetchTaskManifest,
@@ -1524,6 +1525,39 @@ describe("fetchTaxonomyFacets", () => {
     await expect(fetchTaxonomyFacets("domain")).rejects.toBeInstanceOf(
       DatasetRequestError,
     );
+  });
+});
+
+describe("fetchBenchmarkTaxonomyFacets", () => {
+  it("sends only the other filter on REST and derived-corpus walks", async () => {
+    const datasetId = "58000000-0000-4000-8000-000000000008";
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(json({ field: "category", values: [{ value: "Analysis & Reasoning", count: 69 }], total: 79 }))
+      .mockResolvedValueOnce(json({ items: [taskWire({ category: "Analysis & Reasoning" })], total: 1, limit: 200, offset: 0 }));
+    vi.stubGlobal("fetch", fetch);
+
+    const rest = await fetchBenchmarkTaxonomyFacets(datasetId, "category", undefined, {
+      domain: "Law & Public Policy",
+      category: "Ignored",
+    });
+    expect(rest.items).toEqual([{ value: "Analysis & Reasoning", taskCount: 69 }]);
+    expect(rest.total).toBe(79);
+    const restUrl = new URL(String(fetch.mock.calls[0]?.[0]), "http://localhost");
+    expect(restUrl.pathname).toBe("/api/ge/tasks/facets");
+    expect(restUrl.searchParams.get("field")).toBe("category");
+    expect(restUrl.searchParams.get("dataset_id")).toBe(datasetId);
+    expect(restUrl.searchParams.get("domain")).toBe("Law & Public Policy");
+    expect(restUrl.searchParams.has("category")).toBe(false);
+
+    const derived = await fetchBenchmarkTaxonomyFacets(DERIVED_CORPUS_ID, "domain", undefined, {
+      domain: "Ignored",
+      category: "Analysis & Reasoning",
+    });
+    expect(derived.derived).toBe(true);
+    const derivedUrl = new URL(String(fetch.mock.calls[1]?.[0]), "http://localhost");
+    expect(derivedUrl.pathname).toBe("/api/ge/tasks");
+    expect(derivedUrl.searchParams.get("category")).toBe("Analysis & Reasoning");
+    expect(derivedUrl.searchParams.has("domain")).toBe(false);
   });
 });
 

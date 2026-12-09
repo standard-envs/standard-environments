@@ -204,7 +204,11 @@ export const queryKeys = {
     datasetId: string,
     field: datasetApi.TaxonomyField,
     devUserId: string,
-  ) => ["benchmark-taxonomy-facets", datasetId, field, devUserId] as const,
+    filterValue = "",
+  ) =>
+    filterValue
+      ? (["benchmark-taxonomy-facets", datasetId, field, devUserId, filterValue] as const)
+      : (["benchmark-taxonomy-facets", datasetId, field, devUserId] as const),
   taskRuns: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "runs"] as const,
 };
@@ -974,41 +978,83 @@ export function useTaxonomyFacets(
   });
 }
 
-/** Domain or category counts for one benchmark: Zero's groups when they are complete, else `GET /tasks/facets`.
- *  A pending replica, or a revocation until its fresh REST read, keeps them hidden; the derived corpus stays on REST. */
+/** Domain or category counts for one benchmark: Zero's groups when they are complete, else `GET /tasks/facets`, with the last settled
+ *  counts as placeholder until then. A pending replica, a revocation until its fresh REST read, or an error hides them; the derived corpus stays on REST. */
 export function useBenchmarkTaxonomyFacets(
   datasetId: string,
   field: datasetApi.TaxonomyField,
   devUserId: string,
   enabled = true,
+  filters?: { readonly domain?: string; readonly category?: string },
 ) {
   const derived = datasetId === datasetApi.DERIVED_CORPUS_ID;
-  const ask = Boolean(datasetId) && enabled && !derived ? { datasetId, field } : undefined;
-  const zero = useZeroTaskFacets(ask, ask !== undefined);
+  // The last settled counts for this benchmark, axis and viewer, whichever source answered and under whichever other filter.
+  const [retained, setRetained] = useState<{ readonly scope: string; readonly data: datasetApi.TaxonomyFacets } | undefined>(undefined);
+  const scope = JSON.stringify([datasetId, field, devUserId]);
+  const otherValue = (field === "domain" ? filters?.category : filters?.domain)?.trim() || "";
+  const otherFilter = otherValue
+    ? (field === "domain" ? { category: otherValue } : { domain: otherValue })
+    : undefined;
+  const ask = Boolean(datasetId) && enabled && !derived
+    ? { datasetId, field, ...(otherFilter ?? {}) }
+    : undefined;
+  const { rows: zero, held: zeroHeld } = useZeroTaskFacets(ask, ask !== undefined);
   const groups = Array.isArray(zero) ? zero : undefined;
   const facets = useMemo(() => (groups === undefined ? undefined : taskFacetsFromGroups(field, groups)), [field, groups]);
   const revoked = isZeroRevoked(zero);
   const revokedAt = revoked ? zero.zeroReadRevokedAt : undefined;
-  const queryKey = queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId);
+  const queryKey = queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId, otherValue);
   const restEnabled = enabled && (derived || zero === undefined || revoked);
   const resetting = useZeroRevocationReset(queryKey, revokedAt);
   const rest = useQuery({
     queryKey,
     enabled: restEnabled && !resetting,
-    queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal),
+    queryFn: ({ signal }) => otherFilter
+      ? datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal, otherFilter)
+      : datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal),
+    placeholderData: /** Keep previous facet counts on screen across filter switches unless revoked or refused. */ (
+      previous,
+      previousQuery,
+    ) =>
+      previousQuery?.queryKey[0] === "benchmark-taxonomy-facets" &&
+      previousQuery?.queryKey[1] === datasetId &&
+      previousQuery?.queryKey[2] === field &&
+      previousQuery?.queryKey[3] === devUserId &&
+      !isQueryAccessRefused(previousQuery) &&
+      revokedAt === undefined
+        ? previous
+        : undefined,
     // Same rationale as the corpus taxonomy facets: this reads the benchmark's
     // own membership, so it is worth holding onto between visits.
     staleTime: revokedAt !== undefined ? 0 : 5 * 60_000,
   });
   const revocationGate = useZeroRevocationGate({ queryKey, revokedAt, resetting, enabled: restEnabled, rest });
+  const dropRetained = !enabled || revokedAt !== undefined || revocationGate.awaitingFreshRest || revocationGate.maskCachedData || (restEnabled && rest.isError);
+  const settled = facets !== undefined && !zeroHeld
+    ? facets
+    : restEnabled && rest.data !== undefined && !rest.isPlaceholderData ? rest.data : undefined;
+  if (settled !== undefined && !dropRetained && (retained?.scope !== scope || retained.data !== settled)) setRetained({ scope, data: settled });
+  else if (retained !== undefined && (dropRetained || retained.scope !== scope)) setRetained(undefined);
   // Review finding (refetch on a Zero answer still calls GET /tasks/facets) stands invalid:
   // the Tasks tab reads only `.data`, and no caller refetches this result. The spread keeps
   // the query shape the pending and REST branches already return.
-  if (facets !== undefined) return { ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, status: "success" as const };
+  if (facets !== undefined) {
+    return {
+      ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, isPlaceholderData: zeroHeld, status: "success" as const,
+    };
+  }
   if (zero === ZERO_PENDING || revocationGate.awaitingFreshRest) {
-    return { ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, status: "pending" as const };
+    return {
+      ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, isPlaceholderData: false, status: "pending" as const,
+    };
   }
   if (revocationGate.maskCachedData) return { ...rest, data: undefined };
+  // Zero's held rows past the deadline hand off to a REST read with no answer yet; the select keeps the last settled counts meanwhile.
+  if (rest.data === undefined && !dropRetained && retained?.scope === scope) {
+    return {
+      ...rest, data: retained.data, error: null, isPending: false, isError: false, isPlaceholderData: true, status: "success" as const,
+    };
+  }
   return rest;
 }
 

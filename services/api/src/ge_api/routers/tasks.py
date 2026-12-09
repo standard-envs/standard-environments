@@ -331,6 +331,8 @@ async def list_task_facets(
         TaskFacetField, Query(description="Which column to tally")
     ] = TaskFacetField.DOMAIN,
     dataset_id: Annotated[UUID | None, Query()] = None,
+    domain: Annotated[str | None, Query()] = None,
+    category: Annotated[str | None, Query()] = None,
 ) -> TaskFacetRead:
     """Tally one column across the curated corpus.
 
@@ -376,6 +378,10 @@ async def list_task_facets(
         conditions.append(dataset_membership_filter(dataset_id))
     else:
         conditions.append(Task.superseded_by_task_id.is_(None))
+    if domain:
+        conditions.append(Task.domain == domain)
+    if category:
+        conditions.append(Task.category == category)
     where = sa.and_(*conditions)
     total = await session.scalar(
         sa.select(sa.func.count()).select_from(Task).where(where)

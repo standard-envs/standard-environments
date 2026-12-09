@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mustGetQuery, type AST} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
+import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
 import {queries} from '../src/queries.ts';
 import {schema, type SyncContext} from '../src/schema.ts';
+
+/** A log context that drops SQLite query logs. */
+const silent: any = new Proxy(function () {}, {get: (_target, name) => (name === 'withContext' ? () => silent : () => undefined), apply: () => undefined});
 
 const DATASET = '58000000-0000-4000-8000-000000000008';
 const OPEN = '00000000-0000-4000-8000-000000000011';
@@ -64,4 +68,76 @@ test('a private member and a member whose key the viewer lacks are both left out
     assert.equal(counted(member(PRIVATE, 'private'), ast.where, tables), false);
     assert.equal(counted(member(CLOSED, 'benchmark'), ast.where, tables), false);
   }
+});
+
+// Review note: CLAUDE.md Tests rule 5 forbids Postgres ge_test_* DBs;
+// Zero tests use @rocicorp/zero/zqlite ':memory:' (like run-paging.test.ts) with no DB server.
+/** In-memory replica of canonical members, keys and task-row relations with the 73-vs-69 shape. */
+function replica(): QueryDelegate {
+  const db = new Database(silent, ':memory:');
+  db.exec(`CREATE TABLE "canonicalDatasetTaskMembers" (
+    "datasetId" TEXT, "ordinal" INTEGER, "taskId" TEXT, "taskDigest" TEXT, "org" TEXT, "name" TEXT, "title" TEXT,
+    "domain" TEXT, "category" TEXT, "difficulty" TEXT, "tags" TEXT, "appSlugs" TEXT,
+    "primaryDomainKey" TEXT, "primaryCapabilityKey" TEXT, "visibility" TEXT, "provenance" TEXT, "state" TEXT,
+    "version" INTEGER, "digest" TEXT, "forkedFromDigest" TEXT, "createdAt" REAL, "searchText" TEXT,
+    "signedInRunCount" INTEGER, "signedInGradedTrialCount" INTEGER, "runReadiness" TEXT,
+    PRIMARY KEY ("datasetId", "ordinal"))`);
+  db.exec('CREATE TABLE "taskKeys" ("taskId" TEXT, "key" TEXT, PRIMARY KEY ("taskId", "key"))');
+  db.exec('CREATE TABLE "canonicalTaskViewerCounts" ("key" TEXT, "taskOrg" TEXT, "taskName" TEXT, "runCount" INTEGER, "gradedTrialCount" INTEGER, PRIMARY KEY ("key", "taskOrg", "taskName"))');
+  db.exec('CREATE TABLE "benchmarkMemberForkFacts" ("taskId" TEXT PRIMARY KEY, "sourceBenchmark" TEXT, "ready" INTEGER)');
+  db.exec('CREATE TABLE "benchmarkMemberForkOrigins" ("taskId" TEXT, "viewerId" TEXT, "origin" TEXT, "originTaskId" TEXT, "latestTaskId" TEXT, PRIMARY KEY ("taskId", "viewerId"))');
+  const insertMember = db.prepare(`INSERT INTO "canonicalDatasetTaskMembers" VALUES (?, ?, ?, 'td', 'org', ?, ?, ?, ?, NULL, '[]', '[]', NULL, NULL, ?, 'benchmark_reference', 'accepted', 1, 'd', NULL, 1, ?, 0, 0, '{"runnable":true}')`);
+  const insertKey = db.prepare('INSERT INTO "taskKeys" VALUES (?, ?)');
+  let ordinal = 1;
+  /** Seed *count* canonical members under *domain*, *category*, *visibility* and *key*. */
+  const add = (count: number, domain: string | null, category: string | null, visibility = 'benchmark', key = 'audience:signed_in') => {
+    for (let i = 0; i < count; i += 1) {
+      const taskId = `00000000-0000-4000-8000-${String(ordinal).padStart(12, '0')}`;
+      const name = `task-${ordinal}`;
+      insertMember.run(DATASET, ordinal, taskId, name, name, domain, category, visibility, name);
+      insertKey.run(taskId, key);
+      ordinal += 1;
+    }
+  };
+  add(69, 'Law & Public Policy', 'Analysis & Reasoning');
+  add(5, 'Law & Public Policy', 'Writing');
+  add(5, 'Law & Public Policy', null);
+  add(4, 'Finance & Accounting', 'Analysis & Reasoning');
+  add(92, 'Finance & Accounting', 'Planning');
+  add(65, 'Health', null);
+  add(2, 'Law & Public Policy', 'Analysis & Reasoning', 'private', 'user:dev-contributor');
+  add(3, 'Law & Public Policy', 'Analysis & Reasoning', 'benchmark', 'user:other');
+  return new QueryDelegate(silent, db, schema);
+}
+
+test('taskFacets narrows each filter option count by the other filter on an in-memory replica', async () => {
+  const delegate = replica();
+  const ctx: SyncContext = {userId: 'dev-contributor', keys: ['audience:signed_in']};
+  const allCapabilities = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskFacets').fn({args: {datasetId: DATASET, field: 'category'} as any, ctx}) as any) as any[];
+  assert.equal(allCapabilities.find(g => g.category === 'Analysis & Reasoning')?.count, 73);
+
+  const narrowedCapabilities = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskFacets').fn({
+    args: {datasetId: DATASET, field: 'category', domain: 'Law & Public Policy'} as any, ctx,
+  }) as any) as any[];
+  const listedRows = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.tasks').fn({
+    args: {datasetId: DATASET, domain: 'Law & Public Policy', category: 'Analysis & Reasoning', limit: 500} as any, ctx,
+  }) as any) as any[];
+  assert.equal(listedRows.length, 69);
+  assert.equal(narrowedCapabilities.find(g => g.category === 'Analysis & Reasoning')?.count, listedRows.length);
+  assert.equal(narrowedCapabilities.reduce((sum, g) => sum + g.count, 0), 79);
+
+  // Even when the viewer holds their own private task's key, taskFacets keeps benchmark-only counts.
+  const withPrivateCtx: SyncContext = {userId: 'dev-contributor', keys: ['audience:signed_in', 'user:dev-contributor']};
+  const withPrivate = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskFacets').fn({
+    args: {datasetId: DATASET, field: 'category', domain: 'Law & Public Policy'} as any, ctx: withPrivateCtx,
+  }) as any) as any[];
+  assert.equal(withPrivate.find(g => g.category === 'Analysis & Reasoning')?.count, 69);
+
+  const narrowedDomains = await delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskFacets').fn({
+    args: {datasetId: DATASET, field: 'domain', category: 'Analysis & Reasoning'} as any, ctx,
+  }) as any) as any[];
+  assert.deepEqual(
+    narrowedDomains.map(g => [g.domain, g.count]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    [['Finance & Accounting', 4], ['Law & Public Policy', 69]],
+  );
 });

@@ -23,6 +23,7 @@ import {
   knownLicense,
   type CorpusTask,
   type DatasetSummary,
+  type TaxonomyFacets,
 } from "@/data/dataset-client";
 import {
   useBenchmarkTaxonomyFacets,
@@ -50,6 +51,17 @@ import { catalogViews } from "./catalog-views";
 /** Avoid duplicating the org prefix already present in qualified wire names. */
 function qualifiedSlug(dataset: DatasetSummary): string {
   return dataset.name.includes("/") ? dataset.name : `${dataset.org}/${dataset.name}`;
+}
+
+/** A filter's loaded options plus the selected value they lack: counted 0 once settled, unknown (null) while a placeholder shows. */
+function withSelectedOption(
+  facets: { readonly data?: TaxonomyFacets; readonly isPlaceholderData: boolean },
+  selected: string,
+): readonly { readonly value: string; readonly taskCount: number | null }[] {
+  const items = facets.data?.items ?? [];
+  return selected && facets.data && !items.some((item) => item.value === selected)
+    ? [...items, { value: selected, taskCount: facets.isPlaceholderData ? null : 0 }]
+    : items;
 }
 
 
@@ -156,12 +168,19 @@ function BenchmarkDetailForDataset({
 
   const source = datasetSource(datasetId);
   const dataset = useDataset(datasetId, identity.userId);
-  const domains = useBenchmarkTaxonomyFacets(datasetId, "domain", identity.userId, tasksVisible);
+  const domains = useBenchmarkTaxonomyFacets(
+    datasetId,
+    "domain",
+    identity.userId,
+    tasksVisible,
+    category ? { category } : undefined,
+  );
   const categories = useBenchmarkTaxonomyFacets(
     datasetId,
     "category",
     identity.userId,
     tasksVisible,
+    domain ? { domain } : undefined,
   );
   const tasks = useCanonicalTaskPage(identity.userId, {
     ...(search ? { q: search } : {}),
@@ -180,8 +199,10 @@ function BenchmarkDetailForDataset({
     }
     sourceRef.current = tasks.source;
   }, [tasks.source]);
-  const hasDomains = (domains.data?.items.length ?? 0) > 0;
-  const hasCategories = (categories.data?.items.length ?? 0) > 0;
+  const domainOptions = withSelectedOption(domains, domain);
+  const categoryOptions = withSelectedOption(categories, category);
+  const hasDomains = domainOptions.length > 0;
+  const hasCategories = categoryOptions.length > 0;
 
   const scoped = datasetId !== DERIVED_CORPUS_ID;
   const page = tasks.data;
@@ -221,8 +242,12 @@ function BenchmarkDetailForDataset({
   const countsTruncated = tasks.truncated;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+  const unfilteredDomainTotal =
+    !category && !domains.isPlaceholderData ? domains.data?.total : undefined;
+  const unfilteredPageTotal =
+    !search && !domain && !category && !tasks.isPlaceholderData ? page?.total : undefined;
   const totalTaskCount =
-    dataset.data?.taskCount ?? domains.data?.total ?? page?.total ?? 0;
+    dataset.data?.taskCount ?? unfilteredDomainTotal ?? unfilteredPageTotal ?? 0;
   const activeSelection =
     selectionState.userId === identity.userId
       ? selectionState
@@ -483,8 +508,8 @@ function BenchmarkDetailForDataset({
               Domain
               <select className="input max-w-64" value={domain} onChange={(event) => filter({ domain: event.target.value })}>
                 <option value="">All domains · {domains.data?.total ?? "—"}</option>
-                {domains.data?.items.map((item) => (
-                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
+                {domainOptions.map((item) => (
+                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount ?? "—"}</option>
                 ))}
               </select>
             </label>
@@ -496,8 +521,8 @@ function BenchmarkDetailForDataset({
               Capability
               <select className="input max-w-64" value={category} onChange={(event) => filter({ category: event.target.value })}>
                 <option value="">All capabilities · {categories.data?.total ?? "—"}</option>
-                {categories.data?.items.map((item) => (
-                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
+                {categoryOptions.map((item) => (
+                  <option key={item.value} value={item.value}>{item.value} · {item.taskCount ?? "—"}</option>
                 ))}
               </select>
             </label>

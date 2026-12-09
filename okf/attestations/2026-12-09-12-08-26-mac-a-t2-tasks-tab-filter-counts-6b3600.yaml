@@ -1,0 +1,110 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:11.803692Z"
+  kind: reread
+  status: pass
+  method: "Read the canonicalBenchmarks.taskFacets paragraph against services/zero/src/queries.ts (taskFacetArgs, taskFacets), web/src/lib/zero-reads.tsx (useZeroTaskFacets), web/src/data/hooks.ts (useBenchmarkTaxonomyFacets), and web/src/data/dataset-client.ts (fetchBenchmarkTaxonomyFacets); the rest of the note was not re-read."
+  details: "Documented optional domain/category narrowing on canonicalBenchmarks.taskFacets and GET /tasks/facets and keeping zero-match selected values listed at 0."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:12.878981Z"
+  kind: reread
+  status: pass
+  method: "Read the Benchmark discovery filters section against web/src/app/(app)/benchmarks/[id]/benchmark-detail.tsx; the rest of the note was not re-read."
+  details: "Documented cross-filter option count narrowing and keeping selected zero-match options listed at 0."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T04:16:14.206277Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for taskFacets, tasks/facets, list_task_facets, useBenchmarkTaxonomyFacets, fetchBenchmarkTaxonomyFacets, benchmarks.json, and benchmark-detail.tsx across these notes. Only dataset-taxonomy-publication.md mentions GET /tasks/facets (benchmark visibility and category parameter, both unchanged) and docs-authoring.md lists docs_seed/*.json without claiming filter counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T05:29:22.067795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for useBenchmarkTaxonomyFacets, taskFacets, tasks/facets, facet count, placeholder, benchmark-detail, option count and zero-match. Only dataset-taxonomy-publication.md (GET /tasks/facets visibility, unchanged) and run-outcome-classification.md (an unrelated progress read's placeholderData, and the file in its sources) match; neither claims facet placeholders or option counts. Bodies were not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent1/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T05:29:22.067795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for useBenchmarkTaxonomyFacets, taskFacets, tasks/facets, facet count, placeholder, benchmark-detail, option count and zero-match. Only dataset-taxonomy-publication.md (GET /tasks/facets visibility, unchanged) and run-outcome-classification.md (an unrelated progress read's placeholderData, and the file in its sources) match; neither claims facet placeholders or option counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent1/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T05:29:22.067795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for useBenchmarkTaxonomyFacets, taskFacets, tasks/facets, facet count, placeholder, benchmark-detail, option count and zero-match. Only dataset-taxonomy-publication.md (GET /tasks/facets visibility, unchanged) and run-outcome-classification.md (an unrelated progress read's placeholderData, and the file in its sources) match; neither claims facet placeholders or option counts. Bodies were not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T05:29:22.067795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for useBenchmarkTaxonomyFacets, taskFacets, tasks/facets, facet count, placeholder, benchmark-detail, option count and zero-match. Only dataset-taxonomy-publication.md (GET /tasks/facets visibility, unchanged) and run-outcome-classification.md (an unrelated progress read's placeholderData, and the file in its sources) match; neither claims facet placeholders or option counts. Bodies were not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent1/12-08-26-mac-a-t2-tasks-tab-filter-counts"
+  at: "2026-12-09T05:29:22.067795Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for useBenchmarkTaxonomyFacets, taskFacets, tasks/facets, facet count, placeholder, benchmark-detail, option count and zero-match. Only dataset-taxonomy-publication.md (GET /tasks/facets visibility, unchanged) and run-outcome-classification.md (an unrelated progress read's placeholderData, and the file in its sources) match; neither claims facet placeholders or option counts. Bodies were not otherwise re-read."
