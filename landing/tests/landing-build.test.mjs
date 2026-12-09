@@ -1,6 +1,6 @@
 // The landing page, 404 page and shared assets survive the move into Astro.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -572,7 +572,7 @@ test("the sitemap robots.txt names is built, and is the index of the page sitema
   assert.match(readBuilt(site.out, "sitemap-0.xml"), /<loc>[^<]*\/terms\/<\/loc>/, "the page sitemap omits a public page");
 });
 
-/** Checks `_headers` makes the `_astro/` files immutable for a year and names no other path, and that every file there carries a content hash. */
+/** Checks `_headers` makes the `_astro/` files immutable for a year and names no other path, that every file there carries a content hash, and that none is copied there from `public/`. */
 test("the built _headers makes only the content-hashed _astro files immutable", () => {
   const lines = (readBuilt(site.out, "_headers") ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
   assert.deepEqual(lines, ["/_astro/*", "Cache-Control: public, max-age=31536000, immutable"], "_headers is missing or sets a rule beyond /_astro/*");
@@ -580,6 +580,8 @@ test("the built _headers makes only the content-hashed _astro files immutable", 
   // which has no hash shape (probed with public/_astro/sub/logo.png); the check pins Astro's emitted name shape.
   const unhashed = readdirSync(join(site.out, "_astro")).filter((file) => !/\.[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(file));
   assert.deepEqual(unhashed, [], "an _astro file has no content hash in its name, so a year-long cache would pin a stale copy");
+  // A hash and an 8-letter word look alike (vendor.template.js), and only a verbatim copy from public/ puts an unhashed name here.
+  assert.equal(existsSync(fileURLToPath(new URL("../public/_astro", import.meta.url))), false, "public/_astro/ is copied unhashed under the immutable rule");
 });
 
 test("the share image, favicon and landscape ship with the site", () => {
