@@ -1361,6 +1361,22 @@ stored whole. The migration splits stored documents in SQL, with md5 digests and
 matrix in row form, so each board's next refresh rewrites its parts once. The downgrade
 puts each document back on its row, with the matrix as rows.
 
+Since 2026-12-09 the REST read (`/custom-benchmarks/{benchmark_id}/analyze` and
+`/datasets/{dataset_id}/analyze` alike, through `_served`) never decodes the parts into Python
+objects. `read_texts` reads each part as `content::text`, and `assemble_text` splices those
+texts in `assemble`'s order. Only the parts this viewer's read changes are parsed. The
+board-wide part is parsed to add the viewer's `regrades` and `judging` to `stats` and to trim
+thin sectors. The `tasks` part is parsed when a task or case is hidden. Any other part is
+parsed when its text holds a hidden task's key, matched as `content::text` renders it. Before,
+the read decoded every part and copied the whole document to alias hidden tasks, even with
+none hidden. It then encoded the document again, all on the API's event loop. On 2026-12-09
+that held the loop for one 4,137 ms step (1,047 ms of it garbage collection) on RandomBench's
+board (6,172 parts, 36.7 MB). The short requests in flight with it took 6.2 to 6.9 s and
+finished with it. On a synthetic board of that size, timed on a laptop with no database,
+decoding, assembling, copying and encoding took 422 ms. Reading the texts and splicing them
+took 29-32 ms, or 79-80 ms with 5 hidden tasks. The body is JSON-equal and
+8% larger, because JSONB text keeps its `", "` and `": "` spacing.
+
 ## Reading a board
 
 The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): the

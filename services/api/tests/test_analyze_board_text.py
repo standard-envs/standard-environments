@@ -1,0 +1,194 @@
+"""The Analyze board REST read serves its parts' stored text spliced, parsing only the
+parts this viewer's read changes, so a large board is never decoded into Python objects
+on the event loop."""
+
+import json
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+from ge_api.services import analyze_stats
+from ge_api.services.analyze_parts import MARK, assemble, assemble_text, split
+
+HIDDEN = 'acmé/say "hi"'
+CASE = 'cas é "x"'
+SEEN = "acme/open-task"
+
+
+def _jsonb(value: Any) -> str:
+    """`value` as Postgres renders a JSONB column as text: keys by length, then bytes,
+    `", "` and `": "` separators, non-ASCII left as is."""
+    if isinstance(value, dict):
+        keys = sorted(value, key=lambda k: (len(k.encode()), k.encode()))
+        inner = ", ".join(
+            f"{json.dumps(k, ensure_ascii=False)}: {_jsonb(value[k])}" for k in keys
+        )
+        return "{" + inner + "}"
+    if isinstance(value, list):
+        return "[" + ", ".join(_jsonb(v) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _cell(config: str, task: str) -> dict[str, Any]:
+    """One per-configuration-and-task cell row, as the board stores it."""
+    return {
+        "config": config,
+        "task": task,
+        "key": "reward",
+        "mean": 0.5,
+        "n": 3,
+        "lo": 0.0,
+        "hi": 1.0,
+        "sd": 0.5,
+    }
+
+
+def _document() -> dict[str, Any]:
+    """A board covering a visible task and a hidden one, with every section kind."""
+    tasks = [SEEN, HIDDEN]
+    return {
+        "cells": [_cell(c, t) for c in ("c1", "c2") for t in tasks],
+        "task_field": [
+            {"task": t, "key": "reward", "q1": 0.25, "median": 0.5} for t in tasks
+        ],
+        "tool_names": [],
+        "tasks": [
+            {"task": SEEN, "org": "acme", "name": "open-task", "case": None},
+            {"task": HIDDEN, "org": "acmé", "name": 'say "hi"', "case": CASE},
+        ],
+        "configs": [{"config": "c1"}, {"config": "c2"}],
+        "sectors": {
+            "axes": [
+                {
+                    "terms": [
+                        {"key": "thin", "tasks": 2, "task_keys": tasks},
+                        {"key": "wide", "tasks": 5, "task_keys": [SEEN]},
+                    ],
+                    "cells": [
+                        {"term": "thin", "mean": 0.1},
+                        {"term": "wide", "mean": 0.2},
+                    ],
+                    "marks": [{"term": "thin"}],
+                }
+            ]
+        },
+        "stats": {"configs": {"c1": {"reward": 0.5}}},
+    }
+
+
+def _texts(document: dict[str, Any]) -> list[tuple[str, str]]:
+    """The document's parts as `read_texts` returns them."""
+    return [(p.part, _jsonb(p.content)) for p in split(document)]
+
+
+def _status(board: Any, judge: Any) -> dict[str, Any]:
+    """The status `_status` returns for a checked board."""
+    return {
+        "board_id": str(board.board_id),
+        "judge_board_id": str(judge.board_id),
+        "computed_at": "2026-12-09T14:00:00+00:00",
+        "scores_updating": False,
+        "scores_stale": False,
+        "run_in_progress": False,
+        "building": False,
+        "regrades": {"c1": 2},
+        "judging": {"judge": 1},
+    }
+
+
+async def _serve(
+    monkeypatch: Any, names: dict[str, str], cases: dict[str, str]
+) -> tuple[str, list[tuple[str, str]]]:
+    """`_served`'s body for a board and its judge pairing, with this viewer's hidden
+    tasks, and the board's stored texts it served."""
+    board, judge = (
+        SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
+        SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
+    )
+    texts = _texts(_document())
+    paired = _texts({"cells": [_cell("j1", HIDDEN), _cell("j1", SEEN)]})
+
+    async def status(*_: Any) -> dict[str, Any]:
+        """The checked board's status."""
+        return _status(board, judge)
+
+    async def read_texts(_: Any, ids: list[Any]) -> dict[Any, list[tuple[str, str]]]:
+        """Both boards' stored parts, read once."""
+        assert ids == [board.board_id, judge.board_id]
+        return {board.board_id: texts, judge.board_id: paired}
+
+    async def hidden(*_: Any) -> tuple[dict[str, str], dict[str, str]]:
+        """This viewer's hidden task and case aliases."""
+        return names, cases
+
+    monkeypatch.setattr(analyze_stats, "_status", status)
+    monkeypatch.setattr(analyze_stats, "read_texts", read_texts)
+    monkeypatch.setattr(analyze_stats, "_hidden_tasks", hidden)
+    body = await analyze_stats._served(None, None, board, judge, None, False)
+    return body.decode(), texts
+
+
+def _strings(value: Any) -> set[str]:
+    """Every string and key anywhere in a parsed document."""
+    if isinstance(value, dict):
+        return set(value) | {s for v in value.values() for s in _strings(v)}
+    if isinstance(value, list):
+        return {s for v in value for s in _strings(v)}
+    return {value} if isinstance(value, str) else set()
+
+
+def test_spliced_text_is_the_assembled_document() -> None:
+    """The splice reads as `assemble`'s document, with or without a board-wide part,
+    and leaves a stale mark out as `assemble` does."""
+    texts = [*_texts(_document()), (MARK, '{"why": "data"}')]
+    parsed = [(name, json.loads(text)) for name, text in texts]
+    assert json.loads(assemble_text(texts, lambda _, text: text)) == assemble(parsed)
+    no_rest = [p for p in texts if p[0].startswith('["cells"')]
+    assert json.loads(assemble_text(no_rest, lambda _, text: text)) == assemble(
+        [(n, json.loads(t)) for n, t in no_rest]
+    )
+
+
+async def test_a_viewer_with_no_hidden_task_gets_the_stored_text(
+    monkeypatch: Any,
+) -> None:
+    """With nothing hidden, a cells part goes out as stored, unparsed, and the document
+    carries this viewer's regrade counts in its statistics."""
+    body, texts = await _serve(monkeypatch, {}, {})
+    cell = next(text for name, text in texts if name.startswith('["cells"'))
+    assert cell[1:-1] in body
+    served = json.loads(body)
+    expected = assemble([(name, json.loads(text)) for name, text in texts])
+    expected["stats"].update({"regrades": {"c1": 2}, "judging": {"judge": 1}})
+    assert served["board"] == expected
+    assert {c["task"] for c in served["judge"]["cells"]} == {SEEN, HIDDEN}
+    assert served["computed_at"] == "2026-12-09T14:00:00+00:00"
+    assert "building" not in served and "regrades" not in served
+
+
+async def test_a_hidden_key_with_non_ascii_and_a_quote_is_aliased_everywhere(
+    monkeypatch: Any,
+) -> None:
+    """A hidden task's key and case, non-ASCII and quoted, are found in their stored
+    text and aliased in every part of both documents; visible parts stay as stored."""
+    names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
+    body, texts = await _serve(monkeypatch, names, cases)
+    served = json.loads(body)
+    assert not {HIDDEN, CASE} & _strings(served)
+    board = served["board"]
+    assert {c["task"] for c in board["cells"]} == {SEEN, "hidden task 1"}
+    assert {r["task"] for r in board["task_field"]} == {SEEN, "hidden task 1"}
+    assert board["tasks"][1] == {
+        "task": "hidden task 1",
+        "org": None,
+        "name": "hidden task 1",
+        "case": "hidden case 1",
+    }
+    assert board["tasks"][0]["name"] == "open-task"
+    axis = board["sectors"]["axes"][0]
+    assert [c["term"] for c in axis["cells"]] == ["wide"] and axis["marks"] == []
+    assert {c["task"] for c in served["judge"]["cells"]} == {SEEN, "hidden task 1"}
+    seen = next(
+        text for name, text in texts if name == json.dumps(["cells", "c1", SEEN])
+    )
+    assert seen[1:-1] in body

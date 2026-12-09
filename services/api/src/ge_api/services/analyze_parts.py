@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -119,6 +119,34 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     return document
 
 
+def assemble_text(
+    parts: Iterable[tuple[str, str]], edit: Callable[[str, str], str]
+) -> str:
+    """`assemble`'s document as JSON text spliced from the parts' stored texts, each
+    first given to `edit` with its section; a missing board-wide part counts as `{}`."""
+    members: list[str] = []
+    split_rows: dict[str, list[tuple[str, str]]] = {}
+    rest = False
+    for name, text in parts:
+        if name == MARK:
+            continue
+        section = json.loads(name)[0]
+        text = edit(section, text)
+        if section == REST:
+            rest = True
+            members.append(text[1:-1])
+        elif section in SPLIT:
+            split_rows.setdefault(section, []).append((name, text))
+        else:
+            members.append(f"{json.dumps(section)}:{text}")
+    if not rest:
+        members.append(edit(REST, "{}")[1:-1])
+    for section, named in split_rows.items():
+        rows = ",".join(text[1:-1] for _, text in sorted(named) if text != "[]")
+        members.append(f"{json.dumps(section)}:[{rows}]")
+    return "{" + ",".join(m for m in members if m) + "}"
+
+
 async def _stored_digests(session: AsyncSession, board_id: UUID) -> dict[str, str]:
     """A board's stored parts and their digests, the mark left out."""
     return dict(
@@ -213,6 +241,18 @@ async def read_documents(
     for board_id, name, content in await session.execute(query):
         grouped.setdefault(board_id, []).append((name, content))
     return {board_id: assemble(parts) for board_id, parts in grouped.items()}
+
+
+async def read_texts(
+    session: AsyncSession, board_ids: Sequence[UUID]
+) -> dict[UUID, list[tuple[str, str]]]:
+    """Each board's document parts as (name, stored JSON text), never parsed, for
+    `assemble_text`; a board with none is left out."""
+    query = _document_parts(board_ids, (), sa.cast(AnalyzeBoardPart.content, sa.Text))
+    grouped: dict[UUID, list[tuple[str, str]]] = {}
+    for board_id, name, text in await session.execute(query):
+        grouped.setdefault(board_id, []).append((name, text))
+    return grouped
 
 
 async def read_documents_digested(
