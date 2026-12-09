@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import sys
+import types
 from dataclasses import replace
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,6 +21,7 @@ from ge_core.harbor.harness_registry import (
     refresh_harness_registry,
     smoke_provider_for,
 )
+from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRuntime
 from ge_core.ports.runner import JobSpec
@@ -80,9 +84,60 @@ def test_gateway_smoke_proof_accepts_registered_platform_provider() -> None:
     assert cheaper.provider == "cheaperinference"
 
 
+def _mock_registry_discovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub Harbor's factory and rederivation so `discover_harness_registry` runs
+    its real row builder without importing Harbor."""
+
+    class FakeBaseInstalledAgent:
+        """Minimal `BaseInstalledAgent` stand-in."""
+
+    class FakeInstalledAgent(FakeBaseInstalledAgent):
+        """Minimal Harbor agent class stand-in."""
+
+        MODEL_CONNECTION = None
+
+    class FakeAgentName(Enum):
+        """Enum entries matching Harbor's `AgentFactory._AGENT_MAP` keys."""
+
+        GOOSE = "goose"
+        CLAUDE_CODE = "claude-code"
+
+    class FakeAgentFactory:
+        """Factory exposing only the harnesses exercised by this module."""
+
+        _AGENT_MAP = {
+            FakeAgentName.GOOSE: FakeInstalledAgent,
+            FakeAgentName.CLAUDE_CODE: FakeInstalledAgent,
+        }
+
+        @classmethod
+        def get_agent_class(cls, name: FakeAgentName) -> type[FakeInstalledAgent]:
+            """Return the fake agent class for *name*."""
+            return cls._AGENT_MAP[name]
+
+    monkeypatch.setitem(
+        sys.modules,
+        "harbor.agents.factory",
+        types.SimpleNamespace(AgentFactory=FakeAgentFactory),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "harbor.agents.installed.base",
+        types.SimpleNamespace(BaseInstalledAgent=FakeBaseInstalledAgent),
+    )
+    monkeypatch.setattr(harness_registry, "CUSTOM_AGENT_BINDINGS", ())
+    monkeypatch.setattr(
+        harness_registry,
+        "rederive_harness_provider_support",
+        lambda: PINNED_HARNESS_PROVIDER_SUPPORT,
+    )
+
+
 def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _mock_registry_discovery(monkeypatch)
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
     record_gateway_smoke_proof(proof_path, _self_hosted_proof())
@@ -235,8 +290,10 @@ def _platform_proof(harness: str = "goose") -> GatewaySmokeProof:
 
 def test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Principal ruling 2026-09-15: same gateway and protocol, no second canary."""
+    _mock_registry_discovery(monkeypatch)
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
     record_gateway_smoke_proof(proof_path, _platform_proof())

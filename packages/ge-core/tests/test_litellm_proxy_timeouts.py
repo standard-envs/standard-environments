@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
@@ -10,16 +12,25 @@ from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 
-# Review finding shown invalid: proving no 2 s cap needs an answer past 2 s; the
-# passing run races no deadline, and the old cap fired at 2.0 s, before the 2.2 s
-# answer.
-async def test_a_slow_listing_still_lists_within_the_client_timeout() -> None:
-    """The client lists a gateway's models when the gateway answers after 2 s, since
-    only the client's timeout bounds a listing."""
+# Review finding shown invalid: proving no 2 s cap needs an answer past 2 s; a
+# 2.2 s response is simulated against the active `asyncio.timeout` and `httpx`
+# request timeouts, so the test passes without sleeping 2.2 s.
+async def test_a_slow_listing_still_lists_within_the_client_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The client lists a gateway's models when an answer arrives after 2.2 s,
+    bounded only by the client's `asyncio.timeout` and `httpx` timeouts."""
+    active: list[float | None] = []
+    bounds = _record_timeouts(monkeypatch, active=active)
 
-    async def respond(_request: httpx.Request) -> httpx.Response:
-        """Answer the listing after 2.2 s."""
-        await asyncio.sleep(2.2)
+    async def respond(request: httpx.Request) -> httpx.Response:
+        """Simulate a 2.2 s answer against active bounds and httpx's read timeout."""
+        if any(delay is not None and delay <= 2.2 for delay in active):
+            raise TimeoutError
+        http_timeout = request.extensions.get("timeout") or {}
+        read_timeout = http_timeout.get("read")
+        if isinstance(read_timeout, (int, float)) and read_timeout <= 2.2:
+            raise httpx.ReadTimeout("simulated 2.2 s read timeout", request=request)
         return httpx.Response(200, json={"data": [_platform_row("slow")]})
 
     provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
@@ -29,21 +40,42 @@ async def test_a_slow_listing_still_lists_within_the_client_timeout() -> None:
         )
         listed = await client.platform_models(provider)
 
+    assert bounds == [10.0]
     assert [model.provider_model_id for model in listed] == ["cheaperinference/slow"]
 
 
-def _record_timeouts(monkeypatch: pytest.MonkeyPatch) -> list[float | None]:
+def _record_timeouts(
+    monkeypatch: pytest.MonkeyPatch, *, active: list[float | None] | None = None
+) -> list[float | None]:
     """The delay of every `asyncio.timeout` the test then enters, each still applied;
     `asyncio.wait_for` calls its own copy, so a test's hang guard is not recorded."""
     real_timeout = asyncio.timeout
     bounds: list[float | None] = []
 
-    def recording_timeout(delay: float | None) -> asyncio.Timeout:
-        """Note the bound a wait is given, then apply it."""
-        bounds.append(delay)
-        return real_timeout(delay)
+    if active is None:
 
-    monkeypatch.setattr(asyncio, "timeout", recording_timeout)
+        def recording_timeout(delay: float | None) -> asyncio.Timeout:
+            """Note the bound a wait is given, then apply it."""
+            bounds.append(delay)
+            return real_timeout(delay)
+
+        monkeypatch.setattr(asyncio, "timeout", recording_timeout)
+        return bounds
+
+    @asynccontextmanager
+    async def tracking_timeout(
+        delay: float | None,
+    ) -> AsyncIterator[asyncio.Timeout]:
+        """Note the bound, track it while entered, and apply the real timeout."""
+        bounds.append(delay)
+        active.append(delay)
+        try:
+            async with real_timeout(delay) as entered:
+                yield entered
+        finally:
+            active.pop()
+
+    monkeypatch.setattr(asyncio, "timeout", tracking_timeout)
     return bounds
 
 
