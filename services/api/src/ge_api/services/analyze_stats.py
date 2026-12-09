@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -77,7 +78,6 @@ from ge_api.services.analyze_parts import (
     HELD,
     MARK,
     OWED,
-    REST,
     SCORE,
     SCORED,
     CountedBy,
@@ -3807,9 +3807,8 @@ async def read_group_stats(
     partition_id: str | None,
     settings_id: UUID | None = None,
 ) -> bytes:
-    """The stored board document and judge pairing for one group partition or model
-    setup, as JSON; a viewer who cannot read every trial or run either covers is
-    refused, and a covered task the viewer cannot see is named by an alias only."""
+    """A group partition's or model setup's stored board and judge pairing as JSON,
+    refused to a viewer who cannot read every trial or run, a hidden task aliased."""
     return await _served(
         session,
         principal,
@@ -4012,9 +4011,8 @@ async def read_dataset_stats(
     partition_id: str | None,
     settings_id: UUID | None = None,
 ) -> bytes:
-    """One dataset group's or model setup's stored board and the public judge pairing,
-    as JSON, refused for a source or covered trial the viewer cannot read; a hidden task
-    is aliased."""
+    """A dataset group's or model setup's stored board and public judge pairing as JSON,
+    refused for a source or trial the viewer cannot read, a hidden task aliased."""
     return await _served(
         session,
         principal,
@@ -4202,36 +4200,65 @@ async def _status(
     }
 
 
-def _alias_edit(
+#: A JSON string literal holding a `/` or an escape, as every `org/name` key does
+#: however it is rendered: each one that could name a hidden task.
+_SLASHED = re.compile(r'"[^"\\/]*(?:/|\\.)[^"\\]*(?:\\.[^"\\]*)*"')
+
+
+def _alias_edits(
     names: dict[str, str], cases: dict[str, str], stats: dict[str, Any] | None
-) -> Callable[[str, str], str]:
-    """The `assemble_text` edit that aliases hidden tasks. For the board (`stats` set)
-    it also rewrites their task fields, trims thin sectors and adds viewer stats."""
-    # Each token is the key as `content::text` renders it, so every part holding one is
-    # parsed. A part passed through unparsed would show the hidden task's name.
-    tokens = [json.dumps(key, ensure_ascii=False) for key in names]
+) -> tuple[Callable[[list[Any], str], str], Callable[[dict[str, Any]], dict[str, Any]]]:
+    """`assemble_text`'s edits aliasing hidden tasks; for the board (`stats` set) they
+    also rewrite its task fields, trim thin sectors and add the viewer's stats."""
 
-    def edit(section: str, text: str) -> str:
-        """The part's stored text, parsed and rewritten only if this read changes it."""
-        if any(token in text for token in tokens):
-            value = _relabel(json.loads(text), names)
-        elif stats is not None and (section == REST or (section == "tasks" and cases)):
-            value = json.loads(text)
-        else:
+    def literal(found: re.Match[str]) -> str:
+        """A string literal, its decoded value compared, aliased if it is hidden."""
+        text = found.group()
+        alias = names.get(json.loads(text) if "\\" in text else text[1:-1])
+        return text if alias is None else json.dumps(alias)
+
+    def edit(key: list[Any], text: str) -> str:
+        """A part's stored text with hidden keys aliased, parsed only for the board's
+        task fields."""
+        if stats is not None and key[0] == "tasks" and (names or cases):
+            return _tasks_aliased(text, names, cases)
+        if not names:
             return text
-        if stats is not None and section == "tasks":
-            # By key, not bare name: another org's visible task of the same name keeps
-            # it. A case is any author's string, so only the board's case fields change.
-            for task in value:
-                if task["task"] in names.values():
-                    task["name"], task["org"] = task["task"], None
-                task["case"] = cases.get(task["case"], task["case"])
-        elif stats is not None and section == REST:
-            _trim_hidden_sectors(value, set(names.values()))
-            value.setdefault("stats", {}).update(stats)
-        return json.dumps(value, separators=(",", ":"))
+        own = {k: json.dumps(k, ensure_ascii=False) for k in key[1:] if "/" in str(k)}
+        # An escape, or a `/` outside the part's own keys, may belong to another task's
+        # key, so then every literal holding either is decoded and compared.
+        if "\\" in text or text.count("/") != sum(
+            text.count(token) * k.count("/") for k, token in own.items()
+        ):
+            return _SLASHED.sub(literal, text)
+        for k in own.keys() & names.keys():
+            text = text.replace(own[k], json.dumps(names[k]))
+        return text
 
-    return edit
+    def edit_rest(rest: dict[str, Any]) -> dict[str, Any]:
+        """The board-wide part aliased, and for the board its sectors and stats."""
+        # Review finding (parsing this part on every read keeps the stall) does not
+        # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
+        # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
+        rest = _relabel(rest, names) if names else rest
+        if stats is not None:
+            _trim_hidden_sectors(rest, set(names.values()))
+            rest.setdefault("stats", {}).update(stats)
+        return rest
+
+    return edit, edit_rest
+
+
+def _tasks_aliased(text: str, names: dict[str, str], cases: dict[str, str]) -> str:
+    """The board's `tasks` part, hidden tasks' keys, names, orgs and cases aliased."""
+    tasks = _relabel(json.loads(text), names)
+    # By key, not bare name: another org's visible task of the same name keeps it. A
+    # case is any author's string, so only the board's case fields change.
+    for task in tasks:
+        if task["task"] in names.values():
+            task["name"], task["org"] = task["task"], None
+        task["case"] = cases.get(task["case"], task["case"])
+    return json.dumps(tasks, separators=(",", ":"))
 
 
 async def _served(
@@ -4257,13 +4284,13 @@ async def _served(
     # under the same check and hides only the task's org, name and digest, as this does.
     stats = {"regrades": status["regrades"], "judging": status["judging"]}
     board = assemble_text(
-        texts.get(stored.board_id, []), _alias_edit(names, cases, stats)
+        texts.get(stored.board_id, []), *_alias_edits(names, cases, stats)
     )
     judged = texts.get(judge.board_id) if judge else None
     paired = (
         "null"
         if judged is None
-        else assemble_text(judged, _alias_edit(names, cases, None))
+        else assemble_text(judged, *_alias_edits(names, cases, None))
     )
     fields = {
         k: v for k, v in status.items() if k not in ("regrades", "judging", "building")

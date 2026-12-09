@@ -1,6 +1,5 @@
-"""The Analyze board REST read serves its parts' stored text spliced, parsing only the
-parts this viewer's read changes, so a large board is never decoded into Python objects
-on the event loop."""
+"""The Analyze board REST read splices its parts' stored text, parsing only the parts
+this viewer's read changes, so no large board is decoded on the event loop."""
 
 import json
 from types import SimpleNamespace
@@ -96,16 +95,31 @@ def _status(board: Any, judge: Any) -> dict[str, Any]:
     }
 
 
+def _loads(body: str) -> Any:
+    """`body` parsed, failing on a key an object repeats, as a strict parser does."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        """One object's members, each key once."""
+        keys = [k for k, _ in pairs]
+        assert len(keys) == len(set(keys)), f"repeated key in {keys}"
+        return dict(pairs)
+
+    return json.loads(body, object_pairs_hook=unique)
+
+
 async def _serve(
-    monkeypatch: Any, names: dict[str, str], cases: dict[str, str]
+    monkeypatch: Any,
+    names: dict[str, str],
+    cases: dict[str, str],
+    texts: list[tuple[str, str]] | None = None,
 ) -> tuple[str, list[tuple[str, str]]]:
-    """`_served`'s body for a board and its judge pairing, with this viewer's hidden
-    tasks, and the board's stored texts it served."""
+    """`_served`'s body for a board (by default `_document`'s) and its judge pairing,
+    with this viewer's hidden tasks, and the board's stored texts it served."""
     board, judge = (
         SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
         SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
     )
-    texts = _texts(_document())
+    texts = texts or _texts(_document())
     paired = _texts({"cells": [_cell("j1", HIDDEN), _cell("j1", SEEN)]})
 
     async def status(*_: Any) -> dict[str, Any]:
@@ -137,14 +151,19 @@ def _strings(value: Any) -> set[str]:
     return {value} if isinstance(value, str) else set()
 
 
+def _as_is(_: Any, text: str) -> str:
+    """The `assemble_text` edit that keeps a part's text."""
+    return text
+
+
 def test_spliced_text_is_the_assembled_document() -> None:
-    """The splice reads as `assemble`'s document, with or without a board-wide part,
-    and leaves a stale mark out as `assemble` does."""
+    """The splice reads as `assemble`'s document with no key repeated, with or without
+    a board-wide part, and leaves a stale mark out as `assemble` does."""
     texts = [*_texts(_document()), (MARK, '{"why": "data"}')]
     parsed = [(name, json.loads(text)) for name, text in texts]
-    assert json.loads(assemble_text(texts, lambda _, text: text)) == assemble(parsed)
+    assert _loads(assemble_text(texts, _as_is, dict)) == assemble(parsed)
     no_rest = [p for p in texts if p[0].startswith('["cells"')]
-    assert json.loads(assemble_text(no_rest, lambda _, text: text)) == assemble(
+    assert _loads(assemble_text(no_rest, _as_is, dict)) == assemble(
         [(n, json.loads(t)) for n, t in no_rest]
     )
 
@@ -157,7 +176,7 @@ async def test_a_viewer_with_no_hidden_task_gets_the_stored_text(
     body, texts = await _serve(monkeypatch, {}, {})
     cell = next(text for name, text in texts if name.startswith('["cells"'))
     assert cell[1:-1] in body
-    served = json.loads(body)
+    served = _loads(body)
     expected = assemble([(name, json.loads(text)) for name, text in texts])
     expected["stats"].update({"regrades": {"c1": 2}, "judging": {"judge": 1}})
     assert served["board"] == expected
@@ -173,7 +192,7 @@ async def test_a_hidden_key_with_non_ascii_and_a_quote_is_aliased_everywhere(
     text and aliased in every part of both documents; visible parts stay as stored."""
     names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
     body, texts = await _serve(monkeypatch, names, cases)
-    served = json.loads(body)
+    served = _loads(body)
     assert not {HIDDEN, CASE} & _strings(served)
     board = served["board"]
     assert {c["task"] for c in board["cells"]} == {SEEN, "hidden task 1"}
@@ -192,3 +211,37 @@ async def test_a_hidden_key_with_non_ascii_and_a_quote_is_aliased_everywhere(
         text for name, text in texts if name == json.dumps(["cells", "c1", SEEN])
     )
     assert seen[1:-1] in body
+
+
+async def test_a_hidden_key_is_found_however_its_stored_text_writes_it(
+    monkeypatch: Any,
+) -> None:
+    """A hidden key holding a tab and DEL is aliased like a plain one: in its own part,
+    in other parts, and where its text uses escapes Python and Postgres never write."""
+    plain, control = "acme/plain-hidden", "acme/tab\there\x7f"
+    document = {
+        "cells": [
+            _cell("c1", plain),
+            _cell("c1", control),
+            {**_cell("c1", SEEN), "key": plain},
+        ],
+        "task_field": [],
+        "tool_names": [{"config": "c1", "tool": plain}],
+        "tasks": [],
+    }
+    texts = []
+    for name, text in _texts(document):
+        if name.startswith('["tool_names"'):
+            text = text.replace("acme/plain", "acme\\u002fpl\\u0061in")
+        texts.append((name, text.replace("\\t", "\\u0009")))
+    assert '"acme\\u002fpl\\u0061in-hidden"' in "".join(t for _, t in texts)
+    names = {plain: "hidden task 1", control: "hidden task 2"}
+    board = _loads((await _serve(monkeypatch, names, {}, texts))[0])["board"]
+    assert not {plain, control} & _strings(board)
+    assert [c["task"] for c in board["cells"]] == [
+        SEEN,
+        "hidden task 1",
+        "hidden task 2",
+    ]
+    assert board["cells"][0]["key"] == "hidden task 1"
+    assert board["tool_names"] == [{"config": "c1", "tool": "hidden task 1"}]

@@ -120,30 +120,32 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def assemble_text(
-    parts: Iterable[tuple[str, str]], edit: Callable[[str, str], str]
+    parts: Iterable[tuple[str, str]],
+    edit: Callable[[list[Any], str], str],
+    edit_rest: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> str:
     """`assemble`'s document as JSON text spliced from the parts' stored texts, each
-    first given to `edit` with its section; a missing board-wide part counts as `{}`."""
-    members: list[str] = []
-    split_rows: dict[str, list[tuple[str, str]]] = {}
-    rest = False
+    edited by `edit` given its name's fields, the board-wide part by `edit_rest`."""
+    rest: dict[str, Any] = {}
+    sections: dict[str, list[tuple[str, str]]] = {}
     for name, text in parts:
         if name == MARK:
             continue
-        section = json.loads(name)[0]
-        text = edit(section, text)
-        if section == REST:
-            rest = True
-            members.append(text[1:-1])
-        elif section in SPLIT:
-            split_rows.setdefault(section, []).append((name, text))
+        key = json.loads(name)
+        if key[0] == REST:
+            rest = json.loads(text)
         else:
-            members.append(f"{json.dumps(section)}:{text}")
-    if not rest:
-        members.append(edit(REST, "{}")[1:-1])
-    for section, named in split_rows.items():
-        rows = ",".join(text[1:-1] for _, text in sorted(named) if text != "[]")
-        members.append(f"{json.dumps(section)}:[{rows}]")
+            sections.setdefault(key[0], []).append((name, edit(key, text)))
+    # The rest keeps an empty list per split section; one with parts drops it, so no
+    # key repeats.
+    rest = edit_rest({k: v for k, v in rest.items() if k not in sections})
+    members = [json.dumps(rest, separators=(",", ":"))[1:-1]]
+    for section, named in sections.items():
+        if section in SPLIT:
+            rows = ",".join(text[1:-1] for _, text in sorted(named) if text != "[]")
+            members.append(f"{json.dumps(section)}:[{rows}]")
+        else:
+            members.append(f"{json.dumps(section)}:{named[-1][1]}")
     return "{" + ",".join(m for m in members if m) + "}"
 
 
