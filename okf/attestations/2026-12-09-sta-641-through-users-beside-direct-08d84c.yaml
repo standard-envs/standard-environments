@@ -12,3 +12,10 @@
   status: pass
   method: "Read only the map-selection sentences of the pre-push paragraph against select and _through_users in scripts/surface_map.py; the rest of the note was not re-read."
   details: "The selection summary now says the tests aimed at an importer using a changed name run even when the file has tests of its own."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-641-through-users-beside-direct"
+  at: "2026-12-09T05:06:14.369071Z"
+  kind: reread
+  status: pass
+  method: "Review fix: re-read only the map-selection sentences of the pre-push paragraph against select, _through_users, linked and _nearest in scripts/surface_map.py after rewording the fallback clause; the rest of the note was not re-read."
+  details: "The fallback clause now says linked and nearest run only when none of the rules above, through-users included, finds a test."

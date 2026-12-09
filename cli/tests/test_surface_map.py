@@ -558,6 +558,12 @@ def test_a_test_aimed_at_a_user_of_a_changed_name_runs_beside_the_files_own_test
                 "    )\n\n"
                 "    return collect_agent_model_call_evidence(artifact.trial_dir)\n"
             ),
+            # trials.py imports the file, not the changed name, so its test stays out.
+            "services/api/src/ge_api/routers/trials.py": (
+                "from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY\n\n\n"
+                "async def list_trials(trial):\n"
+                "    return trial.harbor_payload[ATTEMPT_OUTCOME_KEY]\n"
+            ),
         },
         {
             own: "def test_it(): ...\n",
@@ -566,6 +572,9 @@ def test_a_test_aimed_at_a_user_of_a_changed_name_runs_beside_the_files_own_test
                 "    from ge_api.services.cli_run_import import (\n"
                 "        _validate_typed_call_source,\n"
                 "    )\n"
+            ),
+            "services/api/tests/test_trial_list.py": (
+                "from ge_api.routers.trials import list_trials\n"
             ),
         },
     )

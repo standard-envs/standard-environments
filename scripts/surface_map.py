@@ -1101,6 +1101,9 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
             else {}
         )
         if change.behaves_differently:
+            # A review asked to skip through-users for a file 100 or more tests link to.
+            # That is a cap with no dated incident (Code rule 12), and none of the 60
+            # merges replayed on 2026-12-09 widened through such a file.
             found = (
                 {
                     **_through_users(current, aimed, change),
