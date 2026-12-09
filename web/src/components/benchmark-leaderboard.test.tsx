@@ -241,6 +241,15 @@ describe("BenchmarkLeaderboard", () => {
     renderLeaderboard();
 
     expect(await screen.findByRole("table", { name: "Benchmark leaderboard" })).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Benchmark leaderboard" });
+    await user.click(screen.getByText("Columns", { selector: "summary" }));
+    await user.click(screen.getByRole("checkbox", { name: "Judge" }));
+    expect(within(table).queryByRole("columnheader", { name: "Judge" })).not.toBeInTheDocument();
+    expect(within(table).queryByText("gpt-5.2")).not.toBeInTheDocument();
+    expect(within(table).getByText("0.730")).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Judge" }));
+    expect(within(table).getByRole("columnheader", { name: "Judge" })).toBeInTheDocument();
+    expect(within(table).getByText("gpt-5.2").parentElement).toHaveAttribute("title", "codex/gpt-5.2 · high (480)");
     expect(leaderboard).toHaveBeenCalledWith(
       APEX_AGENTS.id,
       expect.any(AbortSignal),
@@ -261,7 +270,7 @@ describe("BenchmarkLeaderboard", () => {
         /anthropic\/claude-sonnet-5 · context_length 128000 · temperature 0\.6 · cache_type_kv q8_0 · claude-code 2\.1\.266/,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("codex/gpt-5.2 · high (480)")).toBeInTheDocument();
+    expect(within(table).getByText("gpt-5.2")).toBeInTheDocument();
     expect(screen.getByText("max_turns=12")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Completed round pages" })).not.toBeInTheDocument();
     expect(screen.getByText("Showing the top 1 of 1,001 completed rounds inline.")).toBeInTheDocument();
@@ -290,7 +299,8 @@ describe("BenchmarkLeaderboard", () => {
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Contributors: Ada · 300, Contributor · 179",
     );
-    expect(screen.getByText("Ada · 480")).toBeInTheDocument();
+    expect(within(table).getByText("Ada")).toBeInTheDocument();
+    expect(within(table).queryByText("Ada · 480")).not.toBeInTheDocument();
     const analysis = screen.getByRole("link", { name: "View analysis" });
     expect(analysis).toHaveAttribute("href", "/benchmarks/analyses/8b0e2f6a-1c3d-4e5f-9a7b-6c5d4e3f2a10");
     expect(analysis).toHaveClass(...BUTTON_CLASSES);

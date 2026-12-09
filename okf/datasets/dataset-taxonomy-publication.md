@@ -701,6 +701,10 @@ recorded and estimated round costs without an `estimated` label (`leaderboardRet
 `benchmark-leaderboard.tsx`, 2026-11-18), keeping `cost_covered_tasks/task_count` beside the amount and
 `pricing_basis` when present (else `<covered>/<total> tasks reported cost`) in the hover title,
 while completed-runs and Run scores tables keep `estimated`.
+The Standard and Model groups tables offer Columns to hide or show individual columns; all are
+visible on a fresh mount and the choice is not saved. Standard lists judge model names with full
+judge details on hover or focus, and contributor names without task counts in the completed table;
+the incomplete-round panel retains its counts.
 The "Closest incomplete round" section shows judge selectors and agent options,
 reports the exact incomplete-round position and missing total, navigates between
 reachable configurations, and pages visible task links independently so a contributor
