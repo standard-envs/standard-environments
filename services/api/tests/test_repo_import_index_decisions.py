@@ -10,9 +10,7 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmarks_unit_support import OWNER, Scalars, benchmark, task
 from human_reviews_support import DESCRIPTOR
-from selected_reads_support import passes
-from sqlalchemy.sql import operators
-from sqlalchemy.sql.elements import BooleanClauseList, Grouping
+from selected_reads_support import selected_rows
 from test_repo_import_lifecycle import NOW, PATH, folder, imported_row
 from test_repo_import_lifecycle import source as _source_fixture
 
@@ -28,31 +26,6 @@ from ge_core.github_app import TreeEntry
 from ge_core.models.task import TaskVisibility
 
 source = _source_fixture
-
-
-def matches(rows, condition):
-    """Apply predicates to selected or joined entities, including null equality."""
-    if condition is None:
-        return True
-    if isinstance(condition, Grouping):
-        return matches(rows, condition.element)
-    if isinstance(condition, BooleanClauseList):
-        combine = all if condition.operator is operators.and_ else any
-        return combine(matches(rows, part) for part in condition.clauses)
-    row = next(row for row in rows if type(row).__table__.compare(condition.left.table))
-    if condition.operator is operators.is_not_distinct_from:
-        assert isinstance(
-            condition.right, (sa.sql.elements.BindParameter, sa.sql.elements.Null)
-        )
-        value = (
-            condition.right.value
-            if isinstance(condition.right, sa.sql.elements.BindParameter)
-            else None
-        )
-        condition = (
-            condition.left.is_(None) if value is None else condition.left == value
-        )
-    return passes(row, sa.select(type(row)).where(condition))
 
 
 class ImportRows:
@@ -85,55 +58,8 @@ class ImportRows:
         return row
 
     def selected(self, statement):
-        """Filter actual rows, then apply join, ordering, limit and projection."""
-        (column,) = statement.column_descriptions
-        model = column["entity"]
-        records = [(row,) for row in self.rows if type(row) is model]
-        (table,) = statement.get_final_froms()
-        if isinstance(table, sa.sql.Join):
-            assert table.left is RepoBenchmark.__table__ and table.right.compare(
-                CustomBenchmark.__table__
-            )
-            assert not table.isouter and not table.full
-            assert table.onclause.compare(
-                RepoBenchmark.benchmark_id == CustomBenchmark.benchmark_id
-            )
-            records = [
-                (link, bench)
-                for (link,) in records
-                for bench in self.rows
-                if isinstance(bench, CustomBenchmark)
-                and bench.benchmark_id == link.benchmark_id
-            ]
-        records = [
-            record for record in records if matches(record, statement.whereclause)
-        ]
-        for order in reversed(statement._order_by_clauses):
-            modifier = getattr(order, "modifier", None)
-            field = order.element if modifier is not None else order
-            assert modifier in (
-                None,
-                operators.desc_op,
-                operators.asc_op,
-                operators.nulls_first_op,
-            )
-            records.sort(
-                key=lambda record: (
-                    getattr(record[0], field.key) is None
-                    if modifier is not operators.nulls_first_op
-                    else getattr(record[0], field.key) is not None,
-                    getattr(record[0], field.key),
-                ),
-                reverse=modifier is operators.desc_op,
-            )
-        if statement._limit_clause is not None:
-            records = records[: statement._limit_clause.value]
-        return [
-            record[0]
-            if column["expr"] is model
-            else getattr(record[0], column["expr"].key)
-            for record in records
-        ]
+        """The one entity or column the statement selects from each row."""
+        return [value for (value,) in selected_rows(statement, self.rows)]
 
     async def scalars(self, statement):
         """Return all selected values."""

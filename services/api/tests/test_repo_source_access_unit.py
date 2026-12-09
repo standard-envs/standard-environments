@@ -1,6 +1,5 @@
 """Repository source authorization and reads without network or database access."""
 
-import operator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call
@@ -8,9 +7,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from selected_reads_support import passes
-from sqlalchemy.sql import visitors
-from sqlalchemy.sql.functions import now
+from selected_reads_support import passes, selected_rows
 
 from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
 from ge_api.services import repo_sources as service
@@ -102,31 +99,6 @@ def grant_row(*, user="alice", installation=11, age=timedelta(minutes=30), repos
     )
 
 
-def matches(row, statement):
-    """Evaluate the actual filter with PostgreSQL now() fixed to the test clock."""
-
-    def freeze_clock(node):
-        """Evaluate clock arithmetic and lower() for the ORM evaluator."""
-        if (
-            isinstance(node, sa.sql.elements.BinaryExpression)
-            and isinstance(node.left, now)
-            and node.operator in (operator.add, operator.sub)
-        ):
-            return sa.literal(node.operator(MOMENT, node.right.value))
-        if isinstance(node, sa.sql.functions.Function) and node.name.lower() == "lower":
-            (arg,) = node.clauses
-            value = (
-                arg.value
-                if isinstance(arg, sa.sql.elements.BindParameter)
-                else getattr(row, arg.key)
-            )
-            return sa.literal(value.lower())
-        return sa.literal(MOMENT) if isinstance(node, now) else None
-
-    statement = visitors.replacement_traverse(statement, {}, freeze_clock)
-    return passes(row, statement)
-
-
 class Rows:
     """Transient table values filtered by each supplied SQLAlchemy statement."""
 
@@ -138,21 +110,9 @@ class Rows:
         self.flush = AsyncMock()
 
     def selected(self, statement):
-        """Use the queried entity and filters to choose only matching values."""
-        entity = statement.column_descriptions[0]["entity"]
-        rows = {
-            GithubInstallationGrant: self.grants,
-            RepoSource: self.sources,
-            RepoBenchmark: self.links,
-        }[entity]
-        found = [row for row in rows if matches(row, statement)]
-        for clause in reversed(statement._order_by_clauses):
-            column = getattr(clause, "element", clause)
-            found.sort(
-                key=lambda row: getattr(row, column.key),
-                reverse=getattr(clause, "modifier", None) is sa.sql.operators.desc_op,
-            )
-        return found
+        """The rows the statement selects, with now() fixed to the test clock."""
+        stored = [*self.grants, *self.sources, *self.links]
+        return selected_rows(statement, stored, now=MOMENT)
 
     async def scalar(self, statement):
         """Select one value or apply the source upsert and its returning column."""
@@ -195,39 +155,25 @@ class Rows:
             assert len(statement._returning) == 1
             return getattr(existing, statement._returning[0].key)
         found = self.selected(statement)
-        if not found:
-            return None
-        column = statement.column_descriptions[0]
-        return (
-            found[0]
-            if column["expr"] is column["entity"]
-            else getattr(found[0], column["name"])
-        )
+        return found[0][0] if found else None
 
     async def scalars(self, statement):
         """Return all matching entities for a source list."""
         self.statements.append(statement)
-        return self.selected(statement)
+        return [row[0] for row in self.selected(statement)]
 
     async def execute(self, statement):
         """Answer projected selects or update links passing the filter."""
         self.statements.append(statement)
         if isinstance(statement, sa.sql.dml.Update):
             assert statement.entity_description["entity"] is RepoBenchmark
-            found = [row for row in self.links if matches(row, statement)]
+            found = [row for row in self.links if passes(row, statement, now=MOMENT)]
             for row in found:
                 for column, value in statement._values.items():
                     setattr(row, column.key, value.value)
             return SimpleNamespace(rowcount=len(found))
         selected = self.selected(statement)
-        names = [description["name"] for description in statement.column_descriptions]
-        return SimpleNamespace(
-            first=lambda: (
-                tuple(getattr(selected[0], name) for name in names)
-                if selected
-                else None
-            )
-        )
+        return SimpleNamespace(first=lambda: selected[0] if selected else None)
 
     async def get(self, entity, key, **kwargs):
         """Lookup the requested entity by its primary key."""
