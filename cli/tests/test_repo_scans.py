@@ -13,6 +13,7 @@ from scripts.repo_scans import (
     declared_scans,
     patterns,
     scan_matches,
+    scanned_blobs,
     scanned_files,
     scans_undeclared,
     walked_files,
@@ -94,6 +95,11 @@ def _module(source: str) -> ast.Module:
             ({"json": "p.json", "key": "required"},),
         ),
         ('SCANS = {"flow": {"json": "p.json"}}\n', None),
+        # An empty literal selects nothing, so it is outside the grammar.
+        ("SCANS = ()\n", None),
+        ("SCANS = {}\n", None),
+        ('SCANS = {"a": ()}\n', None),
+        ("SCANS = 1\n", None),
         # Not a literal, a list, or not top level: undeclared.
         ("SCANS = tuple(ROOTS)\n", None),
         ('SCANS = ["a"]\n', None),
@@ -121,6 +127,9 @@ def test_declared_scans_reads_only_a_top_level_literal(source, groups) -> None:
         "ROOT = Path(__file__).parents[1]\n"
         "def names(root):\n    return list(root.rglob('*'))\n"
         "def test():\n    names(ROOT)\n",
+        # An empty `SCANS` declares nothing, so its listing is still flagged.
+        "SCANS = ()\nREPO = Path(__file__).parents[2]\n"
+        "files = scanned_blobs(REPO, SCANS)\n",
         # A non-literal `SCANS` still counts as a scan through the helper.
         "SCANS = tuple(ROOTS)\nREPO = Path(__file__).parents[2]\n"
         "files = scanned_files(REPO, SCANS, untracked=True)\n",
@@ -196,6 +205,15 @@ def test_a_tracked_link_to_a_folder_is_listed(checkout: Path) -> None:
     expected = [checkout / "x/link"]
     assert scanned_files(checkout, ("x/*",), untracked=False) == expected
     assert walked_files(checkout, ("x/*",)) == expected
+
+
+def test_scanned_blobs_reads_modes_and_shas_from_the_index(checkout: Path) -> None:
+    """Tracked files on disk with Git's recorded mode and blob sha; no new file."""
+    (checkout / "a/kept.py").chmod(0o755)
+    _git(checkout, "add", "a/kept.py")
+    assert scanned_blobs(checkout, ("a/*.py",)) == {
+        checkout / "a/kept.py": ("100755", "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
+    }
 
 
 def test_scanned_files_raises_off_a_checkout_root(

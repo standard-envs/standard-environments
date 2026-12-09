@@ -464,7 +464,10 @@ selects the guard for every path, so the guard reports the fault. `scanned_files
 Git's tracked files (`untracked=True` adds unignored new ones) past any repository a hook
 exports, and raises when Git fails, when the folder is not a checkout's root, or on a
 missing source file or key or a value that is not a list of strings, never answering an
-empty list. A guard that builds its cases at import, where no process may start, uses
+empty list. `scanned_blobs` answers the same tracked files with the mode and blob sha Git's
+index records, as a tree read lists them, so `test_prompt_plugin_skill_layout.py` hashes no
+file. A literal `SCANS` that is empty is outside the grammar, so its guard falls to the
+fallback below. A guard that builds its cases at import, where no process may start, uses
 `walked_files` (`test_member_lock_writers.py`, `test_migration_dml_guard.py`): it walks
 only each pattern's literal folder, raises on a pattern with none, and is checked to list
 what Git lists for both. A test that lists files above its own folder with no literal

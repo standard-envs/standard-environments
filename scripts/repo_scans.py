@@ -1,26 +1,5 @@
-"""What a repository-scanning guard reads, stated once as its `SCANS` literal.
-
-A guard lists files only through `scanned_files(REPO, SCANS, untracked=...)`, or
-`walked_files` for cases built at import, where no process may start; the pre-push
-selector reads the same literal and matches a changed path with the same
-`scan_matches`, so the two cannot disagree. Stdlib only: the hook runs the selector
-on a bare interpreter.
-
-Grammar:
-
-- `SCANS` is one module-level literal: a tuple of patterns, or a dict of named
-  tuples a guard scans separately (`SCANS["locks"]`); the selector takes their
-  union, matching each tuple on its own.
-- A pattern is a repo-relative POSIX path anchored at the root, split on `/`.
-- Each segment matches as `fnmatch.fnmatchcase` (`*`, `?`, `[seq]`, `[!seq]`),
-  case-sensitive, and never crosses `/`.
-- `**` as a whole segment spans zero or more segments at the start or middle, and
-  one or more at the end: `docs/**` holds `docs/a` and `docs/a/b`, never `docs`.
-- `!pattern` excludes; the last pattern matching a path decides, as in gitignore.
-- A group may instead name a repo JSON file and a top-level key holding a list of
-  such patterns (`{"json": "okf/coverage-policy.json", "key": "required"}`), so a
-  guard reading those globs states them once; the selector also matches the file.
-"""
+"""The `SCANS` literal a repository-scanning guard declares, its one matcher and the
+helpers listing what it selects; `okf/runbooks/pre-push-reviews.md` has the grammar."""
 
 from __future__ import annotations
 
@@ -89,15 +68,21 @@ def _git(repo: Path, *args: str) -> bytes:
     ).stdout
 
 
+def _check_root(repo: Path) -> None:
+    """Raise unless *repo* is a Git checkout's root, so a listing below or outside one
+    never answers part of the repository, or none of it."""
+    top = Path(os.fsdecode(_git(repo, "rev-parse", "--show-toplevel").strip()))
+    if top.resolve() != repo.resolve():
+        raise RuntimeError(f"{repo} is not a Git checkout's root (that is {top})")
+
+
 def scanned_files(
     repo: Path, scans: Sequence[str] | Mapping[str, str], *, untracked: bool
 ) -> list[Path]:
     """The entries Git lists at checkout root *repo* that are on disk (a link too) and
     *scans* select, sorted; *untracked* adds unignored ones. Raises when Git cannot."""
     selected = patterns(repo, scans)
-    top = Path(os.fsdecode(_git(repo, "rev-parse", "--show-toplevel").strip()))
-    if top.resolve() != repo.resolve():
-        raise RuntimeError(f"{repo} is not a Git checkout's root (that is {top})")
+    _check_root(repo)
     others = ("--others", "--exclude-standard") if untracked else ()
     listed = _git(repo, "ls-files", "-z", "--cached", *others).split(b"\0")
     return sorted(
@@ -109,9 +94,25 @@ def scanned_files(
     )
 
 
+def scanned_blobs(
+    repo: Path, scans: Sequence[str] | Mapping[str, str]
+) -> dict[Path, tuple[str, str]]:
+    """`scanned_files`' tracked entries, each with the mode and blob sha Git's index
+    records, as a tree read lists them, so no file's bytes are read or hashed."""
+    selected = patterns(repo, scans)
+    _check_root(repo)
+    found: dict[Path, tuple[str, str]] = {}
+    for record in _git(repo, "ls-files", "-z", "--stage").split(b"\0"):
+        head, _, name = os.fsdecode(record).partition("\t")
+        if name and scan_matches(selected, name) and os.path.lexists(repo / name):
+            mode, sha, _ = head.split(" ")
+            found[repo / name] = (mode, sha)
+    return dict(sorted(found.items()))
+
+
 def walked_files(repo: Path, scans: Sequence[str]) -> list[Path]:
-    """`scanned_files`' answer with no process, for a case list pytest builds at import:
-    the files under each positive pattern's literal folder that *scans* select."""
+    """The files under each positive pattern's literal folder that *scans* select, for
+    cases built at import, with no process; unlike `scanned_files`, it keeps ignored."""
     found: set[Path] = set()
     for pattern in scans:
         if pattern.startswith("!"):
@@ -136,7 +137,9 @@ def _is_group(value: object) -> bool:
     if isinstance(value, dict):
         strings = all(isinstance(item, str) for item in value.values())
         return value.keys() == JSON_SOURCE and strings
-    return isinstance(value, tuple) and all(isinstance(item, str) for item in value)
+    if not isinstance(value, tuple) or not value:
+        return False
+    return all(isinstance(item, str) for item in value)
 
 
 def declared_scans(
@@ -163,7 +166,7 @@ def declared_scans(
         return None
     named = isinstance(scans, dict) and scans.keys() != JSON_SOURCE
     groups = tuple(scans.values()) if named else (scans,)
-    return groups if all(_is_group(group) for group in groups) else None
+    return groups if groups and all(_is_group(group) for group in groups) else None
 
 
 def _assigned(module: ast.Module) -> dict[str, list[ast.expr]]:
@@ -267,12 +270,13 @@ def _rooted(node: ast.expr, values: dict[str, list[ast.expr]], seen: set[str]) -
 
 
 def _scan_root(call: ast.Call) -> ast.expr | None:
-    """The folder *call* lists, when it is a folder scan or `scanned_files`."""
+    """The folder *call* lists, when it is a folder scan or a listing helper."""
     func = call.func
     name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
     owner = func.value if isinstance(func, ast.Attribute) else None
     library = owner.id if isinstance(owner, ast.Name) else ""
-    if name == "scanned_files" or name in SCAN_FUNCTIONS.get(library, ()):
+    helper = name in {"scanned_files", "scanned_blobs"}
+    if helper or name in SCAN_FUNCTIONS.get(library, ()):
         return call.args[0] if call.args else None
     return owner if name in SCAN_METHODS else None
 

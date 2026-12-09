@@ -9,6 +9,9 @@ from typing import Any
 from scripts.repo_scans import scanned_files
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+#: Review finding invalid: the scope test checks the `SCANS` exclusions against this
+#: set, so deriving either from the other would pass by construction, and `SCANS`
+#: stays a literal because the selector reads it without running this module.
 UNOWNED_DIRS = {
     ".agents",
     ".backup",

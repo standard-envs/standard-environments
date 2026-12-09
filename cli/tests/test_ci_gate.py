@@ -411,9 +411,8 @@ def test_shared_python_configuration_selects_its_readers_but_not_web():
 
 
 def test_a_plugin_test_selects_its_own_plugin_suite_without_going_full():
-    """A plugin's tests are a planned surface, so changing one runs that plugin's
-    suite and the guards whose `SCANS` read it (test basenames in cli, the plugin
-    skill layout in the API) instead of failing over to every suite."""
+    """A plugin test runs its plugin's suite and the guards whose `SCANS` read it (test
+    basenames, plugin skill layout) instead of failing over to every suite."""
     selected = plan(["packages/plugins/alert-triage/tests/test_app_slack.py"])
     assert selected["mode"] == "touched PR surfaces"
     assert selected["unmapped"] == []

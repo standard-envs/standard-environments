@@ -1516,6 +1516,9 @@ def _repo_scanners(tree: str) -> tuple[dict[str, list[Any]], list[str]]:
         try:
             files, _ = surface_map.read_facts(root, surface_map.cache_path(root))
         except subprocess.CalledProcessError:
+            # Review finding invalid: an unreadable map selects no `SCANS` guard, as
+            # `pick` and this file's other Git readers fall back to empty; raising would
+            # add a refusal (Code 14), and a source change already stops as unmapped.
             files = {}
     tests = {
         test: facts

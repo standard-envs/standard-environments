@@ -3,8 +3,6 @@ this repository's own tree and manifests."""
 
 from __future__ import annotations
 
-import hashlib
-import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,7 +20,7 @@ from ge_api.services.skill_refinement_targets import editable_overlay_path
 from ge_core.github_app import GithubFileMissing, TreeEntry
 from ge_core.repo_manifest import parse_manifest
 from ge_core.run_plugins import copy_skill, load_plugins, parse_skill_manifest
-from scripts.repo_scans import scanned_files
+from scripts.repo_scans import scanned_blobs
 
 ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = ROOT / "packages" / "plugins"
@@ -32,16 +30,13 @@ SCANS = ("packages/plugins/**",)
 
 
 def _tree() -> list[TreeEntry]:
-    """The tracked files and their folders, as a recursive tree read lists them; a
-    blob's sha is Git's hash of its bytes, the key `_Blobs` reads it back by."""
+    """The tracked files and their folders, as a recursive tree read lists them, with
+    the mode and blob sha Git's index records, the key `_Blobs` reads it back by."""
     entries: list[TreeEntry] = []
     folders: set[str] = set()
-    for file in scanned_files(ROOT, SCANS, untracked=False):
+    for file, (mode, sha) in scanned_blobs(ROOT, SCANS).items():
         path = file.relative_to(ROOT).as_posix()
-        data = file.read_bytes()
-        sha = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-        mode = "100755" if os.access(file, os.X_OK) else "100644"
-        entries.append(TreeEntry(path, mode, "blob", sha, len(data)))
+        entries.append(TreeEntry(path, mode, "blob", sha, file.stat().st_size))
         parts = path.split("/")
         folders.update("/".join(parts[:i]) for i in range(1, len(parts)))
     entries += [TreeEntry(f, "040000", "tree", "0" * 40, 0) for f in sorted(folders)]
@@ -68,6 +63,20 @@ def _baked(plugin: str, tmp_path: Path) -> dict[str, bytes]:
         for p in folder.rglob("*")
         if p.is_file()
     }
+
+
+def test_the_tree_reads_no_file_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tree takes each blob's sha from Git's index, as a tree read does, so no
+    plugin file (430 MB of eval data among them) is read to hash it."""
+
+    def refuse(path: Path) -> bytes:
+        """Fail the read the tree must not make."""
+        raise AssertionError(f"read {path}")
+
+    monkeypatch.setattr(Path, "read_bytes", refuse)
+    entries = {entry.path: entry for entry in _tree()}
+    manifest = entries[f"{RUN_ANALYSIS}/plugin.toml"]
+    assert (manifest.mode, manifest.kind, len(manifest.sha)) == ("100644", "blob", 40)
 
 
 def test_the_prompts_overlay_equals_the_baked_skill(tmp_path: Path) -> None:
