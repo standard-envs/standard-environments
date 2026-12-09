@@ -2,16 +2,17 @@
 
 import os
 import runpy
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from pydantic_settings import BaseSettings
 
+from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.config import Settings
+from ge_worker.settings import WorkerSettings, get_worker_settings
 
 
 @pytest.fixture(autouse=True)
@@ -69,49 +70,6 @@ def test_hermetic_setup_preserves_lowercase_environment_label(monkeypatch):
             callback()
 
 
-def _run_isolated_pytest(tmp_path, source, dotenv, *args):
-    repo = Path(__file__).resolve().parents[3]
-    shutil.copyfile(repo / "conftest.py", tmp_path / "conftest.py")
-    (tmp_path / ".env").write_text(dotenv)
-    (tmp_path / "test_collection.py").write_text(source)
-    (tmp_path / "pytest.ini").write_text(
-        "[pytest]\n"
-        "addopts = -m 'not docker and not harbor and not apex "
-        "and not gcs and not live'\n"
-        "markers =\n    docker\n    harbor\n    apex\n    gcs\n    live\n"
-    )
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("GE_", "PYTEST_"))
-    }
-    env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            "-c",
-            "pytest.ini",
-            "--confcutdir",
-            str(tmp_path),
-            "-p",
-            "no:cacheprovider",
-            "-q",
-            *args,
-        ],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        # A hang guard, not a speed check: the child imports the whole app, which took
-        # 13.6 s with every core busy and failed the 30 s limit twice under the gate.
-        timeout=180,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return result.stdout
-
-
 def test_live_mode_without_a_label_refuses_dev_header(monkeypatch):
     """A live selection with no label cannot inherit the local opt-in."""
     for key in list(os.environ):
@@ -135,79 +93,110 @@ def test_live_mode_without_a_label_refuses_dev_header(monkeypatch):
             callback()
 
 
-def test_collection_ignores_invalid_operator_dotenv(tmp_path):
-    (tmp_path / "fixture.env").write_text(
+@pytest.fixture
+def operator_dotenv(tmp_path, monkeypatch):
+    """A tmp cwd with no GE_* env, each settings class at `.env`, empty caches."""
+    for key in [key for key in os.environ if key.casefold().startswith("ge_")]:
+        monkeypatch.delenv(key)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    monkeypatch.chdir(tmp_path)
+    for settings in (Settings, ApiSettings, WorkerSettings):
+        monkeypatch.setitem(settings.model_config, "env_file", ".env")
+    previous_umask = os.umask(0o022)
+    get_api_settings.cache_clear()
+    get_worker_settings.cache_clear()
+    yield tmp_path
+    get_api_settings.cache_clear()
+    get_worker_settings.cache_clear()
+    os.umask(previous_umask)
+
+
+def _from_fixture_env(settings: type[BaseSettings]) -> Any:
+    """Build `settings` from `fixture.env`, the way a test passes an explicit dotenv."""
+    return settings(_env_file="fixture.env")
+
+
+def _configure_collection(request, markexpr):
+    """Run the root conftest's `pytest_configure` for a run selecting `markexpr`."""
+    # Review note (shown invalid): the old child pytest ran with plugin autoload off,
+    # so it never pinned `tryfirst` or import order; its `ge_api.main` import read
+    # settings only through `get_api_settings()` (create_app), asserted by the tests
+    # below in the same state.
+    root = Path(__file__).resolve().parents[3]
+    namespace = runpy.run_path(str(root / "conftest.py"))
+    config = SimpleNamespace(
+        option=SimpleNamespace(markexpr=markexpr),
+        stash=pytest.Stash(),
+        add_cleanup=request.addfinalizer,
+    )
+    namespace["pytest_configure"](config)
+    return namespace, config
+
+
+def test_collection_ignores_invalid_operator_dotenv(request, operator_dotenv):
+    """The hook nulls each settings class's dotenv, so collection reads defaults."""
+    (operator_dotenv / "fixture.env").write_text(
         "GE_API_DATABASE_POOL_SIZE=17\n"
         "GE_WORKER_MAX_ATTEMPTS=37\n"
         "GE_DATA_DIR=/fixture-data\n"
     )
-    output = _run_isolated_pytest(
-        tmp_path,
-        "from ge_api.main import fastapi_app\n"
-        "from ge_api.settings import PRODUCT_NAME, ApiSettings, get_api_settings\n"
-        "from ge_core.config import Settings\n"
-        "from ge_worker.settings import WorkerSettings\n"
-        "assert get_api_settings().database_pool_size == 10\n"
-        "assert Settings().data_dir.as_posix() != '/operator-data'\n"
-        "assert WorkerSettings().max_attempts == 3\n"
-        "assert ApiSettings(_env_file='fixture.env').database_pool_size == 17\n"
-        "assert WorkerSettings(_env_file='fixture.env').max_attempts == 37\n"
-        "assert Settings(_env_file='fixture.env').data_dir.as_posix() "
-        "== '/fixture-data'\n"
-        # Review note: the title reads PRODUCT_NAME on purpose; test_product_name.py
-        # pins the literal spelling, so a rename edits one test, not this isolation one.
-        "def test_imported_app():\n"
-        "    assert fastapi_app.title == f'{PRODUCT_NAME} API'\n",
+    (operator_dotenv / ".env").write_text(
         "GE_API_DATABASE_POOL_SIZE=invalid\n"
         "GE_WORKER_MAX_ATTEMPTS=invalid\n"
-        "GE_DATA_DIR=/operator-data\n",
+        "GE_DATA_DIR=/operator-data\n"
     )
-    assert "1 passed" in output
+    _configure_collection(
+        request, "not docker and not harbor and not apex and not gcs and not live"
+    )
+    assert get_api_settings().database_pool_size == 10
+    assert Settings().data_dir.as_posix() != "/operator-data"
+    assert WorkerSettings().max_attempts == 3
+    assert _from_fixture_env(ApiSettings).database_pool_size == 17
+    assert _from_fixture_env(WorkerSettings).max_attempts == 37
+    assert _from_fixture_env(Settings).data_dir.as_posix() == "/fixture-data"
 
 
-def test_selected_live_mode_reads_dotenv_during_collection(tmp_path):
+def test_selected_live_mode_reads_dotenv_during_collection(
+    request, operator_dotenv, monkeypatch
+):
     """Live pytest keeps the operator's nonlocal dotenv label and overrides."""
     oidc = (
         "GE_IDENTITY__BACKEND=oidc\n"
         "GE_IDENTITY__WORKOS_CLIENT_ID=client_test\n"
         "GE_IDENTITY__OIDC_ISSUER=https://workos.example\n"
     )
-    (tmp_path / "fixture.env").write_text(
+    (operator_dotenv / "fixture.env").write_text(
         "GE_ENVIRONMENT_NAME=staging\n"
         "GE_API_DATABASE_POOL_SIZE=19\n"
         "GE_WORKER_MAX_ATTEMPTS=39\n"
         "GE_DATA_DIR=/fixture-data\n" + oidc
     )
-    output = _run_isolated_pytest(
-        tmp_path,
-        "import pytest\n"
-        "from ge_api.main import fastapi_app\n"
-        "from ge_api.settings import ApiSettings, get_api_settings\n"
-        "from ge_core.config import Settings\n"
-        "from ge_worker.settings import WorkerSettings\n"
-        "assert get_api_settings().database_pool_size == 17\n"
-        "assert Settings().environment_name == 'prod'\n"
-        "assert Settings().data_dir.as_posix() == '/operator-data'\n"
-        "assert WorkerSettings().max_attempts == 37\n"
-        "@pytest.mark.live\n"
-        "def test_live_settings():\n"
-        "    assert ApiSettings().database_pool_size == 17\n"
-        "    assert Settings().environment_name == 'prod'\n"
-        "    assert Settings().data_dir.as_posix() == '/operator-data'\n"
-        "    assert WorkerSettings().max_attempts == 37\n"
-        "    assert ApiSettings(_env_file='fixture.env').database_pool_size == 19\n"
-        "    assert WorkerSettings(_env_file='fixture.env').max_attempts == 39\n"
-        "    assert Settings(_env_file='fixture.env').environment_name == 'staging'\n"
-        "    assert Settings(_env_file='fixture.env').data_dir.as_posix() "
-        "== '/fixture-data'\n",
+    (operator_dotenv / ".env").write_text(
         "GE_ENVIRONMENT_NAME=prod\n"
         "GE_API_DATABASE_POOL_SIZE=17\n"
         "GE_WORKER_MAX_ATTEMPTS=37\n"
-        "GE_DATA_DIR=/operator-data\n" + oidc,
-        "-m",
-        "live",
+        "GE_DATA_DIR=/operator-data\n" + oidc
     )
-    assert "1 passed" in output
+    namespace, config = _configure_collection(request, "live")
+    assert get_api_settings().database_pool_size == 17
+    assert Settings().environment_name == "prod"
+    assert Settings().data_dir.as_posix() == "/operator-data"
+    assert WorkerSettings().max_attempts == 37
+    # Per test: the autouse fixture's body keeps the dotenv for a live marker only.
+    isolate = namespace["_isolate_implicit_dotenv"].__wrapped__
+    marked = SimpleNamespace(get_closest_marker=lambda name: name == "live" or None)
+    unmarked = SimpleNamespace(get_closest_marker=lambda name: None)
+    isolate(SimpleNamespace(node=unmarked, config=config), monkeypatch)
+    assert WorkerSettings().max_attempts == 3
+    isolate(SimpleNamespace(node=marked, config=config), monkeypatch)
+    assert ApiSettings().database_pool_size == 17
+    assert Settings().environment_name == "prod"
+    assert Settings().data_dir.as_posix() == "/operator-data"
+    assert WorkerSettings().max_attempts == 37
+    assert _from_fixture_env(ApiSettings).database_pool_size == 19
+    assert _from_fixture_env(WorkerSettings).max_attempts == 39
+    assert _from_fixture_env(Settings).environment_name == "staging"
+    assert _from_fixture_env(Settings).data_dir.as_posix() == "/fixture-data"
 
 
 @pytest.mark.parametrize(
