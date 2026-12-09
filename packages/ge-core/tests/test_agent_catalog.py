@@ -97,6 +97,9 @@ def _catalog_hook(monkeypatch):
     return module.CustomBuildHook
 
 
+# Review (2026-12-09), shown invalid: no sdist build runs here (it cost 2 s, STA-658
+# ruling). These pin our hook and its registration; pyproject sets no sdist
+# include or exclude, and hatchling's `force_include` is its own tested behavior.
 @pytest.mark.parametrize(
     ("target", "destination"),
     [

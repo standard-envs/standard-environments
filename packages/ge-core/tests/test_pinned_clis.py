@@ -955,9 +955,11 @@ def test_pinned_aliases_resolve_to_their_commands_and_listing_rows() -> None:
 
 
 def test_importing_the_pinned_rows_does_not_import_model_listing() -> None:
-    """A fresh interpreter loads the pinned rows without importing `cli_listing`."""
+    """A fresh interpreter resolves aliases without ever importing `cli_listing`."""
     probe = (
-        "import sys; import ge_core.pinned_clis; "
+        "import sys; from ge_core.pinned_clis import pinned_cli, plugin_harnesses; "
+        "assert pinned_cli('antigravity-cli') is pinned_cli('agy') is not None; "
+        "assert pinned_cli('unknown-cli') is None and plugin_harnesses(); "
         "assert 'ge_core.cli_listing' not in sys.modules"
     )
     result = subprocess.run(

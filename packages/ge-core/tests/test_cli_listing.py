@@ -249,6 +249,9 @@ class _FakeProcess:
         return self.returncode
 
 
+# Review (2026-12-09), shown invalid: a real group still dies on a timeout, pinned by
+# test_a_chatty_run_past_the_timeout_is_killed_and_reaped (a real `sleep` child, both
+# pids checked); this test pins the listing's mapping to PROVIDER_TIMEOUT.
 async def test_a_run_past_the_timeout_kills_its_process_group(
     tmp_path, monkeypatch
 ) -> None:

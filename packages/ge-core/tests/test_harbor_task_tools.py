@@ -204,6 +204,9 @@ class TimeoutEnvironment:
         return [part[2] for part in parts if part[0] == "python3" and len(part) > 2]
 
 
+# Review (2026-12-09), shown invalid: the helper's stop on a timeout is pinned in
+# test_mcp_stdio_startup, and a `close` reaching a real helper that stops its server in
+# test_tool_session_keeps_state_and_cleans_up; this test pins the client's half.
 async def test_timeout_does_not_replay_and_stops_server():
     """A timed-out call raises once and is never re-sent; the exit closes the server."""
     environment = TimeoutEnvironment()

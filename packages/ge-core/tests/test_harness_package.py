@@ -556,7 +556,7 @@ def test_many_nested_directory_headers_preserve_source_tree(monkeypatch, reposit
     from ge_core import harness_package
     from ge_core.harness_package import unpack_repository
 
-    # Three files at the file cap, 600 directory headers past it: the same ratio.
+    # Directory headers do not count against the file cap: 3 files, 600 headers.
     monkeypatch.setattr(harness_package, "MAX_FILES", 3)
     files = {f"tree{i}/" + "d/" * 200 + "source.py": b"x" for i in range(3)}
     assert unpack(pack(files)) == files
