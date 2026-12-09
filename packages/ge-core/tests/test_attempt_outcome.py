@@ -2713,3 +2713,274 @@ def test_an_agent_exit_is_not_named_as_the_graders_exception() -> None:
         printed.message
         == "grader did not score; its last output: ../tests/test_outputs.py ."
     )
+
+
+def test_team_checkout_failure_classifies_failed_pre_verifier_ledger(
+    tmp_path: Path,
+) -> None:
+    """Failed team repo checkout before grading is a verifier error, not 0.0."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFY_CHECKOUT_FAILED,
+        classify_team_checkout_failure,
+        collect_team_checkout_failure,
+    )
+
+    err = (
+        "RuntimeError: export: checkout of main into /app failed with exit 1; "
+        "stdout: (empty); stderr: RuntimeError: git archive failed: fatal: bad object"
+    )
+    (tmp_path / "sandbox-ledger.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "ts": "2026-12-09T16:35:00+00:00",
+                        "event": "verify_checkout_failed",
+                        "when": "before_verifier",
+                        "error": err,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": "2026-12-09T16:35:10+00:00",
+                        "event": "verifier_without_checkout",
+                        "workdir": "/app",
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+
+    reason = collect_team_checkout_failure(tmp_path)
+    assert reason == err
+    failure = classify_team_checkout_failure(reason)
+    assert failure is not None
+    assert (failure.phase, failure.code, failure.message, failure.retryable) == (
+        "verifier",
+        VERIFY_CHECKOUT_FAILED,
+        err,
+        True,
+    )
+
+
+def test_team_checkout_failure_pins_upstream_mark_graded_error_text(
+    tmp_path: Path,
+) -> None:
+    """Pin upstream's exact `finish_final_mark` missing-checkout error text."""
+    from ge_core.harbor.attempt_outcome import (
+        VERIFY_CHECKOUT_FAILED,
+        classify_team_checkout_failure,
+        collect_team_checkout_failure,
+    )
+
+    # Exact string emitted by multi_agent_harness/harbor/environment.py:1049-1051.
+    upstream_error = (
+        "the final verifier ran without main checked out into the workdir "
+        "(no verify_checkout); its reward is not main's"
+    )
+    (tmp_path / "sandbox-ledger.jsonl").write_text(
+        json.dumps(
+            {
+                "ts": "2026-12-09T16:35:12+00:00",
+                "event": "mark_graded",
+                "mark": "final",
+                "status": "failed",
+                "reward": None,
+                "verifier_reward": 0.0,
+                "error": upstream_error,
+            }
+        )
+        + "\n"
+    )
+
+    reason = collect_team_checkout_failure(tmp_path)
+    assert reason == upstream_error
+    failure = classify_team_checkout_failure(reason)
+    assert failure is not None
+    assert failure.code == VERIFY_CHECKOUT_FAILED
+    assert failure.message == upstream_error
+
+    # An unrelated failed final mark (e.g. missing reward) is not a checkout failure.
+    (tmp_path / "sandbox-ledger.jsonl").write_text(
+        json.dumps(
+            {
+                "ts": "2026-12-09T16:35:12+00:00",
+                "event": "mark_graded",
+                "mark": "final",
+                "status": "failed",
+                "reward": None,
+                "error": "the final verifier left no reward",
+            }
+        )
+        + "\n"
+    )
+    assert collect_team_checkout_failure(tmp_path) is None
+
+
+def test_team_checkout_failure_clears_after_checkout_and_handles_edge_files(
+    tmp_path: Path,
+) -> None:
+    """A later checkout clears failure; absent or symlinked ledgers return None."""
+    from ge_core.harbor.attempt_outcome import (
+        classify_team_checkout_failure,
+        collect_team_checkout_failure,
+    )
+
+    assert collect_team_checkout_failure(tmp_path) is None
+    assert classify_team_checkout_failure(None) is None
+    assert classify_team_checkout_failure("   ") is None
+
+    # Real upstream verify_checkout shape (`workdir.py:165`, captured from live trial).
+    ledger = tmp_path / "sandbox-ledger.jsonl"
+    ledger.write_text(
+        "\n".join(
+            [
+                "{not-json",
+                json.dumps(
+                    {
+                        "ts": "2026-12-09T16:35:00+00:00",
+                        "event": "verify_checkout_failed",
+                        "when": "before_verifier",
+                        "error": "transient error",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": "2026-12-09T16:35:15.290465+00:00",
+                        "verify_checkout": {
+                            "workdir": "/app",
+                            "commit": "a8901b8594fc3e3d07f9439d2590778fb5895037",
+                            "aside": (
+                                "/var/lib/multi-agent-harness/"
+                                "workdir-aside/20261209T163514"
+                            ),
+                        },
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    assert collect_team_checkout_failure(tmp_path) is None
+
+    # verify_checkout_late also clears an earlier checkout failure.
+    ledger.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "ts": "2026-12-09T16:35:00+00:00",
+                        "event": "verify_checkout_failed",
+                        "when": "before_verifier",
+                        "error": "transient error",
+                    }
+                ),
+                json.dumps(
+                    {
+                        "ts": "2026-12-09T16:35:05+00:00",
+                        "event": "verify_checkout_late",
+                        "commit": "abc123",
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+    assert collect_team_checkout_failure(tmp_path) is None
+
+    # A failure event carrying a verify_checkout field must not clear itself.
+    ledger.write_text(
+        json.dumps(
+            {
+                "ts": "2026-12-09T16:35:00+00:00",
+                "event": "verify_checkout_failed",
+                "when": "before_verifier",
+                "verify_checkout": False,
+                "error": "checkout failed",
+            }
+        )
+        + "\n"
+    )
+    assert collect_team_checkout_failure(tmp_path) == "checkout failed"
+
+    # verifier_without_checkout alone yields a descriptive fallback message.
+    ledger.write_text(
+        "{bad json line\n"
+        + json.dumps(
+            {
+                "ts": "2026-12-09T16:35:10+00:00",
+                "event": "verifier_without_checkout",
+                "workdir": "/app",
+            }
+        )
+        + "\n"
+    )
+    assert collect_team_checkout_failure(tmp_path) == (
+        "verifier ran without main checked out into /app"
+    )
+
+    # Symlinked ledger file is refused safely by open_confined_bytes.
+    outside = tmp_path / "outside.jsonl"
+    outside.write_text(ledger.read_text())
+    ledger.unlink()
+    ledger.symlink_to(outside)
+    assert collect_team_checkout_failure(tmp_path) is None
+
+
+def test_team_checkout_failure_returns_none_when_ledger_stat_raises_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable symlink or OSError during ledger stat returns None."""
+    from ge_core.harbor.attempt_outcome import collect_team_checkout_failure
+
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    target = locked / "sandbox-ledger.jsonl"
+    target.write_text('{"event": "verify_checkout_failed", "error": "boom"}\n')
+    trial_dir = tmp_path / "trial"
+    trial_dir.mkdir()
+    (trial_dir / "sandbox-ledger.jsonl").symlink_to(target)
+    locked.chmod(0)
+    try:
+        assert collect_team_checkout_failure(trial_dir) is None
+    finally:
+        locked.chmod(0o700)
+
+    def _raise_permission_error(self: Path) -> bool:
+        raise PermissionError("cannot stat ledger")
+
+    monkeypatch.setattr(Path, "is_file", _raise_permission_error)
+    assert collect_team_checkout_failure(trial_dir) is None
+
+
+def test_team_checkout_failure_streams_ledger_past_64_mib(tmp_path: Path) -> None:
+    """An over-64-MiB ledger still detects a trailing verify_checkout_failed row."""
+    from ge_core.harbor.attempt_outcome import (
+        _MAX_TRAJECTORY_BYTES,
+        collect_team_checkout_failure,
+    )
+
+    ledger = tmp_path / "sandbox-ledger.jsonl"
+    padding = json.dumps({"event": "heartbeat", "pad": "x" * (1024 * 1024)}) + "\n"
+    expected_error = "checkout of main into /app failed after large ledger"
+    failure_row = (
+        json.dumps(
+            {
+                "ts": "2026-12-09T18:00:00+00:00",
+                "event": "verify_checkout_failed",
+                "when": "before_verifier",
+                "error": expected_error,
+            }
+        )
+        + "\n"
+    )
+    try:
+        with ledger.open("w", encoding="utf-8") as handle:
+            for _ in range((_MAX_TRAJECTORY_BYTES // len(padding)) + 1):
+                handle.write(padding)
+            handle.write(failure_row)
+        assert ledger.stat().st_size > _MAX_TRAJECTORY_BYTES
+        assert collect_team_checkout_failure(tmp_path) == expected_error
+    finally:
+        ledger.unlink(missing_ok=True)

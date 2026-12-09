@@ -229,9 +229,11 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_refusal,
     classify_score_reason,
     classify_step_failures,
+    classify_team_checkout_failure,
     classify_verifier_phase,
     collect_agent_final_message,
     collect_agent_model_call_evidence,
+    collect_team_checkout_failure,
     collect_verifier_stdout,
     graded_agent_error,
     recorded_agent_failure,
@@ -477,6 +479,8 @@ class _TrialEvidence:
     harbor_commit: str | None = None
     #: Nothing scored and the agent run's artifact copy failed (`collection_lost`).
     collection_lost: bool = False
+    #: Team repo checkout failed before grading (`sandbox-ledger.jsonl`).
+    team_checkout_failure: str | None = None
 
     @property
     def allow_budget_zero(self) -> bool:
@@ -783,6 +787,11 @@ def _read_trial_results(
             and not has_any_rewards(payload)
             and collection_lost(*copy_source)
         )
+        team_checkout_failure = (
+            None
+            if cancelled
+            else collect_team_checkout_failure(agent_trial or result_path.parent)
+        )
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -822,6 +831,7 @@ def _read_trial_results(
                     agent_trial_name=agent_trial.name if agent_trial else None,
                     harbor_commit=harbor_commit,
                     collection_lost=lost,
+                    team_checkout_failure=team_checkout_failure,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -2332,6 +2342,7 @@ async def ingest_trial_result(
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
         or classify_grader_refusal(evidence.reward_details)
+        or classify_team_checkout_failure(evidence.team_checkout_failure)
         or classify_collection_lost(evidence.collection_lost)
         or classify_grader_attestation(
             evidence.reason,

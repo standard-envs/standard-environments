@@ -71,6 +71,13 @@ SOURCE_EVIDENCE_INVALID = "source_evidence_invalid"
 GRADER_EXCEPTION = "grader_exception"
 #: An agent phase whose trial records a failed artifact copy no grader can replay.
 ARTIFACT_COLLECTION_FAILED = "artifact_collection_failed"
+#: Team repo checkout failed before grading, so the verifier never saw team work.
+VERIFY_CHECKOUT_FAILED = "verify_checkout_failed"
+_TEAM_LEDGER_NAME = "sandbox-ledger.jsonl"
+_MARK_GRADED_NO_CHECKOUT = (
+    "the final verifier ran without main checked out into the workdir "
+    "(no verify_checkout)"
+)
 #: A verifier image build names its context: `tests:`, or `steps/<step>/tests:`.
 _TESTS_IMAGE = re.compile(r"(?:steps/[^/]+/)?tests:")
 #: The verifier's own verdict line when RewardKit could not grade.
@@ -865,6 +872,77 @@ def classify_grader_refusal(
                 message = bounded_message(" ".join(reason.split()))
                 return AttemptFailure("verifier", VERIFIER_NOT_SCORED, message, True)
     return None
+
+
+def collect_team_checkout_failure(trial_dir: TaskPath) -> str | None:
+    """Return bounded detail when `sandbox-ledger.jsonl` records a failed pre-verifier
+    checkout with no later checkout; absent, unreadable or clean ledgers return None."""
+    # Upstream `workdir.seed()` always seeds `refs/heads/main`, so an empty agent
+    # submission still passes `checkout_main` and scores 0.0; only checkout faults fail.
+    path = trial_dir / _TEAM_LEDGER_NAME
+    failure: str | None = None
+    try:
+        if not path.is_file():
+            return None
+        with open_confined_bytes(path, root=trial_dir) as handle:
+            for raw_line in handle:
+                text = raw_line.decode("utf-8", errors="replace").strip()
+                if not text:
+                    continue
+                try:
+                    row = json.loads(text)
+                except (json.JSONDecodeError, RecursionError, ValueError):
+                    continue
+                if not isinstance(row, Mapping):
+                    continue
+                event = row.get("event")
+                if event == "verify_checkout_late" or (
+                    event is None and isinstance(row.get("verify_checkout"), Mapping)
+                ):
+                    failure = None
+                elif event == "verify_checkout_failed":
+                    err = row.get("error")
+                    failure = (
+                        " ".join(err.split())
+                        if isinstance(err, str) and err.strip()
+                        else "team repository checkout failed before grading"
+                    )
+                elif event == "verifier_without_checkout" and failure is None:
+                    workdir = row.get("workdir")
+                    where = (
+                        f" into {workdir.strip()}"
+                        if isinstance(workdir, str) and workdir.strip()
+                        else ""
+                    )
+                    failure = f"verifier ran without main checked out{where}"
+                elif (
+                    event == "mark_graded"
+                    and row.get("status") == "failed"
+                    and failure is None
+                ):
+                    err = row.get("error")
+                    if isinstance(err, str) and _MARK_GRADED_NO_CHECKOUT in err:
+                        failure = " ".join(err.split())
+    except OSError:
+        # Review (PR 3817): optional companion readers return None on OSError so
+        # a symlink or unreadable file never fails an ordinary non-team trial.
+        return None
+    return bounded_message(failure) if failure else None
+
+
+def classify_team_checkout_failure(reason: str | None) -> AttemptFailure | None:
+    """A failed pre-verifier team checkout is a verifier error, not 0.0."""
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    # Review (PR 3817, automatic retry): by design, like verifier_not_scored.
+    # Checkout failures always keep a trial (after_trial is provider_unavailable
+    # only) and team runs grade in place, so Retry failed reruns them manually.
+    return AttemptFailure(
+        "verifier",
+        VERIFY_CHECKOUT_FAILED,
+        bounded_message(" ".join(reason.split())),
+        True,
+    )
 
 
 def _printed_lines(stdout: str | None) -> list[str]:

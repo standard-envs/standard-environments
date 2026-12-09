@@ -467,6 +467,13 @@ Since STA-170 P4 (2026-12-03) so does a run with no reward and no agent error wh
 copy failed, when no earlier check named a cause (`classify_collection_lost`, after
 `classify_grader_refusal`): import status is `failed` and grade admission refuses it as
 `artifact_collection_failed`, as live ingest does ("failed attempt (agent)" in run-outcome-classification.md).
+Since STA-571 PR 2b (2026-12-09) so does a multi-agent team run whose `sandbox-ledger.jsonl`
+records a failed pre-verifier checkout (`classify_team_checkout_failure`, right after
+`classify_grader_refusal`): import status is `failed` and grade admission refuses it as
+`verify_checkout_failed` rather than admitting a stale workdir's `0.0`, leaving cancelled trials unjudged.
+`collect_team_checkout_failure` streams `sandbox-ledger.jsonl` line by line without a reader
+byte cap; if the file cannot be read (including a stored tree's own `max_read` `FileTooLarge`
+refusal), it returns `None` and the trial follows the ordinary path, which can leave a stale `0.0` scored.
 Replaying that retained timeout evidence also repairs a formerly failed imported
 job when its completed grade passes these checks, clearing its stored error and
 failure fields. Cancelled imports keep their cancellation status, fields and

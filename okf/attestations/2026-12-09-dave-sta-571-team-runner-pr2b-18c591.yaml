@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:11.136448Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against attempt_outcome.py (VERIFY_CHECKOUT_FAILED, collect_team_checkout_failure, classify_team_checkout_failure), results.py, cli_run_artifacts.py, and cli_run_import.py; red-then-green unit and ingest tests pass. The rest of both notes was not re-read."
+  details: "STA-571 PR 2b (2026-12-09): failed pre-verifier team repo checkout in sandbox-ledger.jsonl classifies as verifier failure verify_checkout_failed across ingest (results.py), grade admission (cli_run_artifacts.py), and CLI import (cli_run_import.py), leaving cancelled trials unjudged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:11.136448Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against attempt_outcome.py (VERIFY_CHECKOUT_FAILED, collect_team_checkout_failure, classify_team_checkout_failure), results.py, cli_run_artifacts.py, and cli_run_import.py; red-then-green unit and ingest tests pass. The rest of both notes was not re-read."
+  details: "STA-571 PR 2b (2026-12-09): failed pre-verifier team repo checkout in sandbox-ledger.jsonl classifies as verifier failure verify_checkout_failed across ingest (results.py), grade admission (cli_run_artifacts.py), and CLI import (cli_run_import.py), leaving cancelled trials unjudged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:12.316874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched docs-authoring.md for read-a-trial and docs_seed; the note describes guide structure and navigation, not individual read-a-trial failure rows. Not re-read otherwise."
+  details: "Added verify_checkout_failed row to services/api/src/ge_api/docs_seed/read-a-trial.json."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:41.584674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched temporal-orchestration.md for verify_checkout, classify_grader_refusal, classify_collection_lost, sandbox-ledger, and artifact_collection_failed (0 hits); no Temporal workflow or activity behavior changed. Not re-read otherwise."
+  details: "Transitive impact from dataset-loading-pipeline.md adding STA-571 PR 2b verify_checkout_failed note."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T17:00:31.648978Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentence against results.py (agent_trial or result_path.parent) and test_batch_regrade_reader_reads_ledger_from_agent_phase_folder (red then green; 502 pytest passed after last edit). The rest of the note was not re-read."
+  details: "Local review fix: note that Batch grader-only regrades read sandbox-ledger.jsonl from the agent phase folder (agent_trial or result_path.parent)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T17:50:28.115089Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentences against attempt_outcome.py (collect_team_checkout_failure 64 MiB cap and OSError handling; classify_team_checkout_failure operator-only Retry failed) and run_group_retries.py; 658 pytest passed after the final edit. The rest of both notes was not re-read."
+  details: "PR 3817 round 1: qualified the 64 MiB/unreadable ledger fallback to ordinary path and noted operator Retry failed (not automatic) for verify_checkout_failed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T17:50:28.115089Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentences against attempt_outcome.py (collect_team_checkout_failure 64 MiB cap and OSError handling; classify_team_checkout_failure operator-only Retry failed) and run_group_retries.py; 658 pytest passed after the final edit. The rest of both notes was not re-read."
+  details: "PR 3817 round 1: qualified the 64 MiB/unreadable ledger fallback to ordinary path and noted operator Retry failed (not automatic) for verify_checkout_failed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T18:21:04.040151Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentences against attempt_outcome.py (streaming line-by-line collect_team_checkout_failure with OSError->None) and task_tree.py (LazyFiles.stream FileTooLarge); 582 pytest passed after the final edit, including red-then-green over-64-MiB streaming test. The rest of both notes was not re-read."
+  details: "PR 3817 round 2: collect_team_checkout_failure streams sandbox-ledger.jsonl line by line with no reader byte cap; unreadable ledgers (including stored-tree FileTooLarge) still return None."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T18:21:04.040151Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentences against attempt_outcome.py (streaming line-by-line collect_team_checkout_failure with OSError->None) and task_tree.py (LazyFiles.stream FileTooLarge); 582 pytest passed after the final edit, including red-then-green over-64-MiB streaming test. The rest of both notes was not re-read."
+  details: "PR 3817 round 2: collect_team_checkout_failure streams sandbox-ledger.jsonl line by line with no reader byte cap; unreadable ledgers (including stored-tree FileTooLarge) still return None."
