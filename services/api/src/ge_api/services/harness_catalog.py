@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.adapters.harbor_roster import discovery_degraded, native_agent_definitions
 from ge_api.db.tables import HarnessCatalogRow
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.harness_sources import item_location
@@ -62,6 +63,14 @@ def harness_catalog() -> HarnessCatalogRead:
     )
 
 
+def _confirmed_catalog() -> HarnessCatalogRead | None:
+    """The catalog, or None while Harbor discovery is degraded: REST retries that
+    itself, and stored rows would keep the failure until the next start."""
+    if discovery_degraded(native_agent_definitions()):
+        return None
+    return harness_catalog()
+
+
 def catalog_row(position: int, item: HarnessCatalogItemRead) -> dict[str, Any]:
     """One `harness_catalog` row, its digest taken over everything else it holds."""
     row: dict[str, Any] = {
@@ -77,14 +86,22 @@ def catalog_row(position: int, item: HarnessCatalogItemRead) -> dict[str, Any]:
     return {**row, "digest": hashlib.sha256(canonical.encode()).hexdigest()}
 
 
+# Review finding (the last start wins, older code included) stands as designed: ADR-0027
+# records that a rollback's, or any older code's, start restores the catalog that code
+# builds until a newer start.
 async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) -> None:
     """At start, rewrite the rows whose digest moved and drop entries no longer built;
     an unchanged catalog writes nothing, so Zero sees no change."""
-    catalog = await asyncio.to_thread(harness_catalog)
-    rows = [catalog_row(position, item) for position, item in enumerate(catalog.items)]
+    catalog = await asyncio.to_thread(_confirmed_catalog)
     async with sessions() as session, session.begin():
         # Two starts at once write in turn; plain reads, Zero's copy included, go on.
         await session.execute(sa.text("LOCK TABLE harness_catalog IN EXCLUSIVE MODE"))
+        if catalog is None:
+            # With no rows the pages read REST until a confirmed discovery's start.
+            await session.execute(sa.delete(HarnessCatalogRow))
+            logger.warning("harness catalog: Harbor discovery degraded, rows removed")
+            return
+        rows = [catalog_row(n, item) for n, item in enumerate(catalog.items)]
         stored = dict(
             (
                 await session.execute(

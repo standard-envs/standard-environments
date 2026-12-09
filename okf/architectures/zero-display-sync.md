@@ -270,8 +270,8 @@ viewer key. The table publishes `id`, `position`, `item`, `original_unavailable`
 `adapter_unavailable`, not its `digest`. Each API start with Zero enabled rewrites only
 the rows whose digest moved ([harness library](harness-library.md)), so an unchanged
 catalog sends Zero nothing. `useZeroHarnessCatalog` in `web/src/lib/zero-reads.tsx` feeds
-`useAgentCatalog`, which asks REST only with Zero off, a withdrawn read or a row the
-wire schema refuses, and waits without a REST read while the replica is pending.
+`useAgentCatalog`, which asks REST only with Zero off, a withdrawn read, no rows or a row
+the wire schema refuses, and waits without a REST read while the replica is pending.
 
 `plugins.sources` (STA-232) serves one plugin's saved source list, provider
 checks and revision through `plugin_source_displays`. The verified user's

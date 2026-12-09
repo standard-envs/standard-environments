@@ -11,6 +11,7 @@ from sqlalchemy.dialects import postgresql
 
 from ge_api.services import harness_catalog as catalog
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 
 _HUGGING_FACE = "https://huggingface.co/datasets/example/source"
 
@@ -38,10 +39,11 @@ def _item(name: str, **changes: Any) -> AgentCatalogItem:
 
 
 def _build(monkeypatch: pytest.MonkeyPatch, items: list[AgentCatalogItem]) -> None:
-    """Make the installed catalog *items*."""
+    """Make the installed catalog *items*, from a discovery that loaded every agent."""
     monkeypatch.setattr(
         catalog, "list_agent_catalog", lambda: AgentCatalog(items=items)
     )
+    monkeypatch.setattr(catalog, "native_agent_definitions", lambda: ())
 
 
 def _digests(items: list[AgentCatalogItem]) -> dict[str, str]:
@@ -173,3 +175,27 @@ async def test_a_changed_catalog_rewrites_only_moved_rows_and_drops_gone_ones(
     assert [value for key, value in written.items() if key.startswith("id")] == ["b"]
     assert written["position_m0"] == 1
     assert written["item_m0"]["description"] == "Edited"
+
+
+async def test_a_degraded_discovery_removes_the_stored_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A start whose Harbor agent failed to load stores none of the catalog, so the
+    pages read REST, which retries discovery itself, until a confirmed start writes."""
+    items = [_item("a")]
+    _build(monkeypatch, items)
+    failed = NativeAgentDefinition(
+        name="claude-code",
+        credential_provider=None,
+        credential_kinds=(),
+        model_catalog_state=ModelCatalogState.UNKNOWN,
+        error="ImportError while loading the pinned Harbor agent class",
+    )
+    monkeypatch.setattr(catalog, "native_agent_definitions", lambda: (failed,))
+    session = _Session(_digests(items))
+
+    await catalog.publish_harness_catalog(lambda: session)  # type: ignore[arg-type]
+
+    (_, _), (delete, removed) = session.statements
+    assert delete == "DELETE FROM harness_catalog"
+    assert removed == {}

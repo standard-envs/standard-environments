@@ -21,5 +21,8 @@ export function useAgentCatalog(userId: string, enabled = true) {
     staleTime: 60_000,
     enabled: enabled && rows !== ZERO_PENDING && replica === undefined,
   });
+  // Review finding (REST's status, isSuccess and refetch spread past a Zero answer) does not hold: callers read data,
+  // isPending and error, which zeroQueryStatus sets, and refetch or isFetching only beside a REST error; the Zero-first
+  // hooks (profile, people, orgs, api-keys) all return this same spread.
   return { ...rest, ...zeroQueryStatus(replica !== undefined, rest, rows === ZERO_PENDING), data: replica ?? rest.data };
 }

@@ -89,3 +89,17 @@
   status: unknown
   method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed; searched each for agents/catalog, useAgentCatalog, harness_catalog, harnesses.catalog and launch selector with no match; not re-read."
   details: "STA-470 changed one sentence each in run-submission.md and zero-display-sync.md about the catalog read; these notes do not mention it."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:58:57.665177Z"
+  kind: reread
+  status: pass
+  method: "Read the added degraded-discovery and empty-table sentences against _confirmed_catalog and publish_harness_catalog in services/harness_catalog.py and useZeroRowsHeld in web/src/lib/zero-reads.tsx (an empty complete answer leaves rows undefined; rows gone after being seen read as withdrawn); the rest of each note was not re-read for this stamp."
+  details: "STA-470 review round (local): a start with degraded Harbor discovery removes the stored rows, and an empty table sends the read to REST."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:58:57.665177Z"
+  kind: reread
+  status: pass
+  method: "Read the added degraded-discovery and empty-table sentences against _confirmed_catalog and publish_harness_catalog in services/harness_catalog.py and useZeroRowsHeld in web/src/lib/zero-reads.tsx (an empty complete answer leaves rows undefined; rows gone after being seen read as withdrawn); the rest of each note was not re-read for this stamp."
+  details: "STA-470 review round (local): a start with degraded Harbor discovery removes the stored rows, and an empty table sends the read to REST."
