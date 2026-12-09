@@ -161,6 +161,8 @@ def mac(tmp_path: Path) -> Mac:
     _fake(scripts, "dump.sh")
     (tmp_path / "ge-cas").mkdir()
     (tmp_path / "ge-mirror").mkdir()
+    # Review (2026-12-09): the spin is nightly.sh's own sampling loop, ending with each
+    # fake copy; a timed sleep would be a poll in the test (Code rule 10, STA-656).
     (tmp_path / "bash_env").write_text("sleep() { :; }\n")
     env = {
         **os.environ,

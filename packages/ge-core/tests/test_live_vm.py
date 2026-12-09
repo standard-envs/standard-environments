@@ -815,7 +815,8 @@ class _Window:
             return {aw for aw in aws if aw.done()}, {aw for aw in aws if not aw.done()}
 
         async def sleep(delay, result=None):
-            """Sleep until the test elapses the window."""
+            """Sleep until the test elapses the window: vm calls none, but a window
+            written as a sleep that ignores stop must not pass by waiting out time."""
             await self._window(delay)
             return result
 
@@ -880,7 +881,7 @@ async def test_source_burst_is_coalesced_and_stop_flushes(
         stop.set()
         await asyncio.wait_for(task, 2)  # the window never elapses: stop ended it
         assert publication.snapshots.empty()
-        assert len(window.delays) == 2 and all(0 < d <= 1 for d in window.delays)
+        assert window.delays == [1.0, 1.0]  # live-events.md: one 1 s window per burst
         await publication.finish()
         assert not publication.snapshots.empty()
     finally:
