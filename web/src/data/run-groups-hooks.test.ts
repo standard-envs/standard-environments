@@ -53,6 +53,21 @@ describe("run group reads wait for their run group's changes", () => {
     view.unmount();
   });
 
+  it("returns no cached REST page once the run group page is disabled", /** A gate that closes hides what REST filled before. */ async () => {
+    vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage);
+    vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(undefined);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(({ enabled }) => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }, enabled), {
+      wrapper: Wrapper,
+      initialProps: { enabled: true },
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.items).toHaveLength(1);
+    view.rerender({ enabled: false });
+    expect(view.result.current.data).toBeUndefined();
+    view.unmount();
+  });
+
   it("keeps the page REST filled while a reconnecting replica is pending again", async () => {
     const page = { items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage;
     vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page);

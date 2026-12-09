@@ -43,6 +43,8 @@ export function useRunGroups(
     ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
+  // A page REST filled before its gate closed is not shown while it stays closed.
+  if (!enabled) return { data: undefined, error: null };
   if (stored !== undefined) return { data: stored, error: null };
   // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
   return { data: groups.data, error: groups.error };
