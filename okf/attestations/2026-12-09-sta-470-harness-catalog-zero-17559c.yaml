@@ -1,0 +1,91 @@
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:04.214359Z"
+  kind: reread
+  status: pass
+  method: "Read the front matter, the views and page_load paragraph, the native-list paragraph and the non-GitHub originals paragraph against source.tsx, agent-catalog-hooks.ts, services/harness_catalog.py and harness_sources.item_location; the archive, upload and extraction limits paragraph was not re-read."
+  details: "STA-470: default view rule, the muted unbrowsable view that now emits page_load, the corrected HF adapter sentence, a paragraph on the stored catalog read through Zero, and covers for the new files."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:06.369823Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin cards and plugin sources paragraphs, where the new one sits, against schema.ts, queries.ts (harnesses.catalog and KEYED_QUERIES), publication.json and zero-reads.tsx; the rest of the note was searched for a list of published tables (none) and not re-read."
+  details: "STA-470: a paragraph on harnesses.catalog over harness_catalog, its published columns without digest, and the REST fallback."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:08.535203Z"
+  kind: reread
+  status: pass
+  method: "Read each note's 'Catalog harnesses in the launch selector(s)' section against agent-catalog-hooks.ts, benchmark-run-launcher.tsx and run-setup.tsx; the rest of each note was not re-read."
+  details: "STA-470: useAgentCatalog now reads the stored catalog through Zero, with GET /agents/catalog as the fallback."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:08.535203Z"
+  kind: reread
+  status: pass
+  method: "Read each note's 'Catalog harnesses in the launch selector(s)' section against agent-catalog-hooks.ts, benchmark-run-launcher.tsx and run-setup.tsx; the rest of each note was not re-read."
+  details: "STA-470: useAgentCatalog now reads the stored catalog through Zero, with GET /agents/catalog as the fallback."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:10.690010Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for harness, harnesses.json and the guide test names: it names the harnesses guide only by position and describes no Source section rule; the new paragraph adds no guide, target or check it describes. Not re-read in full."
+  details: "STA-470 adds one paragraph to the harnesses guide's Source section; nothing this note states changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:12.863602Z"
+  kind: reread
+  status: pass
+  method: "Read the main.py diff (one run_beside start write under zero_enabled, beside the plugin cards and sources writes) and searched each note for main.py, startup, start pass, run_beside, zero_enabled and plugin cards; no passage describes the API's start-time Zero writes, and the write is no timer or event consumer. Not re-read in full."
+  details: "STA-470: main.py starts publish_harness_catalog at API start with Zero enabled; nothing these notes state changed."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:12.863602Z"
+  kind: reread
+  status: pass
+  method: "Read the main.py diff (one run_beside start write under zero_enabled, beside the plugin cards and sources writes) and searched each note for main.py, startup, start pass, run_beside, zero_enabled and plugin cards; no passage describes the API's start-time Zero writes, and the write is no timer or event consumer. Not re-read in full."
+  details: "STA-470: main.py starts publish_harness_catalog at API start with Zero enabled; nothing these notes state changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:12.863602Z"
+  kind: reread
+  status: pass
+  method: "Read the main.py diff (one run_beside start write under zero_enabled, beside the plugin cards and sources writes) and searched each note for main.py, startup, start pass, run_beside, zero_enabled and plugin cards; no passage describes the API's start-time Zero writes, and the write is no timer or event consumer. Not re-read in full."
+  details: "STA-470: main.py starts publish_harness_catalog at API start with Zero enabled; nothing these notes state changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:15.029727Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed; searched each for agents/catalog, useAgentCatalog, harness_catalog, harnesses.catalog and launch selector with no match; not re-read."
+  details: "STA-470 changed one sentence each in run-submission.md and zero-display-sync.md about the catalog read; these notes do not mention it."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:15.029727Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed; searched each for agents/catalog, useAgentCatalog, harness_catalog, harnesses.catalog and launch selector with no match; not re-read."
+  details: "STA-470 changed one sentence each in run-submission.md and zero-display-sync.md about the catalog read; these notes do not mention it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:15.029727Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed; searched each for agents/catalog, useAgentCatalog, harness_catalog, harnesses.catalog and launch selector with no match; not re-read."
+  details: "STA-470 changed one sentence each in run-submission.md and zero-display-sync.md about the catalog read; these notes do not mention it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:15.029727Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed; searched each for agents/catalog, useAgentCatalog, harness_catalog, harnesses.catalog and launch selector with no match; not re-read."
+  details: "STA-470 changed one sentence each in run-submission.md and zero-display-sync.md about the catalog read; these notes do not mention it."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-09T18:39:15.029727Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md or zero-display-sync.md changed; searched each for agents/catalog, useAgentCatalog, harness_catalog, harnesses.catalog and launch selector with no match; not re-read."
+  details: "STA-470 changed one sentence each in run-submission.md and zero-display-sync.md about the catalog read; these notes do not mention it."
