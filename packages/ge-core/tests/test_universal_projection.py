@@ -3,6 +3,7 @@ CLIs with retained logs; the heuristic lift reads everything else."""
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 
 from ge_core import universal_projection
 from ge_core.harness_shapes import HARNESS_SHAPES
-from ge_core.universal_projection import UniversalProjector, shaped
+from ge_core.universal_projection import UniversalProjector, _Event, shaped
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ANSI = re.compile(r"\x1b\[")
@@ -211,12 +212,38 @@ _JSON_FIXTURES = [
     + [(None, fixture) for fixture in _JSON_FIXTURES],
 )
 def test_a_poll_ending_at_any_line_never_shows_a_usage_apart_from_its_turn(
-    harness: str | None, fixture: str
+    harness: str | None,
+    fixture: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A poll ending at the end of the file after any line shows no step holding only a
     usage, and one that shows nothing leaves the live steps equal to the stored fold."""
     lines = _lines(fixture)
     shape = HARNESS_SHAPES[harness] if harness else None
+    parsed_cache: dict[tuple[int, str], _Event | None] = {}
+    orig_parse = UniversalProjector._parse
+
+    def cached_parse(self: UniversalProjector, line: str) -> _Event | None:
+        """_parse reads only self.shape and lifts populate every field before return,
+        so memoizing per (shape, line) is safe while copying mutable containers."""
+        key = (id(self.shape), line)
+        if key not in parsed_cache:
+            parsed_cache[key] = orig_parse(self, line)
+        ev = parsed_cache[key]
+        if ev is None:
+            return None
+        if ev.calls or ev.usage is not None or ev.results:
+            cloned = copy.copy(ev)
+            if ev.calls:
+                cloned.calls = [dict(c) for c in ev.calls]
+            if ev.usage is not None:
+                cloned.usage = dict(ev.usage)
+            if ev.results:
+                cloned.results = list(ev.results)
+            return cloned
+        return ev
+
+    monkeypatch.setattr(UniversalProjector, "_parse", cached_parse)
     fold = UniversalProjector(shape).feed(lines, finalize=True).steps
     usage_only, diverged = [], []
     # Review finding shown invalid: each prefix is re-fed on purpose, because a poll
@@ -237,13 +264,14 @@ def test_a_poll_ending_at_any_line_never_shows_a_usage_apart_from_its_turn(
             for s in shown
         ):
             usage_only.append(cut)
-        steps += shown + [s for line in lines[cut:] for s in projector.feed_line(line)]
-        steps += projector.feed([], finalize=True).steps
         # Review finding shown invalid: a poll that shows a whole turn is left out on
         # purpose, since a turn shown before the rest of it arrives still splits live,
         # a choice left to the owner; the check above covers what such a poll shows.
-        if not shown and steps != fold:
-            diverged.append(cut)
+        if not shown:
+            steps += [s for line in lines[cut:] for s in projector.feed_line(line)]
+            steps += projector.feed([], finalize=True).steps
+            if steps != fold:
+                diverged.append(cut)
     assert (usage_only, diverged) == ([], [])
 
 
