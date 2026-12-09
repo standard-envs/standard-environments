@@ -44,7 +44,7 @@ def _prove_agent_session_absent(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _HookJob:
-    """Minimal Job instance using Harbor 0.21's real hook registration method."""
+    """Minimal Job instance using Harbor 0.28's hook registration method."""
 
     add_hook = Job.add_hook
     on_verification_started = Job.on_verification_started
@@ -60,7 +60,8 @@ class _HookJob:
         return self._trial_queue._hooks[TrialEvent.VERIFICATION_START]
 
     def would_retry(self, exception_type: str) -> bool:
-        return self._trial_queue._should_retry_exception(exception_type)
+        """Return Harbor's configured retry classification."""
+        return self.config.retry.is_retryable(exception_type)
 
 
 class _RenameScript:
