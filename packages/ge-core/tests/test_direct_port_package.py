@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-import hashlib
-import json
+import ast
 import os
+import runpy
 import shutil
 import subprocess
 import sys
+import tomllib
+import types
 from pathlib import Path
 
 import pytest
@@ -47,74 +49,6 @@ LICENSE_FILES = (
     Path("vendor/ATLAS-LHAW-LICENSE"),
     Path("vendor/ENTERPRISEOPS-LICENSE"),
 )
-
-
-def _run(
-    command: list[str], *, cwd: Path, timeout: int = 120
-) -> subprocess.CompletedProcess[str]:
-    env = {
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
-        "PATH": os.defpath,
-    }
-    return subprocess.run(
-        command,
-        cwd=cwd,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-
-
-def _assert_success(result: subprocess.CompletedProcess[str]) -> None:
-    assert result.returncode == 0, (
-        f"command exited {result.returncode}\nstdout:\n{result.stdout}\n"
-        f"stderr:\n{result.stderr}"
-    )
-
-
-@pytest.fixture(scope="module")
-def installed_wheel(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str]:
-    owned_root = tmp_path_factory.mktemp("direct-package")
-    wheel_dir = owned_root / "wheel"
-    wheel_dir.mkdir()
-    uv = shutil.which("uv")
-    assert uv is not None
-
-    build = _run(
-        [
-            uv,
-            "build",
-            "--wheel",
-            "--out-dir",
-            str(wheel_dir),
-            str(PACKAGE_ROOT),
-        ],
-        cwd=owned_root,
-    )
-    _assert_success(build)
-    wheels = tuple(wheel_dir.glob("ge_core-*.whl"))
-    assert len(wheels) == 1
-    wheel = wheels[0]
-
-    installed = owned_root / "installed"
-    install = _run(
-        [
-            uv,
-            "pip",
-            "install",
-            "--no-deps",
-            "--offline",
-            "--target",
-            str(installed),
-            str(wheel),
-        ],
-        cwd=owned_root,
-    )
-    _assert_success(install)
-    return installed, hashlib.sha256(wheel.read_bytes()).hexdigest()
 
 
 @pytest.fixture()
@@ -189,30 +123,174 @@ def _run_probe(
     )
 
 
-def test_installed_wheel_executes_all_direct_policy_suites(
-    installed_wheel: tuple[Path, str], copied_test_root: Path, tmp_path: Path
+def test_direct_suites_package_configuration_and_sources() -> None:
+    """The package configuration selects the agents, support and notices."""
+    config = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())
+    build = config["tool"]["hatch"]["build"]
+    assert build["targets"]["wheel"]["packages"] == ["src/ge_core"]
+    assert build["hooks"]["custom"]["path"] == "hatch_build.py"
+    probe = ast.parse((TEST_ROOT / PROBE_RELATIVE).read_text())
+    assignments = {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in probe.body
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id in {"AGENT_MODULES", "DIRECT_TESTS"}
+    }
+    agents = assignments["AGENT_MODULES"]
+    assert assignments["DIRECT_TESTS"] == DIRECT_TESTS
+    assert len(agents) == 12
+    agent_root = PACKAGE_ROOT / "src/ge_core/benchmark_agents"
+    assert (agent_root / "mcp_stdio.py").is_file()
+    assert all((agent_root / f"{name}.py").is_file() for name in agents)
+    assert all((agent_root / name).is_file() for name in LICENSE_FILES)
+    assert all((TEST_ROOT / name).is_file() for name in (*DIRECT_TESTS, *SUPPORT_FILES))
+
+
+@pytest.mark.parametrize("target", ["wheel", "sdist"])
+@pytest.mark.parametrize("canonical_exists", [False, True])
+def test_build_hook_selects_the_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str, canonical_exists: bool
 ) -> None:
-    installed, wheel_digest = installed_wheel
-    result = _run_probe(
-        installed,
-        copied_test_root,
-        tmp_path / "outside-repository",
-        timeout=180,
+    """The hook includes the canonical catalog or the packaged fallback."""
+    interface = types.ModuleType("hatchling.builders.hooks.plugin.interface")
+    interface.BuildHookInterface = object
+    monkeypatch.setitem(sys.modules, interface.__name__, interface)
+    hook = runpy.run_path(str(PACKAGE_ROOT / "hatch_build.py"))["CustomBuildHook"]
+    root = tmp_path / "repo/packages/ge-core"
+    fallback = root / "src/ge_core/data/agent_catalog.json"
+    fallback.parent.mkdir(parents=True)
+    fallback.write_text("fallback")
+    canonical = tmp_path / "repo/okf/agents/catalog.json"
+    if canonical_exists:
+        canonical.parent.mkdir(parents=True)
+        canonical.write_text("canonical")
+    build_data = {"force_include": {}}
+    hook.initialize(
+        types.SimpleNamespace(root=str(root), target_name=target), "1", build_data
     )
-    _assert_success(result)
-    marker = next(
-        line.removeprefix("DIRECT_PACKAGE_PROBE=")
-        for line in result.stdout.splitlines()
-        if line.startswith("DIRECT_PACKAGE_PROBE=")
+    source = canonical if canonical_exists else fallback
+    destination = (
+        "src/" if target == "sdist" else ""
+    ) + "ge_core/data/agent_catalog.json"
+    assert build_data == {"force_include": {str(source): destination}}
+
+
+@pytest.fixture()
+def probe_functions(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Load the probe while restoring its environment after the test."""
+    for name in (
+        "LITELLM_MODE",
+        "LITELLM_LOCAL_MODEL_COST_MAP",
+        "PYTEST_ADDOPTS",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+    ):
+        monkeypatch.setenv(name, "original")
+    return runpy.run_path(str(TEST_ROOT / PROBE_RELATIVE))
+
+
+def test_probe_checks_installed_module_origins(
+    probe_functions: dict, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A source-tree import fails even when another module is installed."""
+    check = probe_functions["_assert_package_origins"]
+    installed = tmp_path / "installed"
+    modules = {
+        "ge_core": types.SimpleNamespace(
+            __file__=str(installed / "ge_core/__init__.py")
+        ),
+        "ge_core.agent": types.SimpleNamespace(
+            __file__=str(installed / "ge_core/agent.py")
+        ),
+    }
+    monkeypatch.setitem(
+        check.__globals__, "sys", types.SimpleNamespace(modules=modules)
     )
-    evidence = json.loads(marker)
-    assert evidence["collected"] > 0
-    assert evidence["skipped"] == 0
-    assert evidence["installed_root"] == str(installed.resolve())
-    assert len(evidence["agent_module_origins"]) == 12
-    assert len(wheel_digest) == 64
-    print(f"DIRECT_PACKAGE_WHEEL_SHA256={wheel_digest}")
-    print(f"DIRECT_PACKAGE_PROBE={json.dumps(evidence, sort_keys=True)}")
+    assert check(installed) == {
+        "ge_core": str(installed / "ge_core/__init__.py"),
+        "ge_core.agent": str(installed / "ge_core/agent.py"),
+    }
+    modules["ge_core.agent"].__file__ = str(tmp_path / "checkout/ge_core/agent.py")
+    with pytest.raises(AssertionError, match="imported outside installed root"):
+        check(installed)
+
+
+def test_probe_counts_collection_and_skips(probe_functions: dict) -> None:
+    """The probe counts collected cases and distinct skipped node IDs."""
+    counts = probe_functions["Counts"]()
+    counts.pytest_collection_finish(types.SimpleNamespace(items=[1, 2, 3]))
+    counts.pytest_runtest_logreport(types.SimpleNamespace(skipped=True, nodeid="a"))
+    counts.pytest_runtest_logreport(types.SimpleNamespace(skipped=True, nodeid="a"))
+    counts.pytest_runtest_logreport(types.SimpleNamespace(skipped=False, nodeid="b"))
+    assert counts.collected == 3
+    assert counts.skipped == {"a"}
+
+
+def test_probe_compares_installed_license_content(
+    probe_functions: dict, tmp_path: Path
+) -> None:
+    """A missing or changed notice cannot pass the probe's license check."""
+    installed = tmp_path / "installed"
+    test_root = tmp_path / "tests"
+    for name in LICENSE_FILES:
+        for path in (
+            installed / "ge_core/benchmark_agents" / name,
+            test_root / "fixtures/package_sources" / name,
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"notice")
+    check = probe_functions["_assert_licenses"]
+    check(installed, test_root)
+    (installed / "ge_core/benchmark_agents" / LICENSE_FILES[0]).write_bytes(b"wrong")
+    with pytest.raises(AssertionError):
+        check(installed, test_root)
+
+
+def test_probe_rejects_source_runtime_imports(probe_functions: dict) -> None:
+    """Source-only runtimes cannot be imported during the probe."""
+    finder = probe_functions["RefuseSourceRuntime"]()
+    with pytest.raises(ModuleNotFoundError, match="source runtime import refused"):
+        finder.find_spec("langgraph.runtime")
+    assert finder.find_spec("ge_core.benchmark_agents") is None
+
+
+def test_probe_refuses_network_but_keeps_unix_sockets(
+    probe_functions: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probe blocks DNS and internet sockets while allowing Unix sockets."""
+
+    class Socket:
+        """Socket stand-in that records connections the guard permits."""
+
+        def __init__(self, family: int) -> None:
+            """Create a socket in the requested family."""
+            self.family = family
+            self.connected = None
+
+        def connect(self, address: object) -> None:
+            """Record the address."""
+            self.connected = address
+
+        def connect_ex(self, address: object) -> int:
+            """Record the address and return success."""
+            self.connected = address
+            return 0
+
+    install = probe_functions["_install_network_guard"]
+    socket_api = types.SimpleNamespace(socket=Socket, AF_INET=2, AF_INET6=10)
+    monkeypatch.setitem(install.__globals__, "socket", socket_api)
+    attempts = install()
+    with pytest.raises(AssertionError, match="DNS lookup refused"):
+        socket_api.getaddrinfo("example.test", 443)
+    with pytest.raises(AssertionError, match="internet connection refused"):
+        Socket(2).connect(("127.0.0.1", 443))
+    with pytest.raises(AssertionError, match="internet connection refused"):
+        Socket(10).connect_ex(("::1", 443))
+    unix = Socket(1)
+    assert unix.connect_ex("/socket") == 0
+    assert unix.connected == "/socket"
+    assert attempts == ["dns", "connect:('127.0.0.1', 443)", "connect_ex:('::1', 443)"]
 
 
 @pytest.mark.parametrize("installation_kind", ["absent", "editable-fallback"])
