@@ -151,8 +151,8 @@ def count_scrubber_secret() -> None:
 def measure_stage(
     name: Literal["auth_ms", "scrubber_ms", "bucket_ms"],
 ) -> Iterator[None]:
-    """Add a stage's wall time (authentication, a scrubber build, a bucket open and
-    its first read) to the current request."""
+    """Add a stage's wall time (authentication, a scrubber build, a bucket open or a
+    stored-tree manifest read) to the current request."""
     timings = _timings.get()
     started = perf_counter()
     try:
@@ -574,6 +574,8 @@ class RequestTimingMiddleware:
             if message["type"] == "http.response.start":
                 status = message["status"]
                 headers_ms = (perf_counter() - started) * 1000
+                # Review note: scrubber and bucket time stay off this header by design;
+                # they are read from the api_request line.
                 timing = (
                     f"api;dur={headers_ms:.2f}, db;dur={timings.db_ms:.2f}, "
                     f"db_connect;dur={timings.db_connect_ms:.2f}, "

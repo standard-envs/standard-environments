@@ -176,6 +176,8 @@ class _CountedSecrets:
         count_scrubber_secret()
         return await self._store.get(ref)
 
+    # Review note: only `_timed_build` builds this, through `__init__`, and nothing
+    # copies or pickles it, so `_store` is always set; `_Lent` forwards the same way.
     def __getattr__(self, name: str) -> Any:
         """Pass every other store method through unchanged."""
         return getattr(self._store, name)
