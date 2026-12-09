@@ -24,8 +24,8 @@ from ge_api.schemas import (
     AgentRosterPage,
     OpenRouterModelSearchRead,
 )
-from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import ViewerRosterReads, viewer_roster
+from ge_api.services.harness_catalog import HarnessCatalogRead, harness_catalog
 from ge_api.services.harness_releases import (
     UncatalogedHarnessVersion,
     freeze_harness_versions,
@@ -38,7 +38,6 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.model_catalogs import rank_and_filter_models
-from ge_core.agent_catalog import AgentCatalog
 from ge_core.harbor.harness_releases import harness_release
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -64,11 +63,13 @@ async def refresh_harness_release(
 
 @router.get(
     "/catalog",
-    response_model=AgentCatalog,
+    response_model=HarnessCatalogRead,
     summary="List agent provenance and integration status",
 )
-def agent_catalog(principal: CurrentUser) -> AgentCatalog:
-    return list_agent_catalog()
+def agent_catalog(principal: CurrentUser) -> HarnessCatalogRead:
+    """Every catalog entry with why each source view can't be browsed; the web reads
+    the same rows from Zero (`harness_catalog`) and asks here only without them."""
+    return harness_catalog()
 
 
 @router.post(

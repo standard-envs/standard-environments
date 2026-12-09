@@ -282,6 +282,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'agentVerdicts.list': agentVerdictArgs, 'agentPickCards.own': viewerArgs,
   'plugins.sources': pluginSourcesArgs, 'plugins.cards': viewerArgs, 'plugins.picks': viewerArgs, 'plugins.settings': viewerArgs, 'plugins.roleSettings': viewerArgs,
   'plugins.runs': pluginHistoryArgs, 'plugins.conversations': pluginHistoryArgs,
+  'harnesses.catalog': viewerArgs,
   'analyzeBoards.parts': boardArgs, 'leaderboards.page': leaderboardPageArgs, 'leaderboards.datasetPage': datasetPageArgs,
   'leaderboards.modelPage': modelPageArgs, 'leaderboards.datasetModelPage': modelPageArgs, 'leaderboards.evidence': evidenceArgs,
   'campaigns.get': campaignArgs, 'campaigns.viewport': campaignViewportArgs, 'campaigns.tasks': campaignArgs, 'campaigns.comparison': campaignArgs, 'people.names': personNamesArgs,
@@ -801,6 +802,10 @@ export const queries = defineQueries({
     credentials: defineQuery(viewerArgs, /** Read the token owner's live credentials and saved usage. */ ({ctx}) => zql.userCredentials.where('userId', ctx.userId).where('revokedAt', 'IS', null)
       .orderBy('createdAt', 'desc').orderBy('credentialId', 'asc')),
     options: defineQuery(viewerArgs, /** Read deployment options after the handler authenticates the viewer. */ () => zql.credentialVaultOptions.where('id', 'deployment').one()),
+  },
+  harnesses: {
+    catalog: defineQuery(viewerArgs, /** Every catalog entry in REST order, for any signed-in viewer as REST answers. */ () =>
+      zql.harnessCatalog.orderBy('position', 'asc')),
   },
   plugins: {
     sources: defineQuery(pluginSourcesArgs, /** One plugin's saved source display, for admins alone. */ ({args, ctx}) => {

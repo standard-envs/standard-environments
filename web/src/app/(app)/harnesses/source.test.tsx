@@ -10,10 +10,14 @@ import { HarnessSource } from "./source";
 const catalog = vi.hoisted(/** Share the upstream URL and pending state with hoisted catalog mocks. */ () => ({
   upstreamUrl: "javascript:alert(1)",
   isPending: false,
+  originalUnavailable: null as string | null,
+  adapterUnavailable: null as string | null,
 }));
 beforeEach(/** Reset upstream metadata and catalog pending state before each test. */ () => {
   catalog.upstreamUrl = "javascript:alert(1)";
   catalog.isPending = false;
+  catalog.originalUnavailable = null;
+  catalog.adapterUnavailable = null;
 });
 
 vi.mock("@/lib/identity", /** Provide the authenticated source-reader identity. */ () => ({ useIdentity: /** Return the owner identity for source requests. */ () => ({ identity: { userId: "owner" } }) }));
@@ -26,7 +30,8 @@ vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata fo
           status: "blocked", blockers: ["Provider credential required"], license: "MIT",
           upstreamRevision: "reviewed-commit", sourcePaths: ["integration/main.py"],
           benchmarkIds: ["example benchmark"], variants: ["fast-mode"], runtimeRequirements: ["Docker required"],
-          evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md" }] } }
+          evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md",
+          originalUnavailable: catalog.originalUnavailable, adapterUnavailable: catalog.adapterUnavailable }] } }
   ),
 }));
 afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
@@ -74,6 +79,49 @@ it("does not offer Harbor as an unavailable original project", /** Check unavail
   expect(screen.queryByRole("link", { name: "Upstream ↗" })).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Fork" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Copy clone command" })).not.toBeInTheDocument();
+});
+
+const NO_ORIGINAL = "Original implementation source is not available here. Original source is not cataloged here. The Harbor adapter is available.";
+const NO_ADAPTER = "No Harbor adapter is available for this harness yet";
+
+it("opens a harness whose original can't be browsed on its Harbor adapter, asking for no original", /** The catalog's reason picks the adapter, so no request 404s. */ async () => {
+  catalog.originalUnavailable = NO_ORIGINAL;
+  const views: (string | null)[] = [];
+  vi.stubGlobal("fetch", vi.fn(/** Serve the adapter tree and file, recording each tree view asked for. */ async (url: string) => {
+    const request = new URL(url, "http://localhost");
+    if (!request.pathname.endsWith("/tree")) return new Response('print("adapter")\n');
+    views.push(request.searchParams.get("view"));
+    return Response.json({ kind: "harbor", repository: "Installed Harbor source", revision: "sha256:abc", paths: ["adapter.py"], sizes: {}, entrypoints: ["adapter.py"], view: "adapter" });
+  }));
+  const { container } = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  await waitFor(/** Wait for the adapter source to render. */ () => expect(container.querySelector("code.harness-code")).toHaveTextContent('print("adapter")'));
+  expect(screen.getByRole("button", { name: "Harbor adapter" })).toHaveAttribute("aria-pressed", "true");
+  expect(views).toEqual(["adapter"]);
+});
+
+it.each([
+  ["original", NO_ORIGINAL, "Original source"],
+  ["adapter", NO_ADAPTER, "Harbor adapter"],
+] as const)("shows why the %s view can't be browsed, muted and with no request", /** An unbrowsable view states its reason as status, never as a failure. */ async (view, reason, tab) => {
+  catalog.originalUnavailable = NO_ORIGINAL;
+  catalog.adapterUnavailable = NO_ADAPTER;
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" initialView={view} /></QueryClientProvider>);
+  expect(await screen.findByText(reason)).toHaveClass("text-muted");
+  expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText("Reading source tree…")).not.toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("stays on Original source when neither view can be browsed", /** With no browsable adapter there is nothing better to open. */ async () => {
+  catalog.originalUnavailable = NO_ORIGINAL;
+  catalog.adapterUnavailable = NO_ADAPTER;
+  vi.stubGlobal("fetch", vi.fn());
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(await screen.findByText(NO_ORIGINAL)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Original source" })).toHaveAttribute("aria-pressed", "true");
 });
 
 it("reports clipboard denial and lets the user retry copying", /** Verify visible clipboard denial and successful retry. */ async () => {
@@ -513,6 +561,13 @@ const MARK_STATES: Record<string, () => Promise<void>> = {
     vi.stubGlobal("fetch", vi.fn());
     render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
     await screen.findByText(/In-app source browsing currently supports GitHub/);
+  },
+  "view with no source here": async () => {
+    catalog.originalUnavailable = NO_ORIGINAL;
+    catalog.adapterUnavailable = NO_ADAPTER;
+    vi.stubGlobal("fetch", vi.fn());
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    await screen.findByText(NO_ORIGINAL);
   },
   "private version metadata pending": async () => {
     vi.stubGlobal("fetch", vi.fn(/** Serve tree and file while holding version metadata pending. */ (url: string) => {

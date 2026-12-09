@@ -645,6 +645,16 @@
       ]
     },
     {
+      "table": "harness_catalog",
+      "columns": [
+        "adapter_unavailable",
+        "id",
+        "item",
+        "original_unavailable",
+        "position"
+      ]
+    },
+    {
       "table": "job_submissions",
       "columns": [
         "finished_at",

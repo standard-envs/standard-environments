@@ -1,0 +1,70 @@
+---
+type: adr
+title: "ADR-0027: The Harness Catalog Reaches the Web as Stored Rows, Rewritten at Start Only Where They Changed"
+description: "The harness catalog, built from installed code, is stored in harness_catalog at each API start with Zero enabled, rewriting only rows whose digest moved; each row says why each source view cannot be browsed here, and the harness pages read it through Zero with REST as the fallback."
+tags:
+  - adr
+  - harnesses
+  - zero
+  - display
+timestamp: "2026-12-09"
+status: stable
+related:
+  - "okf/architectures/harness-library.md"
+  - "okf/architectures/zero-display-sync.md"
+  - "okf/architectures/harbor-harness-matrix.md"
+depends_on:
+  - "okf/architectures/zero-display-sync.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-470"
+  - "https://linear.app/standard-environments/issue/STA-463"
+---
+
+# ADR-0027: The Harness Catalog Reaches the Web as Stored Rows, Rewritten at Start Only Where They Changed
+
+## Status
+
+Accepted on 2026-12-09 by the team orchestrator's approval of the STA-470 plan.
+
+## Date
+
+2026-12-09
+
+## Context
+
+`/harnesses` and `/harnesses/<name>` read `GET /agents/catalog` on every visit, and the catalog is
+built from installed code (Harbor's factory and `okf/agents/catalog.json`), so it changes only with a
+release. The source page opened every harness on its original view, and 20 originals cannot be browsed
+here, so `claude-code` and its kind opened on a 404 shown as a warning. Of those 20, the two Hugging Face
+harnesses (`pathology-json-agent`, `digital-hospital-role-agent`) have no Harbor adapter either, and 13
+benchmark harnesses have an original but no adapter.
+
+## Decision
+
+1. **Stored rows.** `harness_catalog` holds one row per catalog entry: the item, its list position, and a
+   digest over both plus the reasons below. With Zero enabled, each API start builds the catalog and,
+   under a table lock, upserts only rows whose digest moved and deletes entries no longer built, so an
+   unchanged catalog writes nothing.
+2. **Two reasons, not one flag.** Each row records why its original and its adapter view cannot be
+   browsed here (`original_unavailable`, `adapter_unavailable`): the tree route's own refusal, or the
+   import failure of a Harbor agent whose module does not load. `GET /agents/catalog` returns them too.
+3. **Zero first.** `useAgentCatalog` answers from `harnesses.catalog` and asks REST only when Zero is off,
+   its read is withdrawn, or a row fails the wire schema; the launch selectors share the hook.
+4. **Default view.** With no view in the address, the source page opens on the adapter only when the
+   original cannot be browsed and the adapter can, else on the original. A view with a reason shows it
+   as muted status, requests no tree, and counts as the page's settled content for `page_load`.
+
+## Alternatives considered
+
+- **One digest for the whole catalog.** A single changed entry would rewrite all 74 rows and send Zero
+  74 changes; a digest per row rewrites only what moved and still writes nothing when nothing did.
+- **One "original can be browsed" flag.** It would send the two Hugging Face harnesses to an adapter
+  that does not exist and leave the 13 adapter-less views on a warning 404.
+- **REST with a longer browser cache.** Still a REST read where a stored row and its event exist.
+
+## Consequences
+
+- A Harbor discovery that fails at start (an optional import) is stored as built, as REST would answer,
+  until the next start; no timer re-checks it.
+- The last start wins, so a rollback's start restores the catalog of the code it runs.
+- With Zero off, REST answers as before, with the same two reasons.

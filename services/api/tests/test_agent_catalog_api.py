@@ -139,7 +139,7 @@ def test_catalog_route_has_documented_response_and_requires_identity(
     response_schema = app.openapi()["paths"]["/agents/catalog"]["get"]["responses"][
         "200"
     ]["content"]["application/json"]["schema"]
-    assert response_schema == {"$ref": "#/components/schemas/AgentCatalog"}
+    assert response_schema == {"$ref": "#/components/schemas/HarnessCatalogRead"}
 
 
 def test_harness_refresh_requires_admin_and_refreshes_only_requested_feed(monkeypatch):
@@ -273,10 +273,10 @@ def _catalog_model(slug: str, *, free: bool = False) -> CatalogModel:
     )
 
 
-def test_agent_catalog_handler_calls_list_agent_catalog(monkeypatch) -> None:
-    """agent_catalog delegates directly to list_agent_catalog."""
+def test_agent_catalog_handler_calls_harness_catalog(monkeypatch) -> None:
+    """agent_catalog answers with `harness_catalog`: entries and their view reasons."""
     sentinel = object()
-    monkeypatch.setattr(agents, "list_agent_catalog", lambda: sentinel)
+    monkeypatch.setattr(agents, "harness_catalog", lambda: sentinel)
 
     assert agents.agent_catalog(_agent_principal()) is sentinel
 

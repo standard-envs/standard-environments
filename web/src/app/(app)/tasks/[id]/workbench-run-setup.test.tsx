@@ -1536,6 +1536,8 @@ describe("continue until budget", () => {
           docsPath: null,
           evidence: [],
           variants: [],
+          originalUnavailable: null,
+          adapterUnavailable: null,
         },
       ],
     });

@@ -263,6 +263,16 @@ the one-shot deadline asks REST, with the saved answer cached meanwhile.
 Settings > Plugins starts the vault and plugin verdict reads with the list. Their
 stored answers arrive over Zero; each retains its REST fallback.
 
+Since 2026-12-09 (STA-470, [ADR-0027](../adrs/adr-0027-harness-catalog-through-zero.md)) `harnesses.catalog`
+gives every signed-in viewer every `harness_catalog` row ordered by `position`, as
+`GET /agents/catalog` answers any signed-in caller the same list, so it carries no
+viewer key. The table publishes `id`, `position`, `item`, `original_unavailable` and
+`adapter_unavailable`, not its `digest`. Each API start with Zero enabled rewrites only
+the rows whose digest moved ([harness library](harness-library.md)), so an unchanged
+catalog sends Zero nothing. `useZeroHarnessCatalog` in `web/src/lib/zero-reads.tsx` feeds
+`useAgentCatalog`, which asks REST only with Zero off, a withdrawn read or a row the
+wire schema refuses, and waits without a REST read while the replica is pending.
+
 `plugins.sources` (STA-232) serves one plugin's saved source list, provider
 checks and revision through `plugin_source_displays`. The verified user's
 stored admin or dev role authorizes the query. The published row carries a
