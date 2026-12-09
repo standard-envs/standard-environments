@@ -119,7 +119,8 @@ rows and objects. An empty catalog builds byte-identical files, so a repeated di
 
 ## Library word sets
 
-The same build writes, from the same snapshot, a word set for each current canonical
+[ADR-0026](../adrs/adr-0026-library-search-over-zero-word-sets.md) records why the Library
+searches these sets. The same build writes, from the same snapshot, a word set for each current canonical
 publication: the unique lowercased whitespace tokens of its `benchmark` members' `names`,
 `body` and `meta` text (MCP server names included) and of its own name, organization and
 description, sorted and cut into chunks of whole tokens of at most 256 bytes

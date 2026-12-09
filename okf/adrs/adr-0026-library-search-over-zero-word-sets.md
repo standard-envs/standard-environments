@@ -1,0 +1,68 @@
+---
+type: adr
+title: "ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets"
+description: "The Benchmark Library's keyword search is one search, without a task-search checkbox, that reads over Zero from word sets the catalog-index build stores per current benchmark, holding its name, organization, description and every member task's names, text and metadata (MCP server names included); a benchmark matches when each word is somewhere in it."
+tags:
+  - adr
+  - search
+  - zero
+  - catalog
+  - performance
+timestamp: "2026-12-09"
+status: stable
+related:
+  - "okf/architectures/catalog-search-index.md"
+  - "okf/architectures/zero-display-sync.md"
+  - "okf/datasets/dataset-taxonomy-publication.md"
+depends_on:
+  - "okf/architectures/catalog-search-index.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-469"
+---
+
+# ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets
+
+## Status
+
+Accepted on 2026-12-09 on STA-469. The principal asked for one search over Zero, from a stored index
+of all metadata, MCP names and task text. Matching per benchmark (decision 3) is the team's choice
+and stays open to the principal's change on STA-469.
+
+## Date
+
+2026-12-09
+
+## Context
+
+Plain words on `/benchmarks` matched only a benchmark's name, organization and description over Zero.
+A "search tasks" checkbox sent the search to REST and the Tantivy index instead. Matching each task's
+text with `ILIKE` inside zero-cache was too slow (#3305).
+
+## Decision
+
+1. **One stored word set per current benchmark.** The catalog-index build writes, from its snapshot,
+   the unique lowercased whitespace tokens of each current publication and its `benchmark` members
+   into `benchmark_search_chunks`, in chunks of whole tokens of at most 256 bytes, rewriting only
+   sets whose digest changed (`okf/architectures/catalog-search-index.md`, "Library word sets").
+2. **Read over Zero.** Zero publishes the chunks, and the page runs `datasets.searchWord` once per
+   word: the current publications with a chunk containing that word.
+3. **Per-benchmark matching.** A benchmark matches when each word is in its name, organization or
+   description, or in one of its chunks; the words may come from different tasks. `GET /datasets?q=`
+   applies the same rule. The builder's `search_tasks` keeps Tantivy.
+4. **No checkbox.** The page sends no `search_tasks`, and a link that carries it searches the same way.
+
+## Alternatives considered
+
+- **Per-task `ILIKE` in zero-cache** (#3305): too slow.
+- **One row per word** in zero-cache's SQLite: 86–497 ms a word over 10–60 MB of word sets, against
+  12–58 ms for 256-byte chunks (measured 2026-12-09, `publication_search.CHUNK_BYTES`).
+- **One row per benchmark holding its whole set**: 7–32 ms, but a common word syncs 9.7–58 MB to the
+  browser, against at most 216 KB for chunks.
+- **Per-task matching**, where every word must be in one task: needs a word set per task, many times
+  larger; left for the principal to choose.
+
+## Consequences
+
+- A keyword search lists benchmarks and shows no count of matching tasks.
+- A search sees an edit after the next index build that edit starts.
+- Each build logs how many bytes of word sets it holds (`search word sets: N benchmarks, B bytes`).
