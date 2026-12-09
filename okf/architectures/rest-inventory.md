@@ -20,7 +20,7 @@ covers:
   - "web/rest-inventory.json"
 ---
 
-`web/rest-inventory.json` holds one row per operation in `services/api/openapi.json`: method, path, tag, summary, kind, and the `web/src/data` files that call it. `pnpm --dir web rest-inventory` rewrites it. `pnpm --dir web rest-inventory:check` writes nothing and exits 1 when the committed file differs from a fresh run. The file carries no commit or time, so a rerun writes the same bytes.
+`web/rest-inventory.json` holds one row per operation in `services/api/openapi.json`: method, path, tag, summary, kind, and the `web/src/data` files that call it. `pnpm rest-inventory` in `web/` rewrites it. `pnpm rest-inventory:check` in `web/` writes nothing and exits 1 when the committed file differs from a fresh run. The file carries no commit or time, so a rerun writes the same bytes.
 
 ## Kinds
 

@@ -149,7 +149,7 @@ def test_a_missing_tsc_is_installed_and_its_graph_read(
     (root / "motion").mkdir()
     (root / "web/src/page.tsx").write_text("export {};\n")
     stub = _stub_tsc(root, [str(root / "web/src/used.ts")])
-    bin_dir = "motion/node_modules/.bin"
+    bin_dir = "node_modules/.bin"
     install = [
         "sh",
         "-c",

@@ -135,11 +135,13 @@ def test_web_tests_link_the_zero_sources_before_vitest(
     (tmp_path / "web/src").mkdir()
     (tmp_path / "web/src/zero-reads.test.tsx").write_text("")
     commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(
+        gate, "run", lambda command, **_kwargs: commands.append(command)
+    )
     gate.execute(["web/src/zero-reads.test.tsx"], lint_web=False)
     assert commands == [
         ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"],
-        ["pnpm", "--dir", "web", "exec", "vitest", "run", "src/zero-reads.test.tsx"],
+        ["pnpm", "exec", "vitest", "run", "src/zero-reads.test.tsx"],
     ]
 
 
@@ -195,7 +197,9 @@ def test_only_a_tree_whose_web_lint_makes_no_zero_link_gets_the_hooks_first(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "Makefile").write_text(lint_web + "\tpnpm type-check\n")
     commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(
+        gate, "run", lambda command, **_kwargs: commands.append(command)
+    )
     monkeypatch.setattr(gate, "production_gate", lambda _: ("lint-web", "static"))
     gate.execute_gate([])
     link = ["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"]

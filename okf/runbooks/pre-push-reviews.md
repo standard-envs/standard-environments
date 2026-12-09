@@ -574,13 +574,15 @@ runtime module (`.d.mts` to `.mjs`) and the `package.json` and lockfile of each 
 such as `web/pnpm-lock.yaml`. Only a changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` or
 `.json` path, or a lockfile, reads the graph, a web one included, so a Python or Markdown push never starts tsc.
 When motion's tsc is missing, as in a scratch tree the hook builds for a pushed commit, the hook first runs
-only motion's own install (`pnpm --dir motion install --frozen-lockfile`), the second step of motion's check,
+only motion's own install (`cd motion && pnpm install --frozen-lockfile`), the second step of motion's check,
 which runs `make web/node_modules` before it; the graph needs no web install, as a tree with no `node_modules`
 lists the same repository files as an installed one. When
 that install or tsc fails or cannot start, motion's check runs, and the hook prints one line saying why (the
 command's exit code and last error line, why it could not start, or that the install left no tsc). A pushed tree with no `motion/` folder, such as a
 branch from before motion existed, never reads the graph and so never selects motion through it. A deleted path runs it too when the graph holds a file in the
 same folder, to two levels (`web/src/`), since tsc skips an import of a missing file.
+The gate runs pnpm with each package directory as its working directory so Corepack selects
+that package's pinned version; non-pnpm commands still run from the repository root.
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
 Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_guard/parser/`) sets

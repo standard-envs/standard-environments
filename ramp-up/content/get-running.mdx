@@ -29,7 +29,7 @@ Why the Windows `pnpm test` failures are not your code: `spawnSync uv ENOENT` (u
 
 ```sh
 uv sync --all-packages           # needs read access to davidbzyk/harbor-patches
-pnpm --dir web install --frozen-lockfile
+(cd web && pnpm install --frozen-lockfile)
 make install-hooks               # sets core.hooksPath to .githooks
 mise run dev:db                  # creates and migrates ge_test_dev_<user>, prints its URL
 # copy the "Isolated mode" block of .env.local.example into the root .env and set
