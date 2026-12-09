@@ -27,7 +27,7 @@ FIXTURE_TRIAL = (
 
 
 class _HookJob:
-    """Use Harbor 0.21's real registration and retry classification methods."""
+    """Use Harbor 0.28's registration and retry classification methods."""
 
     add_hook = Job.add_hook
     on_verification_started = Job.on_verification_started
@@ -43,7 +43,13 @@ class _HookJob:
         return list(self._trial_queue._hooks[event])
 
     def would_retry(self, exception_type: str) -> bool:
-        return self._trial_queue._should_retry_exception(exception_type)
+        """Return Harbor's configured retry classification."""
+        return self.config.retry.is_retryable(exception_type)
+
+
+def test_hook_job_uses_harbor_retry_config() -> None:
+    """Classify errors with Harbor's configured retry policy."""
+    assert _HookJob().would_retry("RetryableTestError")
 
 
 def _private_plugin_state(path: Path) -> None:
