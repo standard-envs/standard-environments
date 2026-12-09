@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched temporal-orchestration.md for verify_checkout, classify_grader_refusal, classify_collection_lost, sandbox-ledger, and artifact_collection_failed (0 hits); no Temporal workflow or activity behavior changed. Not re-read otherwise."
   details: "Transitive impact from dataset-loading-pipeline.md adding STA-571 PR 2b verify_checkout_failed note."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T17:00:31.648978Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentence against results.py (agent_trial or result_path.parent) and test_batch_regrade_reader_reads_ledger_from_agent_phase_folder (red then green; 502 pytest passed after last edit). The rest of the note was not re-read."
+  details: "Local review fix: note that Batch grader-only regrades read sandbox-ledger.jsonl from the agent phase folder (agent_trial or result_path.parent)."

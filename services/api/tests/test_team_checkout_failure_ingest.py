@@ -23,8 +23,9 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.ports.runner import RunStatus
 
 _CHECKOUT_ERR = (
-    "RuntimeError: export: checkout of main into /app failed with exit 128; "
-    "stderr: fatal: empty team repository"
+    "RuntimeError: export: checkout of main into /app failed with exit 1; "
+    "stdout: (empty); stderr: RuntimeError: git rev-parse failed: "
+    "fatal: Needed a single revision"
 )
 
 
@@ -90,9 +91,24 @@ def test_reader_extracts_team_checkout_failure_and_skips_clean_or_cancelled(
         _scored_zero_payload(),
         [
             {
-                "ts": "2026-12-09T16:35:00+00:00",
-                "verify_checkout": {"commit": "deadbeef"},
-            }
+                "ts": "2026-12-09T16:31:26.218520+00:00",
+                "team_repo_seed": {
+                    "workdir": "/app",
+                    "seed": "0d9d0e09da3b8193bcdfb214d58c143699464571",
+                    "files": 2,
+                    "nested_repos_skipped": [],
+                },
+            },
+            {
+                "ts": "2026-12-09T16:35:15.290465+00:00",
+                "verify_checkout": {
+                    "workdir": "/app",
+                    "commit": "a8901b8594fc3e3d07f9439d2590778fb5895037",
+                    "aside": (
+                        "/var/lib/multi-agent-harness/workdir-aside/20261209T163514"
+                    ),
+                },
+            },
         ],
     )
     [clean] = results._read_trial_results(clean_root).candidates
@@ -227,3 +243,48 @@ def test_cli_import_and_grade_admission_match_ingest_for_checkout_failure() -> N
         VERIFY_CHECKOUT_FAILED,
         True,
     )
+
+
+def test_batch_regrade_reader_reads_ledger_from_agent_phase_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Batch grader-only regrade reads `sandbox-ledger.jsonl` from its agent phase."""
+    from uuid import UUID
+
+    from ge_core.harbor.evidence import FilesystemEvidence
+
+    job = tmp_path / "job"
+    root = job / "grader" / "jobs" / "j1"
+    payload = _scored_zero_payload()
+    grader = root / "hello-team__g1"
+    grader.mkdir(parents=True)
+    (grader / "result.json").write_text(json.dumps(payload))
+
+    agent_trial = job / "agent" / "jobs" / "j0" / "hello-team__a1"
+    agent_trial.mkdir(parents=True)
+    (agent_trial / "sandbox-ledger.jsonl").write_text(
+        json.dumps(
+            {
+                "ts": "2026-12-09T16:35:00+00:00",
+                "event": "verify_checkout_failed",
+                "when": "before_verifier",
+                "error": _CHECKOUT_ERR,
+            }
+        )
+        + "\n"
+    )
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: job)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(
+        results,
+        "agent_phase_result",
+        lambda _: _scored_zero_payload(verifier_result=None),
+    )
+    monkeypatch.setattr(results, "agent_phase_trial_dir", lambda _: agent_trial)
+    ev = FilesystemEvidence("batch_attested", None, False)
+    monkeypatch.setattr(
+        results, "inspect_batch_runs", lambda *a, **k: {UUID(payload["id"]): ev}
+    )
+
+    [candidate] = results._read_trial_results(root).candidates
+    assert candidate.evidence.team_checkout_failure == _CHECKOUT_ERR

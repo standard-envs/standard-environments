@@ -877,6 +877,8 @@ def classify_grader_refusal(
 def collect_team_checkout_failure(trial_dir: TaskPath) -> str | None:
     """Return bounded detail when `sandbox-ledger.jsonl` records a failed pre-verifier
     checkout with no later checkout; absent, unreadable or clean ledgers return None."""
+    # Upstream `workdir.seed()` always seeds `refs/heads/main`, so an empty agent
+    # submission still passes `checkout_main` and scores 0.0; only checkout faults fail.
     path = trial_dir / _TEAM_LEDGER_NAME
     try:
         with open_confined_bytes(path, root=trial_dir) as handle:

@@ -788,7 +788,9 @@ def _read_trial_results(
             and collection_lost(*copy_source)
         )
         team_checkout_failure = (
-            None if cancelled else collect_team_checkout_failure(result_path.parent)
+            None
+            if cancelled
+            else collect_team_checkout_failure(agent_trial or result_path.parent)
         )
         candidates.append(
             _TrialCandidate(

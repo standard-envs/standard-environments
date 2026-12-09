@@ -2725,7 +2725,10 @@ def test_team_checkout_failure_classifies_failed_pre_verifier_ledger(
         collect_team_checkout_failure,
     )
 
-    err = "RuntimeError: export: checkout of main into /workspace failed with exit 1"
+    err = (
+        "RuntimeError: export: checkout of main into /app failed with exit 1; "
+        "stdout: (empty); stderr: RuntimeError: git archive failed: fatal: bad object"
+    )
     (tmp_path / "sandbox-ledger.jsonl").write_text(
         "\n".join(
             [
@@ -2741,7 +2744,7 @@ def test_team_checkout_failure_classifies_failed_pre_verifier_ledger(
                     {
                         "ts": "2026-12-09T16:35:10+00:00",
                         "event": "verifier_without_checkout",
-                        "workdir": "/workspace",
+                        "workdir": "/app",
                     }
                 ),
             ]
@@ -2828,7 +2831,7 @@ def test_team_checkout_failure_clears_after_checkout_and_handles_edge_files(
     assert classify_team_checkout_failure(None) is None
     assert classify_team_checkout_failure("   ") is None
 
-    # Normal upstream verify_checkout row (top-level key, no "event" field).
+    # Real upstream verify_checkout shape (`workdir.py:165`, captured from live trial).
     ledger = tmp_path / "sandbox-ledger.jsonl"
     ledger.write_text(
         "\n".join(
@@ -2844,8 +2847,15 @@ def test_team_checkout_failure_clears_after_checkout_and_handles_edge_files(
                 ),
                 json.dumps(
                     {
-                        "ts": "2026-12-09T16:35:05+00:00",
-                        "verify_checkout": {"commit": "abc123", "files": 2},
+                        "ts": "2026-12-09T16:35:15.290465+00:00",
+                        "verify_checkout": {
+                            "workdir": "/app",
+                            "commit": "a8901b8594fc3e3d07f9439d2590778fb5895037",
+                            "aside": (
+                                "/var/lib/multi-agent-harness/"
+                                "workdir-aside/20261209T163514"
+                            ),
+                        },
                     }
                 ),
             ]
