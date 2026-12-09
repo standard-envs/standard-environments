@@ -89,6 +89,51 @@ async def test_the_request_line_counts_the_cpu_the_event_loop_spent(caplog):
     assert waiting < 20
 
 
+async def test_the_request_line_carries_scrubber_and_bucket_time_and_secret_reads(
+    caplog,
+):
+    """A request's scrubber and bucket stages and its counted vault reads reach its
+    `api_request` line; a request that ran neither logs zeros."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+
+    async def app(scope, receive, send):
+        """On `/staged`, a 50 ms scrubber reading two secrets, then a 30 ms open."""
+        if scope["path"] == "/staged":
+            with performance.measure_stage("scrubber_ms"):
+                performance.count_scrubber_secret()
+                performance.count_scrubber_secret()
+                await asyncio.sleep(0.05)
+            with performance.measure_stage("bucket_ms"):
+                await asyncio.sleep(0.03)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def receive():
+        """Supply an empty request body."""
+        return {"type": "http.request", "body": b""}
+
+    async def send(message):
+        """Discard the response; only the log line matters here."""
+
+    middleware = RequestTimingMiddleware(app)
+    for path in ("/staged", "/plain"):
+        scope = {"type": "http", "method": "GET", "path": path, "query_string": b""}
+        await middleware(scope, receive, send)
+    staged, plain = (
+        json.loads(record.message.removeprefix("api_request "))
+        for record in caplog.records
+        if record.name == "uvicorn.error.ge_api.performance"
+    )
+    assert staged["scrubber_ms"] >= 45
+    assert staged["scrubber_secrets"] == 2
+    assert staged["bucket_ms"] >= 25
+    assert (plain["scrubber_ms"], plain["scrubber_secrets"], plain["bucket_ms"]) == (
+        0,
+        0,
+        0,
+    )
+
+
 async def test_timing_forwards_stream_chunks_before_completion():
     """Instrumentation must not wait for the entire SSE body before sending bytes."""
     messages = []

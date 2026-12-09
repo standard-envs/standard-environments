@@ -406,6 +406,21 @@ thread's CPU time while the request was open, counting every task on the loop. A
 request waited. Requests open at the same time share that figure, so it shows a stall but
 not its owner. `loop_slow_step` names the task that held the loop.
 
+Since 2026-12-09 the line also carries two stage times, `scrubber_ms` and `bucket_ms`,
+and the vault-read count `scrubber_secrets`.
+
+- `scrubber_ms` is the wall time spent building run scrubbers. It is timed in
+  `credential_scrubber` and `_missing_source_scrubber`, which every route's build goes
+  through, and it includes the build's own SQL, which `db_ms` also counts.
+- `scrubber_secrets` counts each vault read those builds made, and each such read is one
+  KMS decrypt.
+- `bucket_ms` is the wall time opening a gcpbatch lane's bucket (`_phase_bucket`) and
+  reading a stored tree's manifest (`load_stored_tree`, `retained_log`). A new lane client
+  mints its token and opens its connection on that first GET, so the figure includes both.
+
+Stages run by concurrent tasks of one request add up, so a stage can exceed
+`duration_ms`.
+
 Since 2026-11-17 the API times every step of every task it starts (`time_loop_steps` in
 `performance.py`). The lifespan installs it before any start-up work and removes it after
 its last cleanup, in a `finally` that runs however start-up or shutdown ends. Every task

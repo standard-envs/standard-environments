@@ -113,6 +113,9 @@ class RequestTimings:
     db_queries: int = 0
     db_connect_ms: float = 0.0
     auth_ms: float = 0.0
+    scrubber_ms: float = 0.0
+    scrubber_secrets: int = 0
+    bucket_ms: float = 0.0
     user_id: str | None = None
     statements: dict[str, _StatementTally] = field(default_factory=dict)
     ledger_closed: bool = False
@@ -137,9 +140,19 @@ def record_user(user_id: str) -> None:
         timings.user_id = user_id
 
 
+def count_scrubber_secret() -> None:
+    """Count one vault read a scrubber build made in this request."""
+    timings = _timings.get()
+    if timings is not None:
+        timings.scrubber_secrets += 1
+
+
 @contextmanager
-def measure_stage(name: Literal["auth_ms"]) -> Iterator[None]:
-    """Measure authentication within the current request."""
+def measure_stage(
+    name: Literal["auth_ms", "scrubber_ms", "bucket_ms"],
+) -> Iterator[None]:
+    """Add a stage's wall time (authentication, a scrubber build, a bucket open and
+    its first read) to the current request."""
     timings = _timings.get()
     started = perf_counter()
     try:
@@ -592,6 +605,9 @@ class RequestTimingMiddleware:
                 "db_queries": timings.db_queries,
                 "db_connect_ms": round(timings.db_connect_ms, 2),
                 "auth_ms": round(timings.auth_ms, 2),
+                "scrubber_ms": round(timings.scrubber_ms, 2),
+                "scrubber_secrets": timings.scrubber_secrets,
+                "bucket_ms": round(timings.bucket_ms, 2),
                 "loop_cpu_ms": round((thread_time() - loop_cpu_started) * 1000, 2),
                 "user": timings.user_id,
                 "page": _label(scope, b"x-ge-page", PAGE_SHAPE),

@@ -738,6 +738,51 @@ async def test_a_mismatched_gateway_route_still_masks_its_secret(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_a_scrubber_build_logs_its_time_and_every_vault_read_it_made(monkeypatch):
+    """`scrubber_secrets` counts each vault read the build made, through the capture,
+    gateway and submitter-key helpers alike, and the values it read are still masked."""
+    from ge_api import performance
+    from ge_api.services import job_logs
+
+    secrets = {
+        ref: f"Opaque{ref.title()}7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+        for ref in ("capture", "route", "first", "second")
+    }
+    job_id = uuid4()
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=SimpleNamespace(job_id=job_id, secret_ref="route"),
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: None,
+    )
+
+    async def captured(session, store, job_id):
+        """Read the one recorded capture through the store, as production does."""
+        return [await store.get("capture")]
+
+    async def submitter_keys(session, store, *, user_id, include_revoked):
+        """Read the submitter's two saved keys through the store."""
+        return [await store.get("first"), await store.get("second")]
+
+    monkeypatch.setattr(job_logs, "load_job_log_redaction_materials", captured)
+    monkeypatch.setattr(job_logs, "live_secrets", submitter_keys)
+    store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets[ref]))
+    timings = performance.RequestTimings()
+    token = performance._timings.set(timings)
+    try:
+        scrubber, _ = await job_logs.credential_scrubber(
+            SimpleNamespace(get=AsyncMock(), execute=_empty_execute()), store, job
+        )
+    finally:
+        performance._timings.reset(token)
+    assert timings.scrubber_secrets == store.get.await_count == 4
+    assert timings.scrubber_ms > 0
+    masked = scrubber(" ".join(secrets.values()))
+    assert not any(secret in masked for secret in secrets.values())
+
+
+@pytest.mark.anyio
 async def test_a_missing_regrade_source_job_falls_back_to_submitter_keys(monkeypatch):
     """STA-154: a missing source agent run still masks the submitter's revoked key."""
     from ge_api.db.tables import JobSubmission, Trial

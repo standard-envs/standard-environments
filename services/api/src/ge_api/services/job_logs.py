@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import os
@@ -29,6 +30,7 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
+from ge_api.performance import count_scrubber_secret, measure_stage
 from ge_api.services.credentials import (
     live_secrets,
     read_current_secret,
@@ -162,6 +164,44 @@ async def gateway_redaction_materials(
     return materials
 
 
+class _CountedSecrets:
+    """One scrubber build's secret store: each read is counted as `scrubber_secrets`."""
+
+    def __init__(self, store: SecretStore) -> None:
+        """Wrap the store the build reads."""
+        self._store = store
+
+    async def get(self, ref: str) -> str:
+        """Count one vault read, then make it."""
+        count_scrubber_secret()
+        return await self._store.get(ref)
+
+    def __getattr__(self, name: str) -> Any:
+        """Pass every other store method through unchanged."""
+        return getattr(self._store, name)
+
+
+_ScrubberBuild = Callable[
+    [AsyncSession, SecretStore, JobSubmission],
+    Coroutine[Any, Any, tuple[Scrubber, str]],
+]
+
+
+def _timed_build(build: _ScrubberBuild) -> _ScrubberBuild:
+    """Time a scrubber build as `scrubber_ms` and count each vault read it makes."""
+
+    @functools.wraps(build)
+    async def timed(
+        session: AsyncSession, store: SecretStore, job: JobSubmission
+    ) -> tuple[Scrubber, str]:
+        """Run the build on a counted store inside the scrubber stage."""
+        with measure_stage("scrubber_ms"):
+            return await build(session, cast(SecretStore, _CountedSecrets(store)), job)
+
+    return timed
+
+
+@_timed_build
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
@@ -207,6 +247,7 @@ async def run_scrubber(
     return await build_run_scrubber(session, secrets, job_id)
 
 
+@_timed_build
 async def _missing_source_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
@@ -354,7 +395,11 @@ async def retained_log(
     """A shipped tree's logs, scrubbed whole and cut to their tail: the manifest's
     sizes decide `too_large` before any byte moves, and each log is verified."""
     try:
-        raw = await read_layer_manifest(storage, digest, max_bytes=MAX_MANIFEST_BYTES)
+        # A new lane client mints its token and opens its connection on this first GET.
+        with measure_stage("bucket_ms"):
+            raw = await read_layer_manifest(
+                storage, digest, max_bytes=MAX_MANIFEST_BYTES
+            )
     except (TooLarge, CorruptObject) as exc:
         raise ValueError("invalid output manifest") from exc
     entries = await asyncio.to_thread(decode_layer_manifest, raw)
@@ -444,13 +489,14 @@ async def _phase_bucket(
             raise ValueError("GCP storage is not configured")
         from ge_core.gcs_http import gcs_client
 
-        credentials = await gcp_worker_credentials(settings)
-        client = await asyncio.to_thread(
-            gcs_client,
-            project=estate.project,
-            credentials=credentials,
-            http_pool_size=settings.storage.http_pool_size,
-        )
+        with measure_stage("bucket_ms"):
+            credentials = await gcp_worker_credentials(settings)
+            client = await asyncio.to_thread(
+                gcs_client,
+                project=estate.project,
+                credentials=credentials,
+                http_pool_size=settings.storage.http_pool_size,
+            )
         return _PhaseBucket(estate.bucket, client, estate.project, credentials)
     raise ValueError("no remote phase storage for this lane")
 
