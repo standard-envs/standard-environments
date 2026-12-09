@@ -156,12 +156,19 @@ function BenchmarkDetailForDataset({
 
   const source = datasetSource(datasetId);
   const dataset = useDataset(datasetId, identity.userId);
-  const domains = useBenchmarkTaxonomyFacets(datasetId, "domain", identity.userId, tasksVisible);
+  const domains = useBenchmarkTaxonomyFacets(
+    datasetId,
+    "domain",
+    identity.userId,
+    tasksVisible,
+    category ? { category } : undefined,
+  );
   const categories = useBenchmarkTaxonomyFacets(
     datasetId,
     "category",
     identity.userId,
     tasksVisible,
+    domain ? { domain } : undefined,
   );
   const tasks = useCanonicalTaskPage(identity.userId, {
     ...(search ? { q: search } : {}),
@@ -180,8 +187,16 @@ function BenchmarkDetailForDataset({
     }
     sourceRef.current = tasks.source;
   }, [tasks.source]);
-  const hasDomains = (domains.data?.items.length ?? 0) > 0;
-  const hasCategories = (categories.data?.items.length ?? 0) > 0;
+  const domainItems = domains.data?.items ?? [];
+  const categoryItems = categories.data?.items ?? [];
+  const domainOptions = domain && domains.data && !domainItems.some((item) => item.value === domain)
+    ? [...domainItems, { value: domain, taskCount: 0 }]
+    : domainItems;
+  const categoryOptions = category && categories.data && !categoryItems.some((item) => item.value === category)
+    ? [...categoryItems, { value: category, taskCount: 0 }]
+    : categoryItems;
+  const hasDomains = domainOptions.length > 0;
+  const hasCategories = categoryOptions.length > 0;
 
   const scoped = datasetId !== DERIVED_CORPUS_ID;
   const page = tasks.data;
@@ -483,7 +498,7 @@ function BenchmarkDetailForDataset({
               Domain
               <select className="input max-w-64" value={domain} onChange={(event) => filter({ domain: event.target.value })}>
                 <option value="">All domains · {domains.data?.total ?? "—"}</option>
-                {domains.data?.items.map((item) => (
+                {domainOptions.map((item) => (
                   <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
                 ))}
               </select>
@@ -496,7 +511,7 @@ function BenchmarkDetailForDataset({
               Capability
               <select className="input max-w-64" value={category} onChange={(event) => filter({ category: event.target.value })}>
                 <option value="">All capabilities · {categories.data?.total ?? "—"}</option>
-                {categories.data?.items.map((item) => (
+                {categoryOptions.map((item) => (
                   <option key={item.value} value={item.value}>{item.value} · {item.taskCount}</option>
                 ))}
               </select>

@@ -512,7 +512,7 @@ Since 2026-11-21 My Tasks has no Skill2Env tile, and a generated task's workbenc
 
 ## Benchmark discovery filters
 
-Benchmark task pages place Domain and Capability selects beside Search instead of displaying every taxonomy option as a chip row. Each select retains the benchmark's facet counts, current selection, all-values option, and existing server filtering; explicit task selections survive filter and page changes. No task columns or inspection metadata are removed.
+Benchmark task pages place Domain and Capability selects beside Search instead of displaying every taxonomy option as a chip row. Each select retains the benchmark's facet counts narrowed by the other filter (with any selected zero-match value kept at 0), current selection, all-values option, and existing server filtering; explicit task selections survive filter and page changes. No task columns or inspection metadata are removed.
 
 ## Desktop readability
 

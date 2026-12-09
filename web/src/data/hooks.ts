@@ -204,7 +204,11 @@ export const queryKeys = {
     datasetId: string,
     field: datasetApi.TaxonomyField,
     devUserId: string,
-  ) => ["benchmark-taxonomy-facets", datasetId, field, devUserId] as const,
+    filterValue = "",
+  ) =>
+    filterValue
+      ? (["benchmark-taxonomy-facets", datasetId, field, devUserId, filterValue] as const)
+      : (["benchmark-taxonomy-facets", datasetId, field, devUserId] as const),
   taskRuns: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "runs"] as const,
 };
@@ -981,21 +985,42 @@ export function useBenchmarkTaxonomyFacets(
   field: datasetApi.TaxonomyField,
   devUserId: string,
   enabled = true,
+  filters?: { readonly domain?: string; readonly category?: string },
 ) {
   const derived = datasetId === datasetApi.DERIVED_CORPUS_ID;
-  const ask = Boolean(datasetId) && enabled && !derived ? { datasetId, field } : undefined;
+  const otherValue = (field === "domain" ? filters?.category : filters?.domain)?.trim() || "";
+  const otherFilter = otherValue
+    ? (field === "domain" ? { category: otherValue } : { domain: otherValue })
+    : undefined;
+  const ask = Boolean(datasetId) && enabled && !derived
+    ? { datasetId, field, ...(otherFilter ?? {}) }
+    : undefined;
   const zero = useZeroTaskFacets(ask, ask !== undefined);
   const groups = Array.isArray(zero) ? zero : undefined;
   const facets = useMemo(() => (groups === undefined ? undefined : taskFacetsFromGroups(field, groups)), [field, groups]);
   const revoked = isZeroRevoked(zero);
   const revokedAt = revoked ? zero.zeroReadRevokedAt : undefined;
-  const queryKey = queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId);
+  const queryKey = queryKeys.benchmarkTaxonomyFacets(datasetId, field, devUserId, otherValue);
   const restEnabled = enabled && (derived || zero === undefined || revoked);
   const resetting = useZeroRevocationReset(queryKey, revokedAt);
   const rest = useQuery({
     queryKey,
     enabled: restEnabled && !resetting,
-    queryFn: ({ signal }) => datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal),
+    queryFn: ({ signal }) => otherFilter
+      ? datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal, otherFilter)
+      : datasetApi.fetchBenchmarkTaxonomyFacets(datasetId, field, signal),
+    placeholderData: /** Keep previous facet counts on screen across filter switches unless revoked or refused. */ (
+      previous,
+      previousQuery,
+    ) =>
+      previousQuery?.queryKey[0] === "benchmark-taxonomy-facets" &&
+      previousQuery?.queryKey[1] === datasetId &&
+      previousQuery?.queryKey[2] === field &&
+      previousQuery?.queryKey[3] === devUserId &&
+      !isQueryAccessRefused(previousQuery) &&
+      revokedAt === undefined
+        ? previous
+        : undefined,
     // Same rationale as the corpus taxonomy facets: this reads the benchmark's
     // own membership, so it is worth holding onto between visits.
     staleTime: revokedAt !== undefined ? 0 : 5 * 60_000,

@@ -82,3 +82,29 @@ it("asks REST once an errored facet query stays unanswered past the deadline", a
     expect(screen.getByTestId("rows")).toHaveTextContent("rest");
   } finally { view.unmount(); vi.useRealTimers(); }
 });
+
+it("forwards the other filter and holds the previous counts while the narrowed query loads", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+  /** Render the facet reader with an optional domain filter for category counts. */
+  function Probe({ domain }: { domain?: string }) {
+    const rows = useZeroTaskFacets({ datasetId: DATASET, field: "category", ...(domain ? { domain } : {}) }, true);
+    return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : JSON.stringify(rows)}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  try {
+    await waitFor(() => expect(sync.queries).toContainEqual({ taskFacets: { datasetId: DATASET, field: "category" } }));
+    act(() => facetListener()([{ count: 73, category: "Analysis & Reasoning" }], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent('"count":73');
+
+    view.rerender(<ZeroReadProvider><Probe domain="Law & Public Policy" /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.queries).toContainEqual({
+      taskFacets: { datasetId: DATASET, field: "category", domain: "Law & Public Policy" },
+    }));
+    // Keeps the previous counts mounted while the narrowed Zero query is still loading.
+    expect(screen.getByTestId("rows")).toHaveTextContent('"count":73');
+    const narrowedListener = sync.listeners[sync.queries.length - 1];
+    act(() => narrowedListener?.([{ count: 69, category: "Analysis & Reasoning" }], "complete"));
+    expect(screen.getByTestId("rows")).toHaveTextContent('"count":69');
+  } finally { view.unmount(); }
+});

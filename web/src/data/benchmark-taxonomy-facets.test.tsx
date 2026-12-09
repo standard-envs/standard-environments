@@ -111,3 +111,35 @@ it("keeps the derived corpus on REST", async () => {
   await waitFor(() => expect(fetchFacets).toHaveBeenCalledWith(datasetApi.DERIVED_CORPUS_ID, "domain", expect.any(AbortSignal)));
   view.unmount();
 });
+
+it("narrows Zero and REST facet queries by the other filter only", async () => {
+  const rest = { items: [{ value: "Analysis & Reasoning", taskCount: 69 }], total: 79, derived: false, truncated: false };
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue(rest);
+  zeroFacets.mockReset();
+  zeroFacets.mockReturnValue(undefined);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Probe category facets narrowed by domain. */
+  function Probe() {
+    const read = useBenchmarkTaxonomyFacets(DATASET, "category", "dev-contributor", true, {
+      domain: "Law & Public Policy",
+      category: "Analysis & Reasoning",
+    });
+    return <span data-testid="out">{JSON.stringify(read.data)}</span>;
+  }
+  const view = render(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+  try {
+    expect(zeroFacets).toHaveBeenCalledWith(
+      { datasetId: DATASET, field: "category", domain: "Law & Public Policy" },
+      true,
+    );
+    await waitFor(() => expect(fetchFacets).toHaveBeenCalledWith(
+      DATASET,
+      "category",
+      expect.any(AbortSignal),
+      { domain: "Law & Public Policy" },
+    ));
+  } finally {
+    view.unmount();
+    fetchFacets.mockRestore();
+  }
+});

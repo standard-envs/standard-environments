@@ -1941,6 +1941,80 @@ describe("BenchmarkDetail sectors", () => {
       expect(last?.domain).toBeUndefined();
     });
   });
+
+  it("narrows each filter's option counts by the other filter, ignores search, and keeps empty selected options at 0", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const facets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      async (_datasetId, field, _signal, filters) => {
+        if (field === "category") {
+          return filters?.domain === "Law & Public Policy"
+            ? { items: [{ value: "Analysis & Reasoning", taskCount: 69 }], total: 79, derived: false, truncated: false }
+            : { items: [{ value: "Analysis & Reasoning", taskCount: 73 }], total: 240, derived: false, truncated: false };
+        }
+        return filters?.category === "Analysis & Reasoning"
+          ? {
+              items: [
+                { value: "Law & Public Policy", taskCount: 69 },
+                { value: "Finance & Accounting", taskCount: 4 },
+              ],
+              total: 73,
+              derived: false,
+              truncated: false,
+            }
+          : {
+              items: [
+                { value: "Finance & Accounting", taskCount: 96 },
+                { value: "Law & Public Policy", taskCount: 79 },
+              ],
+              total: 240,
+              derived: false,
+              truncated: false,
+            };
+      },
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
+      corpusPage(query?.offset ?? 0, 1),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    expect(await screen.findByRole("option", { name: "Analysis & Reasoning · 73" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All capabilities · 240" })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Domain" }), "Law & Public Policy");
+    expect(await screen.findByRole("option", { name: "Analysis & Reasoning · 69" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All capabilities · 79" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Finance & Accounting · 96" })).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Capability" }), "Analysis & Reasoning");
+    expect(await screen.findByRole("option", { name: "Law & Public Policy · 69" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "All domains · 73" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Analysis & Reasoning · 69" })).toBeInTheDocument();
+
+    const callsBeforeSearch = facets.mock.calls.length;
+    await user.type(screen.getByRole("textbox", { name: "Search" }), "needle");
+    expect(facets).toHaveBeenCalledTimes(callsBeforeSearch);
+  });
+
+  it("keeps a selected filter value visible at count 0 when the other filter leaves no match", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    let resolveFacets: (value: datasetApi.TaxonomyFacets) => void = () => undefined;
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      (fieldDatasetId, field) =>
+        field === "domain" && fieldDatasetId === APEX_AGENTS_ID
+          ? new Promise((resolve) => { resolveFacets = resolve; })
+          : Promise.resolve({ items: [], total: 0, derived: false, truncated: false }),
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(manyTasksPage(0, 0, 0));
+
+    renderDetail(APEX_AGENTS_ID, "Investment Banking");
+    await screen.findByText("No tasks match this filter.");
+    expect(screen.queryByRole("option", { name: "Investment Banking · 0" })).toBeNull();
+
+    resolveFacets({ items: [], total: 0, derived: false, truncated: false });
+    expect(await screen.findByRole("option", { name: "Investment Banking · 0" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Domain" })).toHaveValue("Investment Banking");
+  });
 });
 
 describe("BenchmarkDetail slug", () => {
