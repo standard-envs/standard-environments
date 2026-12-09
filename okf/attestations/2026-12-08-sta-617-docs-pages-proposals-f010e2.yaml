@@ -1,0 +1,21 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "pi/sta-617-docs-pages-proposals"
+  at: "2026-12-08T12:46:44.408831Z"
+  kind: reread
+  status: pass
+  method: "Read the Migration and verification boundary paragraph and the covers list against this PR's tests: the docs suite (291 tests) and coverage.py, where docs_pages 218/218 and docs_collections 17/17 come from this PR's files alone and docs_content 294/294 from the wider docs suite. The paragraph names the session double, the lock's asserted statement text and the cursor's asserted statements. The rest of the note was not re-read against today's code."
+  details: "Names the lock an advisory lock, not a row lock, after a review finding, and says which files each coverage figure comes from."
+- note: "okf/architectures/docs-authoring.md"
+  by: "pi/sta-617-docs-pages-proposals"
+  at: "2026-12-08T12:46:46.490059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it lists okf/architectures/in-app-docs.md as a source; searched the dependency with 'ge-okf impact okf/ --base origin/main'. This PR adds mocked unit tests and a verification-boundary paragraph in the source note and changes no authoring behavior. okf/architectures/docs-authoring.md was not read against the code."
+  details: "Dependency-only: test coverage and a note paragraph, not authoring behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-617-docs-pages-proposals"
+  at: "2026-12-09T02:43:08.030889Z"
+  kind: reread
+  status: pass
+  method: "Read the Migration and verification boundary sentences on the mocked unit tests against DocsSession in docs_unit_support.py, test_docs_page_write_decisions.py and docs_pages.py. The rest of the note was not re-read; no service code changed."
+  details: "The tests answer reads from stored rows through selected_rows instead of a hand-written evaluator."
