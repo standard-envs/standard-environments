@@ -21,6 +21,13 @@ it("names an agent phase whose files could not be copied off its machine", () =>
     );
   });
 
+  /** Without its registry row, a failed team checkout would read as unrecognized. */
+it("names a team run whose repository could not be checked out before grading", () => {
+    expect(failureReasonSentence("verify_checkout_failed")).toBe(
+      "The team repository could not be checked out before grading, so the verifier could not score the team's work.",
+    );
+  });
+
   /** An unknown reason still says the run failed. */
 it("still says the run failed for a code the registry does not hold", () => {
     expect(failureReasonSentence("a_new_code")).toBe(

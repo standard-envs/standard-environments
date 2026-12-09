@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:11.136448Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against attempt_outcome.py (VERIFY_CHECKOUT_FAILED, collect_team_checkout_failure, classify_team_checkout_failure), results.py, cli_run_artifacts.py, and cli_run_import.py; red-then-green unit and ingest tests pass. The rest of both notes was not re-read."
+  details: "STA-571 PR 2b (2026-12-09): failed pre-verifier team repo checkout in sandbox-ledger.jsonl classifies as verifier failure verify_checkout_failed across ingest (results.py), grade admission (cli_run_artifacts.py), and CLI import (cli_run_import.py), leaving cancelled trials unjudged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:11.136448Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentences against attempt_outcome.py (VERIFY_CHECKOUT_FAILED, collect_team_checkout_failure, classify_team_checkout_failure), results.py, cli_run_artifacts.py, and cli_run_import.py; red-then-green unit and ingest tests pass. The rest of both notes was not re-read."
+  details: "STA-571 PR 2b (2026-12-09): failed pre-verifier team repo checkout in sandbox-ledger.jsonl classifies as verifier failure verify_checkout_failed across ingest (results.py), grade admission (cli_run_artifacts.py), and CLI import (cli_run_import.py), leaving cancelled trials unjudged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:12.316874Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched docs-authoring.md for read-a-trial and docs_seed; the note describes guide structure and navigation, not individual read-a-trial failure rows. Not re-read otherwise."
+  details: "Added verify_checkout_failed row to services/api/src/ge_api/docs_seed/read-a-trial.json."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T16:50:41.584674Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched temporal-orchestration.md for verify_checkout, classify_grader_refusal, classify_collection_lost, sandbox-ledger, and artifact_collection_failed (0 hits); no Temporal workflow or activity behavior changed. Not re-read otherwise."
+  details: "Transitive impact from dataset-loading-pipeline.md adding STA-571 PR 2b verify_checkout_failed note."

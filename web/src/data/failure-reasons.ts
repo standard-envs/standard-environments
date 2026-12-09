@@ -26,6 +26,8 @@ const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
     "A secret this task declares is not saved; add it in Settings > Credentials.",
   source_evidence_invalid: "The retained grading evidence is unavailable or invalid.",
   verifier_not_scored: "The verifier did not score the run.",
+  verify_checkout_failed:
+    "The team repository could not be checked out before grading, so the verifier could not score the team's work.",
 };
 
 /** *reason*'s sentence; an unknown code still says the run failed. */

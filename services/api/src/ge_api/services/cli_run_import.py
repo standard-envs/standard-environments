@@ -71,6 +71,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_grader_attestation,
     classify_grader_refusal,
     classify_step_failures,
+    classify_team_checkout_failure,
     classify_verifier_phase,
 )
 from ge_core.harbor.harness_releases import harness_release, pinned_version
@@ -394,6 +395,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
                 failure
                 or classify_verifier_phase(payload, evidence.verifier_stdout)
                 or classify_grader_refusal(evidence.reward_details)
+                or classify_team_checkout_failure(evidence.team_checkout_failure)
                 or classify_collection_lost(evidence.collection_lost)
                 or classify_grader_attestation(evidence.reason)
             )
@@ -412,6 +414,7 @@ def _status(payload: dict, *, evidence: _TrialEvidence | None = None) -> RunStat
         # too, as live ingest does.
         attempt_failure = evidence and (
             classify_grader_refusal(evidence.reward_details)
+            or classify_team_checkout_failure(evidence.team_checkout_failure)
             or classify_collection_lost(evidence.collection_lost)
         )
         return RunStatus.FAILED if attempt_failure else RunStatus.SUCCEEDED
