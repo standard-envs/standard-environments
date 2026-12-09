@@ -1,0 +1,21 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-sta-674-b-custom-plan"
+  at: "2026-12-09T20:48:30.789601Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reader-connection passage (from 'The reader's connections carry' to the query request ms logging) against services/zero/src/permissions.ts:5-13 and postgres 3.4.7 src/index.js:482-487 and :514-516 and src/connection.js:976-984; the rest of the note was not re-read."
+  details: "The reader client now sends plan_cache_mode=force_custom_plan beside statement_timeout, so every read is planned with its values; the note says why (a generic three-key walk plan took 7.6 to 8.7 s on 2026-12-09)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-08-26-mac-a-sta-674-b-custom-plan"
+  at: "2026-12-09T20:48:31.910614Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plan_cache_mode, readerClient, permissions.ts, statement_timeout, prepared and generic plan; their only 'prepared' hits are Library inserts and prepared comparisons, unrelated to the reader client. Neither note was re-read."
+  details: "No change to campaign or comparison behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/12-08-26-mac-a-sta-674-b-custom-plan"
+  at: "2026-12-09T20:48:31.910614Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plan_cache_mode, readerClient, permissions.ts, statement_timeout, prepared and generic plan; their only 'prepared' hits are Library inserts and prepared comparisons, unrelated to the reader client. Neither note was re-read."
+  details: "No change to campaign or comparison behavior."
