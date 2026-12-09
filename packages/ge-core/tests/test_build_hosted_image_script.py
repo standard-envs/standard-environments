@@ -292,7 +292,8 @@ def test_the_control_plane_requirements_leave_out_workspace_and_harbor(
 def test_runner_code_is_staged_with_a_manifest_the_worker_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ge_core import runner_code
+    """Stage built wheels with a manifest and contract metadata the worker reads."""
+    from ge_core import runner_code, runner_contract
 
     script = _load()
 
@@ -304,19 +305,30 @@ def test_runner_code_is_staged_with_a_manifest_the_worker_reads(
         digest = "sha256:" + hashlib.sha256(body).hexdigest()
         return (runner_code.CodeWheel(path.name, digest, path),)
 
+    export_line = "pydantic==2.14.4 --hash=sha256:" + "a" * 64 + "\n"
     monkeypatch.setattr(script, "build_wheels", fake_build)
+    monkeypatch.setattr(runner_code, "uv_export", lambda *_a, **_kw: export_line)
+    monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: "0" * 16)
+    runner_contract._lock_export_digest.cache_clear()
+    try:
+        script._stage_runner_code(tmp_path)
 
-    script._stage_runner_code(tmp_path)
+        staged = runner_code.read_manifest(tmp_path / "runner-code")
+        assert [w.filename for w in staged] == ["ge_core-0.1.0-py3-none-any.whl"]
 
-    staged = runner_code.read_manifest(tmp_path / "runner-code")
-    assert [w.filename for w in staged] == ["ge_core-0.1.0-py3-none-any.whl"]
-    from ge_core.runner_contract import runner_contract_digest
-
-    metadata = json.loads(
-        (tmp_path / "runner-code" / "runner-contract.json").read_text()
-    )
-    assert metadata["contract"] == runner_contract_digest()
-    assert len(metadata["source_commit"]) == 40
+        metadata = json.loads(
+            (tmp_path / "runner-code" / "runner-contract.json").read_text()
+        )
+        expected = runner_contract.contract_digest(
+            harbor_commit=runner_contract.harbor_commit_ingredient(),
+            requirements=runner_code.requirements_digest(export_line),
+            bootstrap=runner_contract.bootstrap_ingredient(),
+            recipe="0" * 16,
+        )
+        assert metadata["contract"] == expected
+        assert len(metadata["source_commit"]) == 40
+    finally:
+        runner_contract._lock_export_digest.cache_clear()
 
 
 def test_the_control_plane_image_points_the_worker_at_its_runner_code() -> None:

@@ -6,13 +6,13 @@ import json
 import os
 import subprocess
 import threading
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from http_server_support import stop_http_server
 
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "ge-release.sh"
 PROJECT = "general-envs-poc-20260824"
@@ -205,6 +205,7 @@ class Watcher:
 
 @pytest.fixture
 def watcher(tmp_path: Path) -> Iterator[Watcher]:
+    """Fake metadata/storage server; BASH_ENV replaces the external sleep."""
     state = Vm()
     server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(state))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -216,6 +217,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     (bin_dir / "docker").chmod(0o755)
     (bin_dir / "ss").write_text(FAKE_SS)
     (bin_dir / "ss").chmod(0o755)
+    sleep_env = tmp_path / "sleep-env.sh"
+    sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 2)); }\n")
     root = tmp_path / "opt-ge"
     root.mkdir()
     # What startup.sh writes at boot from Terraform's metadata.
@@ -234,6 +237,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     docker_log = tmp_path / "docker.log"
     env = {
         **os.environ,
+        "BASH_ENV": str(sleep_env),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_DOCKER_LOG": str(docker_log),
         "GE_METADATA_URL": f"{base}/computeMetadata/v1",
@@ -248,7 +252,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_SWAPS": "api=18001 web=13000",
     }
     yield Watcher(state, root, docker_log, env)
-    server.shutdown()
+    stop_http_server(server)
 
 
 def _compose(root: Path, *args: str) -> str:
@@ -683,22 +687,29 @@ def test_an_answer_without_a_generation_is_not_applied(watcher: Watcher) -> None
 
 
 def test_the_loop_applies_a_release_once_while_it_is_unchanged(
-    watcher: Watcher,
+    watcher: Watcher, tmp_path: Path
 ) -> None:
     """Each poll of an unchanged generation answers 304; the watcher must not
     pull and restart the stack again for it."""
     watcher.state.release = json.dumps(RELEASE)
-    loop = subprocess.Popen(
-        ["bash", str(SCRIPT)],
-        env=watcher.env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+    sleeps = tmp_path / "sleeps"
+    sleep_env = tmp_path / "loop-unchanged-env.sh"
+    sleep_env.write_text(
+        f'sleep() {{\n  if [ "$1" = "$GE_RELEASE_POLL_SECONDS" ]; then\n'
+        f'    echo "$1" >> "{sleeps}"\n'
+        f'    if [ "$(wc -l < "{sleeps}")" -ge 3 ]; then exit 0; fi\n'
+        f"  else\n"
+        f"    SECONDS=$((SECONDS + 2))\n"
+        f"  fi\n}}\n"
     )
-    try:
-        time.sleep(3)
-    finally:
-        loop.terminate()
-        loop.wait(timeout=10)
+    done = subprocess.run(
+        ["bash", str(SCRIPT)],
+        env={**watcher.env, "BASH_ENV": str(sleep_env)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
 
     assert watcher.docker_calls() == [
         _compose(watcher.root, "pull"),
@@ -711,22 +722,27 @@ def test_the_loop_applies_a_release_once_while_it_is_unchanged(
 
 
 def test_the_loop_waits_its_poll_interval_while_no_release_is_set(
-    watcher: Watcher,
+    watcher: Watcher, tmp_path: Path
 ) -> None:
-    watcher.env["GE_RELEASE_POLL_SECONDS"] = "5"
-    loop = subprocess.Popen(
+    """With no release set, each loop iteration polls once and sleeps POLL."""
+    sleeps = tmp_path / "sleeps"
+    sleep_env = tmp_path / "loop-interval-env.sh"
+    sleep_env.write_text(f'sleep() {{\n  echo "$1" >> "{sleeps}"\n  exit 0\n}}\n')
+    done = subprocess.run(
         ["bash", str(SCRIPT)],
-        env=watcher.env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        env={
+            **watcher.env,
+            "BASH_ENV": str(sleep_env),
+            "GE_RELEASE_POLL_SECONDS": "5",
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
-    try:
-        time.sleep(2)
-    finally:
-        loop.terminate()
-        loop.wait(timeout=10)
+    assert done.returncode == 0, done.stderr
 
     assert watcher.state.release_polls == 1
+    assert sleeps.read_text().splitlines() == ["5"]
 
 
 def test_a_new_api_that_never_listens_is_removed_and_recreated_as_before(

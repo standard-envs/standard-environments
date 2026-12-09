@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from http_server_support import stop_http_server
 
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "set-release.sh"
 REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
@@ -33,7 +34,8 @@ def _release(commit: str, digest: str) -> str:
     )
 
 
-# `auth print-access-token` and `get-guest-attributes` as the script calls them.
+# `auth print-access-token` and `get-guest-attributes`; promotes pending-release on
+# first generation read (paired with 2 s timeout / 1 s sleep).
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_VM/calls"
@@ -43,7 +45,13 @@ case "$1 $2" in
     for arg in "$@"; do
       [[ "$arg" == --query-path=ge/* ]] && key="${arg#--query-path=ge/}"
     done
-    cat "$FAKE_VM/attr-$key" 2>/dev/null || exit 1 ;;
+    out=0
+    cat "$FAKE_VM/attr-$key" 2>/dev/null || out=$?
+    if [[ "$key" == "release-generation" && -f "$FAKE_VM/pending-release" ]]; then
+      mv -f "$FAKE_VM/pending-release" "$FAKE_VM/attr-release"
+      mv -f "$FAKE_VM/pending-release-generation" "$FAKE_VM/attr-release-generation"
+    fi
+    exit "$out" ;;
 esac
 """
 
@@ -111,11 +119,11 @@ def _handler(bucket: Bucket) -> type[BaseHTTPRequestHandler]:
             bucket.writes.append(bucket.body)
             bucket.generation += 1
             if bucket.next_report is not None:
-                # Like the watcher: its report arrives on a later poll.
-                timer = threading.Timer(
-                    0.5, bucket.report, (bucket.next_report, bucket.generation)
+                # Like the watcher: its report arrives on the next poll after upload.
+                (bucket.vm / "pending-release").write_text(bucket.next_report)
+                (bucket.vm / "pending-release-generation").write_text(
+                    str(bucket.generation)
                 )
-                timer.start()
             self._send(200, {"generation": str(bucket.generation)})
 
     return Handler
@@ -136,6 +144,7 @@ class VM:
 
 @pytest.fixture
 def vm(tmp_path: Path) -> Iterator[VM]:
+    """Fake bucket/gcloud VM fixture; BASH_ENV replaces the external sleep."""
     root = tmp_path / "vm"
     root.mkdir()
     bucket = Bucket(root)
@@ -145,18 +154,21 @@ def vm(tmp_path: Path) -> Iterator[VM]:
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(FAKE_GCLOUD)
     (bin_dir / "gcloud").chmod(0o755)
+    sleep_env = tmp_path / "sleep-env.sh"
+    sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 1)); }\n")
     env = {
         **os.environ,
+        "BASH_ENV": str(sleep_env),
         "HOME": str(tmp_path / "home"),
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_VM": str(root),
         "FAKE_TOKEN": TOKEN,
         "GE_STORAGE_URL": f"http://127.0.0.1:{server.server_address[1]}",
-        "GE_RELEASE_TIMEOUT_SECONDS": "2",
+        "GE_RELEASE_TIMEOUT_SECONDS": "30",
         "GE_RELEASE_POLL_SECONDS": "0.1",
     }
     yield VM(bucket, env)
-    server.shutdown()
+    stop_http_server(server)
 
 
 def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:
@@ -256,6 +268,8 @@ def test_none_succeeds_once_the_stack_reports_stopped(vm: VM) -> None:
 
 
 def test_no_report_within_the_timeout_fails(vm: VM) -> None:
+    """Exit non-zero with a timeout message when no matching generation is reported."""
+    vm.env["GE_RELEASE_TIMEOUT_SECONDS"] = "2"
     vm.set_state(_release("1111111", "b"), "1111111 healthy")
 
     done = _run(vm, _release("2222222", "a"))
