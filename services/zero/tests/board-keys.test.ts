@@ -40,10 +40,10 @@ function replica(): {db: Database; delegate: QueryDelegate} {
   return {db, delegate: new QueryDelegate(silent, db, schema)};
 }
 
-/** The parts of *boardId* a viewer holding *keys* is given, in name order; no keys is a client's own evaluation. */
+/** The parts of *boardId* a viewer holding *keys* is given under its key row, in name order; no keys is a client's own evaluation. */
 async function parts(delegate: QueryDelegate, boardId: string, keys?: string[]): Promise<string[]> {
-  const rows = await delegate.run(mustGetQuery(queries, 'analyzeBoards.parts').fn({args: {boardId} as any, ctx: {userId: 'viewer', ...(keys ? {keys} : {})} as any}) as any);
-  return (rows as unknown as {part: string}[]).map(/** The part's name. */ row => row.part).sort();
+  const held = await delegate.run(mustGetQuery(queries, 'analyzeBoards.parts').fn({args: {boardId} as any, ctx: {userId: 'viewer', ...(keys ? {keys} : {})} as any}) as any);
+  return ((held as unknown as {parts: {part: string}[]} | undefined)?.parts ?? []).map(/** The part's name. */ row => row.part).sort();
 }
 
 /** The boards out of every one whose parts a viewer holding *keys* is given. */
@@ -82,8 +82,14 @@ test('a held key gives no evidence part', async () => {
   assert.equal((await parts(delegate, OPEN, VIEWER)).includes(EVIDENCE), false);
 });
 
-/** The client holds no keys, so its own evaluation must not drop a part the server already synced. */
-test('a client evaluating a board without keys keeps every synced part', async () => {
+/** A viewer holding two of a board's keys is given one key row, so no part comes twice. */
+test('a viewer holding two of a board\'s keys is given each part once', async () => {
   const {delegate} = replica();
-  assert.deepEqual(await opened(delegate), EVERY);
+  assert.deepEqual(await parts(delegate, OPEN, ['audience:evidence', 'audience:signed_in']), PARTS);
+});
+
+/** The client holds no keys, so it keeps the parts under whichever key row the server synced; parts arrive only under one. */
+test('a client evaluating a board without keys keeps every part under a synced key row', async () => {
+  const {delegate} = replica();
+  assert.deepEqual(await opened(delegate), [OPEN, OWN, CLOSED, OPERATORS]);
 });

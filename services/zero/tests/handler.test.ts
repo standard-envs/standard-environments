@@ -355,16 +355,20 @@ test('a canonical member page past the list maximum is refused before the stored
   assert.equal(page.status, 200);
 });
 
-/** A board's parts are matched to the viewer's stored keys through `analyze_board_keys`, and by nothing else. */
-test('board parts open by the board\'s stored keys and nothing else, never its evidence parts', async () => {
+/** A board's parts follow one of its `analyze_board_keys` rows the viewer holds, so each part is read and sent once. */
+test('board parts open under one of the board\'s stored keys and nothing else, never its evidence parts', async () => {
   const response = await handleRequest(request('analyzeBoards.parts', {boardId: taskId}));
   assert.equal(response.status, 200);
-  const ast: QueryAST = (await response.json()).queries[0].ast;
-  assert.equal(ast.table, 'analyze_board_parts');
+  const ast = (await response.json()).queries[0].ast as QueryAST & {limit?: number; related?: NonNullable<Predicate['related']>[]};
+  assert.equal(ast.table, 'analyze_board_keys');
   requireScalar(ast, 'board_id', '=', taskId);
-  requireScalar(ast, 'part', 'NOT LIKE', '["pageEvidence"%');
-  requireScalar(requireExists(ast, 'analyze_board_keys', ['board_id'], ['board_id']), 'key', 'IN', KEYS);
+  requireScalar(ast, 'key', 'IN', KEYS);
+  assert.equal(ast.limit, 1, 'one key row carries the parts');
   assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, 'a board opens by nothing else');
+  const parts = ast.related?.find(related => related.subquery.table === 'analyze_board_parts');
+  assert.ok(parts, 'the board\'s parts follow the key row');
+  assert.deepEqual(parts.correlation, {parentField: ['board_id'], childField: ['board_id']});
+  requireScalar(parts.subquery, 'part', 'NOT LIKE', '["pageEvidence"%');
   const malformed = await handleRequest(request('analyzeBoards.parts', {boardId: 'not-a-board'}));
   assert.equal(malformed.status, 400);
 });
@@ -634,9 +638,9 @@ test('a key taken from the stored list between two transforms is gone from the s
     (await runsAsts(asked, undefined, viewer)).asts.map(ast => {
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
-      return ast.table === 'benchmark_facet_viewer_only_counts'
+      return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys'].includes(ast.table)
         ? conjuncts(ast.where)
-          .filter(/** Match a direct root `key IN` filter on stored viewer-only counts. */ c => c.type === 'simple' && c.op === 'IN' && c.left?.name === 'key')
+          .filter(/** Match a direct root `key IN` filter on a key-rooted read. */ c => c.type === 'simple' && c.op === 'IN' && c.left?.name === 'key')
           .map(/** Extract the viewer key list tested on the root table. */ c => c.right?.value)
         : [];
     });

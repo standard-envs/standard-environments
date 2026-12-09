@@ -2199,7 +2199,8 @@ script.
 Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts) and, since
 2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`). The
 query returns a board's parts only when the board holds one of the keys in the viewer's
-stored permission list (`users.permissions`), and makes no call to the API.
+stored permission list (`users.permissions`), and makes no call to the API. It reads one
+of those key rows and the board's parts under it, so each part is read once (2026-12-09).
 `services/board_keys.py` writes the keys from the per-viewer rule, which is unchanged
 (`zero_readable_boards` in `analyze_stats.py`). It asks the rule for three readers: an
 account with no role and no runs, which gives the board `audience:signed_in`; an operator

@@ -1,0 +1,26 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t1-board-parts"
+  at: "2026-12-09T13:50:59.186669Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze boards paragraph (the analyzeBoards.parts sentence and what follows) against services/zero/src/queries.ts (analyzeBoards.parts), schema.ts (analyzeBoardKeyRelations, analyzeBoardPartRelations) and web/src/lib/zero-reads.tsx (openBoardParts); the timings are the T1 probe on the zero-green replica and the 13:45Z zero-cache log lines. The rest of the note was not re-read."
+  details: "analyzeBoards.parts reads one held analyze_board_keys row with the board's parts related to it; the parts' keys relationship is gone."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/12-08-26-mac-a-t1-board-parts"
+  at: "2026-12-09T13:51:00.256172Z"
+  kind: reread
+  status: pass
+  method: "Read the first paragraph of Delivery through Zero against services/zero/src/queries.ts (analyzeBoards.parts). The rest of the note was not re-read."
+  details: "The board query reads one held key row and the parts under it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-08-26-mac-a-t1-board-parts"
+  at: "2026-12-09T13:51:01.343496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze-board.md and zero-display-sync.md changed. Searched both for analyzeBoards, analyze_board_keys, analyze_board_parts, board's parts and whereExists: no match. Not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/12-08-26-mac-a-t1-board-parts"
+  at: "2026-12-09T13:51:01.343496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze-board.md and zero-display-sync.md changed. Searched both for analyzeBoards, analyze_board_keys, analyze_board_parts, board's parts and whereExists: no match. Not otherwise read."
