@@ -406,6 +406,27 @@ thread's CPU time while the request was open, counting every task on the loop. A
 request waited. Requests open at the same time share that figure, so it shows a stall but
 not its owner. `loop_slow_step` names the task that held the loop.
 
+Since 2026-12-09 the line also carries two stage times, `scrubber_ms` and `bucket_ms`,
+and the vault-read count `scrubber_secrets`.
+
+- `scrubber_ms` is the wall time of each run scrubber build, timed in
+  `credential_scrubber` and `_missing_source_scrubber`, which every route's build goes
+  through. It includes the build's own SQL, which `db_ms` also counts, and its vault
+  reads: each secret's blob GET and its KMS decrypt. None of that is in `bucket_ms`.
+- `scrubber_secrets` counts the vault reads those builds attempted. A malformed reference
+  or a deleted blob raises `SecretNotFound` before the decrypt, so KMS decrypts can be
+  fewer than the count.
+- `bucket_ms` covers two steps. The first is `_phase_bucket`, a gcpbatch lane's
+  credential and client build. It mints no token. The impersonated credentials mint
+  theirs on the client's first request. The second is the manifest GET in
+  `load_stored_tree` and `retained_log`, on any lane. When that GET is the first on a lane
+  client from `phase_storage`, its time also includes the token mint and the connection.
+  GETs after the manifest are not timed. Neither is the live relay's first GET
+  (`phase_named_store`), so a live read's mint and connection are not in `bucket_ms`.
+
+Stages run by concurrent tasks of one request add up, so a stage can exceed
+`duration_ms`.
+
 Since 2026-11-17 the API times every step of every task it starts (`time_loop_steps` in
 `performance.py`). The lifespan installs it before any start-up work and removes it after
 its last cleanup, in a `finally` that runs however start-up or shutdown ends. Every task

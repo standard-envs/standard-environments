@@ -1,0 +1,105 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:01:58.736038Z"
+  kind: reread
+  status: pass
+  method: "Read the retained-log section (lines 3595-3650: retained_log, gateway_redaction_materials, credential_scrubber, STA-115 fallback, trial files under the same scrubber) and the GCP-reads paragraph (3752-3762: no cache retains previews, gcp_worker_credentials) against job_logs.py and run_outputs.py at this branch's head. The rest of the note was not reread."
+  details: "credential_scrubber and _missing_source_scrubber are timed as api_request scrubber_ms with each vault read counted as scrubber_secrets; _phase_bucket and the manifest reads in retained_log and load_stored_tree are timed as bucket_ms. What is read, masked and served is unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:01:59.776158Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-03 row (scrubbers, STA-115 and STA-154 fallbacks, gateway_redaction_materials in job_logs.py) and TM-05's scrubber_for_materials path against job_logs.py at this branch's head; the counted store passes every read to the same store and adds no material. Other rows were not reread."
+  details: "credential_scrubber and _missing_source_scrubber are timed as api_request scrubber_ms with each vault read counted as scrubber_secrets; _phase_bucket and the manifest reads in retained_log and load_stored_tree are timed as bucket_ms. What is read, masked and served is unchanged."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:02:00.839156Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-tree paragraph (lines 560-575: phase_storage, load_stored_tree reading the layer manifest under MAX_LAYER_MANIFEST_BYTES) and the relay final-trajectory paragraph (605-612: credential_scrubber) against run_outputs.py and job_logs.py at this branch's head. The rest of the note was not reread."
+  details: "credential_scrubber and _missing_source_scrubber are timed as api_request scrubber_ms with each vault read counted as scrubber_secrets; _phase_bucket and the manifest reads in retained_log and load_stored_tree are timed as bucket_ms. What is read, masked and served is unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:02:01.904758Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md gained the scrubber_ms, scrubber_secrets and bucket_ms paragraph. Searched capacity-model.md for api_request, duration_ms, db_ms, loop_cpu, scrubber and bucket: the one hit, line 130, names the project's buckets as quota holders, and no request-timing field is described. The rest of the note was not reread."
+  details: "credential_scrubber and _missing_source_scrubber are timed as api_request scrubber_ms with each vault read counted as scrubber_secrets; _phase_bucket and the manifest reads in retained_log and load_stored_tree are timed as bucket_ms. What is read, masked and served is unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:02:02.944844Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md gained the scrubber_ms, scrubber_secrets and bucket_ms paragraph. Searched compute-usage-metering.md for api_request, duration_ms, db_ms, loop_cpu, scrubber and bucket: no hit. The rest of the note was not reread."
+  details: "credential_scrubber and _missing_source_scrubber are timed as api_request scrubber_ms with each vault read counted as scrubber_secrets; _phase_bucket and the manifest reads in retained_log and load_stored_tree are timed as bucket_ms. What is read, masked and served is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:29:25.199264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the first-GET comments in job_logs.py and run_outputs.py were reworded. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only: scrubber_secrets counts vault reads attempted (a malformed reference or deleted blob raises before the KMS decrypt); bucket_ms carries the token mint and connection only when the timed manifest GET is a phase_storage client's first, and the live relay's first GET is untimed. No behavior changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:29:25.199264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the first-GET comments in job_logs.py and run_outputs.py were reworded. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only: scrubber_secrets counts vault reads attempted (a malformed reference or deleted blob raises before the KMS decrypt); bucket_ms carries the token mint and connection only when the timed manifest GET is a phase_storage client's first, and the live relay's first GET is untimed. No behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:29:25.199264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the first-GET comments in job_logs.py and run_outputs.py were reworded. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only: scrubber_secrets counts vault reads attempted (a malformed reference or deleted blob raises before the KMS decrypt); bucket_ms carries the token mint and connection only when the timed manifest GET is a phase_storage client's first, and the live relay's first GET is untimed. No behavior changed."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:29:25.199264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the first-GET comments in job_logs.py and run_outputs.py were reworded. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only: scrubber_secrets counts vault reads attempted (a malformed reference or deleted blob raises before the KMS decrypt); bucket_ms carries the token mint and connection only when the timed manifest GET is a phase_storage client's first, and the live relay's first GET is untimed. No behavior changed."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:29:25.199264Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the first-GET comments in job_logs.py and run_outputs.py were reworded. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only: scrubber_secrets counts vault reads attempted (a malformed reference or deleted blob raises before the KMS decrypt); bucket_ms carries the token mint and connection only when the timed manifest GET is a phase_storage client's first, and the live relay's first GET is untimed. No behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:38:39.832308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the two first-GET comments were reworded for plain wording. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only, no fact or behavior changed: the paragraph splits two sentences and says the manifest GET's time includes the mint; the comments name the lane client as what mints its token on this GET."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:38:39.832308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the two first-GET comments were reworded for plain wording. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only, no fact or behavior changed: the paragraph splits two sentences and says the manifest GET's time includes the mint; the comments name the lane client as what mints its token on this GET."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:38:39.832308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the two first-GET comments were reworded for plain wording. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only, no fact or behavior changed: the paragraph splits two sentences and says the manifest GET's time includes the mint; the comments name the lane client as what mints its token on this GET."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:38:39.832308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the two first-GET comments were reworded for plain wording. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only, no fact or behavior changed: the paragraph splits two sentences and says the manifest GET's time includes the mint; the comments name the lane client as what mints its token on this GET."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/12-08-26-mac-a-t4a-scrubber-timing"
+  at: "2026-12-09T18:38:39.832308Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because the gcp-control-plane.md timing paragraph and the two first-GET comments were reworded for plain wording. Searched each note for bucket_ms, scrubber_ms, scrubber_secrets, 'mints its token', 'first GET' and 'one KMS decrypt': no hit in any. The rest of each note was not reread."
+  details: "Wording only, no fact or behavior changed: the paragraph splits two sentences and says the manifest GET's time includes the mint; the comments name the lane client as what mints its token on this GET."

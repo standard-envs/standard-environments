@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.performance import measure_stage
 from ge_core.adapters.local_runner import holds_credential_material
 from ge_core.bundle import task_reference_digest
 from ge_core.gcp_batch.objects import NamedObjectStore
@@ -278,9 +279,12 @@ async def load_stored_tree(reference: JobOutputReference) -> StoredTree | None:
     object raises FileNotFoundError; a corrupt or unreadable one raises too."""
     if reference.digest is None or reference.storage is None:
         return None
-    raw = await read_layer_manifest(
-        reference.storage, reference.digest, max_bytes=MAX_LAYER_MANIFEST_BYTES
-    )
+    # A lane client opened for this request mints its token and opens its
+    # connection on this GET.
+    with measure_stage("bucket_ms"):
+        raw = await read_layer_manifest(
+            reference.storage, reference.digest, max_bytes=MAX_LAYER_MANIFEST_BYTES
+        )
     entries = await asyncio.to_thread(decode_layer_manifest, raw)
     scope = reference.scope
     return StoredTree(
