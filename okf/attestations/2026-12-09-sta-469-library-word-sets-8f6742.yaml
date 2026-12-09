@@ -89,3 +89,10 @@
   status: pass
   method: "Status section re-read: the two quoted rulings checked word for word against brief.md's 2026-12-09 rulings, and the STA-469 link."
   details: "Quotes the principal's two rulings as the agreement and says per-benchmark matching awaits the principal's confirmation."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-469-library-word-sets"
+  at: "2026-12-09T16:18:30.670617Z"
+  kind: reread
+  status: pass
+  method: "Named because test_harbor_dataset_import.py changed. Read the passage that names the test (lines 1524-1536, its concurrency loops over event and task state) against the change, which only adds benchmark_search_documents to the row census's external_consumers and adds no loop or wait. The rest of the note was not re-read."
+  details: "No change to the note: the census row does not touch what it says about the test."
