@@ -164,3 +164,10 @@ code under test (#2023). Its Atlas LHAW wire test now records the request throug
 and the probe's `PATH` now carries a link to the `tmux` binary the real-tmux test runs
 (`PROBE_BINARIES`) and no other host tool. The probe's guards and its no-skip rule are
 unchanged. Nothing else on this page changed.
+
+## Attestation 2026-12-09
+
+The installed-wheel smoke this page cites no longer links `tmux` into the probe's `PATH`: the
+final-wait test that ran a real tmux server is now a mocked test, so `PROBE_BINARIES` is empty
+and the probe exposes no host tool. The probe's guards and its no-skip rule are unchanged.
+Nothing else on this page changed.

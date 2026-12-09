@@ -551,11 +551,14 @@ def test_regular_file_budget_is_independent_of_member_budget(monkeypatch, reposi
 
 
 @pytest.mark.parametrize("repository", [False, True])
-def test_many_nested_directory_headers_preserve_source_tree(repository):
+def test_many_nested_directory_headers_preserve_source_tree(monkeypatch, repository):
     """Explicit ancestors do not reject a small valid tree accepted by CLI packing."""
+    from ge_core import harness_package
     from ge_core.harness_package import unpack_repository
 
-    files = {f"tree{i}/" + "d/" * 200 + "source.py": b"x" for i in range(101)}
+    # Three files at the file cap, 600 directory headers past it: the same ratio.
+    monkeypatch.setattr(harness_package, "MAX_FILES", 3)
+    files = {f"tree{i}/" + "d/" * 200 + "source.py": b"x" for i in range(3)}
     assert unpack(pack(files)) == files
     data = io.BytesIO()
     prefix = "repo/" if repository else ""

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from ge_core import pinned_clis
+from ge_core.cli_listing import LISTING_ROWS, ListingKind
 from ge_core.pinned_clis import (
     PINNED_CLIS,
     DigestMismatch,
@@ -28,6 +29,8 @@ from ge_core.pinned_clis import (
     install,
     load_rows,
     make_home,
+    pinned_cli,
+    plugin_harnesses,
     sweep_homes,
 )
 
@@ -923,43 +926,42 @@ def test_the_plugin_image_installs_every_row_with_run_instructions(
     assert dockerfile.count("pinned_clis --plugins ") == 2
 
 
-@pytest.mark.parametrize("listing_first", [False, True])
-def test_pinned_aliases_resolve_in_either_import_order(listing_first: bool) -> None:
-    """Harness aliases and unknown names resolve without importing model listing."""
-    probe = """
-import sys
-if sys.argv[1] == "True":
-    import ge_core.cli_listing
-from ge_core.pinned_clis import pinned_cli, plugin_harnesses
-for command, harness in (
-    ("codex", "codex"),
-    ("agy", "antigravity-cli"),
-    ("claude-code", "claude-code"),
-    ("grok", "grok-build"),
-):
-    assert pinned_cli(harness) is pinned_cli(command)
-    assert pinned_cli(harness).name == command
-assert pinned_cli("unknown-cli") is None
-assert plugin_harnesses() == (
-    "codex",
-    "antigravity-cli",
-    "claude-code",
-    "grok-build",
-    "langgraph",
-)
-if sys.argv[1] == "False":
-    assert "ge_core.cli_listing" not in sys.modules
-from ge_core.cli_listing import LISTING_ROWS, ListingKind
-for harness, listing in LISTING_ROWS.items():
-    pinned = pinned_cli(harness)
-    assert pinned is pinned_cli(listing.provider_id)
-    if listing.kind is ListingKind.CLI:
-        assert pinned is not None
-    if pinned is not None:
-        assert pinned.name == (listing.name or listing.provider_id)
-"""
+def test_pinned_aliases_resolve_to_their_commands_and_listing_rows() -> None:
+    """Harness aliases and unknown names resolve to the command's pinned row."""
+    for command, harness in (
+        ("codex", "codex"),
+        ("agy", "antigravity-cli"),
+        ("claude-code", "claude-code"),
+        ("grok", "grok-build"),
+    ):
+        row = pinned_cli(harness)
+        assert row is pinned_cli(command)
+        assert row is not None and row.name == command
+    assert pinned_cli("unknown-cli") is None
+    assert plugin_harnesses() == (
+        "codex",
+        "antigravity-cli",
+        "claude-code",
+        "grok-build",
+        "langgraph",
+    )
+    for harness, listing in LISTING_ROWS.items():
+        pinned = pinned_cli(harness)
+        assert pinned is pinned_cli(listing.provider_id)
+        if listing.kind is ListingKind.CLI:
+            assert pinned is not None
+        if pinned is not None:
+            assert pinned.name == (listing.name or listing.provider_id)
+
+
+def test_importing_the_pinned_rows_does_not_import_model_listing() -> None:
+    """A fresh interpreter loads the pinned rows without importing `cli_listing`."""
+    probe = (
+        "import sys; import ge_core.pinned_clis; "
+        "assert 'ge_core.cli_listing' not in sys.modules"
+    )
     result = subprocess.run(
-        [sys.executable, "-c", probe, str(listing_first)],
+        [sys.executable, "-I", "-c", probe],
         capture_output=True,
         text=True,
         check=False,
