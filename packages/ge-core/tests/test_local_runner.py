@@ -22,12 +22,12 @@ import textwrap
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
+from types import ModuleType, SimpleNamespace
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import pytest
@@ -590,71 +590,222 @@ if argv_recorder:
     return path
 
 
-def _write_pipe_closing_harbor(
-    path: Path,
-    *,
-    ready: Path,
-    block_failure_log_until: Path | None = None,
-) -> Path:
-    """Write a Harbor double that exits without opening its config pipe."""
-    fifo_setup = ""
-    ready_write = f"pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))"
-    if block_failure_log_until is not None:
-        fifo_holder = textwrap.dedent(
-            f"""\
-            import os
-            import pathlib
-            import time
+def _stub_harbor_model_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve pinned-adapter test models without importing LiteLLM."""
+    import harbor.agents.agent_auth_resolution as auth_resolution
+    import harbor.agents.base as agent_base
+    import harbor.agents.factory as agent_factory
+    import harbor.agents.installed.codex as codex_module
+    import harbor.agents.installed.muse_code as muse_code_module
 
-            fifo = pathlib.Path("harbor.log")
-            fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-            try:
-                while True:
-                    try:
-                        os.write(fd, b"x" * 4096)
-                    except BlockingIOError:
-                        break
-                pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))
-                while not pathlib.Path({str(block_failure_log_until)!r}).exists():
-                    time.sleep(0.01)
-                while True:
-                    try:
-                        if not os.read(fd, 65536):
-                            break
-                    except BlockingIOError:
-                        break
-                time.sleep(30)
-            finally:
-                os.close(fd)
-            """
-        )
-        fifo_setup = textwrap.dedent(
-            f"""\
-            log_path = pathlib.Path("harbor.log")
-            log_path.unlink()
-            os.mkfifo(log_path)
-            subprocess.Popen(
-                [{sys.executable!r}, "-c", {fifo_holder!r}],
-                start_new_session=True,
+    parsed_models: dict[str, tuple[str, str]] = {
+        "gpt-5.2": ("openai", "gpt-5.2"),
+        "google/gemini-3-pro": ("gemini", "gemini-3-pro"),
+        "meta/muse-3": ("meta", "muse-3"),
+        "cursor/grok-4.7-high-fast": ("cursor", "grok-4.7-high-fast"),
+    }
+
+    def fake_parse_model_name(
+        model_name: str, *, skip_model_parsing: bool = False
+    ) -> tuple[str | None, str]:
+        """Return the same provider/model tuple LiteLLM gives for test models."""
+        if skip_model_parsing:
+            return auth_resolution.SKIP_MODEL_PARSING_PROVIDER, model_name
+        if model_name not in parsed_models:
+            raise AssertionError(
+                f"unexpected model_name in pinned upload test: {model_name}"
             )
-            while not pathlib.Path({str(ready)!r}).exists():
-                time.sleep(0.01)
-            """
-        )
-        ready_write = ""
-    path.write_text(
-        f"""#!{sys.executable}
-import os
-import pathlib
-import subprocess
-import time
+        return parsed_models[model_name]
 
-{fifo_setup}
-{ready_write}
-"""
+    def fake_is_litellm_provider(provider: str | None) -> bool:
+        """Report known test providers without loading LiteLLM's provider list."""
+        return provider in {"openai", "gemini", "meta", "cursor"}
+
+    for module in (
+        auth_resolution,
+        agent_base,
+        agent_factory,
+        codex_module,
+        muse_code_module,
+    ):
+        monkeypatch.setattr(module, "parse_model_name", fake_parse_model_name)
+    monkeypatch.setattr(
+        auth_resolution, "_is_litellm_provider", fake_is_litellm_provider
     )
-    path.chmod(0o755)
-    return path
+
+
+@contextlib.contextmanager
+def _without_litellm_import() -> Iterator[None]:
+    """Import pinned RewardKit modules without paying LiteLLM's cold import."""
+    if "litellm" in sys.modules:
+        yield
+        return
+    stub = ModuleType("litellm")
+    stub.REASONING_EFFORT = Literal[  # type: ignore[attr-defined]
+        "none", "minimal", "low", "medium", "high", "xhigh", "max"
+    ]
+    prior_modules = set(sys.modules)
+    sys.modules["litellm"] = stub
+    try:
+        yield
+    finally:
+        if sys.modules.get("litellm") is stub:
+            sys.modules.pop("litellm", None)
+        for name in list(sys.modules):
+            if name not in prior_modules:
+                loaded = sys.modules.pop(name, None)
+                parent_name, _, attr = name.rpartition(".")
+                parent = sys.modules.get(parent_name) if parent_name else None
+                if parent is not None and getattr(parent, attr, None) is loaded:
+                    delattr(parent, attr)
+
+
+async def _run_broken_pipe_supervisor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    deliver_sigterm_on_failure_log: bool = False,
+) -> tuple[RunHandle, Path, list[int], bool]:
+    """Run `harbor_process.main()` in-process with a pipe-closing child double."""
+    from ge_core import harbor_process
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="/usr/bin/true")
+    spec = _spec(harbor_job_config={"agents": [{"name": "nop"}]})
+    launched: list[tuple[list[str], Path]] = []
+    supervisor_done = threading.Event()
+    signalled: list[int] = []
+    child_started = False
+    signal_delivered = False
+
+    class FakeSupervisor:
+        """Stand-in supervisor handle unblocked once in-process `main()` exits."""
+
+        pid = 999_991
+
+        def poll(self) -> int | None:
+            """Return 0 once `main()` has completed."""
+            return 0 if supervisor_done.is_set() else None
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Block the runner's exit waiter until in-process `main()` returns."""
+            supervisor_done.wait(timeout=timeout)
+            return 0
+
+    class FakePipeClosingChild:
+        """Stand-in Harbor child that exits without retaining the config pipe."""
+
+        pid = 999_992
+        returncode = 0
+
+        def poll(self) -> int:
+            """Report immediate child exit."""
+            return 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            """Return immediately because the child has already exited."""
+            return 0
+
+    def capture_supervisor_popen(
+        command: list[str], *args: Any, **kwargs: Any
+    ) -> FakeSupervisor:
+        """Capture the runner's supervisor command instead of spawning Python."""
+        assert command[1:3] == ["-m", "ge_core.harbor_process"]
+        launched.append((list(command), Path(kwargs["cwd"])))
+        return FakeSupervisor()
+
+    def spawn_pipe_closing_child(
+        command: list[str], *args: Any, **kwargs: Any
+    ) -> FakePipeClosingChild:
+        """Ignore `pass_fds` so `os.close(read_fd)` leaves zero pipe readers."""
+        nonlocal child_started
+        assert kwargs.get("pass_fds")
+        child_started = True
+        return FakePipeClosingChild()
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", capture_supervisor_popen
+    )
+    handle = await runner.submit(spec)
+    [(command, job_dir)] = launched
+    log_path = (job_dir / "harbor.log").resolve()
+    exit_code_path = job_dir / "exit_code"
+    previous_handlers = {
+        sig: signal.getsignal(sig) for sig in harbor_process._FORWARDED_SIGNALS
+    }
+    real_path_open = Path.open
+
+    class FailureLogProxy:
+        """Deliver SIGTERM to `main()`'s installed handler during failure logging."""
+
+        def __init__(self, stream: Any) -> None:
+            """Wrap the real append-mode log file handle."""
+            self._stream = stream
+
+        def write(self, data: bytes) -> int:
+            """Write the failure line, then invoke `forward_signal` directly."""
+            nonlocal signal_delivered
+            written = self._stream.write(data)
+            if (
+                deliver_sigterm_on_failure_log
+                and b"BrokenPipeError" in data
+                and not signal_delivered
+            ):
+                assert not exit_code_path.exists()
+                handler = signal.getsignal(signal.SIGTERM)
+                assert callable(handler)
+                assert handler is not previous_handlers[signal.SIGTERM]
+                assert handler is not signal.SIG_DFL
+                assert getattr(handler, "__name__", None) == "forward_signal"
+                signal_delivered = True
+                handler(signal.SIGTERM, None)
+            return written
+
+        def __enter__(self) -> FailureLogProxy:
+            """Enter the wrapped log file context."""
+            self._stream.__enter__()
+            return self
+
+        def __exit__(self, *args: object) -> Any:
+            """Close the wrapped log file on context exit."""
+            return self._stream.__exit__(*args)
+
+        def __getattr__(self, name: str) -> Any:
+            """Delegate remaining attributes to the wrapped log stream."""
+            return getattr(self._stream, name)
+
+    def intercept_failure_log(self: Path, mode: str = "r", *args: Any, **kwargs: Any):
+        """Wrap append opens of `harbor.log` so SIGTERM races failure logging."""
+        stream = real_path_open(self, mode, *args, **kwargs)
+        if (
+            deliver_sigterm_on_failure_log
+            and "a" in mode
+            and self.resolve() == log_path
+        ):
+            return FailureLogProxy(stream)
+        return stream
+
+    monkeypatch.setattr(harbor_process.subprocess, "Popen", spawn_pipe_closing_child)
+    monkeypatch.setattr(
+        harbor_process,
+        "_signal_process_group",
+        lambda _proc, signum: signalled.append(signum),
+    )
+    monkeypatch.setattr(harbor_process, "_process_group_exists", lambda _proc: False)
+    monkeypatch.setattr(sys, "argv", ["ge_core.harbor_process", *command[3:]])
+    if deliver_sigterm_on_failure_log:
+        monkeypatch.setattr(Path, "open", intercept_failure_log)
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.chdir(job_dir)
+            assert harbor_process.main() == 0
+    finally:
+        for sig, previous in previous_handlers.items():
+            signal.signal(sig, previous)
+        supervisor_done.set()
+
+    assert child_started
+    terminal = await _await_terminal(runner, handle)
+    return terminal, job_dir, signalled, signal_delivered
 
 
 def test_satisfies_the_port(tmp_path: Path) -> None:
@@ -2683,13 +2834,15 @@ def test_a_routed_judge_carries_no_cli_minimum(tmp_path: Path) -> None:
 
 
 async def test_pinned_harbor_codex_uploads_the_host_auth_path_into_the_container(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The agent channel path is intentionally host-side, not a container path."""
     from harbor.agents.installed.codex import Codex
     from harbor.models.agent.context import AgentContext
 
     from ge_core.harbor_process import _inject_channels
+
+    _stub_harbor_model_parsing(monkeypatch)
 
     blob = '{"auth_mode":"chatgpt","tokens":{"access_token":"selected"}}'
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
@@ -2795,7 +2948,7 @@ def test_an_agy_token_lands_as_an_owner_only_file(tmp_path: Path) -> None:
 
 
 async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_container(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The pinned fork's own adapter is what proves the path is the right one.
 
@@ -2807,6 +2960,8 @@ async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_contain
     from harbor.agents.installed.antigravity_cli import AntigravityCli
 
     from ge_core.harbor_process import _inject_channels
+
+    _stub_harbor_model_parsing(monkeypatch)
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
     token = "ya29.not-a-real-antigravity-oauth-token"
@@ -2956,7 +3111,7 @@ def _statements_after(environment: Any, marker: str) -> list[str]:
 # config, and this module held 5,045 lines before the sign-in change; splitting it
 # is a refactor of unrelated tests.
 async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_removes_it(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Given our channel's env, the pinned adapter passes Harbor's preflight, uploads
     the runner's file as MUSE_AUTH_PATH, and removes it once the CLI ends."""
@@ -2967,6 +3122,8 @@ async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_remov
     from harbor.agents.installed.muse_code import MuseCode
     from harbor.models.agent.context import AgentContext
     from harbor.models.trial.config import AgentConfig
+
+    _stub_harbor_model_parsing(monkeypatch)
 
     agent_env = _pinned_agent_env(
         tmp_path,
@@ -3006,7 +3163,7 @@ async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_remov
 
 
 async def test_pinned_harbor_muse_code_removes_the_sign_in_file_when_the_cli_fails(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A muse CLI that exits non-zero still has the runner's sign-in file removed, so
     the verifier in the same sandbox cannot read it."""
@@ -3015,6 +3172,8 @@ async def test_pinned_harbor_muse_code_removes_the_sign_in_file_when_the_cli_fai
 
     from harbor.agents.installed.muse_code import MuseCode
     from harbor.models.agent.context import AgentContext
+
+    _stub_harbor_model_parsing(monkeypatch)
 
     agent_env = _pinned_agent_env(
         tmp_path, CredentialProvider.META, _MUSE_LOGIN, {"MUSE_AUTH_JSON_PATH": "/x"}
@@ -3040,7 +3199,7 @@ _CURSOR_LOGIN = '{"accessToken":"header.payload.signature"}'
 
 
 async def test_pinned_harbor_cursor_cli_seeds_the_runner_s_login_file_and_removes_it(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Given our channel's env, the pinned adapter passes Harbor's preflight with no
     key, seeds the runner's login file, and removes it once cursor-agent ends."""
@@ -3050,6 +3209,8 @@ async def test_pinned_harbor_cursor_cli_seeds_the_runner_s_login_file_and_remove
     from harbor.agents.installed.cursor_cli import CursorCli
     from harbor.models.agent.context import AgentContext
     from harbor.models.trial.config import AgentConfig
+
+    _stub_harbor_model_parsing(monkeypatch)
 
     model = "cursor/grok-4.7-high-fast"
     agent_env = _pinned_agent_env(
@@ -3087,7 +3248,7 @@ async def test_pinned_harbor_cursor_cli_seeds_the_runner_s_login_file_and_remove
 
 
 async def test_pinned_harbor_cursor_cli_removes_the_login_file_when_the_cli_fails(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A cursor-agent that exits non-zero still has the runner's login file removed,
     so the verifier in the same sandbox cannot read it."""
@@ -3095,6 +3256,8 @@ async def test_pinned_harbor_cursor_cli_removes_the_login_file_when_the_cli_fail
 
     from harbor.agents.installed.cursor_cli import CursorCli
     from harbor.models.agent.context import AgentContext
+
+    _stub_harbor_model_parsing(monkeypatch)
 
     model = "cursor/grok-4.7-high-fast"
     agent_env = _pinned_agent_env(
@@ -3419,22 +3582,14 @@ async def test_supervisor_publishes_runtime_bound_child_exit_before_status(
 
 
 async def test_unsignalled_large_config_broken_pipe_fails_closed(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ready = tmp_path / "pipe-closing-harbor.ready"
-    harbor = _write_pipe_closing_harbor(tmp_path / "harbor", ready=ready)
-    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
-    spec = _spec(
-        harbor_job_config={
-            "agents": [{"name": "nop"}],
-            "large_config_value": "x" * 1_000_000,
-        }
+    """An unread config pipe raises BrokenPipeError and fails the job closed."""
+    handle, job_dir, signalled, _ = await _run_broken_pipe_supervisor(
+        tmp_path, monkeypatch
     )
 
-    handle = await _await_terminal(runner, await runner.submit(spec))
-    job_dir = runner.job_dir(spec.job_id)
-
-    assert ready.exists()
+    assert signalled == [signal.SIGTERM]
     assert handle.status is RunStatus.FAILED
     assert (job_dir / "exit_code").read_text() == "1"
     assert "BrokenPipeError" in (job_dir / "harbor.log").read_text()
@@ -3678,62 +3833,19 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
 
 
 async def test_signal_racing_large_config_broken_pipe_is_authoritative(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cancellation wins even after the write error path starts handling."""
-    ready = tmp_path / "pipe-closing-harbor.ready"
-    drain_failure_log = tmp_path / "drain-failure-log"
-    harbor = _write_pipe_closing_harbor(
-        tmp_path / "harbor",
-        ready=ready,
-        block_failure_log_until=drain_failure_log,
+    terminal, job_dir, signalled, signal_delivered = await _run_broken_pipe_supervisor(
+        tmp_path, monkeypatch, deliver_sigterm_on_failure_log=True
     )
-    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
-    spec = _spec(
-        harbor_job_config={
-            "agents": [{"name": "nop"}],
-            "large_config_value": "x" * 1_000_000,
-        }
-    )
-    handle = await runner.submit(spec)
-    assert handle.external_ref is not None
-    supervisor_pid = int(handle.external_ref)
-    job_dir = runner.job_dir(spec.job_id)
-    exit_code = job_dir / "exit_code"
-    fifo_log = job_dir / "harbor.log"
-    fifo_holder_pid: int | None = None
 
-    try:
-        deadline = asyncio.get_running_loop().time() + 5
-        while not ready.exists():
-            if asyncio.get_running_loop().time() >= deadline:
-                raise AssertionError("pipe-closing Harbor did not start")
-            await asyncio.sleep(0.01)
-        fifo_holder_pid = int(ready.read_text())
-
-        # The helper has filled the replacement log FIFO before Harbor closes
-        # the unread config pipe.  The large payload then raises BrokenPipeError
-        # and the full FIFO blocks failure logging after the exception branch
-        # has selected exit 1.  Cancellation can therefore race durable
-        # publication deterministically instead of relying on scheduler timing.
-        await asyncio.sleep(1.0)
-        assert stat.S_ISFIFO(fifo_log.stat().st_mode)
-        assert not exit_code.exists()
-        os.killpg(os.getpgid(supervisor_pid), signal.SIGTERM)
-        drain_failure_log.write_text("drain")
-
-        terminal = await _await_terminal(runner, handle)
-
-        assert terminal.status is RunStatus.FAILED
-        assert exit_code.read_text() == str(128 + signal.SIGTERM)
-        assert not (job_dir / ".runtime-job.yaml").exists()
-    finally:
-        if fifo_holder_pid is not None and _pid_alive_for_test(fifo_holder_pid):
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(fifo_holder_pid, signal.SIGKILL)
-        if _pid_alive_for_test(supervisor_pid):
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
+    assert signal_delivered
+    assert signalled == [signal.SIGTERM, signal.SIGTERM]
+    assert terminal.status is RunStatus.FAILED
+    assert (job_dir / "exit_code").read_text() == str(128 + signal.SIGTERM)
+    assert "BrokenPipeError" in (job_dir / "harbor.log").read_text()
+    assert not (job_dir / ".runtime-job.yaml").exists()
 
 
 async def test_small_config_remains_openable_when_harbor_delays_its_read(
@@ -4042,9 +4154,6 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
 ) -> None:
     """Exercise RewardKit's real selector lookup, not our spelling alone."""
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
-    from rewardkit.models import AgentJudge, JudgeConfig
-    from rewardkit.runner import _build_judge_from_toml
-
     runner = LocalHarborRunner(tmp_path, harbor_bin="true")
     child_env = runner._child_env(
         _spec(
@@ -4059,13 +4168,17 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
     assert child_env["REWARDKIT_MODEL"] == "gpt-5.2"
     monkeypatch.setenv("REWARDKIT_JUDGE", child_env["REWARDKIT_JUDGE"])
     monkeypatch.setenv("REWARDKIT_MODEL", child_env["REWARDKIT_MODEL"])
-    # RewardKit 0.2 validates a judge TOML into JudgeConfig before building it.
-    judge = _build_judge_from_toml(
-        JudgeConfig(judge="codex", model="rubric/model-that-must-be-overridden")
-    )
+    with _without_litellm_import():
+        from rewardkit.models import AgentJudge, JudgeConfig
+        from rewardkit.runner import _build_judge_from_toml
 
-    assert isinstance(judge, AgentJudge)
-    assert judge.model == "gpt-5.2"
+        # RewardKit 0.2 validates a judge TOML into JudgeConfig before building it.
+        judge = _build_judge_from_toml(
+            JudgeConfig(judge="codex", model="rubric/model-that-must-be-overridden")
+        )
+
+        assert isinstance(judge, AgentJudge)
+        assert judge.model == "gpt-5.2"
 
 
 @pytest.mark.parametrize(
@@ -4176,10 +4289,11 @@ def test_the_approved_judge_selectors_are_registered_rewardkit_backends() -> Non
     rebase that drops the agy patch leaves `agy` admissible here and absent
     there, and grading would be the first thing to notice.
     """
-    from rewardkit import agents
+    with _without_litellm_import():
+        from rewardkit import agents
 
-    assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] <= agents.known_agents()
-    assert "agy" in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]
+        assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"] <= agents.known_agents()
+        assert "agy" in JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]
 
 
 def test_the_agy_judge_selector_is_accepted_without_a_model_override(

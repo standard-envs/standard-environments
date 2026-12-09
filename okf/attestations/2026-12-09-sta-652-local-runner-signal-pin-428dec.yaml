@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "agy/sta-652-local-runner-signal-pin"
+  at: "2026-12-09T05:17:00.898656Z"
+  kind: reread
+  status: pass
+  method: "Read live-events.md L1290-1293 (harbor_process.py) and L1510-1529 (Test polling families), and searched live-events.md for broken, pipe, pinned, litellm, sigterm, large_config, test_local_runner, fifo and local runner. No claim in live-events.md changes: STA-652 rewrites two broken-pipe tests in packages/ge-core/tests/test_local_runner.py to run harbor_process.main() in-process (removing their test-only ready/FIFO sleep loops), stubs Harbor model-name parsing in six pinned-upload tests, and avoids cold LiteLLM import in two pinned-RewardKit tests. The rest of the note was not re-read."
+  details: "Rewrote slow broken-pipe, pinned-upload and pinned-RewardKit tests in packages/ge-core/tests/test_local_runner.py to run under 1 s; no production polling or live-event behavior changed."
