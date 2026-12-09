@@ -417,11 +417,11 @@ and the vault-read count `scrubber_secrets`.
   or a deleted blob raises `SecretNotFound` before the decrypt, so KMS decrypts can be
   fewer than the count.
 - `bucket_ms` covers two steps. The first is `_phase_bucket`, a gcpbatch lane's
-  credential and client build. It mints no token: the impersonated credentials mint
+  credential and client build. It mints no token. The impersonated credentials mint
   theirs on the client's first request. The second is the manifest GET in
   `load_stored_tree` and `retained_log`, on any lane. When that GET is the first on a lane
-  client from `phase_storage`, it also carries the token mint and the connection. GETs
-  after the manifest are not timed, and neither is the live relay's first GET
+  client from `phase_storage`, its time also includes the token mint and the connection.
+  GETs after the manifest are not timed. Neither is the live relay's first GET
   (`phase_named_store`), so a live read's mint and connection are not in `bucket_ms`.
 
 Stages run by concurrent tasks of one request add up, so a stage can exceed
