@@ -101,6 +101,13 @@ class _Session:
         assert not held or "SKIP LOCKED" in text, f"would wait on a lock: {text}"
         return [owner for owner in owners if owner not in held]
 
+    def _queued(self, owner: str) -> tuple[datetime, str, str]:
+        """Where a principal queues: its oldest row's time, then user and harness."""
+        updated, harness = min(
+            (row.updated_at, row.harness) for row in self.rows if row.user_id == owner
+        )
+        return updated, owner, harness
+
     async def scalars(self, statement: Any) -> list[Any]:
         """The principals a claim locks, then the oldest eligible row of each."""
         text = _sql(statement)
@@ -112,7 +119,12 @@ class _Session:
             # Review (STA-639), shown invalid: the eligibility and ranking SQL
             # (`_claimable`, `position == 1`) needs a real database; a test of its
             # text would only copy it, so the PR body names it as unproven.
-            owners = self._unlocked(self.eligible, text, self.locked)[:limit]
+            owners = self._unlocked(self.eligible, text, self.locked)
+            if re.search(
+                r"ORDER BY (\w+)\.updated_at, users\.user_id, \1\.harness", text
+            ):
+                owners.sort(key=self._queued)
+            owners = owners[:limit]
             self.principals_locked = owners if locks else []
             return list(owners)
         assert text.startswith("SELECT user_cli_models."), text
@@ -454,22 +466,23 @@ def test_a_listing_leaves_a_request_queued_for_another_release():
     assert _after_listing(request, group, VERSION, []) is None
 
 
-@pytest.mark.parametrize(
-    ("asked", "live", "left"),
-    [
-        ((B,), [], [str(B)]),
-        ((), [str(B)], []),
-        ((A, B), [], [str(B)]),
-        ((), [str(A), str(B)], [str(B)]),
-    ],
-)
-def test_a_key_listing_drops_only_its_own_key_from_a_kind_wide_request(
-    asked, live, left
-):
-    """A key the request does not ask stays out of it, whether it was named or live."""
+@pytest.mark.parametrize(("asked", "live"), [((B,), []), ((), [str(B)])])
+def test_a_key_listing_keeps_a_kind_wide_request_that_does_not_ask_its_key(asked, live):
+    """A request for other keys, named or live, stays whole when this key lists."""
     group = ListingGroup("u1", "openai", KEY, sign_in=A)
     request = _request(KEY, asked=asked)
-    assert _after_listing(request, group, VERSION, live) == {**request, "asked": left}
+    assert _after_listing(request, group, VERSION, live) == request
+
+
+@pytest.mark.parametrize(("asked", "live"), [((A, B), []), ((), [str(A), str(B)])])
+def test_a_key_listing_drops_itself_from_a_kind_wide_request_that_asks_it(asked, live):
+    """The key leaves the keys the request asks, named or live, and the others stay."""
+    group = ListingGroup("u1", "openai", KEY, sign_in=A)
+    request = _request(KEY, asked=asked)
+    assert _after_listing(request, group, VERSION, live) == {
+        **request,
+        "asked": [str(B)],
+    }
 
 
 CLAIM = ListingClaim(
@@ -739,6 +752,20 @@ async def test_rows_are_claimed_oldest_first(monkeypatch):
     session = _session(eligible=["u2", "u1"], rows=[late, early])
     claims = await claim_listings(session, lease=LEASE, limit=2)
     assert [claim.user_id for claim in claims] == ["u2", "u1"]
+
+
+async def test_a_tight_limit_claims_the_principals_waiting_longest(monkeypatch):
+    """The principal read orders by each one's oldest row before its limit cuts."""
+    _clock(monkeypatch)
+    hours = {"u1": 3, "u2": 1, "u3": 2}
+    rows = [
+        _row([_request()], user_id=user, updated_at=EARLIER + timedelta(hours=late))
+        for user, late in hours.items()
+    ]
+    session = _session(eligible=["u1", "u2", "u3"], rows=rows)
+    claims = await claim_listings(session, lease=LEASE, limit=2)
+    assert [claim.user_id for claim in claims] == ["u2", "u3"]
+    assert session.principals_locked == ["u2", "u3"]
 
 
 async def test_a_principal_another_claim_holds_is_skipped(monkeypatch):
