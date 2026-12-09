@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-709-supervisor-early-cancel"
+  at: "2026-12-09T07:11:08.754873Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md item 13 changed. Searched in-app-docs.md for harbor_process, supervisor, SIGTERM, signal, exit_code, exit receipt, live-events and cancel; the two cancel hits (lines 147 and 182) concern image-read admission and cursor closing. The rest of the note was not reread."
+  details: "The Harbor supervisor launcher blocks HUP, INT and TERM around the supervisor spawn and main() unblocks them after installing its handlers; in-app documentation behavior is unaffected."

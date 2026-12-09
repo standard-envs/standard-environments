@@ -1295,6 +1295,12 @@ authorization and durable evidence rules.
     runner layout, cancellation, phase receipt and live publication watches remain clear
     of the temporary link. The config payload stays in the pipe. The control-plane
     guard's `EH` row scopes the temporary directory to `harbor_process.main`.
+    `LocalHarborRunner._submit_sync` starts the supervisor with HUP, INT and TERM blocked
+    (`hold_forwarded_signals`), and `main()` installs its handlers and unblocks them first,
+    before argparse or any I/O, so a cancel sent before then writes the 143 receipt instead
+    of killing the supervisor. Harbor itself starts with none of them blocked. A supervisor
+    that never reaches `main()` (stuck in interpreter start or import) cannot be stopped by
+    TERM; only SIGKILL ends it.
 14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` run their timerless paths
     behind `workflow.deprecate_patch` for `timerless-waits-v1`, `task-qa-timerless-v1` and
     `plugin-run-timerless-v1`; `TaskQaWorkflow` additionally arms a marked `lease-expiry`

@@ -107,6 +107,7 @@ from ge_core.harbor.team_environment import (
     team_inner_harness,
 )
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
+from ge_core.harbor_process import hold_forwarded_signals
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
@@ -1726,16 +1727,18 @@ class LocalHarborRunner:
             with self._submission_gate:
                 if spec.job_id in self._rolled_back_submissions:
                     raise RuntimeError("submission was rolled back before launch")
-                process = subprocess.Popen(
-                    command,
-                    cwd=job_dir,
-                    env=child_env,
-                    # Own session: the job outlives the API process that started it.
-                    start_new_session=True,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                # A cancel that lands before the supervisor's handlers waits for them.
+                with hold_forwarded_signals():
+                    process = subprocess.Popen(
+                        command,
+                        cwd=job_dir,
+                        env=child_env,
+                        # Own session: the job outlives the API process that started it.
+                        start_new_session=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
 
                 handle = RunHandle(
                     job_id=spec.job_id,
@@ -1763,6 +1766,8 @@ class LocalHarborRunner:
                 # not put the same timeout around this wait and kill the
                 # supervisor at its deadline; that can orphan Harbor's group
                 # immediately before the supervisor performs its final KILL.
+                # A supervisor still starting holds this TERM until main() (STA-709);
+                # one stuck before main() is the residual live-events item 13 names.
                 process.wait()
             # Only the launcher-owned pre-spawn state is safe to abandon here.
             # If the supervisor claimed it, a separately-sessioned runtime may
@@ -2164,6 +2169,9 @@ class LocalHarborRunner:
         # trusted supervisor takes at most five seconds to reap the complete
         # Harbor group and publish its exit code; leave the handle RUNNING if
         # that proof does not arrive so the worker retries fail-closed.
+        # Review finding shown invalid: a supervisor slower than this to start used
+        # to die by TERM with no receipt (RUNNING too); now its main() gets the held
+        # TERM and writes 143.
         deadline = time.monotonic() + 6.0
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         observed = False

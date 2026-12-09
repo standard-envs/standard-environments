@@ -258,6 +258,9 @@ def secure_gate_run(
     if channel_path is not None:
         command.extend(("--verifier-channel", str(channel_path)))
     try:
+        # Review finding shown invalid: no `hold_forwarded_signals` here. A Ctrl-C also
+        # interrupts this CLI, and `subprocess.run` then SIGKILLs the supervisor, so no
+        # receipt is read in any timing and holding the signals would change nothing.
         supervisor = subprocess.run(
             command,
             cwd=launch_dir,

@@ -31,6 +31,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -248,6 +249,17 @@ def _poll_process(process: subprocess.Popen[bytes]) -> tuple[int | None, bool]:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
 
+@contextlib.contextmanager
+def hold_forwarded_signals() -> Iterator[None]:
+    """Block the forwarded signals on this thread while it starts a supervisor, which
+    inherits them blocked until `main` has installed its handlers."""
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _FORWARDED_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
 def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None:
     """Signal Harbor and every child it started, never the supervisor itself."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -286,6 +298,28 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 def main() -> int:
     """Launch Harbor from the channels, supervise it, and record its exit code."""
     import tempfile
+
+    process: subprocess.Popen[bytes] | None = None
+    tail: subprocess.Popen[bytes] | None = None
+    received_signal: int | None = None
+
+    def forward_signal(signum: int, _frame: object) -> None:
+        """Record the first signal; forward every signal to Harbor and the tail."""
+        nonlocal received_signal
+        if received_signal is None:
+            received_signal = signum
+        if process is not None:
+            _signal_process_group(process, signum)
+        if tail is not None:
+            _signal_process_group(tail, signum)
+
+    for forwarded in _FORWARDED_SIGNALS:
+        signal.signal(forwarded, forward_signal)
+    # Deliver a cancel the launcher held (`hold_forwarded_signals`) to the handler
+    # before argparse, the launch-intent claim or any other I/O. Review finding shown
+    # invalid: unblocking all three is the contract, since a supervisor that keeps them
+    # blocked can never forward a cancel or write its receipt.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, _FORWARDED_SIGNALS)
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--harbor-bin", type=Path, required=True)
@@ -347,30 +381,15 @@ def main() -> int:
             ),
         )
 
-    process: subprocess.Popen[bytes] | None = None
     read_fd = -1
     write_fd = -1
     runtime_config_dir: Path | None = None
 
-    received_signal: int | None = None
     child_exit_observed = False
     launch_failure_type: str | None = None
     config: dict[str, Any] = {}
     checks: Any = None
     agent_env = RoleCredentialChannel()
-    tail: subprocess.Popen[bytes] | None = None
-
-    def forward_signal(signum: int, _frame: object) -> None:
-        nonlocal received_signal
-        if received_signal is None:
-            received_signal = signum
-        if process is not None:
-            _signal_process_group(process, signum)
-        if tail is not None:
-            _signal_process_group(tail, signum)
-
-    for forwarded in _FORWARDED_SIGNALS:
-        signal.signal(forwarded, forward_signal)
 
     try:
         config = yaml.safe_load(args.config.read_text())
