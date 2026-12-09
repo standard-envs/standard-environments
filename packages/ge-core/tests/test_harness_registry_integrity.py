@@ -1262,6 +1262,9 @@ def git_proven_rows(
         return _proven_rows(tmp_path_factory.mktemp("git_registry") / "harnesses.json")
 
 
+# Review (2026-12-09), shown invalid: install type reaches discovery only through
+# `_current_source()`, which the stub still calls under each wheel fake; the refresh,
+# proof admission and writes run for real, so the rows compare on the wheel path.
 @pytest.mark.usefixtures("stub_discovery")
 def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
     tmp_path: Path,
