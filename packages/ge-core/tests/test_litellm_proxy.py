@@ -1284,8 +1284,8 @@ async def test_an_unreadable_listing_reports_the_updates_own_refusal() -> None:
     assert seen == ["/model/update", "/model/info"]
 
 
-async def test_an_interrupted_rotation_whose_row_is_gone_still_cleans_up() -> None:
-    """The rotated row refused as unlisted is left alone; the stale id is deleted."""
+async def test_a_gone_rotated_row_is_created_before_cleanup() -> None:
+    """The rotated row refused as unlisted is created again before the stale id goes."""
     from ge_core.adapters.litellm_proxy import rotated_model_id
 
     payload = _pricing_payload()
@@ -1302,7 +1302,35 @@ async def test_an_interrupted_rotation_whose_row_is_gone_still_cleans_up() -> No
         )
 
     assert outcome == "rotated"
-    assert seen == ["/model/update", "/model/info", "/model/delete"]
+    assert seen == ["/model/update", "/model/info", "/model/new", "/model/delete"]
+
+
+async def test_a_failed_recreate_of_the_rotated_row_keeps_the_stale_row() -> None:
+    """The alias keeps its last row when the gone rotated row cannot be created."""
+    from ge_core.adapters.litellm_proxy import rotated_model_id
+
+    payload = _pricing_payload()
+    target = rotated_model_id(payload["model_info"])  # type: ignore[arg-type]
+    seen: list[str] = []
+    refusing = _refusing_gateway(seen, listed=[])
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Refuse the create too, as an unhealthy gateway would."""
+        if request.url.path == "/model/new":
+            seen.append(request.url.path)
+            return httpx.Response(500, json={"error": {"message": "db write failed"}})
+        return refusing(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError):
+            await proxy.upsert_platform_model(
+                payload, existing_ids=["cheaperinference/gpt-4.1-nano", target]
+            )
+
+    assert "/model/delete" not in seen
 
 
 async def test_a_platform_row_gone_from_the_gateway_is_created() -> None:

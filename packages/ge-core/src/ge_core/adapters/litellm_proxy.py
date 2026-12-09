@@ -544,9 +544,11 @@ class LiteLlmProxyClient:
         if target in existing_ids:
             # An interrupted rotation already created the row: update it so
             # non-pricing metadata lands, then finish its cleanup (428 r2).
-            await self._update_unless_missing(
-                {**payload, "model_info": {**info, "id": target}}
-            )
+            # A row gone since the listing is created first, so cleanup never
+            # removes the alias's last row.
+            rotated = {**payload, "model_info": {**info, "id": target}}
+            if await self._update_unless_missing(rotated) is None:
+                await self._request("POST", "/model/new", json=rotated)
             await self._delete_others(existing_ids, keep=target)
             return "rotated"
         # The live gateway's /model/update answers 200 and keeps the old
