@@ -58,4 +58,4 @@
   kind: reread
   status: pass
   method: "reread the runs.list sentences one by one against queries.ts, permissions.ts, handler.ts, run_list_rows.py, run_visibility.py, run_list_reads.py and harbor.py"
-  details: "Round 4: named cb:<id> and cb:open:<id>; at most two reads, none with no list to size; a list no single key could start; the log's no-code branch; the public-catalog fact for the dataset key."
+  details: "Round 4: named cb:<id> and cb:open:<id>; at most two kinds of read (one key count, and one walk per distinct walk), none with no list to size; a list no single key could start; the log's no-code branch; the public-catalog fact for the dataset key."
