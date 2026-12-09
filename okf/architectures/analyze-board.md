@@ -1361,6 +1361,26 @@ stored whole. The migration splits stored documents in SQL, with md5 digests and
 matrix in row form, so each board's next refresh rewrites its parts once. The downgrade
 puts each document back on its row, with the matrix as rows.
 
+Since 2026-12-09 the REST read (`/custom-benchmarks/{benchmark_id}/analyze` and
+`/datasets/{dataset_id}/analyze` alike, through `_served`) decodes the board-wide part into
+Python objects on every read, and the `tasks` part only when a task or case is hidden; every
+other part stays text, with at most some string literals decoded. `read_texts` reads each part
+as `content::text`, and `assemble_text` splices those texts in `assemble`'s order. The
+board-wide part gets the viewer's `regrades` and `judging` in `stats`, its thin sectors trimmed,
+and loses the empty list it keeps for each split section with parts, so no key repeats. Any
+other part is edited as text: a hidden key in the part's own name (a cells
+part's task, say) is swapped where it is quoted. Every hidden key is an `org/name`, so a part
+with an escape, or a `/` outside its own name's keys, has every string literal holding a `/` or
+an escape decoded and compared, and no way of writing a hidden key hides it. Before, the
+read decoded every part and copied the whole document to alias hidden tasks, even with none
+hidden. It then encoded the document again, all on the API's event loop. On 2026-12-09 that
+held the loop for one 4,137 ms step (1,047 ms of it garbage collection) on RandomBench's board
+(6,172 parts, 36.7 MB). The short requests in flight with it took 6.2 to 6.9 s and finished
+with it. On a synthetic board of that size, timed on a laptop with no database, decoding,
+assembling, copying and encoding took 422 ms. Splicing the texts took 18-26 ms with no task
+hidden, 45-51 ms with 5, 51-57 ms with 100 and 68-74 ms with all 362, each equal to the old
+read's document. The body is 8% larger, because JSONB text keeps its `", "` and `": "` spacing.
+
 ## Reading a board
 
 The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): the

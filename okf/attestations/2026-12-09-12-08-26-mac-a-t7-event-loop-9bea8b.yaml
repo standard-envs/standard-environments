@@ -1,0 +1,6 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-08-26-mac-a-t7-event-loop"
+  at: "2026-12-09T14:54:49.479348Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because analyze-board.md changed. Searched campaigns.md for analyze-board, /analyze and REST read: it cites analyze-board.md as a source and states nothing about how the REST board body is built, which is all that changed. Not re-read in full."

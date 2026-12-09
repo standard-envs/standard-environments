@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -80,6 +81,7 @@ from ge_api.services.analyze_parts import (
     SCORE,
     SCORED,
     CountedBy,
+    assemble_text,
     built_boards,
     clear_mark,
     hold_mark,
@@ -90,6 +92,7 @@ from ge_api.services.analyze_parts import (
     read_documents,
     read_documents_digested,
     read_groups,
+    read_texts,
     scored_changes,
     store_parts,
 )
@@ -3803,10 +3806,9 @@ async def read_group_stats(
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None = None,
-) -> dict[str, Any]:
-    """The stored board document and judge pairing for one group partition or model
-    setup; a viewer who cannot read every trial or run either covers is refused, and a
-    covered task the viewer cannot see is named by an alias only."""
+) -> bytes:
+    """A group partition's or model setup's stored board and judge pairing as JSON,
+    refused to a viewer who cannot read every trial or run, a hidden task aliased."""
     return await _served(
         session,
         principal,
@@ -4008,10 +4010,9 @@ async def read_dataset_stats(
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None = None,
-) -> dict[str, Any]:
-    """One dataset group's or model setup's stored board and the public judge pairing,
-    refused for a source or covered trial the viewer cannot read; a hidden task is
-    aliased."""
+) -> bytes:
+    """A dataset group's or model setup's stored board and public judge pairing as JSON,
+    refused for a source or trial the viewer cannot read, a hidden task aliased."""
     return await _served(
         session,
         principal,
@@ -4199,6 +4200,71 @@ async def _status(
     }
 
 
+#: A JSON string literal holding a `/` or an escape, as every `org/name` key does
+#: however it is rendered: each one that could name a hidden task.
+_SLASHED = re.compile(r'"[^"\\/]*(?:/|\\.)[^"\\]*(?:\\.[^"\\]*)*"')
+
+
+def _alias_edits(
+    names: dict[str, str], cases: dict[str, str], stats: dict[str, Any] | None
+) -> tuple[Callable[[list[Any], str], str], Callable[[dict[str, Any]], dict[str, Any]]]:
+    """`assemble_text`'s edits aliasing hidden tasks; for the board (`stats` set) they
+    also rewrite its task fields, trim thin sectors and add the viewer's stats."""
+
+    def literal(found: re.Match[str]) -> str:
+        """A string literal, its decoded value compared, aliased if it is hidden."""
+        text = found.group()
+        alias = names.get(json.loads(text) if "\\" in text else text[1:-1])
+        return text if alias is None else json.dumps(alias)
+
+    def edit(key: list[Any], text: str) -> str:
+        """A part's stored text with hidden keys aliased, parsed only for the board's
+        task fields."""
+        if stats is not None and key[0] == "tasks" and (names or cases):
+            return _tasks_aliased(text, names, cases)
+        if not names:
+            return text
+        own = {k: json.dumps(k, ensure_ascii=False) for k in key[1:] if "/" in str(k)}
+        # An escape, or a `/` outside the part's own keys, may belong to another task's
+        # key, so then every literal holding either is decoded and compared.
+        if "\\" in text or text.count("/") != sum(
+            text.count(token) * k.count("/") for k, token in own.items()
+        ):
+            return _SLASHED.sub(literal, text)
+        # Review finding (this replace also rewrites a key inside a longer string) does
+        # not hold: the token keeps its quotes and JSON has no `/` outside strings, so
+        # it matches only a whole literal; a longer string holding the key adds a `/`
+        # the count above misses, and that text takes the decode path.
+        for k in own.keys() & names.keys():
+            text = text.replace(own[k], json.dumps(names[k]))
+        return text
+
+    def edit_rest(rest: dict[str, Any]) -> dict[str, Any]:
+        """The board-wide part aliased, and for the board its sectors and stats."""
+        # Review finding (parsing this part on every read keeps the stall) does not
+        # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
+        # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
+        rest = _relabel(rest, names) if names else rest
+        if stats is not None:
+            _trim_hidden_sectors(rest, set(names.values()))
+            rest.setdefault("stats", {}).update(stats)
+        return rest
+
+    return edit, edit_rest
+
+
+def _tasks_aliased(text: str, names: dict[str, str], cases: dict[str, str]) -> str:
+    """The board's `tasks` part, hidden tasks' keys, names, orgs and cases aliased."""
+    tasks = _relabel(json.loads(text), names)
+    # By key, not bare name: another org's visible task of the same name keeps it. A
+    # case is any author's string, so only the board's case fields change.
+    for task in tasks:
+        if task["task"] in names.values():
+            task["name"], task["org"] = task["task"], None
+        task["case"] = cases.get(task["case"], task["case"])
+    return json.dumps(tasks, separators=(",", ":"))
+
+
 async def _served(
     session: AsyncSession,
     principal: Principal,
@@ -4206,37 +4272,32 @@ async def _served(
     judge: StoredBoard | None,
     compared: sa.Select[Any],
     pending: bool,
-) -> dict[str, Any]:
-    """A checked board as its viewer reads it, assembled from its parts: the status,
-    hidden tasks aliased, and this viewer's regrade counts in its statistics."""
+) -> bytes:
+    """A checked board as its viewer reads it, as JSON spliced from its parts' stored
+    text: the status, hidden tasks aliased, and this viewer's regrade counts."""
     status = await _status(session, principal, stored, judge, compared, pending)
     if status["building"]:
         raise AnalyzeStatsUnavailable("this board is being built")
     covered = [*stored.trial_ids, *(judge.trial_ids if judge else ())]
-    documents = await read_documents(
+    texts = await read_texts(
         session, [stored.board_id, *([judge.board_id] if judge else [])]
     )
     names, cases = await _hidden_tasks(session, principal, covered)
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check and hides only the task's org, name and digest, as this does.
-    board = _relabel(documents.get(stored.board_id, {}), names)
-    # By key, not bare name: another org's visible task of the same name keeps it. A
-    # case is any author's string, so only the board's case fields are replaced.
-    for task in board.get("tasks", []):
-        if task["task"] in names.values():
-            task["name"], task["org"] = task["task"], None
-        task["case"] = cases.get(task["case"], task["case"])
-    _trim_hidden_sectors(board, set(names.values()))
-    board.setdefault("stats", {})["regrades"] = status["regrades"]
-    board["stats"]["judging"] = status["judging"]
-    judged = documents.get(judge.board_id) if judge else None
-    return {
-        **{
-            k: v
-            for k, v in status.items()
-            if k not in ("regrades", "judging", "building")
-        },
-        "board": board,
-        "judge": _relabel(judged, names) if judged is not None else None,
+    stats = {"regrades": status["regrades"], "judging": status["judging"]}
+    board = assemble_text(
+        texts.get(stored.board_id, []), *_alias_edits(names, cases, stats)
+    )
+    judged = texts.get(judge.board_id) if judge else None
+    paired = (
+        "null"
+        if judged is None
+        else assemble_text(judged, *_alias_edits(names, cases, None))
+    )
+    fields = {
+        k: v for k, v in status.items() if k not in ("regrades", "judging", "building")
     }
+    head = json.dumps(fields, separators=(",", ":"))[:-1]
+    return f'{head},"board":{board},"judge":{paired}}}'.encode()

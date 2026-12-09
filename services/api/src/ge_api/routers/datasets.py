@@ -13,7 +13,6 @@ there is no partial write here that a route could usefully expose.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 from uuid import UUID
@@ -401,7 +400,7 @@ async def read_dataset_analyze_board(
     if await session.get(CanonicalDatasetPublication, dataset_id) is None:
         raise HTTPException(404, detail="dataset not found")
     try:
-        result = await read_dataset_stats(
+        body = await read_dataset_stats(
             session,
             principal,
             dataset_id,
@@ -412,10 +411,7 @@ async def read_dataset_analyze_board(
     except AnalyzeStatsUnavailable as exc:
         # As the custom read: the page shows the reason, "no statistics stored".
         raise HTTPException(404, detail=str(exc)) from exc
-    return Response(
-        content=json.dumps(result, separators=(",", ":")).encode(),
-        media_type="application/json",
-    )
+    return Response(content=body, media_type="application/json")
 
 
 @router.get(

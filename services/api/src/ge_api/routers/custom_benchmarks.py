@@ -4,7 +4,6 @@ published. Members arrive through forks or exact owned versions, on create or ap
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Awaitable
 from dataclasses import asdict
 from datetime import datetime
@@ -1014,7 +1013,7 @@ async def read_analyze_board(
         # Review finding (PR 1174, shared viewers refused here) does not hold:
         # `owned_detail` loads with `edit=False`, which admits View and Edit grants.
         row = await owned_detail(session, principal, benchmark_id)
-        result = await read_group_stats(
+        body = await read_group_stats(
             session,
             principal,
             row.benchmark,
@@ -1026,10 +1025,7 @@ async def read_analyze_board(
         raise http_error(exc) from exc
     except AnalyzeStatsUnavailable as exc:
         raise HTTPException(404, detail=str(exc)) from exc
-    return Response(
-        content=json.dumps(result, separators=(",", ":")).encode(),
-        media_type="application/json",
-    )
+    return Response(content=body, media_type="application/json")
 
 
 @router.get(
