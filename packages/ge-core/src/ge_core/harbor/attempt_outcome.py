@@ -899,7 +899,9 @@ def collect_team_checkout_failure(trial_dir: TaskPath) -> str | None:
         if not isinstance(row, Mapping):
             continue
         event = row.get("event")
-        if row.get("verify_checkout") is not None or event == "verify_checkout_late":
+        if event == "verify_checkout_late" or (
+            event is None and isinstance(row.get("verify_checkout"), Mapping)
+        ):
             failure = None
         elif event == "verify_checkout_failed":
             err = row.get("error")

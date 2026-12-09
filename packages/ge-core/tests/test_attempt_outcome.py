@@ -2889,6 +2889,21 @@ def test_team_checkout_failure_clears_after_checkout_and_handles_edge_files(
     )
     assert collect_team_checkout_failure(tmp_path) is None
 
+    # A failure event carrying a verify_checkout field must not clear itself.
+    ledger.write_text(
+        json.dumps(
+            {
+                "ts": "2026-12-09T16:35:00+00:00",
+                "event": "verify_checkout_failed",
+                "when": "before_verifier",
+                "verify_checkout": False,
+                "error": "checkout failed",
+            }
+        )
+        + "\n"
+    )
+    assert collect_team_checkout_failure(tmp_path) == "checkout failed"
+
     # verifier_without_checkout alone yields a descriptive fallback message.
     ledger.write_text(
         "{bad json line\n"

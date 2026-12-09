@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -20,6 +20,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     VERIFY_CHECKOUT_FAILED,
 )
+from ge_core.harbor.evidence import FilesystemEvidence
 from ge_core.ports.runner import RunStatus
 
 _CHECKOUT_ERR = (
@@ -249,10 +250,6 @@ def test_batch_regrade_reader_reads_ledger_from_agent_phase_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A Batch grader-only regrade reads `sandbox-ledger.jsonl` from its agent phase."""
-    from uuid import UUID
-
-    from ge_core.harbor.evidence import FilesystemEvidence
-
     job = tmp_path / "job"
     root = job / "grader" / "jobs" / "j1"
     payload = _scored_zero_payload()
