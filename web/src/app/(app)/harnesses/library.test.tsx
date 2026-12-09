@@ -3,6 +3,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { HarnessLibrary } from "./library";
 
 vi.mock("next/navigation", /** Provide navigation hooks for DocsProvider integration. */ () => ({
@@ -349,4 +352,134 @@ it("activates the My harnesses tab and focuses its panel when revealed from Docs
     expect(minePanel).toHaveFocus();
   });
   expect(screen.getByRole("button", { name: "My harnesses" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("sends one page_load once the harness catalog appears, and not before", /** Verify page_load waits for pending catalog data before firing. */ async () => {
+  let resolveCatalog!: (value: { items: typeof catalog.items }) => void;
+  catalog.initialData = false;
+  catalog.fetch.mockImplementation(/** Hold catalog resolution until released. */ () =>
+    new Promise((resolve) => { resolveCatalog = resolve; }),
+  );
+  visitFresh("/harnesses");
+  renderLibrary();
+  expect(screen.getByText("Loading harnesses…")).toBeVisible();
+  expect(loads()).toEqual([]);
+  await act(/** Resolve the pending catalog fetch. */ async () => resolveCatalog({ items: catalog.items }));
+  expect(await screen.findByRole("heading", { name: "Codex" })).toBeVisible();
+  await waitFor(/** Confirm the page_load beacon fired for /harnesses. */ () =>
+    expect(loads()).toMatchObject([{ path: "/harnesses", view: null }]),
+  );
+});
+
+/** How each row of the shared mark table puts the harness library in its state. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "catalog pending": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockImplementation(/** Keep catalog pending. */ () => new Promise(() => undefined));
+    renderLibrary();
+    expect(screen.getByText("Loading harnesses…")).toBeVisible();
+  },
+  "catalog read failed": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockRejectedValue(new Error("Catalog unavailable"));
+    renderLibrary();
+    await screen.findByRole("alert");
+  },
+  "catalog empty": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockResolvedValue({ items: [] });
+    renderLibrary();
+    await screen.findByText("No harnesses match your search.");
+  },
+  "catalog read": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockResolvedValue({ items: catalog.items });
+    renderLibrary();
+    await screen.findByRole("heading", { name: "Codex" });
+  },
+  "catalog cached with a retained failure": async () => {
+    catalog.initialData = false;
+    catalog.fetch
+      .mockResolvedValueOnce({ items: catalog.items })
+      .mockRejectedValue(new Error("Catalog refresh failed"));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><HarnessLibrary /></QueryClientProvider>,
+      client,
+      key: ["agent-catalog", "owner"],
+      url: "/harnesses",
+      loaded: () => screen.findByRole("heading", { name: "Codex" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "private versions pending": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
+    vi.stubGlobal("fetch", vi.fn(/** Keep private versions pending. */ () => new Promise<Response>(() => undefined)));
+    renderLibrary();
+    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    expect(screen.getByText("Loading your harnesses…")).toBeVisible();
+  },
+  "private versions read failed": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
+    vi.stubGlobal("fetch", vi.fn(/** Fail the private versions fetch. */ async () => Response.json({ detail: "Private list failed" }, { status: 500 })));
+    renderLibrary();
+    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await screen.findByRole("alert");
+  },
+  "private versions empty": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
+    vi.stubGlobal("fetch", vi.fn(/** Serve an empty private version list. */ async () => Response.json([])));
+    renderLibrary();
+    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await screen.findByText(/Your modified harnesses will appear here/);
+  },
+  "private versions read": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockImplementation(/** Keep catalog pending before switching tabs. */ () => new Promise(() => undefined));
+    renderLibrary();
+    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await screen.findByRole("link", { name: "my-codex" });
+  },
+  "private versions cached with a retained failure": async () => {
+    catalog.initialData = false;
+    catalog.fetch.mockImplementation(/** Keep catalog pending so switching tabs drives the mark. */ () => new Promise(() => undefined));
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(/** Serve private versions once, then fail their reread. */ async (url: string) => {
+      if (url.includes("/versions")) {
+        calls += 1;
+        return calls === 1 ? Response.json([savedVersion]) : Response.json({ detail: "Private refresh failed" }, { status: 500 });
+      }
+      return Response.json([]);
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = <QueryClientProvider client={client}><HarnessLibrary /></QueryClientProvider>;
+    const first = render(ui);
+    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await screen.findByRole("link", { name: "my-codex" });
+    await act(/** Refetch private versions to retain cached rows alongside an error. */ async () => {
+      await client.refetchQueries({ queryKey: ["harness-versions", "owner", 0, ""] });
+    });
+    await screen.findByRole("alert");
+    first.unmount();
+    vi.mocked(navigator.sendBeacon).mockClear();
+    visitFresh("/harnesses");
+    render(ui);
+    await userEvent.click(screen.getByRole("button", { name: "My harnesses" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("link", { name: "my-codex" })).toBeVisible();
+  },
+};
+
+it("has an arrangement for every harnesses-library row of the mark table", /** Keep test cases aligned with mark-cases.ts. */ () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("harnesses-library").map((row) => row.state).sort());
+});
+
+it.each(markCases("harnesses-library"))("sends $marks page_load with $state", /** Assert each library state sends the expected page_load count. */ async ({ state, marks }) => {
+  visitFresh("/harnesses");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(/** Wait for expected page_load beacons. */ () => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
 });

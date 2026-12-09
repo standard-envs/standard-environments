@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "gemini/sta-463-b-harness-page-load"
+  at: "2026-12-09T15:00:02.537660Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for page_load, page-reads, useMarkContent, and gcp-control-plane references; capacity-model.md has none and compute-usage-metering.md only notes its own ?month= page_load mark. The rest of both notes was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "gemini/sta-463-b-harness-page-load"
+  at: "2026-12-09T15:00:02.537660Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for page_load, page-reads, useMarkContent, and gcp-control-plane references; capacity-model.md has none and compute-usage-metering.md only notes its own ?month= page_load mark. The rest of both notes was not read."
