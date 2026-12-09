@@ -38,8 +38,8 @@ each seat gets its own sandbox) is being written on STA-561 and STA-562 and will
 ## Context
 
 A first sandbox design drew the seats around a hub container of our own and was proven only on Docker
-Desktop on a Mac, by an oracle run. The principal rejected it on 2026-12-06: "this is mac and sandboxes
-are linux.. the sandbox isnt a hub thing and needs to be configured by the sandbox spec". Docker Desktop
+Desktop on a Mac, by an oracle run. It was rejected on 2026-12-06: sandboxes run on Linux, not a Mac,
+and are configured by the task's sandbox spec rather than built around a hub. Docker Desktop
 runs containers inside a Linux VM whose isolation differs from a Linux host's, and an oracle run is a
 pipeline check, not an agent.
 
