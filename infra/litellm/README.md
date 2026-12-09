@@ -18,8 +18,8 @@ migrates this separate database; do not point it at the GE application database.
 `sh-…` alias pointing at the relay port or public URL. Registration is an
 upsert: `POST /model/update` first, falling back to `/model/new` only when
 the update is refused with a 400 or 404 and `GET /model/info` lists no row
-with that id (1.109.0 changed the refusal's wording). A second `/model/new` on an existing
-deployment id is a 500 on 1.97.0.
+with that id (1.109.0 changed the refusal's wording). A second `/model/new`
+on an existing deployment id is a 500 on 1.97.0.
 
 CheaperInference uses that same database-backed control plane. After the proxy
 is ready, synchronize its current streaming text catalog from the repository

@@ -1213,10 +1213,13 @@ def _byok_registration() -> ByokModelRegistration:
     )
 
 
-async def test_a_new_keys_entry_is_created_when_the_gateway_does_not_list_it() -> None:
+@pytest.mark.parametrize("status", [400, 404])
+async def test_a_new_keys_entry_is_created_when_the_gateway_does_not_list_it(
+    status: int,
+) -> None:
     """A refused update creates the entry, whatever words the refusal used."""
     seen: list[str] = []
-    respond = _refusing_gateway(seen, listed=["ge-own-another-key"])
+    respond = _refusing_gateway(seen, listed=["ge-own-another-key"], status=status)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         proxy = LiteLlmProxyClient(
@@ -1256,6 +1259,50 @@ async def test_a_gateway_outage_on_update_never_creates() -> None:
             await proxy.add_model(_byok_registration())
 
     assert seen == ["/model/update"]
+
+
+async def test_an_unreadable_listing_reports_the_updates_own_refusal() -> None:
+    """A failed /model/info leaves the update's 400 as the error, not its own."""
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Refuse the update, then fail the listing."""
+        seen.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(400, json={"error": {"message": "bad params"}})
+        return httpx.Response(503, json={"error": {"message": "down"}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(LiteLlmProxyError) as caught:
+            await proxy.add_model(_byok_registration())
+
+    assert caught.value.status_code == 400
+    assert caught.value.detail is not None and "bad params" in caught.value.detail
+    assert seen == ["/model/update", "/model/info"]
+
+
+async def test_an_interrupted_rotation_whose_row_is_gone_still_cleans_up() -> None:
+    """The rotated row refused as unlisted is left alone; the stale id is deleted."""
+    from ge_core.adapters.litellm_proxy import rotated_model_id
+
+    payload = _pricing_payload()
+    target = rotated_model_id(payload["model_info"])  # type: ignore[arg-type]
+    seen: list[str] = []
+    respond = _refusing_gateway(seen, listed=[])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        outcome = await proxy.upsert_platform_model(
+            payload, existing_ids=["cheaperinference/gpt-4.1-nano", target]
+        )
+
+    assert outcome == "rotated"
+    assert seen == ["/model/update", "/model/info", "/model/delete"]
 
 
 async def test_a_platform_row_gone_from_the_gateway_is_created() -> None:

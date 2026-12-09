@@ -41,8 +41,6 @@ from ge_core.scrubber import (
 from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
-# Delete's refusal, unchanged from 1.97.0 to 1.109.0; an update's refusal changed
-# wording in 1.109.0, so `_update_unless_missing` asks /model/info instead.
 #: The model_info fields a sync must land for admission to stay fresh (420).
 _PRICING_INFO_KEYS = (
     "pricing_checked_at",
@@ -66,6 +64,8 @@ def rotated_model_id(info: Mapping[str, Any]) -> str:
     return f"{info['id']}@{hashlib.sha256(stamp.encode()).hexdigest()[:12]}"
 
 
+# Delete's refusal, unchanged from 1.97.0 to 1.109.0; an update's refusal changed
+# wording in 1.109.0, so `_update_unless_missing` asks /model/info instead.
 _MISSING_MODEL = re.compile(r"Model with id=\S+ not found in db")
 IdentityTokenProvider = Callable[[], Awaitable[str]]
 
@@ -490,11 +490,24 @@ class LiteLlmProxyClient:
                 json=payload,
                 accept_saved_not_live=accept_saved_not_live,
             )
-        except LiteLlmProxyError as exc:
-            if exc.status_code not in (400, 404) or await self._lists_model(
-                payload["model_info"]["id"]
-            ):
+        except LiteLlmProxyError as refused:
+            if refused.status_code not in (400, 404):
                 raise
+            model_id = payload["model_info"]["id"]
+            try:
+                listed = await self._lists_model(model_id)
+            except LiteLlmProxyError:
+                raise refused from None
+            if listed:
+                raise
+            # Review note: a pod whose router lags its DB may not list a saved row, so
+            # this create is refused as a duplicate and the run fails as it would have;
+            # the update's own reason is logged here so that failure stays readable.
+            logger.info(
+                "gateway refused update of %s: %s; creating it",
+                model_id,
+                refused.detail,
+            )
             return None
 
     async def _lists_model(self, model_id: str) -> bool:
