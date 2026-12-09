@@ -896,7 +896,7 @@ test('a count or walk read that fails sends the planner\'s query, with no retry 
   assert.deepEqual(logged.mock.calls.map(call => call.arguments), Array(2).fill(['run count read failed:', '57014', 'PostgresError']));
 });
 
-/** On 2026-12-09 an Apex Runs load waited 8-9 s before Zero built any query; the line names the phase it waited in, with no id, key or account. */
+/** On 2026-12-09 an Apex Runs load waited 8-9 s before Zero built any query; the `query request ms` line names the phase it waited in, with no id, key or account. */
 test('a request logs one line of its phase times and counts, and a refused one only the phases it reached', async t => {
   const logged = t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'error', () => {});
