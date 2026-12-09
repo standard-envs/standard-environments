@@ -744,6 +744,9 @@ export const queries = defineQueries({
       const rows = zql.benchmarkFacetViewerOnlyCounts;
       return (ctx.keys ? rows.where('key', 'IN', ctx.keys) : rows).count();
     }),
+    // Review finding (rate-limit batched searchWord scans) does not hold: a per-account work limit is a cap and a new refusal,
+    // which Code rules 12 and 14 admit only with a dated incident or the principal's ask, and none exists; one transform batches
+    // every existing Zero query the same way, canonicalTaskRows' ILIKE included, so this query adds no new exposure.
     // One search word: each current publication drives one indexed chunk read (`flip: false`), so a match syncs at most 3 chunks.
     searchWord: defineQuery(searchWordArgs, /** Current publications whose stored word set holds *word* inside one of its tokens. */ ({args}) =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
