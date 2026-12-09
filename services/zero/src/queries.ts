@@ -2,7 +2,7 @@ import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
-import {zql, type RunCounts, type Schema, type SyncContext} from './schema.ts';
+import {zql, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -402,21 +402,48 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
 }
 /** The keys a runs list checks one at a time (not in an `IN` list), any of which could start its read: its scope's (none when a column or several keys hold the scope),
  *  its submitter's `user:` key, which the API writes exactly when a run's `submitted_by` names them, and its agent's. */
-export function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {scope?: string; user?: string; agent?: string} {
+function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {scope?: string; user?: string; agent?: string} {
   const {datasetId, customBenchmarkId} = args.scope;
   const benchmark = customBenchmarkId && ctx.keys ? benchmarkKeys(customBenchmarkId, ctx.keys) : [];
   return {scope: datasetId ? datasetKey(datasetId) : benchmark.length === 1 ? benchmark[0] : undefined,
     user: args.submittedBy && `user:${args.submittedBy}`, agent: args.agent && `agent:${args.agent}`};
 }
-/** How each key check of a runs list joins: the key holding fewest runs starts the read when it holds fewer runs than reading in window order would
- *  visit (`RUN_WINDOW` over the share of runs every key holds), every other check gets `flip: false`, and with no counts the planner picks. */
-function keyJoins(keys: string[], counts: RunCounts | undefined): (key?: string) => KeyJoin {
-  if (!counts || counts.runs <= 0 || keys.length === 0) return () => undefined;
-  const held = keys.map(key => counts.keys[key] ?? 0);
-  const fewest = Math.min(...held);
-  const share = held.reduce((product, runs) => product * Math.min(runs / counts.runs, 1), 1);
-  const driver = fewest * share < RUN_WINDOW ? keys[held.indexOf(fewest)] : undefined;
-  return key => ({flip: key !== undefined && key === driver});
+/** A runs list read in window order, submitted time first and job id last: the runs within its bounds, kept when they hold one key of every set,
+ *  match *grouped* when it is set and, unless purged runs are asked for, are not purged. */
+export type RunWalk = {sets: string[][]; order: 'asc' | 'desc'; since?: number; start?: {submittedAt: number; jobId: string}; grouped?: boolean;
+  includePurged: boolean};
+/** The stored rows that choose what starts a runs list: each key's run count, and whether a list's walk keeps a whole window (`RUN_WINDOW`)
+ *  among its first *within* runs (`permissions.ts` reads both in Postgres). */
+export type RunCountReader = {keys: (keys: string[]) => Promise<Record<string, number>>; fills: (walk: RunWalk, within: number) => Promise<boolean>};
+/** The keys that could start a runs list, and its walk. A list no single key could start, or one filtered or sorted by a column the walk does
+ *  not read (status, graded, task, rank or reward), gets none, which leaves the planner to choose. */
+function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers: string[]; walk: RunWalk} | undefined {
+  const driving = runDriverKeys(args, ctx), drivers = Object.values(driving).filter(key => key !== undefined);
+  const {datasetId, customBenchmarkId, taskId, grouped} = args.scope;
+  if (!ctx.keys || !drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
+  const scope = datasetId ? [[datasetKey(datasetId)]] : customBenchmarkId ? [benchmarkKeys(customBenchmarkId, ctx.keys)] : [];
+  const {order, since, start, includePurged} = args;
+  return {drivers, walk: {sets: [...scope, ...[driving.user, driving.agent].flatMap(key => key ? [[key]] : []), ctx.keys], order, since,
+    start: start && {submittedAt: start.submittedAt, jobId: start.jobId}, grouped, includePurged}};
+}
+/** What starts each runs list in *lists* that one key could start, keyed by its parsed arguments' JSON: the key holding fewest runs, or the runs
+ *  (null) when that key holds over a window and the walk keeps a whole window within its count. Neither read visits more runs than the key holds. */
+export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: SyncContext): Promise<Record<string, string | null> | undefined> {
+  const plans = lists.map(list => runListArgs.parse(list)).flatMap(args => {
+    const plan = runPlan(args, ctx);
+    return plan ? [{id: JSON.stringify(args), ...plan}] : [];
+  });
+  if (!plans.length) return undefined;
+  const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]);
+  return Object.fromEntries(await Promise.all(plans.map(async ({id, drivers, walk}) => {
+    const runs = drivers.map(key => held[key] ?? 0), fewest = Math.min(...runs);
+    return [id, fewest > RUN_WINDOW && await reader.fills(walk, fewest) ? null : drivers[runs.indexOf(fewest)]];
+  })));
+}
+/** How each key check of a runs list joins: the key chosen to start it gets `flip: true` and every other check `flip: false` (all of them when
+ *  the runs start it), and with no choice made the planner picks. */
+function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin {
+  return key => driver === undefined ? undefined : {flip: key !== undefined && key === driver};
 }
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
 // signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
@@ -604,10 +631,7 @@ export const queries = defineQueries({
   runs: {
     // A window of the runs list in REST's order; a client with no keys keeps what the server synced.
     list: defineQuery(runListArgs, ({args, ctx}) => {
-      const driving = runDriverKeys(args, ctx);
-      // Counts size only key filters, so a filter on status, graded, task, or `since` under a status or reward sort leaves the planner to choose.
-      const sized = !args.statuses && !args.gradedOnly && !args.scope.taskId && (args.since === undefined || args.sort === 'submittedAt');
-      const join = keyJoins(Object.values(driving).filter(key => key !== undefined), sized ? ctx.runCounts : undefined);
+      const driving = runDriverKeys(args, ctx), join = keyJoins(ctx.runDrivers?.[JSON.stringify(args)]);
       let rows = scopedRuns(zql.runList, args.scope, ctx, join(driving.scope));
       if (args.statuses) rows = rows.where('status', 'IN', args.statuses);
       if (args.since !== undefined) rows = rows.where('submittedAt', '>=', args.since);

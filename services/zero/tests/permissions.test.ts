@@ -37,16 +37,47 @@ test('the reader returns the stored list, role and email, and empty ones for an 
   assert.deepEqual(queries, [expectedQuery, expectedQuery]);
 });
 
-test('the run count reader binds the keys as one list, and gives no counts until Postgres has estimated the run table', /** Answer
- *  with each estimate Postgres can hold, recording what the read binds. */ async () => {
-  for (const [estimate, expected] of [['19490', {runs: 19490, keys: {'cb:a': 7693}}], ['-1', undefined], [null, undefined]] as const) {
-    const bound: unknown[][] = [], queries: string[] = [];
-    const sql = (/** A template records its text and values; `sql(list)` returns the list it would bind. */ (strings: TemplateStringsArray | string[], ...values: unknown[]) =>
-      'raw' in strings ? (queries.push(strings.join('?').replace(/\s+/g, ' ')), bound.push(values), Promise.resolve([{runs: estimate, keys: {'cb:a': 7693}}]))
-        : {listed: strings}) as unknown as postgres.Sql;
-    assert.deepEqual(await runCountReader(sql)(['cb:a', 'user:b']), expected, `estimate ${estimate}`);
-    assert.deepEqual(bound, [[{listed: ['cb:a', 'user:b']}]]);
-    assert.deepEqual(queries, ["SELECT (SELECT reltuples::bigint FROM pg_class WHERE oid = 'public.run_list_rows'::regclass) AS runs, (SELECT coalesce(json_object_agg(key, held), '{}') "
-      + 'FROM (SELECT key, count(*) AS held FROM public.run_list_keys WHERE key IN ? GROUP BY key) AS counted) AS keys']);
-  }
+/** A statement or fragment as postgres.js builds it, before it is sent. */
+type Fragment = {strings: readonly string[]; values: unknown[]};
+/** A postgres.js stand-in: each awaited statement is recorded with its fragments inlined and every other value bound as `?`, and answers *row*;
+ *  `sql(list)` returns the list it would bind. */
+function rendering(row: object, statements: string[], bound: unknown[][]): postgres.Sql {
+  const isFragment = (value: unknown): value is Fragment => typeof value === 'object' && value !== null && 'strings' in value;
+  /** A fragment's text, its nested fragments inlined and its values collected in order. */
+  const render = ({strings, values}: Fragment, collected: unknown[]): string => strings.reduce((text, part, n) => {
+    const value = values[n - 1], fragments = [value].flat();
+    return text + (fragments.length && fragments.every(isFragment) ? fragments.map(inner => render(inner, collected)).join(' ')
+      : (collected.push(value), '?')) + part;
+  });
+  return (/** Build a fragment, which runs when awaited. */ (strings: TemplateStringsArray | string[], ...values: unknown[]) => 'raw' in strings
+    ? {strings, values, then(resolve: (rows: object[]) => void) {
+      const collected: unknown[] = [];
+      statements.push(render({strings, values}, collected).replace(/\s+/g, ' '));
+      bound.push(collected);
+      resolve([row]);
+    }} : {listed: strings}) as unknown as postgres.Sql;
+}
+
+test('the run count reader binds the keys as one list and answers each key that holds runs', async () => {
+  const statements: string[] = [], bound: unknown[][] = [];
+  assert.deepEqual(await runCountReader(rendering({keys: {'cb:a': 7693}}, statements, bound)).keys(['cb:a', 'user:b']), {'cb:a': 7693});
+  assert.deepEqual(statements, ["SELECT coalesce(json_object_agg(key, held), '{}') AS keys "
+    + 'FROM (SELECT key, count(*) AS held FROM public.run_list_keys WHERE key IN ? GROUP BY key) AS counted']);
+  assert.deepEqual(bound, [[{listed: ['cb:a', 'user:b']}]]);
+});
+
+test('the walk reads runs in window order on the submitted index, no further than it is asked, each key set one list', /** Walk newest first
+ *  with no bound over ungrouped runs, then oldest first after a cursor and from `since` over all, purged runs kept. */ async () => {
+  const statements: string[] = [], bound: unknown[][] = [];
+  const reader = runCountReader(rendering({fills: true}, statements, bound)), sets = [['cb:a'], ['audience:public', 'user:b']];
+  assert.equal(await reader.fills({sets, order: 'desc', grouped: false, includePurged: false}, 7693), true);
+  assert.equal(await reader.fills({sets, order: 'asc', since: 1000, start: {submittedAt: 2000, jobId: 'j'}, includePurged: true}, 70), true);
+  const walk = (where: string, order: string, kept: string) => 'SELECT EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows '
+    + `WHERE ${where} ORDER BY submitted_at ${order}, job_id DESC LIMIT ?) AS walked WHERE ${kept} AND EXISTS (SELECT 1 FROM public.run_list_keys AS held `
+    + 'WHERE held.job_id = walked.job_id AND held.key IN ?) AND EXISTS (SELECT 1 FROM public.run_list_keys AS held '
+    + 'WHERE held.job_id = walked.job_id AND held.key IN ?) OFFSET ?) AS fills';
+  assert.deepEqual(statements, [walk('TRUE AND TRUE', 'DESC', 'walked.grouped = ? AND NOT walked.purged'),
+    walk('submitted_at >= to_timestamp(?::float8 / 1000) AND submitted_at >= to_timestamp(?::float8 / 1000) '
+      + 'AND (submitted_at <> to_timestamp(?::float8 / 1000) OR job_id < ?::uuid)', 'ASC', 'TRUE AND TRUE')]);
+  assert.deepEqual(bound, [[7693, false, {listed: sets[0]}, {listed: sets[1]}, 50], [1000, 2000, 2000, 'j', 70, {listed: sets[0]}, {listed: sets[1]}, 50]]);
 });

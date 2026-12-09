@@ -2,18 +2,16 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, queries, runDriverKeys, runListArgs} from './queries.ts';
-import {schema, type RunCounts, type SyncContext} from './schema.ts';
+import {KEYED_QUERIES, queries, runDrivers, type RunCountReader} from './queries.ts';
+import {schema, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
 /** One account's stored permission list, role and email (to find the invitations sent to it); empty keys when no row holds the account (`permissions.ts` has the reader). */
 export type ViewerAccess = {keys: string[]; role: string; email?: string | null};
 export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
-/** The stored run count of each key named and the run table's size, or none while Postgres has no estimate (`permissions.ts` has the reader). */
-export type RunCountReader = (keys: string[]) => Promise<RunCounts | undefined>;
 /** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline;
- *  `counts` reads the key counts a run list starts from, and a handler without it leaves Zero's planner to choose. */
+ *  `counts` reads what chooses where a run list starts, and a handler without it leaves Zero's planner to choose. */
 export type Access = {secret: string; held: PermissionsReader; counts?: RunCountReader; deadlineMs?: number};
 /** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
@@ -34,16 +32,14 @@ async function heldAccess(access: Access, userId: string): Promise<ViewerAccess 
   }
 }
 
-// Review finding (the count read races no deadline) left as is: the count adds no timer of its own, and the reader's `statement_timeout`
-// (`readerClient`, `HELD_DEADLINE_MS`) ends a count that runs past it, after which the planner chooses.
-/** The stored counts of every key this request's run lists could start from, read once, or none when no list names one or the read fails,
+// Review finding (the count read races no deadline) left as is: the count reads add no timer of their own, and the reader's `statement_timeout`
+// (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses.
+/** What starts each of this request's run lists, chosen from stored rows (`runDrivers`), or nothing when no list can be sized or a read fails,
  *  which leaves the planner to choose with no retry; the log names the error and its database code, no key. */
-async function runCounts(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<RunCounts | undefined> {
-  const keys = new Set(asked.filter(({name}) => name === 'runs.list')
-    .flatMap(({args}) => Object.values(runDriverKeys(runListArgs.parse(args[0]), ctx)).filter(key => key !== undefined)));
-  if (!access.counts || keys.size === 0) return undefined;
+async function runListDrivers(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<SyncContext['runDrivers']> {
+  if (!access.counts) return undefined;
   try {
-    return await access.counts([...keys]);
+    return await runDrivers(access.counts, asked.filter(({name}) => name === 'runs.list').map(({args}) => args[0]), ctx);
   } catch (error) {
     const {name, message, code} = (error ?? {}) as {name?: string; message?: string; code?: string};
     console.error('run count read failed:', code ?? name ?? 'unknown', code ? name : message);
@@ -124,7 +120,7 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
   const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
-  ctx.runCounts = await runCounts(access, body.data[1], ctx);
+  ctx.runDrivers = await runListDrivers(access, body.data[1], ctx);
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
     handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx})});

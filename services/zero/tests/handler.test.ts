@@ -3,7 +3,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
 import {MAX_REQUEST_BYTES} from '../src/body.ts';
-import {KEYED_QUERIES, pageKey, queries} from '../src/queries.ts';
+import {KEYED_QUERIES, pageKey, queries, type RunCountReader, type RunWalk} from '../src/queries.ts';
 import type {Access} from '../src/handler.ts';
 import {ACCOUNT, KEYS, SECRET, TOKEN, access, handleRequest, signedToken} from './access.ts';
 
@@ -816,41 +816,54 @@ test('the runs in flight read by their status rank, both ends, and drive every k
 /** Each key check of a runs list, as the key or keys it tests and how it joins. */
 const keyJoinsOf = (ast: QueryAST) => [...keyTests(ast, '='), ...keyTests(ast, 'IN')].map(check => [keyTest(check)!.right?.value, check.flip]);
 
-/** On 2026-12-09 the planner started RandomBench's list from its 7,693-run key; stored counts now pick the key, or the runs, that read fewest. */
-test('a runs list starts from the key its stored counts make cheapest, counted once for every list in the request', async () => {
-  const asked: string[][] = [];
-  const counts = /** Record the keys asked: the submitter holds 3 of the benchmark's 9,000 runs among 20,000. */ async (keys: string[]) => {
-    asked.push(keys);
-    return {runs: 20000, keys: {[`cb:open:${benchmarkId}`]: 9000, 'user:someone': 3}};
+/** On 2026-12-09 the planner started RandomBench's list from its 7,693-run key, and an estimate from each key's share of the runs missed that Apex V1.1's were older. */
+test('a runs list starts from its key holding fewest runs unless reading in window order fills a window within that many', async () => {
+  const asked: string[][] = [], walked: [RunWalk, number][] = [], dataset = '00000000-0000-4000-8000-0000000000d1';
+  const counts: RunCountReader = {
+    keys: /** The benchmark holds 9,000 runs, the dataset 3,000 and the submitter 3. */ async keys => {
+      asked.push(keys);
+      return {[`cb:open:${benchmarkId}`]: 9000, [`dataset:${dataset}`]: 3000, 'user:someone': 3};
+    },
+    fills: /** The benchmark's runs fill a window read newest first; the dataset's, all older, do not. */ async (walk, within) => {
+      walked.push([walk, within]);
+      return walk.sets[0][0] !== `dataset:${dataset}`;
+    },
   };
   const scope = {customBenchmarkId: benchmarkId};
-  const unsized = [{statuses: ['failed']}, {gradedOnly: true}, {scope: {...scope, taskId: benchmarkId}}, {since: 1, sort: 'status'}];
-  const {asts: [mine, all, recent, plain, ...filtered]} = await runsAsts([{name: 'runs.list', args: {scope, submittedBy: 'someone'}},
-    {name: 'runs.list', args: {scope}}, {name: 'runs.list', args: {scope, since: 1}}, {name: 'runs.list', args: {}},
-    ...unsized.map(args => ({name: 'runs.list', args: {scope, ...args}}))], KEYS, {...access(), counts});
-  assert.deepEqual(asked, [[`cb:open:${benchmarkId}`, 'user:someone']]);
+  const unsized = [{statuses: ['failed']}, {gradedOnly: true}, {scope: {...scope, taskId: benchmarkId}}, {sort: 'status'}];
+  const {asts: [mine, all, recent, old, plain, ...filtered]} = await runsAsts([{name: 'runs.list', args: {scope, submittedBy: 'someone'}},
+    {name: 'runs.list', args: {scope}}, {name: 'runs.list', args: {scope, since: 1}}, {name: 'runs.list', args: {scope: {datasetId: dataset, grouped: false}}},
+    {name: 'runs.list', args: {}}, ...unsized.map(args => ({name: 'runs.list', args: {scope, ...args}}))], KEYS, {...access(), counts});
+  assert.deepEqual(asked, [[`cb:open:${benchmarkId}`, 'user:someone', `dataset:${dataset}`]], 'every list\'s keys are counted in one read');
+  const walk = {order: 'desc', since: undefined, start: undefined, grouped: undefined, includePurged: false};
+  assert.deepEqual(walked, [[{...walk, sets: [[`cb:open:${benchmarkId}`], KEYS]}, 9000], [{...walk, sets: [[`cb:open:${benchmarkId}`], KEYS], since: 1}, 9000],
+    [{...walk, sets: [[`dataset:${dataset}`], KEYS], grouped: false}, 3000]], 'each walk stops at its fewest key\'s count, and a key holding under a window needs none');
   assert.deepEqual(keyJoinsOf(mine), [[`cb:open:${benchmarkId}`, false], ['user:someone', true], [KEYS, false]]);
   assert.deepEqual(keyJoinsOf(all), [[`cb:open:${benchmarkId}`, false], [KEYS, false]], 'the runs, read newest first, start the whole benchmark');
-  assert.deepEqual(keyJoinsOf(recent), keyJoinsOf(all), 'a `since` bound on the submitted order the window reads changes nothing');
+  assert.deepEqual(keyJoinsOf(recent), keyJoinsOf(all));
+  assert.deepEqual(keyJoinsOf(old), [[`dataset:${dataset}`, true], [KEYS, false]], 'the key starts a dataset tab whose ungrouped runs are older than a window\'s walk');
   assert.deepEqual(keyJoinsOf(plain), [[KEYS, undefined]], 'a list naming no key of its own leaves the planner to choose');
   for (const [n, ast] of filtered.entries()) {
-    assert.deepEqual(keyJoinsOf(ast), [[`cb:open:${benchmarkId}`, undefined], [KEYS, undefined]], `${JSON.stringify(unsized[n])} is no count's to size`);
+    assert.deepEqual(keyJoinsOf(ast), [[`cb:open:${benchmarkId}`, undefined], [KEYS, undefined]], `${JSON.stringify(unsized[n])} is not the walk's to size`);
   }
 });
 
-/** A count read that fails or finds no estimate costs the list nothing but the choice: the query is the one sent before counts were read. */
-test('a run count read that fails or has no estimate sends the planner\'s query, with no retry and one log line naming only the error', async t => {
+/** When a read fails, the list sends the query it sent before any count was read. */
+test('a count or walk read that fails sends the planner\'s query, with no retry and one log line naming only the error', async t => {
   const logged = t.mock.method(console, 'error', () => {});
   const args = {scope: {customBenchmarkId: benchmarkId}, submittedBy: 'someone'};
   const {asts: [uncounted]} = await runsAsts([{name: 'runs.list', args}]);
   let reads = 0;
   const timedOut = Object.assign(new Error('canceling statement due to statement timeout'), {name: 'PostgresError', code: '57014'});
-  for (const counts of [/** The read the database ends. */ async () => {reads++; throw timedOut;}, /** A table never estimated. */ async () => {reads++; return undefined;}]) {
+  /** A read the database ends. */
+  const ended = async (): Promise<never> => {reads++; throw timedOut;};
+  const held = /** Both keys hold more than a window, so the walk is read. */ async () => ({[`cb:open:${benchmarkId}`]: 9000, 'user:someone': 900});
+  for (const counts of [{keys: ended, fills: async () => true}, {keys: held, fills: ended}]) {
     const {asts: [listed]} = await runsAsts([{name: 'runs.list', args}], KEYS, {...access(), counts});
     assert.deepEqual(listed, uncounted);
   }
   assert.equal(reads, 2);
-  assert.deepEqual(logged.mock.calls.map(call => call.arguments), [['run count read failed:', '57014', 'PostgresError']]);
+  assert.deepEqual(logged.mock.calls.map(call => call.arguments), Array(2).fill(['run count read failed:', '57014', 'PostgresError']));
 });
 
 /** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */

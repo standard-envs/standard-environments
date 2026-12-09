@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {mustGetQuery} from '@rocicorp/zero';
 import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
-import {queries} from '../src/queries.ts';
+import {queries, RUN_WINDOW, runDrivers, type RunCountReader} from '../src/queries.ts';
 import {schema} from '../src/schema.ts';
 
 /** A log context that drops every call, so the SQLite source runs without a logger. */
@@ -239,9 +239,10 @@ async function runTablePlans(args: object, context: object): Promise<string[]> {
   return sent.map(sql => prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...Array(sql.split('?').length - 1).fill(null)).map((step: any) => step.detail).join(' | '));
 }
 
-/** A run table shaped as production's was on 2026-12-09 at a tenth of its size: half the runs in one big benchmark, as RandomBench held
- *  7,693 of 19,490, five in a small dataset and five running; `u1` submitted most, `u2` some and `u3` five, each with the `user:` key. */
+/** Production's run table on 2026-12-09 at a tenth of its size: half the runs in one benchmark, as RandomBench held 7,693 of 19,490, 497 older runs in
+ *  a dataset, as Apex V1.1's are, 199 of the newest in another, a tenth grouped, five in a small one, five running; `u1` submits most, `u2` some and `u3` five. */
 const PLANNED_RUNS = 2000, BIG = 'fedcba00-0000-4000-8000-000000000010', SMALL = 'fedcba00-0000-4000-8000-000000000011';
+const OLD = 'fedcba00-0000-4000-8000-000000000012', RECENT = 'fedcba00-0000-4000-8000-000000000013';
 /** The planned replica's database, its runs as stored (newest last) and each key's stored count, as the handler reads them. */
 function plannedReplica() {
   const db = new Database(silent, ':memory:');
@@ -251,16 +252,17 @@ function plannedReplica() {
   db.exec('CREATE TABLE "runListKeys" ("jobId" TEXT, "key" TEXT, PRIMARY KEY ("jobId", "key"))');
   db.exec('CREATE INDEX "ix_run_list_keys_key" ON "runListKeys" ("key", "jobId")');
   db.exec('CREATE TABLE "runListParts" ("jobId" TEXT, "part" TEXT, "key" TEXT, "hasPreference" INTEGER, "preference" TEXT, "hasOutcomes" INTEGER, "outcomes" TEXT, PRIMARY KEY ("jobId", "part", "key"))');
-  const runs: {id: string; submitter: string; keys: string[]}[] = [];
+  const runs: {id: string; submitter: string; keys: string[]; grouped: boolean}[] = [];
   for (let n = 1; n <= PLANNED_RUNS; n++) {
     const big = n % 2 === 0, small = !big && n % 400 === 1;
     const submitter = big ? (n % 400 === 0 ? 'u3' : n % 50 === 0 ? 'u2' : 'u1') : n % 5 === 0 ? 'u2' : 'u1';
-    const scope = big ? [`cb:${BIG}`] : [`dataset:${small ? SMALL : `fedcba00-0000-4000-8000-0000000001${String(n % 60).padStart(2, '0')}`}`];
+    const scope = big ? [`cb:${BIG}`] : [`dataset:${small ? SMALL : n < 1000 ? OLD : n >= 1600 ? RECENT : `fedcba00-0000-4000-8000-0000000001${String(n % 60).padStart(2, '0')}`}`];
     const keys = [...scope, `user:${submitter}`, `family:acme/task${n % 300}`, `agent:agent${n % 8}`, 'audience:public'];
-    const running = n % 400 === 200;
-    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', ?, ?, ?, ?, 0, NULL, NULL, 0, 0, 0, 0)`).run(job(n), submitter, 1000 + n, running ? 'running' : 'succeeded', running ? 2 : 3);
+    const running = n % 400 === 200, grouped = scope[0] === `dataset:${RECENT}` && n % 10 === 3;
+    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', ?, ?, ?, ?, 0, NULL, NULL, ?, 0, 0, 0)`).run(job(n), submitter, 1000 + n, running ? 'running' : 'succeeded', running ? 2 : 3,
+      grouped ? 1 : 0);
     for (const key of keys) db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
-    runs.push({id: job(n), submitter, keys});
+    runs.push({id: job(n), submitter, keys, grouped});
   }
   // zero-cache gathers statistics under an analysis limit, so its replica holds sqlite_stat1 and no stat4.
   db.exec('ANALYZE');
@@ -268,9 +270,16 @@ function plannedReplica() {
   db.exec('ANALYZE sqlite_schema');
   const held = new Map<string, number>();
   for (const key of runs.flatMap(run => run.keys)) held.set(key, (held.get(key) ?? 0) + 1);
-  return {db, runs, counts: {runs: PLANNED_RUNS, keys: Object.fromEntries(held)}};
+  return {db, runs, held: Object.fromEntries(held)};
 }
 const planned = plannedReplica();
+/** The query server's two reads as Postgres answers them over these runs: the count of each key that has runs, and whether reading newest
+ *  first keeps a whole window among the first *within* runs (every list read here is newest first, unbounded and holds no purged run). */
+const plannedReader: RunCountReader = {
+  keys: async keys => Object.fromEntries(keys.flatMap(key => key in planned.held ? [[key, planned.held[key]]] : [])),
+  fills: async ({sets, grouped}, within) => [...planned.runs].reverse().slice(0, within)
+    .filter(run => (grouped === undefined || run.grouped === grouped) && sets.every(set => set.some(key => run.keys.includes(key)))).length >= RUN_WINDOW,
+};
 
 /** `runs.list` through Zero's own planner and cost model, as zero-cache runs it: the ids it returns in order, and the run rows SQLite visited. */
 async function plannedList(args: object, context: object): Promise<{ids: string[]; visited: number}> {
@@ -313,31 +322,36 @@ async function plannedList(args: object, context: object): Promise<{ids: string[
 
 /** On 2026-12-09 Zero's planner read all 7,693 RandomBench runs in 256-id chunks for one 51-row window (7.8 s on a cold replica). */
 test('runs.list visits run rows in proportion to its window, or to the fewest runs one of its keys holds', async () => {
-  const scope = {customBenchmarkId: BIG}, reader = (user: string) => ({userId: user, keys: ['audience:public', `user:${user}`, `bench:${BIG}`],
-    runCounts: planned.counts});
+  const scope = {customBenchmarkId: BIG}, reader = (user: string) => ({userId: user, keys: ['audience:public', `user:${user}`, `bench:${BIG}`]});
   for (const [args, context, most] of [
     [{scope, submittedBy: 'u1'}, reader('u1'), 3 * 51],
     [{scope}, reader('u1'), 3 * 51],
-    [{scope, submittedBy: 'u2'}, reader('u2'), planned.counts.keys['user:u2']],
-    [{scope, submittedBy: 'u3'}, reader('u3'), planned.counts.keys['user:u3']],
-    [{scope: {datasetId: SMALL}}, reader('u1'), planned.counts.keys[`dataset:${SMALL}`]],
+    [{scope, submittedBy: 'u2'}, reader('u2'), planned.held['user:u2']],
+    [{scope, submittedBy: 'u3'}, reader('u3'), planned.held['user:u3']],
+    [{scope: {datasetId: SMALL}}, reader('u1'), planned.held[`dataset:${SMALL}`]],
+    // Reading newest first would pass a thousand newer runs before the old dataset's first, so its key starts the read.
+    [{scope: {datasetId: OLD}}, reader('u1'), planned.held[`dataset:${OLD}`]],
+    // A dataset tab lists ungrouped runs, and the recent dataset's ungrouped runs fill a window long before its key's runs are all read.
+    [{scope: {datasetId: RECENT, grouped: false}}, reader('u1'), 3 * 51],
     // No count or index sizes a status filter, so the planner chooses, since reading in window order could visit every run.
-    [{scope, statuses: ['running']}, reader('u1'), planned.counts.keys[`cb:${BIG}`]],
+    [{scope, statuses: ['running']}, reader('u1'), planned.held[`cb:${BIG}`]],
   ] as const) {
-    const {ids, visited} = await plannedList(args, context);
+    const {ids, visited} = await plannedList(args, {...context, runDrivers: await runDrivers(plannedReader, [args], context)});
     assert.ok(ids.length > 0 && visited > 0, `${JSON.stringify(args)} read no run`);
     assert.ok(visited <= most, `${JSON.stringify(args)} visited ${visited} run rows, more than ${most}`);
   }
 });
 
-/** The counts choose only what drives the read, so any counts, true or not, return the rows a plain filter of the stored runs gives. */
+/** The counts choose only what drives the read, so under any counts, true or not, the list returns the rows a plain filter of the stored runs gives. */
 test('runs.list returns the same rows in the same order whichever key or the runs drive it', async () => {
   const scope = {customBenchmarkId: BIG}, keys = ['audience:public', 'user:u1', `bench:${BIG}`];
   const expected = planned.runs.filter(run => run.keys.includes(`cb:${BIG}`) && run.submitter === 'u1').map(run => run.id).reverse().slice(0, 51);
   for (const [driver, held] of [['scope', {[`cb:${BIG}`]: 1, 'user:u1': PLANNED_RUNS}], ['submitter', {[`cb:${BIG}`]: PLANNED_RUNS, 'user:u1': 1}],
     ['runs', {[`cb:${BIG}`]: PLANNED_RUNS, 'user:u1': PLANNED_RUNS}], ['planner', undefined]] as const) {
-    const context = {userId: 'u1', keys, ...(held ? {runCounts: {runs: PLANNED_RUNS, keys: held}} : {})};
-    assert.deepEqual((await plannedList({scope, submittedBy: 'u1'}, context)).ids, expected, `driven by the ${driver}`);
+    const args = {scope, submittedBy: 'u1'}, context = {userId: 'u1', keys};
+    const chosen = held && await runDrivers({keys: async () => held, fills: async () => true}, [args], context);
+    assert.equal(chosen && Object.values(chosen)[0], {scope: `cb:${BIG}`, submitter: 'user:u1', runs: null, planner: undefined}[driver]);
+    assert.deepEqual((await plannedList(args, {...context, runDrivers: chosen})).ids, expected, `driven by the ${driver}`);
   }
 });
 

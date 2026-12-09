@@ -1,5 +1,6 @@
 import postgres from 'postgres';
-import {HELD_DEADLINE_MS, type PermissionsReader, type RunCountReader} from './handler.ts';
+import {HELD_DEADLINE_MS, type PermissionsReader} from './handler.ts';
+import {RUN_WINDOW, type RunCountReader} from './queries.ts';
 
 /** The reader's database client: the server ends a read at the request's own deadline (`statement_timeout`),
  *  so a read the request stopped waiting for gives its connection back. */
@@ -21,15 +22,26 @@ export function permissionsReader(sql: postgres.Sql): PermissionsReader {
 
 // Review finding (counts share the permission reads' connections) left as is: each count is one range of `ix_run_list_keys_key`,
 // and no measured incident shows the shared pool running short.
-/** Count each key's runs through the key index (`ix_run_list_keys_key`) and read the run table's size as Postgres last estimated it;
- *  until Postgres has made that estimate the reader returns no counts, so the planner picks. */
+/** Count each key's runs through the key index (`ix_run_list_keys_key`), and walk a list's runs through the submitted index
+ *  (`ix_run_list_rows_submitted`) no further than *within* runs, each kept run found by the key table's primary key. */
 export function runCountReader(sql: postgres.Sql): RunCountReader {
-  return async (/** Count the stored runs each key holds. */ keys) => {
-    const [row] = await sql<{runs: string | null; keys: Record<string, number>}[]>`SELECT
-      (SELECT reltuples::bigint FROM pg_class WHERE oid = 'public.run_list_rows'::regclass) AS runs,
-      (SELECT coalesce(json_object_agg(key, held), '{}') FROM (SELECT key, count(*) AS held FROM public.run_list_keys
-        WHERE key IN ${sql(keys)} GROUP BY key) AS counted) AS keys`;
-    const runs = Number(row?.runs ?? 0);
-    return runs > 0 ? {runs, keys: row.keys} : undefined;
+  return {
+    keys: async (/** Count the stored runs each key holds. */ keys) => {
+      const [row] = await sql<{keys: Record<string, number>}[]>`SELECT coalesce(json_object_agg(key, held), '{}') AS keys
+        FROM (SELECT key, count(*) AS held FROM public.run_list_keys WHERE key IN ${sql(keys)} GROUP BY key) AS counted`;
+      return row?.keys ?? {};
+    },
+    fills: async (/** Whether the walk keeps a window's last run among its first *within*. */ {sets, order, since, start, grouped, includePurged}, within) => {
+      const [direction, bound] = order === 'desc' ? [sql`DESC`, sql`<=`] : [sql`ASC`, sql`>=`];
+      const at = (ms: number) => sql`to_timestamp(${ms}::float8 / 1000)`;
+      const [row] = await sql<{fills: boolean}[]>`SELECT EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows
+          WHERE ${since === undefined ? sql`TRUE` : sql`submitted_at >= ${at(since)}`} AND ${start ? sql`submitted_at ${bound} ${at(start.submittedAt)}
+            AND (submitted_at <> ${at(start.submittedAt)} OR job_id < ${start.jobId}::uuid)` : sql`TRUE`}
+          ORDER BY submitted_at ${direction}, job_id DESC LIMIT ${within}) AS walked
+        WHERE ${grouped === undefined ? sql`TRUE` : sql`walked.grouped = ${grouped}`} AND ${includePurged ? sql`TRUE` : sql`NOT walked.purged`}
+          ${sets.map(set => sql`AND EXISTS (SELECT 1 FROM public.run_list_keys AS held
+          WHERE held.job_id = walked.job_id AND held.key IN ${sql(set)})`)} OFFSET ${RUN_WINDOW - 1}) AS fills`;
+      return row?.fills ?? false;
+    },
   };
 }
