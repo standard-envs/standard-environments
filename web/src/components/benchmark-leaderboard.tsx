@@ -12,13 +12,14 @@ import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
 import { IncompleteRoundProgress, heldRound, progressActionKey } from "@/components/round-completion";
-import { type DatasetLeaderboardProgress } from "@/data/dataset-client";
+import { type DatasetLeaderboardProgress, type RoundJudge } from "@/data/dataset-client";
 import { useDatasetLeaderboard } from "@/data/hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
@@ -48,6 +49,31 @@ interface ShownRound {
 }
 
 const COLUMNS = ["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"] as const;
+
+/** Show full judge details without changing the table's row heights. */
+function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
+  const [position, setPosition] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    if (!position) return;
+    /** Dismiss the overlay when its anchor moves. */
+    const dismiss = () => setPosition(null);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => { window.removeEventListener("scroll", dismiss, true); window.removeEventListener("resize", dismiss); };
+  }, [position]);
+  const full = judgesText(judges);
+  return <>
+    <span className="inline-block" tabIndex={0} title={full} aria-label={full}
+      onFocus={(event) => setPosition(event.currentTarget.getBoundingClientRect())}
+      onMouseEnter={(event) => setPosition(event.currentTarget.getBoundingClientRect())}
+      onBlur={(event) => { if (!event.currentTarget.matches(":hover")) setPosition(null); }}
+      onMouseLeave={(event) => { if (document.activeElement !== event.currentTarget) setPosition(null); }}>
+      <span className="block max-w-44 truncate">{judges.map((judge) => displayModelName(judge.model)).join(", ") || "—"}</span>
+    </span>
+    {position && createPortal(<span role="tooltip" className="pointer-events-none fixed z-50 max-w-80 whitespace-normal rounded border border-border bg-panel p-2 text-text shadow-lg"
+      style={{ left: Math.max(0, Math.min(position.left, window.innerWidth - 320)), ...(position.bottom < window.innerHeight / 2 ? { top: position.bottom } : { bottom: window.innerHeight - position.top }) }}>{full}</span>, document.body)}
+  </>;
+}
 
 /** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
@@ -177,10 +203,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     {!hidden.has("Harness") && <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>}
                     {!hidden.has("Reasoning") && <td className="px-2 py-2">{effortLabel(row.configuration)}</td>}
                     {!hidden.has("Judge") && <td className="px-2 py-2">
-                      <span className="group relative inline-block" tabIndex={0} title={judgesText(row.configuration.judges)} aria-label={judgesText(row.configuration.judges)}>
-                        <span className="block max-w-44 truncate">{row.configuration.judges.map((judge) => displayModelName(judge.model)).join(", ") || "—"}</span>
-                        <span aria-hidden="true" className="hidden max-w-80 whitespace-normal rounded border border-border bg-panel p-2 text-text group-hover:block group-focus:block">{judgesText(row.configuration.judges)}</span>
-                      </span>
+                      <JudgeLabel judges={row.configuration.judges} />
                     </td>}
                     {!hidden.has("Options") && <td className="px-2 py-2">{options}</td>}
                     {!hidden.has("Round") && <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>}
