@@ -644,11 +644,7 @@ def _without_litellm_import() -> Iterator[None]:
     stub.REASONING_EFFORT = Literal[  # type: ignore[attr-defined]
         "none", "minimal", "low", "medium", "high", "xhigh", "max"
     ]
-    prior_rewardkit = {
-        name
-        for name in sys.modules
-        if name == "rewardkit" or name.startswith("rewardkit.")
-    }
+    prior_modules = set(sys.modules)
     sys.modules["litellm"] = stub
     try:
         yield
@@ -656,10 +652,12 @@ def _without_litellm_import() -> Iterator[None]:
         if sys.modules.get("litellm") is stub:
             sys.modules.pop("litellm", None)
         for name in list(sys.modules):
-            if (
-                name == "rewardkit" or name.startswith("rewardkit.")
-            ) and name not in prior_rewardkit:
-                sys.modules.pop(name, None)
+            if name not in prior_modules:
+                loaded = sys.modules.pop(name, None)
+                parent_name, _, attr = name.rpartition(".")
+                parent = sys.modules.get(parent_name) if parent_name else None
+                if parent is not None and getattr(parent, attr, None) is loaded:
+                    delattr(parent, attr)
 
 
 async def _run_broken_pipe_supervisor(

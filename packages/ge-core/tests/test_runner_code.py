@@ -400,12 +400,44 @@ def _locked_dependency_project(root: Path, wheel: bytes, sdist: bytes = b"") -> 
     )
 
 
+@pytest.fixture(scope="module")
+def _bundled_pip_main(tmp_path_factory: pytest.TempPathFactory):
+    """Load CPython's bundled pip CLI entry point once; tests treat it read-only."""
+    import ensurepip
+    import logging
+    import sys
+
+    bundled = next((Path(ensurepip.__file__).parent / "_bundled").glob("pip-*.whl"))
+    pip_dir = tmp_path_factory.mktemp("bundled-pip")
+    with zipfile.ZipFile(bundled) as archive:
+        archive.extractall(pip_dir)
+    prior_modules = set(sys.modules)
+    prior_dont_write = sys.dont_write_bytecode
+    pip_logger = logging.getLogger("pip")
+    prior_handlers = list(pip_logger.handlers)
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(pip_dir))
+    try:
+        from pip._internal.cli.main import main as pip_main
+
+        yield pip_main
+    finally:
+        sys.dont_write_bytecode = prior_dont_write
+        if str(pip_dir) in sys.path:
+            sys.path.remove(str(pip_dir))
+        pip_logger.handlers[:] = prior_handlers
+        for name in list(sys.modules):
+            if name not in prior_modules:
+                sys.modules.pop(name, None)
+
+
 def _docker_dependency_install(
-    python: Path, requirements: Path, index: Path, target: Path
+    pip_main, requirements: Path, index: Path, target: Path
 ) -> subprocess.CompletedProcess[str]:
     """Run the Dockerfile dependency-install arguments against an offline index."""
+    import contextlib
+    import io
     import shlex
-    import subprocess
 
     root = repo_root()
     assert root is not None
@@ -415,43 +447,37 @@ def _docker_dependency_install(
         if "pip install " in line and "/stage/requirements.txt" in line
     )
     argv = shlex.split(line.strip().rstrip("; \\"))
-    argv[0:1] = [str(python), "-m", "pip", "--isolated"]
+    assert argv[0] == "pip"
+    argv[0:1] = ["--isolated"]
     argv[argv.index("/stage/requirements.txt")] = str(requirements)
-    return subprocess.run(
-        [
-            *argv,
-            "--disable-pip-version-check",
-            "--no-index",
-            "--find-links",
-            str(index),
-            "--target",
-            str(target),
-            "--ignore-installed",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    full_args = [
+        *argv,
+        "--disable-pip-version-check",
+        "--no-index",
+        "--find-links",
+        str(index),
+        "--target",
+        str(target),
+        "--ignore-installed",
+    ]
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+        returncode = pip_main(full_args)
+    return subprocess.CompletedProcess(
+        args=["pip", *full_args],
+        returncode=returncode,
+        stdout=stdout.getvalue(),
+        stderr=stderr.getvalue(),
     )
 
 
 @pytest.mark.parametrize("kind", ["tampered", "unhashed", "sdist"])
 def test_image_dependency_install_verifies_locked_artifacts_offline(
-    tmp_path: Path, kind: str
+    tmp_path: Path, _bundled_pip_main, kind: str
 ) -> None:
     """Fixed build instructions reject unauthorized bytes and source backends."""
-    import subprocess
-    import sys
-
     from ge_core.runner_code import export_requirements
 
-    installer = tmp_path / "installer"
-    subprocess.run(
-        [sys.executable, "-m", "venv", str(installer)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    python = installer / "bin/python"
     wheel = _dependency_wheel(b"VALUE = 'locked'\n")
     marker = tmp_path / "backend-ran"
     sdist = _dependency_sdist(marker)
@@ -460,16 +486,17 @@ def test_image_dependency_install_verifies_locked_artifacts_offline(
     requirements = tmp_path / "requirements.txt"
     exported = export_requirements(project)
     requirements.write_text("demo-dep==1.0\n" if kind == "unhashed" else exported)
-    index = tmp_path / "index"
-    index.mkdir()
-    wheel_path = index / "demo_dep-1.0-py3-none-any.whl"
+    bad_index = tmp_path / "bad-index"
+    bad_index.mkdir()
     if kind == "sdist":
-        (index / "demo-dep-1.0.tar.gz").write_bytes(sdist)
+        (bad_index / "demo-dep-1.0.tar.gz").write_bytes(sdist)
     else:
-        wheel_path.write_bytes(
+        (bad_index / "demo_dep-1.0-py3-none-any.whl").write_bytes(
             _dependency_wheel(b"VALUE = 'tampered'\n") if kind == "tampered" else wheel
         )
-    rejected = _docker_dependency_install(python, requirements, index, tmp_path / "bad")
+    rejected = _docker_dependency_install(
+        _bundled_pip_main, requirements, bad_index, tmp_path / "bad"
+    )
     assert not marker.exists(), rejected.stdout + rejected.stderr
     assert rejected.returncode != 0, rejected.stdout + rejected.stderr
     reason = {
@@ -479,9 +506,13 @@ def test_image_dependency_install_verifies_locked_artifacts_offline(
     }[kind]
     assert reason in (rejected.stdout + rejected.stderr).lower()
     requirements.write_text(exported)
-    wheel_path.write_bytes(wheel)
+    good_index = tmp_path / "good-index"
+    good_index.mkdir()
+    if kind == "sdist":
+        (good_index / "demo-dep-1.0.tar.gz").write_bytes(sdist)
+    (good_index / "demo_dep-1.0-py3-none-any.whl").write_bytes(wheel)
     accepted = _docker_dependency_install(
-        python, requirements, index, tmp_path / "good"
+        _bundled_pip_main, requirements, good_index, tmp_path / "good"
     )
     assert accepted.returncode == 0, accepted.stdout + accepted.stderr
     assert (
