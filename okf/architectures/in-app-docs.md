@@ -16,6 +16,10 @@ covers:
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
   - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/tests/test_docs_pages_unit.py"
+  - "services/api/tests/test_docs_content_admission_decisions.py"
+  - "services/api/tests/test_docs_page_write_decisions.py"
+  - "services/api/tests/docs_unit_support.py"
   - "services/api/src/ge_api/services/docs_responses.py"
   - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
@@ -92,6 +96,13 @@ execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Page API authorization is covered below; browser behavior belongs to later rollout steps.
+Mocked unit tests cover the page writes and the media cursor here without a database:
+they drive the services through `DocsSession` (`services/api/tests/docs_unit_support.py`),
+which answers each read from stored rows through `selected_rows` and the cursor from queued pages.
+The lock's own statement text, each write entry point's place in its order and the cursor's
+DECLARE, `FETCH FORWARD 8` and CLOSE statements with their digest binds are asserted as text;
+PostgreSQL never executes them here, so the advisory lock's behaviour and the cursor's
+batches stay unproven.
 
 ## Content contracts
 
