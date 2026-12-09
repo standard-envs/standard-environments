@@ -2,9 +2,9 @@
   by: "claude/12-08-26-mac-a-t5-runs-list"
   at: "2026-12-09T07:14:15.677597Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the parts of the run-list rows paragraph (line 611) that name runs.list, runs.active, flip or the planner, and the text added there, against queries.ts runs.list, runDriverKeys, keyJoins, benchmarkKeys, benchmarkRuns and scopedRuns, handler.ts runCounts, permissions.ts runCountReader and the ix_run_list_keys_key migration (20261114_run_list_rows.py:522). The rest of the paragraph and of the note was not re-read."
-  details: "runs.list now picks which side starts its read from per-key run counts the query server reads in Postgres once per request; the note says how it chooses, what the planner did before (7,781 ms, 7,936 rows), and when the planner still chooses."
+  details: "runs.list now picks which side starts its read from per-key run counts the query server reads in Postgres once per request; the note says how it chooses, what the planner did before (7,781 ms, 7,936 rows), and when the planner still chooses.\nRetraction: Retracted: this reread named handler.ts runCounts and the reltuples share, which design C removed; superseded by the 07:5x reread."
 - note: "okf/architectures/campaigns.md"
   by: "claude/12-08-26-mac-a-t5-runs-list"
   at: "2026-12-09T07:14:16.703672Z"
@@ -21,6 +21,13 @@
   by: "claude/12-08-26-mac-a-t5-runs-list"
   at: "2026-12-09T07:24:52.263907Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the runs.list count sentences of the run-list rows paragraph (line 611), including the new fallback list, against runs.list, runDriverKeys and keyJoins in services/zero/src/queries.ts and runCounts in handler.ts; the rest of the paragraph was not reread."
-  details: "With no counts the planner chooses as before, now also for a list filtered by status, graded only, task, or since under a status or reward sort."
+  details: "With no counts the planner chooses as before, now also for a list filtered by status, graded only, task, or since under a status or reward sort.\nRetraction: Retracted: its fallback list (since under a status or reward sort) is gone; the walk now reads since and cursor bounds. Superseded by the 07:5x reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:53:58.758940Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list sentences of the run-list rows paragraph (line 611), from 'Since 2026-12-09' to the handler.test.ts fallback list, against services/zero/src/queries.ts (runDriverKeys, RunWalk, runPlan, runDrivers, keyJoins, runs.list), handler.ts runListDrivers and permissions.ts runCountReader (keys and fills). The rest of the paragraph and of the note was not reread."
+  details: "runs.list now counts each driver key once per request and, for a list whose fewest key holds over 51 runs, walks its runs in window order (since, cursor, grouped and purged applied) no further than that count; the runs start the read when 51 are there, else that key does. Dataset tabs (grouped: false) are sized; status, graded, task and non-time sorts leave the planner to choose."
