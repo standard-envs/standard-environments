@@ -263,6 +263,7 @@ def test_a_count_counts_the_rows_its_source_selects() -> None:
     ) == [(2,)]
     assert selected_rows(count.select_from(DRAFTS.subquery()), STORED) == [(2,)]
     assert selected_rows(count.select_from(DocRevision), []) == [(0,)]
+    assert selected_rows(count.select_from(DocRevision).offset(1), STORED) == []
 
 
 @pytest.mark.parametrize(

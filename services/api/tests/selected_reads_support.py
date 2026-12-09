@@ -173,8 +173,9 @@ def selected_rows(
         rows = [row for row in rows if keeps(row)]
     selected = [column["expr"] for column in statement.column_descriptions]
     if len(selected) == 1 and str(selected[0]) == "count(*)":
-        return [(len(rows),)]
-    readers = [_reader(column, judge) for column in selected]
+        rows, readers = [(len(rows),)], [itemgetter(0)]
+    else:
+        readers = [_reader(column, judge) for column in selected]
     for clause in reversed(statement._order_by_clauses):
         rows = _ordered(rows, clause, judge)
     limit, start = (
