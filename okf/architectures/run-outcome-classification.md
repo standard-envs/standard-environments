@@ -180,7 +180,6 @@ covers:
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
   - "web/src/app/(app)/runs/runs-lists.tsx"
-  - "web/src/app/(app)/runs/runs-surface.tsx"
   - "web/src/app/(app)/runs/runs-table.tsx"
   - "web/src/app/(app)/runs/stage-tone.ts"
   - "web/src/app/(app)/runs/run-link.ts"
@@ -204,9 +203,9 @@ The browser reads the associated task's bounded `task.toml` file for a simple `[
 
 The runs table labels another user's linked trial as shared. An unlinked activity row says no trial is available from that row; ownership alone no longer produces a claim that a trajectory is unreadable. Trial and task authorization, owner-only execution logs, and private-task visibility remain enforced by the existing APIs.
 
-Runs-page headers omit internal SPEC badges, and run-group concurrency copy omits the subscription-setting parenthetical.
+Run-group concurrency copy omits the subscription-setting parenthetical.
 
-The global Runs page and every benchmark Runs tab, dataset and custom, open with Only
+Every benchmark Runs tab, dataset and custom, opens with Only
 mine checked, on every lane (`RunsLists`, issue 1830, 2026-11-14). The in-progress strip
 and the individual runs table then both send `submitted_by` with the viewer's id, so each
 shows only the viewer's own runs. Clearing the box widens both to every run
@@ -214,16 +213,19 @@ shows only the viewer's own runs. Clearing the box widens both to every run
 the replica and REST lanes alike (`sameSubmitter`, `heldForSubmitter`), so a list
 shows loading until the new read returns (REST shows at once a page its query cache still holds for that setting, then refetches
 it once it is over 30 seconds old, `staleTime` in `providers.tsx`), never the other setting's rows; a change of
-search, sort, status or page still holds the page. A `/runs?q=` link (the retry, replacement and regrade links)
-opens with the box clear, because the job it names may be another account's. Followed
-from the open Runs page with a different search, the link also clears the box and fills
-the search, because `RunsSurface` keys `RunsLists` on the search and so remounts both
-lists only when it changes; a link to the job already in `?q=` leaves the page as the
-viewer left it (2026-11-15). A
+search, sort, status or page still holds the page. Since STA-700 the site-wide Runs
+page is removed; retry, replacement and regrade links open the job at
+`/tasks/<task>?job=<job>` when its task is known and show the job id otherwise.
+The agent retry chip links the exact source job for its submitter and admins: retries
+clone the source's submitter, task and private-evidence config. Other readers open the
+task without `?job` and see the full source id as text because public run-list visibility
+does not prove job-detail access (`_readable_job`); the row carries no sharing grant.
+The grading retry control reads the replacement job by id even when terminal to
+link its actual task version; its live subscription stays active-only. A
 benchmark's run groups table is not filtered by it, and
 `GET /runs` and `GET /runs/active` without `submitted_by` still return every visible run.
 
-Global Runs and public/custom benchmark Runs tabs share four-item scroll viewports for
+Public/custom benchmark Runs tabs share four-item scroll viewports for
 individual runs and in-progress benchmark, task and run lists. Each archive run includes
 its diagnostic row in its measured height, and each run group its panel row, both through
 `heightWithDetailRows` in `four-row-scroll.tsx`; headers stay visible and page controls remain
@@ -483,7 +485,7 @@ retry can help (`grading_failure_is_retryable`): since issue 1863 a `VerifierTim
 not retried; Harbor 0.28's table also names `JudgeCliStaleError` and
 `JudgeCliCheckFailedError` as not retryable, while `AddTestsDirError`,
 `DownloadVerifierDirError`, and exceptions the table does not name (such as
-`AddRewardkitDirError`) are retried. The job's `last_error` carries `<type>: <message>`; the runs page and a run group's child row render it in a failure trace whose label names the job's stage and reason and whose sentence comes from `web/src/data/failure-reasons.ts` (`FAILURE_REASON_LABEL`). `RunRead.failure_trial_id` correlates `last_error` to the matching trial (or lone trial; `None` when several trials disagree or the matching trial is hidden from the viewer in `subset_run_read` or in the `GET /runs` fallback `viewer_failure_trials`, which matches over every trial and drops a hidden match instead of naming another trial), and adding it to `RunRead` bumps `run_list_rows.SHAPE` so stored rows backfill automatically without a new migration. A message that says the task's own reference solution failed gets that meaning instead: no attempt can be scored until the task's tests or environment are fixed, so the trace names a task defect, not the agent's result. Like any `last_error`, that text is public
+`AddRewardkitDirError`) are retried. The job's `last_error` carries `<type>: <message>`; the benchmark Runs list and a run group's child row render it in a failure trace whose label names the job's stage and reason and whose sentence comes from `web/src/data/failure-reasons.ts` (`FAILURE_REASON_LABEL`). `RunRead.failure_trial_id` correlates `last_error` to the matching trial (or lone trial; `None` when several trials disagree or the matching trial is hidden from the viewer in `subset_run_read` or in the `GET /runs` fallback `viewer_failure_trials`, which matches over every trial and drops a hidden match instead of naming another trial), and adding it to `RunRead` bumps `run_list_rows.SHAPE` so stored rows backfill automatically without a new migration. A message that says the task's own reference solution failed gets that meaning instead: no attempt can be scored until the task's tests or environment are fixed, so the trace names a task defect, not the agent's result. Like any `last_error`, that text is public
 wherever the run row is (`run_public_read`, the part of `run_read` every viewer gets), though it can name the operator's checkout paths or a
 command's output: the principal ruled on 2026-10-27 that a public run's error is meant to be
 read. Trial pages and the trial stream still blank attempt messages for non-owners on every lane (`trial_read`, `_attempt_failure` in `trial_stream.py`): a reader through a share sees the code and phase. Only a failure with no recorded exception keeps

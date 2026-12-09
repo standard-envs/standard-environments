@@ -15,6 +15,13 @@ const identities: readonly Identity[] = [
 ];
 
 describe("NAV", /** Group the Registry removal and MCP navigation checks on the nav. */ () => {
+  it("removes the site-wide Runs route and navigation for all identities", () => {
+    expect(existsSync(resolve(process.cwd(), "src/app/(app)/runs/page.tsx"))).toBe(false);
+    expect(NAV.some((item) => item.href === "/runs")).toBe(false);
+    expect(DOCS_TARGETS.map((target) => target.key)).not.toContain("runs");
+    expect(DOCS_TARGETS.map((target) => target.href)).not.toContain("/runs");
+  });
+
   it("has no Registry page, nav row or docs help", /** The retired Registry page is gone and unreachable from the nav, the palette and docs help (#1791). */ () => {
     expect(existsSync(resolve(process.cwd(), "src/app/(app)/registry"))).toBe(false);
     expect(NAV.map(/** Read each nav row's route. */ (item) => item.href)).not.toContain("/registry");

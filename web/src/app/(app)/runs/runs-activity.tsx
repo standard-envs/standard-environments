@@ -85,10 +85,10 @@ export function groupRunsByBenchmark(
 /** Group active runs into independently scrollable benchmark, task, and run lists. */
 export function RunsActivity({
   devUserId,
-  scope = {},
+  scope,
 }: {
   devUserId: string;
-  scope?: RunQuery;
+  scope: RunQuery;
 }) {
   const active = useActiveRuns(devUserId, scope);
   const page = active.data;

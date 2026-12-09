@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { taskJobHref } from "@/app/(app)/runs/run-link";
 import { JudgeControls, LaneReadinessRecheck, useJudgeSetup } from "@/components/run-setup";
 import {
   fetchJob,
@@ -117,7 +118,7 @@ export function TrialGradingRetryControl({
   const replacementJob = useQuery({
     queryKey: replacementKey,
     queryFn: () => fetchJob(replacementJobId ?? ""),
-    enabled: replacementJobId !== null && isActiveStatus(stateStatus),
+    enabled: replacementJobId !== null,
   });
   const replacementMoving = replacementJobId !== null && isActiveStatus(stateStatus)
     && (replacementJob.data?.status === undefined || isActiveStatus(replacementJob.data.status));
@@ -242,13 +243,17 @@ export function TrialGradingRetryControl({
   }
   if (!state.data) return null;
   const { attemptFailure, judgeSwitchable, sourceJudge } = state.data;
-  const replacement = replacementJobId ? (
-    <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
-      <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
-        {active ? "retrying grading" : `grading retry ${replacementStatus ?? "unknown"}`}
-      </Chip>
-    </Link>
-  ) : null;
+  const replacementHref = replacementJobId && replacementJob.data?.id === replacementJobId && !replacementJob.isError
+    ? taskJobHref(replacementJobId, replacementJob.data.taskId) : null;
+  const replacementChip = (
+    <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
+      {active ? "retrying grading" : `grading retry ${replacementStatus ?? "unknown"}`}
+      {!replacementHref && replacementJobId ? ` · ${replacementJobId}` : null}
+    </Chip>
+  );
+  const replacement = replacementHref ? (
+    <Link href={replacementHref} className="inline-flex">{replacementChip}</Link>
+  ) : replacementJobId ? replacementChip : null;
   if (!state.data.retryable) {
     const offer = state.data.latestVersionRerun;
     // No agent output: the offer runs this trial's task alone, and a finished press

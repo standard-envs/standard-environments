@@ -10,11 +10,11 @@ import { useActiveRuns, useRuns } from "./runs-hooks";
 describe("run lists wait on runs appearing, finishing or going", () => {
   it.each([
     ["a settled page", () => vi.spyOn(api, "fetchRuns").mockResolvedValue(page([settled])),
-      () => useRuns(VIEWER), [RUNS]],
+      () => useRuns(VIEWER, {}), [RUNS]],
     ["a page with a run still moving, which keeps its job's subjects", () => vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving])),
-      () => useRuns(VIEWER), ["job:job-moving", "job_stage:job-moving", RUNS]],
+      () => useRuns(VIEWER, {}), ["job:job-moving", "job_stage:job-moving", RUNS]],
     ["an empty active list, which a new run interrupts", () => vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([])),
-      () => useActiveRuns(VIEWER), [RUNS]],
+      () => useActiveRuns(VIEWER, {}), [RUNS]],
   ] as const)("re-reads %s once per change, and never on a job's other moves", async (_name, spy, hook, subjects) => {
     const read = spy();
     const { Wrapper } = liveWrapper();
@@ -54,7 +54,7 @@ describe("run lists wait on runs appearing, finishing or going", () => {
   it("re-reads a run still moving when its stored row is written, after its job's own write", async () => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
     const { Wrapper } = liveWrapper();
-    renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 
     await act(async () => { emitChange(["job:job-moving"]); await vi.advanceTimersByTimeAsync(1); });
@@ -72,7 +72,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     replica.connected = true;
     replica.rows = [{ jobId: "job-queued", status: "running" }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.items[0]).toMatchObject({ jobId: "job-queued", status: "running", stage: null });
     expect(read).toHaveBeenCalledTimes(1);
@@ -86,7 +86,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([queued]));
     replica.rows = [{ jobId: "job-queued", status: "pending" }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.items[0]).toEqual(queued);
   });
@@ -95,7 +95,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     vi.spyOn(api, "fetchRuns").mockResolvedValue(page([queued]));
     replica.connected = true;
     const { Wrapper } = liveWrapper();
-    renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(streamSubjects()).toEqual(["job_stage:job-queued", RUNS]);
   });
@@ -105,7 +105,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     replica.connected = true;
     replica.rows = [{ jobId: "job-queued", status: "pending" }];
     const { Wrapper } = liveWrapper();
-    renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(streamSubjects()).toEqual(["job:job-moving", "job_stage:job-moving", "job_stage:job-queued", RUNS]);
   });
@@ -115,7 +115,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     replica.connected = true;
     replica.rows = [{ jobId: "job-settled", status: "running" }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.items[0]).toEqual(settled);
     expect(streamSubjects()).toEqual([RUNS]);
@@ -127,7 +127,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     const started = Date.parse("2026-11-06T17:10:00Z");
     replica.rows = [{ jobId: "job-queued", status: "running", startedAt: started }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.items[0]).toMatchObject({ status: "running", startedAt: "2026-11-06T17:10:00.000Z" });
   });
@@ -137,7 +137,7 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     replica.connected = true;
     replica.rows = [{ jobId: "job-moving", status: "succeeded" }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.items[0]?.status).toBe("succeeded");
     expect(streamSubjects()).toEqual(["job_stage:job-moving", RUNS]);
@@ -150,7 +150,7 @@ describe("a list the replica answers", () => {
     replica.connected = true;
     replica.list = [stored(1, "running"), stored(2)];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data?.items.map((run) => run.status)).toEqual(["running", "succeeded"]);
     replica.list = [stored(1, "succeeded"), stored(2)];
@@ -166,7 +166,7 @@ describe("a list the replica answers", () => {
     replica.connected = true;
     replica.list = ZERO_PENDING;
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data).toBeUndefined();
     expect(read).not.toHaveBeenCalled();
@@ -178,7 +178,7 @@ describe("a list the replica answers", () => {
     replica.connected = true;
     replica.list = [stored(1)];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(read).not.toHaveBeenCalled();
     replica.list = { zeroReadRevokedAt: 1 };
@@ -193,7 +193,7 @@ describe("a list the replica answers", () => {
     replica.connected = true;
     replica.list = [stored(1), { ...stored(2), row: { job_id: "no" } }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(read).toHaveBeenCalledTimes(1);
     expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
@@ -338,7 +338,7 @@ describe("a window the replica answers states no total", () => {
   it("holds no next for a window of 50 rows or fewer", async () => {
     replica.list = Array.from({ length: 50 }, (_, index) => stored(index + 1));
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data?.items).toHaveLength(50);
     expect(view.result.current.data?.next).toBeUndefined();
@@ -439,7 +439,7 @@ describe("the active runs the replica answers", () => {
     replica.connected = true;
     replica.active = [{ ...stored(1, "running"), row: { job_id: "no" } }];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useActiveRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useActiveRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(read).toHaveBeenCalledTimes(1);
     expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual(["job-moving"]);
@@ -450,7 +450,7 @@ describe("the active runs the replica answers", () => {
     replica.connected = true;
     replica.active = [stored(1, "running")];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useActiveRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useActiveRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(read).not.toHaveBeenCalled();
     replica.active = { zeroReadRevokedAt: 1 };
@@ -464,7 +464,7 @@ describe("the active runs the replica answers", () => {
     const read = vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([moving]));
     replica.active = [];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useActiveRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useActiveRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data).toMatchObject({ items: [], total: 0 });
     expect(read).not.toHaveBeenCalled();
@@ -475,7 +475,7 @@ describe("the active runs the replica answers", () => {
     const read = vi.spyOn(api, "fetchActiveRuns").mockResolvedValue(page([moving]));
     replica.active = ZERO_PENDING;
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useActiveRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useActiveRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data).toBeUndefined();
     expect(read).not.toHaveBeenCalled();
@@ -533,7 +533,7 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
     const read = vi.spyOn(api, "fetchRuns");
     replica.list = rows();
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data!.items.map((run) => run.canRetryAgent)).toEqual([true, false, false]);
     expect(read).not.toHaveBeenCalled();
@@ -543,7 +543,7 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
   it("turns Retry off for every row when nobody is signed in", async () => {
     replica.list = rows();
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(""), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns("", {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data!.items.map((run) => run.canRetryAgent)).toEqual([false, false, false]);
   });
@@ -551,7 +551,7 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
   it("follows the viewer, never keeping one account's Retry on another's rows", async () => {
     replica.list = rows();
     const { Wrapper } = liveWrapper();
-    const view = renderHook(({ viewer }) => useRuns(viewer), { wrapper: Wrapper, initialProps: { viewer: VIEWER } });
+    const view = renderHook(({ viewer }) => useRuns(viewer, {}), { wrapper: Wrapper, initialProps: { viewer: VIEWER } });
     await settle();
     expect(view.result.current.data!.items[0]!.canRetryAgent).toBe(true);
     view.rerender({ viewer: "another-contributor" });
@@ -561,7 +561,7 @@ describe("Retry on a window's rows comes from the row's submitter and the signed
   it("shows the row's own preference, and hands back the same page and rows on a render that changes none of its inputs", async () => {
     replica.list = [stored(1, "failed", wirePreference(4))];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     const before = view.result.current.data!;
     expect(before.items[0]!.humanPreference).toEqual(readPreference(4));

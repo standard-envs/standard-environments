@@ -253,7 +253,7 @@ function withViewerRetry(items: readonly Run[], viewerId: string): readonly Run[
  *  change or a listed run moves; `enabled: false` holds the read. `start` is the row a later page starts after, null when REST reached the page before. */
 export function useRuns(
   devUserId: string,
-  query: RunQuery = {},
+  query: RunQuery,
   options: { enabled?: boolean; start?: ZeroRunCursor | null } = {},
 ) {
   const queryKey = runKeys.list(devUserId, query);
@@ -318,13 +318,13 @@ function heldForSubmitter(
   query: RunQuery,
 ) {
   // Review finding (#1932), shown invalid: `runKeys.list` and `runKeys.active` both end with the query, and the REST test
-  // in runs-surface.test.tsx fails if a key change makes this read the wrong element, as the held page would then stay.
+  // in runs-lists.test.tsx fails if a key change makes this read the wrong element, as the held page would then stay.
   return (previousQuery?.queryKey.at(-1) as RunQuery | undefined)?.submittedBy === query.submittedBy ? previous : undefined;
 }
 
 /** The viewer's queued and running runs: the replica's set, else REST where no replica is mounted or the query is one it cannot list,
  *  re-read as runs start or end and on each listed run still moving. */
-export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
+export function useActiveRuns(devUserId: string, query: RunQuery) {
   const queryKey = runKeys.active(devUserId, query);
   // A query the page refuses asks nothing, the replica or REST.
   const refusal = runActiveRefusal(query, useZeroReplica());

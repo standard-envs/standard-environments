@@ -10,8 +10,7 @@ import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { formatViewerTimestamp } from "@/lib/utils";
-import RunsPage from "./page";
-import { RunsSurface } from "./runs-surface";
+import { RunsLists } from "./runs-lists";
 
 const routerPush = vi.hoisted(() => vi.fn());
 
@@ -75,28 +74,16 @@ function archivePage(offset: number): RunPage {
   return { items, total: 100, limit: 50, offset };
 }
 
-function renderRuns() {
+function renderRuns(devUserId = VIEWER) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<RunsSurface />, { wrapper: Wrapper });
+  return render(<RunsLists devUserId={devUserId} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper });
 }
 
-async function renderRunsPage(searchParams: Promise<{ q?: string }>) {
-  const Page = RunsPage as unknown as (props: {
-    searchParams: Promise<{ q?: string }>;
-  }) => ReactNode | Promise<ReactNode>;
-  const page = await Page({ searchParams });
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  return render(
-    <QueryClientProvider client={client}>{page}</QueryClientProvider>,
-  );
-}
 
 /** The last query object the table sent, which is the server's own filter. */
 function lastListQuery(): runsApi.RunQuery {
@@ -120,7 +107,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("RunsSurface in-progress aggregation", () => {
+describe("RunsLists in-progress aggregation", () => {
   it("groups runs in flight benchmark → task → runs", async () => {
     vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
       pageOf([
@@ -246,7 +233,7 @@ describe("RunsSurface in-progress aggregation", () => {
   });
 });
 
-describe("RunsSurface table", () => {
+describe("RunsLists table", () => {
   it("offers Delete run on the viewer's own finished run without opening the row", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run()]));
     const user = userEvent.setup();
@@ -300,48 +287,39 @@ describe("RunsSurface table", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("uses a direct job query in the first runs request", async () => {
-    await renderRunsPage(
-      Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),
-    );
-
-    await waitFor(() =>
-      expect(lastListQuery()).toMatchObject({
-        q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      }),
-    );
+  it.each([TASK_ID, null])("links retry and replacement jobs only for a known task (%s)", async (taskId) => {
+    const retryOfJobId = "8990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    const replacedByJobId = "9990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ taskId, retryOfJobId, replacedByJobId, replacedByJobStatus: "running" })]));
+    renderRuns();
+    if (taskId) {
+      expect(await screen.findByRole("link", { name: "agent retry" })).toHaveAttribute("href", `/tasks/${taskId}?job=${retryOfJobId}`);
+      expect(screen.getByRole("link", { name: "replacement running" })).toHaveAttribute("href", `/tasks/${taskId}?job=${replacedByJobId}`);
+    } else {
+      expect(await screen.findByText(`agent retry · ${retryOfJobId}`)).toBeInTheDocument();
+      expect(screen.getByText(`replacement running · ${replacedByJobId}`)).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: /agent retry|replacement running/ })).not.toBeInTheDocument();
+    }
   });
 
-  /** A retry, replacement or regrade link names a job another account may have submitted. */
-  it("opens a linked job's search with Only mine clear, so another account's run is found", async () => {
-    await renderRunsPage(
-      Promise.resolve({ q: "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10" }),
-    );
-
-    expect(await screen.findByLabelText("Only mine")).not.toBeChecked();
-    await waitFor(() =>
-      expect(lastListQuery().q).toBe("3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10"),
-    );
-    expect(lastListQuery().submittedBy).toBeUndefined();
-    expect(lastActiveQuery().submittedBy).toBeUndefined();
+  it("opens the task without an exact job read for a public-only retry row", async () => {
+    const retryOfJobId = "8990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ submittedBy: "another-account", retryOfJobId })]));
+    renderRuns();
+    await userEvent.click(await screen.findByLabelText("Only mine"));
+    const retry = await screen.findByRole("link", { name: "agent retry" });
+    expect(retry).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+    expect(screen.getByText(retryOfJobId)).toBeInTheDocument();
+    expect(screen.getByText(retryOfJobId).closest("a")).toBeNull();
   });
 
-  /** A retry or replacement link on the open page changes only `q`, and Next keeps the page
-   *  mounted, so the lists must take the new search and clear Only mine as a fresh load does. */
-  it("takes a linked job's search on the open page and clears Only mine", async () => {
-    const linked = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
-    const { rerender } = renderRuns();
-    expect(await screen.findByLabelText("Only mine")).toBeChecked();
-
-    rerender(<RunsSurface initialSearch={linked} />);
-
-    await waitFor(() =>
-      expect(screen.getByLabelText("Only mine")).not.toBeChecked(),
-    );
-    expect(screen.getByLabelText("Search")).toHaveValue(linked);
-    await waitFor(() => expect(lastListQuery().q).toBe(linked));
-    expect(lastListQuery().submittedBy).toBeUndefined();
-    expect(lastActiveQuery().submittedBy).toBeUndefined();
+  it("opens the exact source retry for an administrator viewing a shared row", async () => {
+    const retryOfJobId = "8990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ submittedBy: "another-account", retryOfJobId })]));
+    renderRuns(identityStore.PRESETS.admin.userId);
+    await userEvent.click(await screen.findByLabelText("Only mine"));
+    expect(await screen.findByRole("link", { name: "agent retry" })).toHaveAttribute("href", `/tasks/${TASK_ID}?job=${retryOfJobId}`);
   });
 
   it("formats run times in the viewer's timezone", () => {
@@ -1024,7 +1002,7 @@ describe("RunsSurface table", () => {
     renderRuns();
 
     expect(await screen.findByText("1–50")).toBeInTheDocument();
-    const viewport = screen.getByRole("region", { name: "all runs" });
+    const viewport = screen.getByRole("region", { name: "individual runs" });
     expect(
       within(viewport).getByRole("link", {
         name: "apex-agents/world131-ib-001",

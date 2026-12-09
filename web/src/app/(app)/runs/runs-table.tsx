@@ -33,7 +33,7 @@ import { useZeroReplica } from "@/lib/zero-reads";
 import type { ZeroRunCursor } from "@/lib/zero-run-types";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
-import { isOwnRun, runHref, runLogsHref } from "./run-link";
+import { isOwnRun, runHref, runLogsHref, taskJobHref } from "./run-link";
 import { useIdentity } from "@/lib/identity";
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
@@ -79,21 +79,19 @@ const SORTABLE: readonly SortableColumn[] = [
 /** List server-filtered runs with paging controls outside the four-run viewport. */
 export function RunsTable({
   devUserId,
-  scope = {},
+  scope,
   title = "runs",
-  initialSearch = "",
   mineOnly,
   onMineOnlyChange,
 }: {
   devUserId: string;
-  scope?: RunQuery;
+  scope: RunQuery;
   title?: string;
-  initialSearch?: string;
   mineOnly: boolean;
   onMineOnlyChange: (mineOnly: boolean) => void;
 }) {
   const router = useRouter();
-  const [search, setSearch] = useState(initialSearch);
+  const [search, setSearch] = useState("");
   const [status, setStatus] = useState<RunStatus | "">("");
   const [sinceHours, setSinceHours] = useState<number | null>(null);
   /**
@@ -409,12 +407,18 @@ function RunRow({
 }) {
   const href = runHref(run, devUserId);
   const logsHref = runLogsHref(run, devUserId);
+  const replacementHref = run.replacedByJobId ? taskJobHref(run.replacedByJobId, run.taskId) : null;
   const [votesShown, setVotesShown] = useState(false);
   // Review note: a run with votes holds one trial; `prepare_run_group` refuses a reviewed
   // launch with more than one attempt per model, and production held none on 2026-11-03.
   const voteTrialId = soleTrialId(run.trialIds);
   const own = isOwnRun(run, devUserId);
   const { capabilities } = useIdentity();
+  // Agent retries copy the submitter, task and private-evidence config; public list access alone cannot open a job.
+  const exactRetry = own || capabilities.isAdmin;
+  const retryHref = run.retryOfJobId && run.taskId
+    ? exactRetry ? taskJobHref(run.retryOfJobId, run.taskId) : `/tasks/${run.taskId}`
+    : null;
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
     cancelError ||
@@ -445,13 +449,18 @@ function RunRow({
                 {href ? "shared" : "activity"}
               </Chip>
             )}
-            {run.retryOfJobId ? (
-              <RowLink
-                href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <Chip tone="accent">agent retry</Chip>
-              </RowLink>
+            {retryHref ? (
+              <>
+                <RowLink
+                  href={retryHref}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <Chip tone="accent">agent retry</Chip>
+                </RowLink>
+                {exactRetry ? null : <span className="font-mono text-[10.5px] text-muted">{run.retryOfJobId}</span>}
+              </>
+            ) : run.retryOfJobId ? (
+              <Chip tone="accent">agent retry · {run.retryOfJobId}</Chip>
             ) : null}
             {run.retryOfTrialId ? (
               <RowLink
@@ -544,14 +553,18 @@ function RunRow({
             >
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
-          ) : own && run.replacedByJobId ? (
+          ) : own && replacementHref ? (
             <RowLink
-              href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
+              href={replacementHref}
               className="font-mono text-[10.5px] text-muted underline"
               onClick={(event) => event.stopPropagation()}
             >
               replacement {run.replacedByJobStatus ?? "unknown"}
             </RowLink>
+          ) : own && run.replacedByJobId ? (
+            <span className="font-mono text-[10.5px] text-muted">
+              replacement {run.replacedByJobStatus ?? "unknown"} · {run.replacedByJobId}
+            </span>
           ) : own &&
             run.status === "failed" &&
             run.failureStage === "agent" &&

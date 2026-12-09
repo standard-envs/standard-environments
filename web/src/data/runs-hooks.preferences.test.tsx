@@ -13,7 +13,7 @@ describe("viewer preferences in run hooks", () => {
     const row = (votes: number) => ({ ...stored(1), preferenceParts: [{ preference: { human_preference: wirePreference(votes) } }] });
     replica.list = [row(2)];
     const { Wrapper } = liveWrapper();
-    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    const view = renderHook(() => useRuns(VIEWER, {}), { wrapper: Wrapper });
     await settle();
     expect(view.result.current.data!.items[0]!.humanPreference).toEqual(readPreference(2));
     replica.list = [row(3)];

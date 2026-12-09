@@ -149,7 +149,7 @@ exit=1
 | wire to camel, filters, 404 = undeployed, parse failures | `web/src/data/runs-client.test.ts` ("maps the wire row to camel case" is a full `toEqual`) |
 | `startRun` to `POST /jobs` and `PlatformJob` | `web/src/data/client.test.ts` ("platform jobs") |
 | launch and poll hook | `web/src/data/hooks.test.tsx` `describe("usePlatformRun")` |
-| page renders hook data | `web/src/app/(app)/runs/runs-surface.test.tsx` |
+| page renders hook data | `web/src/app/(app)/runs/runs-lists.test.tsx` |
 | bridge | `web/src/app/api/ge/[...path]/route.test.ts`, `web/src/lib/api-transport.test.ts` |
 | module host contract | `web/src/modules/host.test.tsx`, `registry.test.ts` |
 
@@ -158,7 +158,7 @@ Run them from `web/` (Vitest 5.0.2):
 ```sh
 pnpm vitest run src/data/runs-client.test.ts "src/app/api/ge/[...path]/route.test.ts"
 # -> Test Files 2 passed (2), Tests 51 passed (51)
-pnpm vitest run src/data/runs-client.test.ts "src/app/(app)/runs/runs-surface.test.tsx" src/app/api/ge src/lib/api-transport.test.ts src/modules/host.test.tsx
+pnpm vitest run src/data/runs-client.test.ts "src/app/(app)/runs/runs-lists.test.tsx" src/app/api/ge src/lib/api-transport.test.ts src/modules/host.test.tsx
 # -> Test Files 5 passed (5), Tests 169 passed (169)
 ```
 
@@ -181,9 +181,9 @@ Windows caveats: quote paths containing `(app)` and `[...path]`; `client.test.ts
 2. `web/src/lib/api-base.ts` and `web/src/app/api/ge/[...path]/route.ts` (`handle`, `:48-70`).
 3. `web/src/data/runs-client.ts` from the top to `runFromWire` (`:1-534`): the template every client follows.
 4. `web/src/data/runs-hooks.ts`.
-5. `runs/runs-surface.tsx`, then `runs-table.tsx` (`:125`, `:389`), then `stage-tone.ts`.
+5. `runs/runs-lists.tsx`, then `runs-table.tsx` (`:125`, `:389`), then `stage-tone.ts`.
 6. `web/src/data/client.ts` `:56-163` and `:593-736`, then `data/hooks.ts:271`.
-7. `runs-client.test.ts` `:1-170` and `runs-surface.test.tsx` `:1-165`: the two test styles.
+7. `runs-client.test.ts` `:1-170` and `runs-lists.test.tsx` `:1-165`: the two test styles.
 8. `modules/types.ts`, one small module (`grade-panel`), and `tasks/[id]/workbench.tsx:172,448`.
 
 ## Try it
@@ -197,4 +197,4 @@ printf 'import { fetchRuns } from "@/data/runs-client";\nexport default function
   | pnpm exec eslint --stdin --stdin-filename src/modules/grade-panel/rogue.tsx            # expect 1 error "Modules must not reach the data layer" + 1 unused-var warning, exit 1
 ```
 
-**B. Add a field end to end** (local edit you discard with `git restore`; predicted from the code, not run). In `runs-client.ts` add `shiny_new_field: z.string().nullable().default(null)` to `runWireSchema`, `readonly shinyNewField?: string | null;` to `Run`, and `shinyNewField: wire.shiny_new_field,` to `runFromWire`. Run `pnpm vitest run src/data/runs-client.test.ts`: "maps the wire row to camel case" should now **fail** with `+ "shinyNewField": null`. Add that to the expectation and it passes. Then `pnpm type-check`. To display it, render `run.shinyNewField` beside the stage chip in `runs-table.tsx` and assert it in `runs-surface.test.tsx` the way the stage test does.
+**B. Add a field end to end** (local edit you discard with `git restore`; predicted from the code, not run). In `runs-client.ts` add `shiny_new_field: z.string().nullable().default(null)` to `runWireSchema`, `readonly shinyNewField?: string | null;` to `Run`, and `shinyNewField: wire.shiny_new_field,` to `runFromWire`. Run `pnpm vitest run src/data/runs-client.test.ts`: "maps the wire row to camel case" should now **fail** with `+ "shinyNewField": null`. Add that to the expectation and it passes. Then `pnpm type-check`. To display it, render `run.shinyNewField` beside the stage chip in `runs-table.tsx` and assert it in `runs-lists.test.tsx` the way the stage test does.

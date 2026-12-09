@@ -253,7 +253,7 @@ workflow id, so when another job's restart has already finished, this job launch
 and starts nothing. The 45-minute ceiling
 is checked after the poll and a restart never extends it. The cause is scrubbed
 (`ge_core.scrubber.scrub`) and cut to 1000 characters before it reaches `last_error`,
-which `/runs` shows publicly: a build failure carries 15 lines of `build.sh` output. Every other cause, a bad `portfolio.toml` included, still fails the job at once,
+which benchmark Runs tabs show publicly: a build failure carries 15 lines of `build.sh` output. Every other cause, a bad `portfolio.toml` included, still fails the job at once,
 now with the real cause. On 2026-09-21 a build host that was offline failed all 50
 jobs of run group `8f46380b` in two minutes.
 
