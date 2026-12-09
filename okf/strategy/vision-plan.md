@@ -1,7 +1,7 @@
 ---
 type: concept
 title: "Standard Environments: Vision and Plan"
-description: "What Standard Environments is for, what is built, how it sits beside Harbor and Prime Intellect, and the staged plan from a community platform to a market for agent tasks."
+description: "What Standard Environments is for, what is built, and the staged plan from a community platform to a market for agent tasks."
 tags:
   - concept
   - strategy
@@ -14,11 +14,10 @@ sources: []
 verified:
   by: "codex/landing-business-teaser"
   at: "2026-10-08T21:21:47Z"
-  method: "Public teaser section (2026-10-08): read against landing/public/index.html and landing/README.md. The service descriptions are the owner's direction, not verified application features. This source-only check does not reverify earlier deployment or market claims. Earlier: AWS lanes retired (2026-10-05): the Execution row and the compute paragraph no longer say an AWS lane awaits acceptance; read against ge_core/lanes.py (docker, gke, gcpbatch) and the two tombstones. Earlier: Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. Market and competitor statements are carried from okf/research/market-landscape-2026-10.md, which records each source and which claims were re-read on the live page. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on standardenvs.com that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the list-price cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the cloud bill of about $300 is the owner's own figure and was not read from a billing export; the Hugging Face limits are carried from the same pricing note; HUD DataVendor was taken out of this note at the owner's request and stays in the market landscape note; enterprise evaluations as the plan's second part, and the expectation that it is the larger opportunity, are the owner's of 2026-10-04, and the research found no size for that segment; the builder profile and portfolio, placed in Stage 1 so Stages 2 and 3 can rely on it, are the owner's stated intent of 2026-10-04, not built; Unsloth's own docs page was read on 2026-10-04 for 'run and train AI models on your own local hardware'; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token, CLI and training-data decisions are the owner's; Anthropic's 'owns its Outputs' sentence and the usage-policy line on training were re-read on the live commercial terms and usage policy pages on 2026-10-04. Revisions after 17:30Z on 2026-10-04, up to 18:59Z, answered review findings on pull request 697: one judge per launch was read in RunGroupLaunchRequest in services/api/src/ge_api/schemas.py, the three parts of a task in okf/datasets/harbor-task-shape.md, and the roster's supported combinations in okf/architectures/harbor-harness-matrix.md; the Thomson Reuters v. Ross wording is carried from the market landscape note and the cost wording from the sandbox pricing note. The status rows were not re-read on the deployment after 17:30Z."
+  method: "Public teaser section (2026-10-08): read against landing/public/index.html and landing/README.md. The service descriptions are the owner's direction, not verified application features. This source-only check does not reverify earlier deployment or market claims. Earlier: AWS lanes retired (2026-10-05): the Execution row and the compute paragraph no longer say an AWS lane awaits acceptance; read against ge_core/lanes.py (docker, gke, gcpbatch) and the two tombstones. Earlier: Product status rows read on the development deployment on 2026-10-04 (benchmark library, My tasks, Agents and harnesses, Runs, Registry, Settings pages) and against README.md, okf/datasets/custom-benchmarks.md and the open pull requests 678 to 689. Campaigns, export and post-training were searched for in web/src and services/api/src and not found, so they are listed as planned. The staged plan, the business model and the open decisions are the owner's direction and proposals, not verified facts. Revision of 2026-10-04: the opening follows the copy read on standardenvs.com that day; the providers named as working today (Codex, Antigravity, OpenAI, DeepSeek) are the owner's statement, and the refused Gemini subscription pair was read in packages/ge-core/src/ge_core/models/credential.py; the two-to-four launch comparison and pinned harness releases were read in okf/architectures/run-submission.md and okf/architectures/harness-release-catalog.md; harness building, workflow search, the held-out split and the deploy check were not found in the code and are listed as planned. Revision 3 of 2026-10-04: the Decisions section, the compute margin and its illustration, the openness statement and the sandbox list are the owner's answers and statements that day; the list's 4 local and 26 remote entries match the counts the research session read in Harbor's sandbox docs. The trace-to-skill description was read from that plugin's README and its ingest, induce, evaluate, review, export and skill2env skill files in the owner's plugins repository. Revision 4 of 2026-10-04: run durations and the list-price cost per run are carried from okf/research/sandbox-pricing-2026-10.md, which records how they were computed; the cloud bill of about $300 is the owner's own figure and was not read from a billing export; the Hugging Face limits are carried from the same pricing note; enterprise evaluations as the plan's second part, and the expectation that it is the larger opportunity, are the owner's of 2026-10-04, and the research found no size for that segment; the builder profile and portfolio, placed in Stage 1 so Stages 2 and 3 can rely on it, are the owner's stated intent of 2026-10-04, not built; Unsloth's own docs page was read on 2026-10-04 for 'run and train AI models on your own local hardware'; the ge CLI commands (task init, task validate, run, grade) were read in cli/src/ge_cli/main.py and no publish command was found; the stored-token, CLI and training-data decisions are the owner's; Anthropic's 'owns its Outputs' sentence and the usage-policy line on training were re-read on the live commercial terms and usage policy pages on 2026-10-04. Revisions after 17:30Z on 2026-10-04, up to 18:59Z, answered review findings on pull request 697: one judge per launch was read in RunGroupLaunchRequest in services/api/src/ge_api/schemas.py, the three parts of a task in okf/datasets/harbor-task-shape.md, and the roster's supported combinations in okf/architectures/harbor-harness-matrix.md; the cost wording is carried from the sandbox pricing note. The status rows were not re-read on the deployment after 17:30Z."
   status: pass
 stale_after: "2027-01-04T00:00:00Z"
 related:
-  - "okf/research/market-landscape-2026-10.md"
   - "okf/datasets/custom-benchmarks.md"
   - "okf/datasets/benchmark-suites.md"
   - "okf/architectures/self-hosted-model-relay.md"
@@ -35,7 +34,7 @@ supersedes: []
 
 # Standard Environments: Vision and Plan
 
-Version 9, 4 October 2026. Product status was checked on the development deployment on that date. Market figures and their sources are in the [market landscape note](../research/market-landscape-2026-10.md).
+Version 9, 4 October 2026. Product status was checked on the development deployment on that date.
 
 ## Summary
 
@@ -57,7 +56,7 @@ These service descriptions are the owner's offering direction, not evidence that
 
 ## The gap
 
-- **Evaluation tooling is written for researchers.** Of eighteen open and community platforms checked, none lets a non-researcher author an agentic task in a browser. Harbor's registry announcement says "We don't anticipate that task development itself happens in the registry". Prime Intellect's site describes "One CLI loop: init, develop, eval, push".
+- **Evaluation tooling is written for researchers.** Authoring an agentic task today means working in code and a CLI, not in a browser.
 - **Benchmarks arrive as whole corpora.** A newcomer who wants to learn how a good task is built has no place to open one, see its parts, change it and run it again.
 - **Capable builders have no route in.** A domain expert or engineer who could write hard, checkable tasks can today only do so as a contractor inside a data vendor's closed pipeline.
 - **Paid supply is closed.** Labs buy tasks through managed vendors and gated marketplaces. The open side of the field is unpaid or paid by small bounties from a single sponsor.
@@ -108,7 +107,7 @@ Model calls are paid with the user's own credentials. There are three routes.
 - **API keys and inference providers.** OpenAI and DeepSeek keys work today. Other model and inference providers are being added.
 - **Local models.** A model served from the user's own hardware joins through the relay, with no model cost.
 
-Evaluation runs use many tokens, and where a provider offers both, a subscription usually costs less than per-token billing. Harbor documents one subscription token and Prime Intellect documents none.
+Evaluation runs use many tokens, and where a provider offers both, a subscription usually costs less than per-token billing.
 
 Each subscription runs only through the vendor's own unmodified CLI. For Claude Code, Anthropic's terms describe this case: a product may run the unmodified Claude Code in hosted sandboxes when each user signs in with their own plan and that usage is billed to the user. A provider's subscription route is offered only after its terms and its technical route are confirmed. Google subscriptions run through Antigravity. A Gemini CLI subscription is not offered until its terms have been researched.
 
@@ -156,7 +155,7 @@ A hobbyist wants a local model that is good at home repair. An accounting firm w
 | Post-train and measure | Train on runs of the training tasks, then run the test set again | Train on graded runs of the training tasks, then run the test set again | Runs are recorded; export and training handoff planned |
 | Keep using it | Run the test part before keeping a new version of the model | The test set becomes the release check, run from the CLI before each deploy | Deploy check planned |
 
-The business column is the [workflow-to-model package](workflow-to-model-package.md). No product found today joins these steps. Unsloth trains and runs models on the user's own hardware and is the planned route for on-device training. Prime Intellect covers most of the loop for researchers from a CLI.
+The business column is the [workflow-to-model package](workflow-to-model-package.md). Unsloth trains and runs models on the user's own hardware and is the planned route for on-device training.
 
 Generating practice tasks or training runs with a closed frontier model depends on that provider's terms. Anthropic's usage policy bars training a model on its inputs and outputs without prior authorization. OpenAI and the Gemini API bar it for models that compete with theirs. Google's general terms, which cover its subscriptions, bar using AI-generated content to develop machine-learning models, with no such qualifier. Evaluation is not restricted, and an open-weight model avoids those terms. See Risks.
 
@@ -174,43 +173,11 @@ The first two form one pipeline: traces become a tested skill, and the skill bec
 
 Harbor's September 2026 docs expose an MCP server for coding agents, so its own route to easier authoring is a coding agent that writes the task. Plugin packages take the same route and add a browser for inspecting and running what the agent wrote.
 
-## Where it sits
-
-| | Harbor and Harbor Hub | Prime Intellect | Standard Environments |
-|---|---|---|---|
-| Write a task in the browser | No | No | Yes |
-| Open, fork and edit single tasks from published benchmarks | No fork control found | No fork control found | Yes |
-| Run in the browser | Yes; hosted runs need an access request | Yes, for environments the user can write to | Yes |
-| Subscriptions and local models | One subscription token documented; local models not documented | Any OpenAI-compatible endpoint; no subscription route documented | Yes, both |
-| Build and compare harnesses | Custom agents written in code | Five built-in harnesses | Comparison built; agentic building planned |
-| Training | Hands rollouts to other trainers | Full loop on its own compute | Planned: on-device training with Unsloth, which also runs the model locally |
-| Paid tasks and buyer requests | None | Bounties from Prime Intellect | Planned: labs post requests for quotes and builders bid, as on a freelance marketplace |
-| Audience | Benchmark authors, agent builders, labs | Researchers, startups, enterprises training models | Anyone building or running evaluations: newcomers, builders, labs and enterprises |
-
-**Harbor** owns the format and runtime Standard Environments depends on. Its registry is for distributing tasks, by its own description, which leaves authoring open. It has also shipped hosted, browser-launched runs, so running in a browser is no longer a difference on its own. Standard Environments treats Harbor as its base and aims at a broader group than Harbor's benchmark authors and labs, with more built around the task: learning, forking, model access, comparison and training.
-
-**Prime Intellect** owns the training side. Its `verifiers` library loads Harbor datasets by registry name, so a task written in Standard Environments can already be used on its training stack.
-
-**Kaggle Community Benchmarks** is the nearest community: tasks are written in a Python notebook in the browser, with free model quota, and they test a model with tools instead of an agent harness in a container. OpenAI's no-code Evals platform shuts down on 30 November 2026.
-
-None of them makes it easy for anyone, from a person who has never written a task to a lab team, to build a task in a browser, prove it with real runs, and keep it or share it. That is the position Standard Environments takes.
-
 ## Openness
 
 Open means that everything on the platform is visible from end to end. A task's instruction, environment and verifiers, and the harness, runs and grades recorded against it, can all be inspected, and nothing is a black box. Tasks will often come from users' own repositories.
 
 The core tools the platform uses are intended to be open source. Whether the whole platform is open-sourced, and how, is undecided.
-
-## Market
-
-- Labs pay third parties several billion dollars a year for human and expert data. Reported gross run rates include Mercor at $2B (June 2026), Handshake at about $1B (April 2026) and Surge at $1.2B (2024).
-- Reported prices are $200 to $2,000 per task and about $20,000 for a website replica. Exclusive rights sell at four to five times the non-exclusive price.
-- Nearly all of that passes through closed, managed pipelines. Open contribution is unpaid or bounty-paid.
-- Directories count between 38 and more than 80 environment vendors. Most are small and sell to one to three labs.
-
-Enterprises are a second group of buyers. They already pay for evaluation software (Braintrust, LangSmith, Arize, Galileo, Patronus) and for bespoke simulations built by vendors such as Veris, Collinear, Patronus and Turing. No place was found where a business commissions an evaluation from a community of builders, and no size for this segment was found. The owner expects bespoke model training and agentic evaluation for enterprises to be the larger opportunity, ahead of sales to labs.
-
-The research note gives the source and date for each figure and the full Kotler analysis.
 
 ## Plan
 
@@ -235,10 +202,8 @@ No revenue forecast is given here. None of these lines has paying customers yet.
 
 | Risk | What the plan does about it |
 |---|---|
-| Harbor adds a task editor or prices hosted runs for individuals | Stay a clean layer over Harbor tasks, let users publish their tasks to Harbor Hub, and compete on learning and authoring |
 | Labs pay most for tasks nobody has seen, and an open community makes tasks public | Authored tasks are private by default today. Stage 3 keeps a private track with teasers beside the open library |
 | Review capacity limits supply. Terminal-Bench 2.0 kept 89 of 229 submitted tasks | The validity gate and the calibration views do part of a reviewer's work before a human looks |
-| Gated marketplaces already serve labs | The plan does not depend on selling tasks. Users build tasks for their own use, and selling to labs is considered only after the platform is established. When it is, the offer is different: named builders with open portfolios that a lab can judge by the work |
 | Provider terms restrict training a model on frontier-model outputs. Anthropic's commercial terms say the customer "owns its Outputs", and its usage policy bars using outputs to train a model without its authorization | Result export, once built, hands a user their own runs and restricts nothing. How a user trains on their own outputs is the user's decision |
 | Subscription terms differ by provider. Anthropic allows a hosted, unmodified Claude Code with each user's own plan, says products built on its Agent SDK should use API keys, and says developers may not store Claude.ai session tokens. Google's Gemini CLI terms bar reaching its service with other software through the CLI's sign-in, and do not address an individual running the real CLI on a hosted platform | Run subscriptions only through the vendor's own unmodified CLI, never through another client. Before adding Claude subscriptions, ask Anthropic how a sign-in token held in the vault is treated |
 | Training on purchased books is unsettled law: district rulings on books were narrow, and in September 2026 the Third Circuit upheld a ruling against fair use in Thomson Reuters v. Ross, a case about legal headnotes used to train a competing product, not about books | The platform hosts tasks and runs evaluations and does not ingest books. With local training a user's training data stays on the user's machines; a hosted trainer would receive it under its own terms |

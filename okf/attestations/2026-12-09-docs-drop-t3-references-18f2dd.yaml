@@ -1,0 +1,7 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/docs-drop-t3-references"
+  at: "2026-12-09T15:37:23.761280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because okf/research/sandbox-pricing-2026-10.md changed; that change removes one related link to the deleted market-landscape note and no price figure. Searched capacity-model.md for market-landscape (none); the note itself was not reread."
+  details: "No change: the pricing figures it cites are unchanged."
