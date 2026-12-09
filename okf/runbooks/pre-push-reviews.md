@@ -782,6 +782,8 @@ Because the contract initializes with `-lockfile=readonly`, it never writes `.te
 (and fails `terraform test` if the host platform's `h1:` hash is missing); a provider bump runs
 `terraform providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64`
 in the updated root so all four platforms stay checked in.
+<!-- Review finding (local) shown invalid: on linux_arm64 with a missing h1 hash, `init -lockfile=readonly`
+     warns and exits 0 (zh matches), and `terraform test` fails on the cached-package checksum mismatch. -->
 The independent Cloud SQL backup root (STA-359) is included for its mock
 provider plan tests even though it is exempt from Deploy; these tests
 neither contact GCP nor apply infrastructure.

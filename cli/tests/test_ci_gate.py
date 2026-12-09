@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import ci_test_plan, run_touched_tests, surface_map
+from scripts import ci_test_plan, run_touched_tests, surface_map, terraform_roots
 from scripts.ci_test_paths import collected_weights, shard_paths
 from scripts.ci_test_plan import FULL_MATRIX, plan
 
@@ -624,6 +624,31 @@ def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
     )
     assert "infra/litellm/gcp" in [root["path"] for root in registry["roots"]]
     assert (ROOT / "infra/litellm/gcp/tests").is_dir()
+
+
+def test_tested_terraform_roots_lock_all_four_platforms() -> None:
+    """Every provider in every tested root's lockfile holds at least four h1
+    platform hashes so readonly init and terraform test pass on macOS and Linux."""
+    roots = terraform_roots.tested(ROOT)
+    assert roots
+    for root in roots:
+        text = (ROOT / root / ".terraform.lock.hcl").read_text()
+        providers = list(
+            re.finditer(
+                r'(?ms)^\s*provider\s+"([^"]+)"\s*\{(.*?)^\s*\}',
+                text,
+            )
+        )
+        assert providers, f"{root} has no provider block in .terraform.lock.hcl"
+        for match in providers:
+            body = match.group(2)
+            hashes_block = re.search(r"(?ms)\bhashes\s*=\s*\[(.*?)\]", body)
+            assert hashes_block, f"{root} provider {match.group(1)} has no hashes"
+            h1 = set(re.findall(r'^\s*"(h1:[^"]+)"\s*,', hashes_block.group(1), re.M))
+            assert len(h1) >= 4, (
+                f"{root} provider {match.group(1)} has {len(h1)} h1 hashes, "
+                "expected >= 4"
+            )
 
 
 def test_contracts_terraform_is_the_mise_pin_unless_ci_overrides_it() -> None:
