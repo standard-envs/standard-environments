@@ -880,9 +880,9 @@ def collect_team_checkout_failure(trial_dir: TaskPath) -> str | None:
     # Upstream `workdir.seed()` always seeds `refs/heads/main`, so an empty agent
     # submission still passes `checkout_main` and scores 0.0; only checkout faults fail.
     path = trial_dir / _TEAM_LEDGER_NAME
-    if not path.is_file():
-        return None
     try:
+        if not path.is_file():
+            return None
         with open_confined_bytes(path, root=trial_dir) as handle:
             raw = handle.read(_MAX_TRAJECTORY_BYTES + 1)
     except OSError:
@@ -933,6 +933,9 @@ def classify_team_checkout_failure(reason: str | None) -> AttemptFailure | None:
     """A failed pre-verifier team checkout is a verifier error, not 0.0."""
     if not isinstance(reason, str) or not reason.strip():
         return None
+    # Review (PR 3817, automatic retry): by design, like verifier_not_scored.
+    # Checkout failures always keep a trial (after_trial is provider_unavailable
+    # only) and team runs grade in place, so Retry failed reruns them manually.
     return AttemptFailure(
         "verifier",
         VERIFY_CHECKOUT_FAILED,

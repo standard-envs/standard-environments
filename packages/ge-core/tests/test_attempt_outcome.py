@@ -2926,3 +2926,29 @@ def test_team_checkout_failure_clears_after_checkout_and_handles_edge_files(
     ledger.unlink()
     ledger.symlink_to(outside)
     assert collect_team_checkout_failure(tmp_path) is None
+
+
+def test_team_checkout_failure_returns_none_when_ledger_stat_raises_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable symlink or OSError during ledger stat returns None."""
+    from ge_core.harbor.attempt_outcome import collect_team_checkout_failure
+
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    target = locked / "sandbox-ledger.jsonl"
+    target.write_text('{"event": "verify_checkout_failed", "error": "boom"}\n')
+    trial_dir = tmp_path / "trial"
+    trial_dir.mkdir()
+    (trial_dir / "sandbox-ledger.jsonl").symlink_to(target)
+    locked.chmod(0)
+    try:
+        assert collect_team_checkout_failure(trial_dir) is None
+    finally:
+        locked.chmod(0o700)
+
+    def _raise_permission_error(self: Path) -> bool:
+        raise PermissionError("cannot stat ledger")
+
+    monkeypatch.setattr(Path, "is_file", _raise_permission_error)
+    assert collect_team_checkout_failure(trial_dir) is None
