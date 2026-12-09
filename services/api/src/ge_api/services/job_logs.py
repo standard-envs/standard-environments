@@ -179,10 +179,10 @@ class _CountedSecrets:
         self._store = store
         self._reads: dict[str, asyncio.Task[str]] = {}
 
-    # Review note: a read never has two waiters that can be cancelled apart, since
-    # builds run in turn and the refs in one gather are distinct. A failed read is not
-    # retried because nothing asks again: a build error returns None at once, and a
-    # miss is followed to a different ref.
+    # Review note: a read never has two waiters that can be cancelled apart. The memo
+    # lives in one build call, whose builds run in turn with distinct refs per gather,
+    # and a caller's timeout or shield covers the whole call. Nothing retries a failed
+    # read, since a build error returns None at once and a miss leads to a new ref.
     async def get(self, ref: str) -> str:
         """Start and count *ref*'s read the first time, then wait on that one read."""
         if ref not in self._reads:
