@@ -395,6 +395,8 @@ def main() -> int:
         read_fd, write_fd = os.pipe()
         args.runtime_config.unlink(missing_ok=True)
         # Keep the pipe link outside job trees observed by recursive native watches.
+        # Review: Batch bootstrap already uses OS temp for runtime scratch.
+        # The read-only control plane never launches Harbor.
         runtime_config_dir = Path(tempfile.mkdtemp(prefix="ge-harbor-config-"))
         runtime_config = runtime_config_dir / args.runtime_config.name
         runtime_config.symlink_to(f"/dev/fd/{read_fd}")
