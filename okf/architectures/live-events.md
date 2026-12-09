@@ -1293,7 +1293,8 @@ authorization and durable evidence rules.
     full process-group cleanup. The supervisor places the YAML pipe link in an owner-only
     OS temporary directory and removes that directory during cleanup. With the standard
     runner layout, cancellation, phase receipt and live publication watches remain clear
-    of the temporary link. The config payload stays in the pipe.
+    of the temporary link. The config payload stays in the pipe. The control-plane
+    guard's `EH` row scopes the temporary directory to `harbor_process.main`.
 14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` run their timerless paths
     behind `workflow.deprecate_patch` for `timerless-waits-v1`, `task-qa-timerless-v1` and
     `plugin-run-timerless-v1`; `TaskQaWorkflow` additionally arms a marked `lease-expiry`

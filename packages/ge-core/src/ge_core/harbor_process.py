@@ -30,7 +30,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -286,6 +285,8 @@ def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
 
 def main() -> int:
     """Launch Harbor from the channels, supervise it, and record its exit code."""
+    import tempfile
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--harbor-bin", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
