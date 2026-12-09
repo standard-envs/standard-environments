@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-imports.md"
+  by: "claude/sta-669-selected-reads"
+  at: "2026-12-09T02:33:53.621797Z"
+  kind: reread
+  status: pass
+  method: "Read the Lifecycle sentence on test_repo_import_prefetch.py against Folders and _page in that file, selected_rows in selected_reads_support.py and pending_paths in repo_imports.py. The rest of the note was not re-read; no service code changed."
+  details: "The pending-path test now answers the statement with selected_rows over stored rows instead of passes over decoy pairs."
