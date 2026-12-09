@@ -490,6 +490,7 @@ export const queries = defineQueries({
     // Review finding (a revoked task share or a role change leaves the owner's key) stands answered: the revoke marks
     // the board and its rebuild rewrites the keys, and `set_role` asks the rule again in its commit (its test was deleted in STA-107).
     // The parts hang off one held key row: tested part by part, 6,172 parts came back as 12,344 rows (03:23Z 2026-12-09).
+    // A refresh writes only the key rows that change; a dropped key row moves the read to the viewer's next key in that commit.
     parts: defineQuery(boardArgs, /** One of the viewer's keys on the board, with the board's parts. */ ({args, ctx}) => {
       const keys = ctx.keys;
       const rows = zql.analyzeBoardKeys.where('boardId', args.boardId);

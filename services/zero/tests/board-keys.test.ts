@@ -88,6 +88,22 @@ test('a viewer holding two of a board\'s keys is given each part once', async ()
   assert.deepEqual(await parts(delegate, OPEN, ['audience:evidence', 'audience:signed_in']), PARTS);
 });
 
+/** Dropping the key row a live read stands on moves it to the viewer's other key in the same commit, never to an empty answer. */
+test('a live read keeps every part when the board drops the held key it was reading under', () => {
+  const {delegate} = replica();
+  const view = delegate.materialize(mustGetQuery(queries, 'analyzeBoards.parts').fn({args: {boardId: OPEN} as any, ctx: {userId: 'viewer', keys: HELD[OPEN]} as any}) as any) as any;
+  const shown: {key?: string; parts: string[]}[] = [];
+  view.addListener(/** Record each answer the view publishes. */ (held: any) => shown.push({key: held?.key, parts: (held?.parts ?? []).map((row: {part: string}) => row.part).sort()}));
+  const first = shown[0].key;
+  delegate.batchViewUpdates(/** Drop that key row in one transaction, as a refresh's commit does. */ () => {
+    // Zero's source change is [type, row, extra], and 1 is a remove.
+    for (const _ of delegate.getSource('analyzeBoardKeys').push([1, {boardId: OPEN, key: first!}, null] as any)) { /* run the push */ }
+  });
+  assert.deepEqual(shown.map(answer => answer.parts), [PARTS, PARTS]);
+  assert.ok(first && shown[1].key && shown[1].key !== first);
+  view.destroy();
+});
+
 /** The client holds no keys, so it keeps the parts under whichever key row the server synced; parts arrive only under one. */
 test('a client evaluating a board without keys keeps every part under a synced key row', async () => {
   const {delegate} = replica();
