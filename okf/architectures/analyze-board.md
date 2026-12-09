@@ -1362,12 +1362,13 @@ matrix in row form, so each board's next refresh rewrites its parts once. The do
 puts each document back on its row, with the matrix as rows.
 
 Since 2026-12-09 the REST read (`/custom-benchmarks/{benchmark_id}/analyze` and
-`/datasets/{dataset_id}/analyze` alike, through `_served`) never decodes the parts into Python
-objects. `read_texts` reads each part as `content::text`, and `assemble_text` splices those
-texts in `assemble`'s order. Only the board-wide part is always parsed: it gets the viewer's
-`regrades` and `judging` in `stats`, its thin sectors trimmed, and loses the empty list it keeps
-for each split section with parts, so no key repeats. The `tasks` part is parsed when a task or
-case is hidden. Any other part is edited as text: a hidden key in the part's own name (a cells
+`/datasets/{dataset_id}/analyze` alike, through `_served`) decodes the board-wide part into
+Python objects on every read, and the `tasks` part only when a task or case is hidden; every
+other part stays text, with at most some string literals decoded. `read_texts` reads each part
+as `content::text`, and `assemble_text` splices those texts in `assemble`'s order. The
+board-wide part gets the viewer's `regrades` and `judging` in `stats`, its thin sectors trimmed,
+and loses the empty list it keeps for each split section with parts, so no key repeats. Any
+other part is edited as text: a hidden key in the part's own name (a cells
 part's task, say) is swapped where it is quoted. Every hidden key is an `org/name`, so a part
 with an escape, or a `/` outside its own name's keys, has every string literal holding a `/` or
 an escape decoded and compared, and no way of writing a hidden key hides it. Before, the

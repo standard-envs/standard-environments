@@ -1204,8 +1204,8 @@ viewer who cannot read every trial it covers and a group the benchmark no longer
 Since 2026-11-02 the routes also take `settings_id=` for a saved model setup's board, read
 under the setup's leaderboard rule; a read names exactly one of `group_id` and
 `settings_id` (422 otherwise). Since 2026-12-09 the body is the board's stored part texts
-spliced, parsed only where this viewer's read changes them, so a large board no longer holds
-the API's event loop (`okf/architectures/analyze-board.md`).
+spliced, parsed only where this viewer's read changes them, so the API's event loop no longer
+decodes, copies and re-encodes a large board's whole document (`okf/architectures/analyze-board.md`).
 `GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
 this viewer may read has read (`analyze-board.md`, "New trials").
 The board's lineup is the URL's `compare` field under Standard and `model_lineup` under Model groups, and Task QA's handoff reads whichever the viewer's grouping shows. Export
