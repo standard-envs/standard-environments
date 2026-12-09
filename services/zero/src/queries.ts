@@ -429,13 +429,13 @@ function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers
 /** What starts each runs list in *lists* that one key could start, keyed by its parsed arguments' JSON: the key holding fewest runs, or the runs
  *  (null) when that key holds over a window and the walk keeps a whole window within its count. Neither read visits more runs than the key holds. */
 export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: SyncContext): Promise<Record<string, string | null> | undefined> {
-  const plans = lists.map(list => runListArgs.parse(list)).flatMap(args => {
+  const plans = lists.map(list => runListArgs.parse(list)).flatMap(/** A list one key could start, by its id, or none. */ args => {
     const plan = runPlan(args, ctx);
     return plan ? [{id: JSON.stringify(args), ...plan}] : [];
   });
   if (!plans.length) return undefined;
   const held = await reader.keys([...new Set(plans.flatMap(plan => plan.drivers))]);
-  return Object.fromEntries(await Promise.all(plans.map(async ({id, drivers, walk}) => {
+  return Object.fromEntries(await Promise.all(plans.map(/** One list's id and what starts it. */ async ({id, drivers, walk}) => {
     const runs = drivers.map(key => held[key] ?? 0), fewest = Math.min(...runs);
     return [id, fewest > RUN_WINDOW && await reader.fills(walk, fewest) ? null : drivers[runs.indexOf(fewest)]];
   })));
@@ -443,7 +443,8 @@ export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: 
 /** How each key check of a runs list joins: the key chosen to start it gets `flip: true` and every other check `flip: false` (all of them when
  *  the runs start it), and with no choice made the planner picks. */
 function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin {
-  return key => driver === undefined ? undefined : {flip: key !== undefined && key === driver};
+  return /** The join of one key check, or none to leave the planner to pick. */ key => driver === undefined ? undefined
+    : {flip: key !== undefined && key === driver};
 }
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
 // signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.

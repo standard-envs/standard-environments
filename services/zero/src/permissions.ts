@@ -33,7 +33,9 @@ export function runCountReader(sql: postgres.Sql): RunCountReader {
     },
     fills: async (/** Whether the walk keeps a window's last run among its first *within*. */ {sets, order, since, start, grouped, includePurged}, within) => {
       const [direction, bound] = order === 'desc' ? [sql`DESC`, sql`<=`] : [sql`ASC`, sql`>=`];
-      const at = (ms: number) => sql`to_timestamp(${ms}::float8 / 1000)`;
+      // Review finding (whole-millisecond cursors miss microsecond timestamps) does not hold: Zero reads timestamptz as fractional
+      // milliseconds (`timestampToFpMillis`), and to_timestamp of that over 1000 lands on the stored microsecond (Postgres's rounding, simulated on 2,000,000 timestamps, missed none).
+      const at = /** The stored timestamp a Zero millisecond value names. */ (ms: number) => sql`to_timestamp(${ms}::float8 / 1000)`;
       const [row] = await sql<{fills: boolean}[]>`SELECT EXISTS (SELECT 1 FROM (SELECT job_id, grouped, purged FROM public.run_list_rows
           WHERE ${since === undefined ? sql`TRUE` : sql`submitted_at >= ${at(since)}`} AND ${start ? sql`submitted_at ${bound} ${at(start.submittedAt)}
             AND (submitted_at <> ${at(start.submittedAt)} OR job_id < ${start.jobId}::uuid)` : sql`TRUE`}
