@@ -6,9 +6,9 @@ import {RUN_WINDOW, type RunCountReader} from './queries.ts';
  *  so a read the request stopped waiting for gives its connection back. */
 export function readerClient(url: string, deadlineMs = HELD_DEADLINE_MS): postgres.Sql {
   // Review finding (a refused request's read can wait unsent in the client's queue and run later) leaves this as it is:
-  // a busy connection is sent the read at once (pipelined, postgres 3.4.7) and this timeout ends it there; one waits
-  // unsent only while every connection is opening or full, the late read is one primary-key select nobody takes, and a
-  // `cancel()` of a sent read names the backend, not the statement, so it could end another request's read.
+  // postgres 3.4.7 sends a read on an idle connection, else opens a closed one, else pipelines it on a busy one, and this timeout ends
+  // it once sent. A read waits unsent only while its connection opens or every connection is full, the late read is one primary-key
+  // select nobody takes, and a `cancel()` of a sent read names the backend, not the statement, so it could end another request's read.
   return postgres(url, {connection: {statement_timeout: deadlineMs}});
 }
 

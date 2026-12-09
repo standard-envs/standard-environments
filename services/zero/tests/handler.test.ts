@@ -896,6 +896,29 @@ test('a count or walk read that fails sends the planner\'s query, with no retry 
   assert.deepEqual(logged.mock.calls.map(call => call.arguments), Array(2).fill(['run count read failed:', '57014', 'PostgresError']));
 });
 
+/** On 2026-12-09 an Apex Runs load waited 8-9 s before Zero built any query; the line names the phase it waited in, with no id, key or account. */
+test('a request logs one line of its phase times and counts, and a refused one only the phases it reached', async t => {
+  const logged = t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  const scope = {customBenchmarkId: benchmarkId};
+  const counts: RunCountReader = {
+    keys: /** The benchmark holds more than a window. */ async () => ({[`cb:open:${benchmarkId}`]: 9000}),
+    fills: /** A walk that takes 30 ms and fills a window. */ () => new Promise(resolve => setTimeout(resolve, 30, true)),
+  };
+  await runsAsts([{name: 'runs.list', args: {scope}}, {name: 'runs.active', args: {scope}}], KEYS, {...access(), counts});
+  await handleRequest(request('runs.list', {scope}), {secret: SECRET, held: async () => {throw new Error('database unreachable');}, counts});
+  const lines = logged.mock.calls.map(call => call.arguments);
+  assert.deepEqual(lines.map(([label]) => label), ['query request ms', 'query request ms']);
+  const [served, refused] = lines.map(([, times]) => JSON.parse(times as string));
+  assert.deepEqual(Object.keys(served), ['queries', 'lists', 'walks', 'permission', 'count', 'walk', 'build', 'total']);
+  assert.deepEqual([served.queries, served.lists, served.walks], [2, 1, 1]);
+  assert.ok(served.walk >= 25 && served.total >= served.walk, `the walk's 30 ms is in walk and total: ${JSON.stringify(served)}`);
+  assert.deepEqual(Object.keys(refused), ['queries', 'lists', 'walks', 'permission', 'total'], 'a 503 is built from no query');
+  for (const line of lines.map(String)) {
+    for (const name of [ACCOUNT, benchmarkId, ...KEYS]) assert.ok(!line.includes(name), `${name} stays out of the log`);
+  }
+});
+
 /** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */
 test('runs queries hold no size bound of their own: every id and every value a caller names is read', async () => {
   const {asts: [byIds, listed]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: Array.from({length: 150}, () => taskId)}},

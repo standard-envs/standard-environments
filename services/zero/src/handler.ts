@@ -45,6 +45,25 @@ async function runListDrivers(access: Access, asked: {name: string; args: unknow
   }
 }
 
+/** One request's query, `runs.list` and walk counts and each phase's time in whole ms, logged once; a phase it did not reach is absent. */
+type PhaseTimes = {queries: number; lists: number; walks: number; permission?: number; count?: number; walk?: number; build?: number; total?: number};
+/** Whole milliseconds since *start*. */
+const elapsed = (start: number) => Math.round(performance.now() - start);
+/** *counts*, timing its key read into `count` and each walk into `walk`, which holds the longest walk because a request's walks run at the same time. */
+function timedCounts(counts: RunCountReader, phases: PhaseTimes): RunCountReader {
+  return {
+    keys: /** Count the keys and time the read. */ async keys => {
+      const start = performance.now();
+      try {return await counts.keys(keys);} finally {phases.count = elapsed(start);}
+    },
+    fills: /** Walk the runs, count the walk and keep the longest walk's time. */ async (walk, within) => {
+      const start = performance.now();
+      phases.walks++;
+      try {return await counts.fills(walk, within);} finally {phases.walk = Math.max(phases.walk ?? 0, elapsed(start));}
+    },
+  };
+}
+
 /** Every query name a `defineQueries` tree holds, as `namespace.query`. */
 function queryNames(tree: typeof queries | typeof publicQueries): string[] {
   return Object.entries(tree).filter(([key]) => key !== '~').flatMap(([namespace, entries]) =>
@@ -92,6 +111,7 @@ async function handlePublicRequest(request: Request): Promise<Response> {
 
 /** Answer the named queries filtered to the viewer's stored permission list; no query asks the API. */
 export async function handleRequest(request: Request, access: Access): Promise<Response> {
+  const entered = performance.now();
   if (request.method !== 'POST') return new Response(null, {status: 405});
   const bearer = request.headers.get('authorization');
   // Review (PR 1529, rate-limit anonymous client groups), kept: the owner chose the existing
@@ -111,19 +131,30 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   // The token is the API's own, checked here with the secret both hold; the stored list is empty for no account or a deactivated one.
   const userId = tokenSubject(bearer, access.secret);
   if (!userId) return Response.json({error: 'Unauthorized'}, {status: 401});
-  const viewer = await heldAccess(access, userId);
-  if (!viewer) return Response.json({error: 'Authorization unavailable'}, {status: 503});
-  if (!viewer.keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
-  // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
-  // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
-  // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
-  const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
-  // Review finding (the count read races no deadline) left as is: the count and walk reads add no timer of their own, and the reader's
-  // `statement_timeout` (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; either read waits
-  // unsent, with that timeout not yet started, only while every connection is opening or full, as `readerClient`'s note says.
-  ctx.runDrivers = await runListDrivers(access, body.data[1], ctx);
-  const response = await handleQueryRequest({schema, userID: userId,
-    body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: /** Build the named query with this request's context. */ (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
-  return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
+  const asked = body.data[1];
+  const phases: PhaseTimes = {queries: asked.length, lists: asked.filter(({name}) => name === 'runs.list').length, walks: 0};
+  try {
+    let start = performance.now();
+    const viewer = await heldAccess(access, userId);
+    phases.permission = elapsed(start);
+    if (!viewer) return Response.json({error: 'Authorization unavailable'}, {status: 503});
+    if (!viewer.keys.length) return Response.json({error: 'Unauthorized'}, {status: 401});
+    // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
+    // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
+    // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
+    const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
+    // Review finding (the count read races no deadline) left as is: the count and walk reads add no timer of their own, and the reader's
+    // `statement_timeout` (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; either read waits
+    // unsent, with that timeout not yet started, while its connection opens or every connection is full, as `readerClient`'s note says.
+    ctx.runDrivers = await runListDrivers({...access, counts: access.counts && timedCounts(access.counts, phases)}, asked, ctx);
+    start = performance.now();
+    const response = await handleQueryRequest({schema, userID: userId,
+      body: JSON.parse(text), query: new URL(request.url).searchParams,
+      handler: /** Build the named query with this request's context. */ (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
+    phases.build = elapsed(start);
+    return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
+  } finally {
+    phases.total = elapsed(entered);
+    console.log('query request ms', JSON.stringify(phases));
+  }
 }

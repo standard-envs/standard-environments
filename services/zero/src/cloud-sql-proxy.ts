@@ -25,6 +25,7 @@ export async function serveCloudSql(path: string, connect: () => Duplex): Promis
   const open = new Set<Duplex>();
   let closing = false;
   const server = createServer(/** Join one Zero connection to its own Cloud SQL stream. */ client => {
+    const accepted = performance.now();
     let upstream: Duplex;
     try {
       upstream = connect();
@@ -34,6 +35,9 @@ export async function serveCloudSql(path: string, connect: () => Duplex): Promis
       return;
     }
     open.add(client).add(upstream);
+    // Connector 1.13.0's stream is the socket `tls.connect` returns, so `secureConnect` fires once the TLS stream to Cloud SQL is open.
+    upstream.once('secureConnect', /** Log how long the stream took to open and how many pairs are open, with no address or account. */ () =>
+      console.log(`cloud sql proxy: stream open ms ${Math.round(performance.now() - accepted)}, open pairs ${open.size / 2}`));
     // The connector's pipe() pairing rethrew a peer's reset and ended the launcher (STA-233).
     // A peer closing without an error is a routine end, which pipeline reports as premature (STA-247).
     pipeline(client, upstream, client, /** End only this pair, and say why. */ error => {
