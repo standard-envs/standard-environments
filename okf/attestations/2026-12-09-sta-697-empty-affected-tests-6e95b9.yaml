@@ -1,0 +1,42 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-697"
+  at: "2026-12-09T05:04:31.333658Z"
+  kind: reread
+  status: pass
+  method: "Read the direct pytest and target guard passages against the four pytest configurations, pytest_target_guard, and the no-target and explicit-target regression tests. Did not reread the rest of the note."
+  details: "Document pytest target requirement and project opt-out."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/sta-697"
+  at: "2026-12-09T05:05:07.706911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pytest_target_guard, pytest --collect-only, uv run pytest, and python -m pytest; no matches. Did not reread the notes. The changed manifests add pytest plugin configuration and do not change dependencies or pins."
+  details: "Dependency-only impact from pytest configuration."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "codex/sta-697"
+  at: "2026-12-09T05:05:07.706911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pytest_target_guard, pytest --collect-only, uv run pytest, and python -m pytest; no matches. Did not reread the notes. The changed manifests add pytest plugin configuration and do not change dependencies or pins."
+  details: "Dependency-only impact from pytest configuration."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/sta-697"
+  at: "2026-12-09T05:05:07.706911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pytest_target_guard, pytest --collect-only, uv run pytest, and python -m pytest; no matches. Did not reread the notes. The changed manifests add pytest plugin configuration and do not change dependencies or pins."
+  details: "Dependency-only impact from pytest configuration."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-697"
+  at: "2026-12-09T05:05:07.706911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pytest_target_guard, pytest --collect-only, uv run pytest, and python -m pytest; no matches. Did not reread the notes. The changed manifests add pytest plugin configuration and do not change dependencies or pins."
+  details: "Dependency-only impact from pytest configuration."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/sta-697"
+  at: "2026-12-09T05:05:07.706911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pytest_target_guard, pytest --collect-only, uv run pytest, and python -m pytest; no matches. Did not reread the notes. The changed manifests add pytest plugin configuration and do not change dependencies or pins."
+  details: "Dependency-only impact from pytest configuration."

@@ -33,5 +33,6 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-p ge_core.pytest_target_guard"
 asyncio_mode = "auto"
 markers = ["live: reads machine-local repository companions; run explicitly"]

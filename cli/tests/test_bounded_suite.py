@@ -19,6 +19,21 @@ REPO = Path(__file__).resolve().parents[2]
 GATE = bounded_suite.BUDGETS["gate"]
 
 
+def test_no_targets_report_no_files_without_running_pytest(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty target list exits before starting any pytest chunk."""
+    from unittest.mock import Mock
+
+    run = Mock()
+    monkeypatch.setattr(sys, "argv", ["bounded_suite.py", "gate"])
+    monkeypatch.setattr(bounded_suite, "enter", lambda _budget: None)
+    monkeypatch.setattr(bounded_suite, "run", run)
+    assert bounded_suite.main() == 5
+    assert "no test files" in capsys.readouterr().err
+    run.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("name", "limit", "lanes"),
     [

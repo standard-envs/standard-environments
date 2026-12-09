@@ -13,8 +13,8 @@ def _weight(path: Path) -> int:
 
 
 def collected_weights(listing: str) -> dict[str, int]:
-    """Cases per file from `pytest --collect-only -q`: parametrized and class
-    tests count as pytest will run them, which a source scan cannot see."""
+    """Count parametrized and class cases from `pytest --collect-only -q <test-path>`;
+    a source scan cannot see these counts."""
     weights: dict[str, int] = {}
     for line in listing.splitlines():
         name, separator, _ = line.partition("::")
@@ -58,7 +58,9 @@ def main() -> None:
     parser.add_argument("--index", type=int, required=True)
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument(
-        "--collected", type=Path, help="a `pytest --collect-only -q` listing"
+        "--collected",
+        type=Path,
+        help="a `pytest --collect-only -q <test-path>` listing",
     )
     parser.add_argument("roots", nargs="+")
     args = parser.parse_args()
