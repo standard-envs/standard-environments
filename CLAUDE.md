@@ -80,6 +80,10 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. A rule that hides, refuses or relabels a result a user expects to see is stated in the note for the page or API that enforces it, naming the lanes it affects.
 4. Before starting any coding project you are to read the OKF documentation that pertains to your area of the code.
 
+## ADR 
+1. For every new feature planned an ADR is required.  This will be flagged in CI if it does not exist.
+2. When architecture changes, change the ADR.
+
 ## Plans
 
 1. A plan is written to `.notes/plans/` by absolute path and posted to its Linear issue (in the description, or in a Linear document linked from it), where the principal comments, and each comment is applied to that Linear copy and the file together.
