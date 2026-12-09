@@ -1001,7 +1001,7 @@ subscriber added while hidden holds the change it missed. Showing the tab re-rea
 subscriptions once and retries every other failed query on its own; a hidden tab's
 heartbeats retry nothing.
 Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so a tab hidden after
-Zero connects keeps its replica too. A tab opened hidden reads REST until it is shown, because
+Zero connects keeps its replica that long too. A tab opened hidden reads REST until it is shown, because
 Zero 1.12 connects only to a visible tab. It connects once shown (timings in
 `zero-display-sync.md`).
 
