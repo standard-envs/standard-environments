@@ -243,6 +243,9 @@ async function runTablePlans(args: object, context: object): Promise<string[]> {
  *  a dataset, as Apex V1.1's are, 199 of the newest in another, a tenth grouped, five in a small one, five running; `u1` submits most, `u2` some and `u3` five. */
 const PLANNED_RUNS = 2000, BIG = 'fedcba00-0000-4000-8000-000000000010', SMALL = 'fedcba00-0000-4000-8000-000000000011';
 const OLD = 'fedcba00-0000-4000-8000-000000000012', RECENT = 'fedcba00-0000-4000-8000-000000000013';
+// Review finding (an in-memory replica is a database Tests rule 5 bars) left as is: Zero's replica is in-process SQLite, which
+// `replicaDatabase` above and 16 other Zero test files also build in memory; rule 5's STA-107 removed the `ge_test_*` Postgres fixtures, and rule 9 keeps
+// real rows where no mock exercises the behavior: only SQLite's own planner shows which run rows a read visits.
 /** The planned replica's database, its runs as stored (newest last) and each key's stored count, as the handler reads them. */
 function plannedReplica() {
   const db = new Database(silent, ':memory:');

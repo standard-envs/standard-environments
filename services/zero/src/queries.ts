@@ -426,6 +426,8 @@ function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers
   const {datasetId, customBenchmarkId, taskId, grouped} = args.scope;
   if (!ctx.keys || !drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
   const {keys} = ctx;
+  // Review finding (a scope key's count times runs the viewer cannot read) left as is: its timing gives at most a coarse run total for a scope
+  // the viewer can already open, never who ran which run or what it holds; a submitter or agent key is counted only when the viewer holds it.
   if ([driving.user, driving.agent].some(key => key !== undefined && !keys.includes(key))) return undefined;
   const scope: string[][] = [];
   if (datasetId) scope.push([datasetKey(datasetId)]);
@@ -435,7 +437,7 @@ function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers
     start: start && {submittedAt: start.submittedAt, jobId: start.jobId}, grouped, includePurged}};
 }
 /** What starts each runs list in *lists* that one key could start, keyed by its parsed arguments' JSON: the key holding fewest runs, or the runs
- *  (null) when that key holds over a window and the walk keeps a whole window within its count. Neither read visits more runs than the key holds. */
+ *  (null) when that key holds over a window and the walk keeps a whole window within its count, a bound a replica keeps once it holds the counted runs. */
 export async function runDrivers(reader: RunCountReader, lists: unknown[], ctx: SyncContext): Promise<Record<string, string | null> | undefined> {
   const plans = lists.map(list => runListArgs.parse(list)).flatMap(/** A list one key could start, by its id, or none. */ args => {
     const plan = runPlan(args, ctx);

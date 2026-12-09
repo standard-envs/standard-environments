@@ -45,3 +45,10 @@
   status: pass
   method: "Reread the whole run-list rows paragraph (line 611), and its runs.list sentences from 'Since 2026-12-09' to the handler.test.ts fallback list against runPlan, runDriverKeys and runDrivers in services/zero/src/queries.ts and the reader keys test in handler.test.ts."
   details: "A submitter's or agent's key is now counted only when the viewer's stored list holds it, and a list filtered by any other submitter or agent is left to the planner; the scope's key is still counted for every viewer, with the reason."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T11:21:49.211148Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list sentences of line 611 from 'Since 2026-12-09' to the handler.test.ts fallback list against runDrivers and runPlan in services/zero/src/queries.ts and the planned list in run-paging.test.ts; did not measure a lagging replica."
+  details: "The sentence on what each side reads now says the runs-driven bound holds only on a replica holding the runs the count saw, and that a lagging replica can read past it, at worst every run within the since and cursor bounds, with no limit added (Code rule 12)."
