@@ -1,0 +1,26 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-583-generation-counts-column-shape"
+  at: "2026-12-09T05:04:38.627888Z"
+  kind: reread
+  status: pass
+  method: "Read the publication-generation paragraph (Alembic fingerprint, autocommit blocks, out-of-band DDL) and the replication-epoch paragraph against services/api/src/ge_api/db/zero_publication.py, services/api/migrations/env.py, infra/zero/bootstrap.sql, and Zero 1.12.0's change-source.js (getTableDifference, #handleRelation, processUpdateColumn) and schema/shard.js (setupTriggers); the rest of the note was not re-read."
+  details: "The Alembic hook now also compares each published column's attnum, type and NOT NULL and each table's key and oid, as Zero 1.12's getTableDifference does; named the degraded-mode dependency and Postgres 18's refusal of a type change on a listed column."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/sta-583-generation-counts-column-shape"
+  at: "2026-12-09T05:04:40.802855Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero publication paragraph (advisory lock, fingerprint, pg_notify, out-of-band DDL statements) against services/api/src/ge_api/db/zero_publication.py and services/api/migrations/env.py; the rest of the runbook was not re-read."
+  details: "The Alembic snapshot now names what Zero 1.12 compares (column attnum, type, NOT NULL, table key and oid), not table and column names only."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-583-generation-counts-column-shape"
+  at: "2026-12-09T05:04:42.989473Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for fingerprint, generation, epoch, NOT NULL, primary key, column type, alembic, migration hook, event trigger, resync, copy afresh, replica_shape and publication_notifications; the only matches were campaign-expiry generation and SQL statement fingerprints, both unrelated. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-583-generation-counts-column-shape"
+  at: "2026-12-09T05:04:42.989473Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes with grep for fingerprint, generation, epoch, NOT NULL, primary key, column type, alembic, migration hook, event trigger, resync, copy afresh, replica_shape and publication_notifications; the only matches were campaign-expiry generation and SQL statement fingerprints, both unrelated. Neither note was re-read."

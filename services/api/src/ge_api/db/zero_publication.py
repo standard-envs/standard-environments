@@ -8,10 +8,10 @@ the merge that adds it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import NotRequired, TypedDict, cast
+from typing import Any, NotRequired, TypedDict, cast
 
 import sqlalchemy as sa
 
@@ -66,6 +66,49 @@ def published(connection: sa.Connection, publication: str) -> dict[str, list[str
     return {table: sorted(columns) for table, columns in rows}
 
 
+# Review (OpenCodeReview #3782): no atttypmod. Zero 1.12's change-source.js compares
+# typeOID, notNull and pos (lines 1020, 1031), so varchar(10) -> varchar(20) keeps the
+# copy, and moving the generation for it would force a needless full copy.
+#: Each published column with what Zero 1.12 compares to keep its copy
+#: (`getTableDifference`): table oid, attnum, type, NOT NULL and primary-key place.
+REPLICA_COLUMNS = sa.text(
+    "SELECT pb.tablename, c.oid, a.attname, a.attnum, a.atttypid, a.attnotnull, "
+    "array_position(pk.conkey, a.attnum) FROM pg_publication_tables pb "
+    "JOIN pg_namespace n ON n.nspname = pb.schemaname "
+    "JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = pb.tablename "
+    "JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = ANY(pb.attnames) "
+    "LEFT JOIN pg_constraint pk ON pk.conrelid = c.oid AND pk.contype = 'p' "
+    "WHERE pb.pubname = :name AND pb.schemaname = 'public'"
+)
+ReplicaShape = dict[
+    str, tuple[int, tuple[str, ...], tuple[tuple[str, int, int, bool], ...]]
+]
+
+
+def replica_shape(rows: Iterable[Sequence[Any]]) -> ReplicaShape:
+    """Per table, its oid, published key columns in key order and sorted column facts;
+    Zero 1.12 without event triggers copies afresh when any of them differs."""
+    tables: dict[str, tuple[int, list[tuple[int, str]], list[Any]]] = {}
+    for table, oid, column, number, type_oid, not_null, key in rows:
+        _, keys, columns = tables.setdefault(table, (oid, [], []))
+        columns.append((column, number, type_oid, not_null))
+        if key is not None:
+            keys.append((key, column))
+    return {
+        table: (
+            oid,
+            tuple(column for _, column in sorted(keys)),
+            tuple(sorted(columns)),
+        )
+        for table, (oid, keys, columns) in tables.items()
+    }
+
+
+def read_shape(connection: sa.Connection, publication: str) -> ReplicaShape:
+    """`replica_shape` of the publication as the catalog holds it now."""
+    return replica_shape(connection.execute(REPLICA_COLUMNS, {"name": publication}))
+
+
 def notify(connection: sa.Connection, publication: str) -> None:
     """Advance durable history and queue a wake in the caller's DDL transaction."""
     # Earlier migration transactions can commit before the revision table exists.
@@ -93,12 +136,12 @@ def publication_notifications(
     """Register before the replay guard; arm the fingerprint after the migration lock.
     Notify before each real commit, including one preceding an autocommit block."""
     name = publication or load_document()["publication"]
-    before: dict[str, list[str]] | None = None
+    before: ReplicaShape | None = None
 
     def arm() -> None:
         """Take the first snapshot only after the caller holds its migration lock."""
         nonlocal before
-        before = published(connection, name)
+        before = read_shape(connection, name)
 
     def before_commit(current: sa.Connection) -> None:
         """Compare before the replay guard marks COMMIT started; failures can retry."""
@@ -108,7 +151,7 @@ def publication_notifications(
             or current.get_execution_options().get("isolation_level") == "AUTOCOMMIT"
         ):
             return
-        after = published(current, name)
+        after = read_shape(current, name)
         if after != before:
             notify(current, name)
         before = after

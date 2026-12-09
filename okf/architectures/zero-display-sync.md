@@ -506,9 +506,16 @@ chosen login later. A missing row or privilege fails startup. The marker combine
 generation with the fingerprint, so an A→B→A change invalidates the old replica even
 after disconnect. A legacy fingerprint resets once. Since 2026-12-07 the launcher also passes
 the generation to zero-cache as its replication epoch (`epochEnvironment`), because deleting
-`replica.db` alone let zero-cache restore a Litestream backup taken before the change. Alembic also compares the same
-publication fingerprint before each transaction commits, because table DDL can change a
+`replica.db` alone let zero-cache restore a Litestream backup taken before the change. Alembic also compares a wider
+fingerprint before each transaction commits, because table DDL can change a
 whole-table publication's columns even when converge subsequently returns "already lists".
+Since 2026-12-09 (STA-583) it also covers what Zero 1.12's `getTableDifference` compares
+(each published column's attnum, type and NOT NULL, each table's key and oid). Zero runs
+without event triggers because its login is not a superuser (`infra/zero/bootstrap.sql`),
+so it resets on each. With event triggers it would apply these in place, and this rule
+would force needless full copies; revisit it before granting them. Postgres 18 refuses
+a type change on a column in the publication's column list, so a migration changes one
+by unlisting it, altering it and relisting it in one transaction, which this catches.
 That callback is registered before the migration replay guard and armed after the existing
 advisory lock. A commit before an autocommit block delivers its notification even if a
 later migration operation fails. Existing autocommit blocks change enums or indexes,

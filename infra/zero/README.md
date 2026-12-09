@@ -74,7 +74,7 @@ The poller starts only the standby container (`zero-blue` or `zero-green`) and w
 
 This change reaches the running VM through the merge's `terraform` job (`scripts/sync_vm_startup.sh`), as step 3 under [Schema changes ship with the merge](#schema-changes-ship-with-the-merge) describes, with no hand step.
 
-A slot that dies while a standby waits to fork from it can leave Zero stuck. The abandoned standby's `replicas` row (stage 2, no backup path) matches nothing Zero 1.12 knows how to resume, and while that row exists Zero never starts a fresh copy: the active slot logs `current replicas at epoch <n>` every 5 seconds and serves nothing. On 2026-12-07 this kept live sync down and failed every later Deploy. A publication change no longer causes it, and the next one, or any migration that adds 1 to `zero_publication_revisions.generation` and queues its notification, ends it, because the new epoch ignores the row. Another cause at an unchanged generation can still strand Zero this way: the active slot failing mid-fork, for example after a migration changes a published column's type, NOT NULL or primary key, which the generation does not count.
+A slot that dies while a standby waits to fork from it can leave Zero stuck. The abandoned standby's `replicas` row (stage 2, no backup path) matches nothing Zero 1.12 knows how to resume, and while that row exists Zero never starts a fresh copy: the active slot logs `current replicas at epoch <n>` every 5 seconds and serves nothing. On 2026-12-07 this kept live sync down and failed every later Deploy. A publication change no longer causes it, and the next one, or any migration that adds 1 to `zero_publication_revisions.generation` and queues its notification, ends it, because the new epoch ignores the row. Since 2026-12-09 (STA-583) a migration that changes a published column's type, NOT NULL or place, or a published table's primary key or oid, also moves the generation, because Zero 1.12 without event triggers resets its copy on each. Another cause at an unchanged generation can still strand Zero this way: the active slot failing mid-fork for a reason the generation does not count.
 
 ### A release whose Zero image needs a new environment value
 
@@ -88,7 +88,8 @@ An image that starts without the value exits, the poller restores the previous i
 Meanwhile the web client treats `SchemaVersionNotSupported` as "no replica": it reads over REST and retries in 30 seconds, and never reloads the page.
 
 For the `ge_zero_publication_changed` channel, converge advances the publication's durable generation and queues `pg_notify` in its
-ALTER transaction; the migration hook detects effective column changes from table DDL,
+ALTER transaction; the migration hook detects table DDL that changes what Zero compares
+(published columns' names, places, types and NOT NULL, and each table's key and oid),
 and bootstrap records the generation and wake before COMMIT. When the publication
 already exists, the marker migration grants SELECT on its name and generation to the
 configured Zero login; a missing role or failed grant fails the migration. First-time
