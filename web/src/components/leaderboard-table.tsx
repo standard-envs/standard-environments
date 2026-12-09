@@ -14,15 +14,18 @@ import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { fetchModelGroupPage, type ModelGroupAudience, type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
 import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort } from "@/lib/leaderboard-sort";
 
-type Column = { id: string | null; label: string };
+const GROUP_COLUMN = { id: null, label: "Group" } as const;
+const DETAILS_COLUMN = { id: null, label: "Details" } as const;
+type ColumnLabel = (typeof LEADERBOARD_SORT_COLUMNS)[number]["label"] | typeof GROUP_COLUMN.label | typeof DETAILS_COLUMN.label | `pass@${string}`;
+type Column = { id: string | null; label: ColumnLabel };
 type LeaderboardTableRow = BenchmarkLeaderboardRow & Partial<Pick<ModelGroupLeaderboardRow, "model_group_id" | "model_group_name">>;
 
 /** Each column's heading and the sort id the API knows it by; Details has none. */
 function leaderboardColumns(ks: readonly string[]): Column[] {
   return [
     ...LEADERBOARD_SORT_COLUMNS,
-    ...ks.map(/** Label each pass-at-k column. */ (k) => ({ id: `pass@${k}`, label: `pass@${k}` })),
-    { id: null, label: "Details" },
+    ...ks.map(/** Label each pass-at-k column. */ (k) => ({ id: `pass@${k}`, label: `pass@${k}` as const })),
+    DETAILS_COLUMN,
   ];
 }
 
@@ -197,7 +200,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
   audience?: ModelGroupAudience; offset?: number;
   sort: readonly string[]; setSort: (next: readonly string[]) => void;
 }) {
-  const { hidden, toggle } = useLeaderboardColumns();
+  const { hidden, toggle } = useLeaderboardColumns<ColumnLabel>();
   const displayedRanks = new Map<string, Set<number | null>>();
   for (const row of rows) {
     // Only ranked rows can tie: an unfinished row's mean so far holds no rank to tell apart.
@@ -210,7 +213,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
   const ks = [...new Set(rows.flatMap(/** Collect the pass-at-k columns present in these rows. */ (row) => Object.keys(row.pass_at_k)))]
     .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
   const columns = leaderboardColumns(ks);
-  if (modelGroups) columns.splice(1, 0, { id: null, label: "Group" });
+  if (modelGroups) columns.splice(1, 0, GROUP_COLUMN);
 
   return (
         <div className="space-y-2">

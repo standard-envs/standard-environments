@@ -36,7 +36,7 @@ function setupReads(fetch: ReturnType<typeof vi.fn>) { return fetch.mock.calls.f
 
 it("hides and restores a model group column with its values", /** Keep headings and cells aligned when a column is hidden. */ async () => {
   mount();
-  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  const table = await screen.findByRole("table", { name: "Ranked configurations" }) as HTMLTableElement;
   fireEvent.click(screen.getByText("Columns", { selector: "summary" }));
   expect(within(table).getByRole("columnheader", { name: "Group" })).toBeInTheDocument();
   expect(within(table).getByText("Reliable model")).toBeInTheDocument();
@@ -46,6 +46,16 @@ it("hides and restores a model group column with its values", /** Keep headings 
   expect(within(table).getByRole("columnheader", { name: "Model" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox", { name: "Group" }));
   expect(within(table).getByText("Reliable model")).toBeInTheDocument();
+  const headerCount = table.tHead!.rows[0].cells.length;
+  expect(within(table).getByRole("columnheader", { name: "Harness / version" })).toBeInTheDocument();
+  expect(within(table).getByText("codex / 1.0.0")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Harness / version" }));
+  expect(within(table).queryByRole("columnheader", { name: "Harness / version" })).not.toBeInTheDocument();
+  expect(table.tHead!.rows[0].cells).toHaveLength(headerCount - 1);
+  Array.from(table.tBodies[0].rows).forEach((row) => {
+    expect(row.cells).toHaveLength(headerCount - 1);
+    expect(within(row).queryByText("codex / 1.0.0")).not.toBeInTheDocument();
+  });
 });
 
 it("opens Model groups without a grouping in the URL once the benchmark has a saved group", /** Let saved groups choose the opening view while Standard URL state stays untouched. */ async () => {

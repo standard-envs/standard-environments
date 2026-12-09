@@ -3,10 +3,10 @@
 import { useState } from "react";
 
 /** Keep a table's visible columns for the lifetime of its mounted view. */
-export function useLeaderboardColumns() {
-  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+export function useLeaderboardColumns<Label extends string>() {
+  const [hidden, setHidden] = useState<ReadonlySet<Label>>(() => new Set());
   /** Toggle one column without changing the others. */
-  function toggle(label: string) {
+  function toggle(label: Label) {
     setHidden((previous) => {
       const next = new Set(previous);
       if (next.has(label)) next.delete(label); else next.add(label);
@@ -17,8 +17,8 @@ export function useLeaderboardColumns() {
 }
 
 /** Let a viewer show or hide each column without changing the data. */
-export function LeaderboardColumns({ labels, hidden, toggle }: {
-  labels: readonly string[]; hidden: ReadonlySet<string>; toggle: (label: string) => void;
+export function LeaderboardColumns<Label extends string>({ labels, hidden, toggle }: {
+  labels: readonly Label[]; hidden: ReadonlySet<Label>; toggle: (label: Label) => void;
 }) {
   return (
     <details className="relative ml-auto w-fit text-xs">

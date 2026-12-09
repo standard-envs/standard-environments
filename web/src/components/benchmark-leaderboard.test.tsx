@@ -249,7 +249,8 @@ describe("BenchmarkLeaderboard", () => {
     expect(within(table).getByText("0.730")).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: "Judge" }));
     expect(within(table).getByRole("columnheader", { name: "Judge" })).toBeInTheDocument();
-    expect(within(table).getByText("gpt-5.2").parentElement).toHaveAttribute("title", "codex/gpt-5.2 · high (480)");
+    expect(within(table).getByText("gpt-5.2").parentElement).toHaveAttribute("aria-label", "codex/gpt-5.2 · high (480)");
+    expect(within(table).getByText("gpt-5.2").parentElement).not.toHaveAttribute("title");
     await user.click(within(table).getByText("gpt-5.2"));
     expect(screen.getByRole("tooltip")).toHaveTextContent("codex/gpt-5.2 · high (480)");
     expect(table).not.toContainElement(screen.getByRole("tooltip"));

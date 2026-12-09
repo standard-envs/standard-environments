@@ -63,7 +63,7 @@ function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
   }, [position]);
   const full = judgesText(judges);
   return <>
-    <span className="inline-block" tabIndex={0} title={full} aria-label={full}
+    <span className="inline-block" tabIndex={0} aria-label={full}
       onFocus={(event) => setPosition(event.currentTarget.getBoundingClientRect())}
       onMouseEnter={(event) => setPosition(event.currentTarget.getBoundingClientRect())}
       onBlur={(event) => { if (!event.currentTarget.matches(":hover")) setPosition(null); }}
@@ -78,7 +78,7 @@ function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
 /** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
-  const { hidden, toggle } = useLeaderboardColumns();
+  const { hidden, toggle } = useLeaderboardColumns<(typeof COLUMNS)[number]>();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
