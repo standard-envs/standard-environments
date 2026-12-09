@@ -23,7 +23,8 @@ def _isolate_startup_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     zero_enabled: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Startup writes options and cards and schedules the source checks."""
+    """Startup writes options and cards and schedules the source checks and the
+    harness catalog."""
 
     class StopAfterSnapshot(Exception):
         """Stop startup immediately after the options persistence branch."""
@@ -40,6 +41,7 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     persist_options = AsyncMock()
     publish_cards = AsyncMock()
     publish_sources = AsyncMock()
+    publish_catalog = AsyncMock()
     start_background = Mock()
 
     def stop_after_snapshot(_settings):
@@ -59,6 +61,7 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     )
     monkeypatch.setattr(main_module, "publish_plugin_cards", publish_cards)
     monkeypatch.setattr(main_module, "publish_plugin_sources", publish_sources)
+    monkeypatch.setattr(main_module, "publish_harness_catalog", publish_catalog)
     monkeypatch.setattr(main_module, "run_beside", start_background)
     monkeypatch.setattr(main_module, "build_object_storage", stop_after_snapshot)
     monkeypatch.setattr(main_module, "start_cpu_line", Mock())
@@ -83,15 +86,20 @@ async def test_startup_stores_zero_snapshots_only_when_zero_is_enabled(
     if zero_enabled:
         persist_options.assert_awaited_once_with(sessionmaker, services)
         publish_cards.assert_awaited_once_with(sessionmaker)
-        start_background.assert_called_once()
-        bootstrap, _ = start_background.call_args.args
+        (bootstrap, _), (catalog, _) = (
+            call.args for call in start_background.call_args_list
+        )
         publish_sources.assert_not_awaited()
+        publish_catalog.assert_not_awaited()
         await bootstrap()
         publish_sources.assert_awaited_once_with(sessionmaker, services)
+        await catalog()
+        publish_catalog.assert_awaited_once_with(sessionmaker)
     else:
         persist_options.assert_not_awaited()
         publish_cards.assert_not_awaited()
         start_background.assert_not_called()
         publish_sources.assert_not_awaited()
+        publish_catalog.assert_not_awaited()
     assert app.state.sessionmaker is sessionmaker
     assert app.state.services is services
