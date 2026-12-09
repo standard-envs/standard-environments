@@ -1838,6 +1838,95 @@ describe("useVault", () => {
     expect(list.mock.calls.length).toBeGreaterThan(1);
   });
 
+  it("re-reads the servers after a refused refresh, which commits partial state", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const endpoint = (probeReason?: string): ModelEndpoint => ({
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: false,
+      anthropicDialect: false,
+      status: "connected",
+      createdAt: "2026-09-02T10:00:00Z",
+      ...(probeReason ? { probeReason } : {}),
+      models: [],
+    });
+    const list = vi
+      .spyOn(api, "fetchEndpoints")
+      .mockResolvedValueOnce([endpoint()])
+      .mockResolvedValue([endpoint("partial_commit")]);
+    vi.spyOn(api, "refreshEndpoint").mockRejectedValue(
+      new Error("the gateway did not confirm Inkling-2-Mini-GGUF; refresh again"),
+    );
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints).toHaveLength(1),
+    );
+    const readsBefore = list.mock.calls.length;
+
+    await act(async () => {
+      await expect(
+        mounted.result.current.actions["endpoints.refresh"]?.(
+          "1a2b3c4d-0000-4000-8000-000000000001",
+        ),
+      ).rejects.toThrow("did not confirm");
+    });
+
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(readsBefore));
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints?.[0]?.probeReason).toBe(
+        "partial_commit",
+      ),
+    );
+  });
+
+  it("re-reads the servers after a refused revoke, which commits partial state", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    const endpoint = (status: ModelEndpoint["status"]): ModelEndpoint => ({
+      id: "1a2b3c4d-0000-4000-8000-000000000001",
+      label: "workstation",
+      access: "relay",
+      hasUpstreamKey: false,
+      anthropicDialect: false,
+      status,
+      createdAt: "2026-09-02T10:00:00Z",
+      models: [],
+    });
+    const list = vi
+      .spyOn(api, "fetchEndpoints")
+      .mockResolvedValueOnce([endpoint("connected")])
+      .mockResolvedValue([endpoint("disconnected")]);
+    vi.spyOn(api, "revokeEndpoint").mockRejectedValue(
+      new Error("gateway refused revoke"),
+    );
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints).toHaveLength(1),
+    );
+    const readsBefore = list.mock.calls.length;
+
+    await act(async () => {
+      await expect(
+        mounted.result.current.actions["endpoints.revoke"]?.(
+          "1a2b3c4d-0000-4000-8000-000000000001",
+        ),
+      ).rejects.toThrow("gateway refused revoke");
+    });
+
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(readsBefore));
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints?.[0]?.status).toBe(
+        "disconnected",
+      ),
+    );
+  });
+
   it("re-reads the servers after a refused sampling save, which hides the model", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     const endpoint: ModelEndpoint = {

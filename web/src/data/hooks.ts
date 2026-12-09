@@ -2925,9 +2925,12 @@ export function useVault(
         return created;
       },
       "endpoints.revoke": async (endpointId: string) => {
-        const revoked = await api.revokeEndpoint(endpointId);
-        await invalidatePrivateMetadata();
-        return revoked;
+        // A 409 revoke commits partial endpoint state: re-read either way.
+        try {
+          return await api.revokeEndpoint(endpointId);
+        } finally {
+          await invalidatePrivateMetadata();
+        }
       },
       // The token in a patch is write-only, so no useMutation here either.
       "endpoints.update": async (endpointId: string, patch: EndpointPatch) => {
@@ -2935,8 +2938,12 @@ export function useVault(
         await invalidatePrivateMetadata();
       },
       "endpoints.refresh": async (endpointId: string) => {
-        await api.refreshEndpoint(endpointId);
-        await invalidatePrivateMetadata();
+        // A 409 refresh commits partial endpoint state: re-read either way.
+        try {
+          await api.refreshEndpoint(endpointId);
+        } finally {
+          await invalidatePrivateMetadata();
+        }
       },
       "endpoints.certifyJudge": async (endpointId: string, gatewayAlias: string) => {
         await api.certifyEndpointJudge(endpointId, gatewayAlias);
