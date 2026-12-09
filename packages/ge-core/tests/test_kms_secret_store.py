@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -361,3 +362,28 @@ async def test_a_corrupted_decrypt_response_is_an_error(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="CRC32C"):
         await store.get(ref)
+
+
+class _ThreadNoting(FakeKms):
+    """A KMS that notes the thread each call ran on."""
+
+    def __init__(self) -> None:
+        """Start with no calls noted."""
+        super().__init__()
+        self.threads: list[str] = []
+
+    def post(self, url: str, json: dict[str, Any], timeout: float) -> _Response:
+        """Note the calling thread, then answer as KMS does."""
+        self.threads.append(threading.current_thread().name)
+        return super().post(url, json, timeout)
+
+
+async def test_kms_calls_run_on_the_shared_storage_pool(tmp_path: Path) -> None:
+    """A build's decrypts overlap on the storage pool, not the loop's few threads."""
+    kms = _ThreadNoting()
+    store, _ = _store(tmp_path, kms)
+
+    assert await store.get(await store.put("sk-live-secret")) == "sk-live-secret"
+
+    assert len(kms.threads) == 2
+    assert all(name.startswith("storage") for name in kms.threads)

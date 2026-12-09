@@ -16,6 +16,7 @@ import google.auth
 from google.api_core.exceptions import NotFound
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
+from ge_core.storage_stream import run_blocking
 
 
 class NamedObjectMissing(FileNotFoundError):
@@ -150,7 +151,11 @@ class GcsNamedObjectStore:
     async def read(self, name: str) -> bytes:
         blob = self._bucket.blob(name)
         try:
-            return await asyncio.to_thread(blob.download_as_bytes)
+            # Review note: `GE_STORAGE__HTTP_POOL_SIZE` sizes GCS connections and the
+            # CAS adapter's call semaphore, never this shared pool, and this store had
+            # no bound under it before. Making this read honor it would add a cap,
+            # which needs a dated incident (Code rule 12).
+            return await run_blocking(blob.download_as_bytes)
         except NotFound as exc:
             raise NamedObjectMissing(name) from exc
 

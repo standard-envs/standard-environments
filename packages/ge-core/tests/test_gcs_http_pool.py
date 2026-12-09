@@ -1,6 +1,8 @@
 """GCS transports retain burst connections rather than discarding them."""
 
 import logging
+import threading
+from types import SimpleNamespace
 
 import google.auth
 import pytest
@@ -74,6 +76,10 @@ def test_configured_pool_size_reaches_storage_factories(monkeypatch, tmp_path, b
         assert adapter.poolmanager.connection_pool_kw["maxsize"] == 1000
         assert adapter.poolmanager.connection_pool_kw["block"] is False
         assert adapter.max_retries.total == 0
+        if backend == "vault":
+            kms = vault._session.get_adapter("https://cloudkms.googleapis.com/")
+            assert kms.poolmanager.connection_pool_kw["maxsize"] == 1000
+            assert kms.max_retries.total == 0
     finally:
         store._client.close()
         if backend == "vault":
@@ -97,3 +103,40 @@ def test_invalid_pool_sizes_are_rejected(size):
             credentials=AnonymousCredentials(),
             http_pool_size=size,
         )
+
+
+class _NotingBlob:
+    """One stored object whose download notes the thread it ran on."""
+
+    def __init__(self, threads: list[str]) -> None:
+        """Note into *threads*."""
+        self._threads = threads
+
+    def download_as_bytes(self) -> bytes:
+        """Note the thread, then return the object's bytes."""
+        self._threads.append(threading.current_thread().name)
+        return b"sealed"
+
+
+class _OneBlobClient:
+    """A client whose every bucket hands back that one blob."""
+
+    def __init__(self, blob: _NotingBlob) -> None:
+        """Serve *blob* for any name."""
+        self._blob = blob
+
+    def bucket(self, name: str) -> SimpleNamespace:
+        """The named bucket, holding the blob under every name."""
+        return SimpleNamespace(blob=lambda _name: self._blob)
+
+
+async def test_a_named_object_read_runs_on_the_shared_storage_pool():
+    """Vault blob reads overlap on the storage pool, not the loop's few threads."""
+    threads: list[str] = []
+    store = GcsNamedObjectStore(
+        "vault", project="p", client=_OneBlobClient(_NotingBlob(threads))
+    )
+
+    assert await store.read("secrets/abc") == b"sealed"
+
+    assert len(threads) == 1 and threads[0].startswith("storage")

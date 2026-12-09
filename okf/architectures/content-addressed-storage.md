@@ -116,7 +116,10 @@ connections per host, and each CAS adapter runs up to that many provider calls a
 once. The principal set 10,000 on 2026-10-21, replacing a 16-call bound that queued
 prompt reads. Provider calls and `stored_chunks` reads run on one process-wide
 blocking pool of 10,000 threads (`storage_stream.run_blocking`), in every process;
-threads start only as calls arrive, and adapters made per manifest share it. Local
+threads start only as calls arrive, and adapters made per manifest share it. Since
+2026-12-09 a named object's `read` (vault secrets included) and the vault's KMS calls
+run on that pool too. The KMS session keeps `GE_STORAGE__HTTP_POOL_SIZE` connections, as the
+GCS clients do. The named store's other calls still use asyncio's default executor. Local
 disk work (hashing, staging, materialisation) stays on asyncio's default executor.
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
 bound for control-plane clients; it must be positive. SDK retries, the 2-at-once

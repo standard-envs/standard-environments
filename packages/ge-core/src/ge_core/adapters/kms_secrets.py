@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.ports.secrets import SecretNotFound
+from ge_core.storage_stream import run_blocking
 
 __all__ = ["KmsSecretStore"]
 
@@ -80,7 +81,7 @@ class KmsSecretStore:
         data_key = AESGCM.generate_key(bit_length=256)
         nonce = _secrets.token_bytes(12)
         body = AESGCM(data_key).encrypt(nonce, secret.encode(), ref.encode())
-        wrapped = await asyncio.to_thread(
+        wrapped = await run_blocking(
             self._call,
             "encrypt",
             {
@@ -120,7 +121,7 @@ class KmsSecretStore:
             envelope = json.loads(await self._objects.read(_PREFIX + hexname))
         except NamedObjectMissing:
             raise SecretNotFound(ref) from None
-        opened = await asyncio.to_thread(
+        opened = await run_blocking(
             self._call,
             "decrypt",
             {

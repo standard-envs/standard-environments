@@ -109,11 +109,11 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     TaskSecretMissing,
     credential_health,
+    current_secrets,
     live_secrets,
     lock_credential_admission_scope,
     lock_secret_registry,
     orphaned_secrets,
-    read_current_secret,
     refresh_due_sign_ins,
     resolve_gateway_api_key,
     resolve_job_credentials,
@@ -381,7 +381,7 @@ from ge_core.ports.runner import (
     RunStatus,
     RuntimeState,
 )
-from ge_core.ports.secrets import EnumerableSecretStore, SecretNotFound
+from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     retryable_per_policy,
@@ -6363,18 +6363,15 @@ class JobService:
             and job.gateway_route.credential_id is not None
         ):
             credential_ids.add(job.gateway_route.credential_id)
-        secrets: list[str] = []
+        bound: list[UserCredential] = []
         for credential_id in credential_ids:
             credential = await session.get(UserCredential, credential_id)
             if credential is None or (
                 job.submitted_by is not None and credential.user_id != job.submitted_by
             ):
                 continue
-            with contextlib.suppress(SecretNotFound):
-                _, secret = await read_current_secret(
-                    session, self._services.secrets, credential
-                )
-                secrets.append(secret)
+            bound.append(credential)
+        secrets = await current_secrets(session, self._services.secrets, bound)
         if job.submitted_by is not None:
             secrets.extend(
                 await live_secrets(

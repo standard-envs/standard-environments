@@ -1,5 +1,6 @@
 """Job diagnostics remain readable without creating synthetic trials."""
 
+import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -2067,3 +2068,134 @@ async def test_credential_scrubber_masks_judge_gateway_and_plugin_route_roles(
     degraded = await job_logs.run_scrubber(session, deleted_store, job_id)
     assert degraded is not None
     assert agent_gw not in degraded(f"{agent_gw} {judge_gw}")
+
+
+def _opaque(ref: str) -> str:
+    """A value no key shape matches, so only a scrubber holding it masks it."""
+    return f"Opaque{ref.title()}7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+
+
+@pytest.mark.anyio
+async def test_a_regrade_reads_each_key_its_two_runs_share_once(monkeypatch):
+    """A regrade builds for itself and its source run; their one submitter's keys are
+    read once, and `scrubber_secrets` counts those distinct reads."""
+    from ge_api import performance
+    from ge_api.services import job_logs
+
+    secrets = {ref: _opaque(ref) for ref in ("first", "second")}
+    source_id, regrade_id = uuid4(), uuid4()
+    rows = {
+        job_id: SimpleNamespace(
+            job_id=job_id,
+            submitted_by="owner",
+            gateway_route=None,
+            log_redaction_by_pattern=True,
+            credential_for=lambda role: None,
+            source_agent_job_id=source,
+        )
+        for job_id, source in ((regrade_id, source_id), (source_id, None))
+    }
+
+    async def submitter_keys(session, store, *, user_id, include_revoked):
+        """Read the submitter's two saved keys through the store."""
+        return [await store.get("first"), await store.get("second")]
+
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(job_logs, "live_secrets", submitter_keys)
+    store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets[ref]))
+    session = SimpleNamespace(
+        get=AsyncMock(side_effect=lambda table, job_id, **_: rows[job_id]),
+        execute=_empty_execute(),
+    )
+    timings = performance.RequestTimings()
+    token = performance._timings.set(timings)
+    try:
+        built = await job_logs.build_run_scrubber_with_fingerprint(
+            session, store, regrade_id
+        )
+    finally:
+        performance._timings.reset(token)
+    assert built is not None
+    assert store.get.await_count == timings.scrubber_secrets == 2
+    masked = built[0](" ".join(secrets.values()))
+    assert not any(secret in masked for secret in secrets.values())
+
+
+@pytest.mark.anyio
+async def test_a_bound_key_is_read_once_beside_its_owners_list(monkeypatch):
+    """The run's bound key is also in its submitter's own list; one build reads it
+    once."""
+    from ge_api.services import credentials, job_logs
+
+    bound, other = (
+        SimpleNamespace(
+            credential_id=uuid4(), user_id="owner", secret_ref=ref, revoked_at=None
+        )
+        for ref in ("bound", "other")
+    )
+    secrets = {ref: _opaque(ref) for ref in ("bound", "other")}
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        submitted_by="owner",
+        gateway_route=None,
+        log_redaction_by_pattern=True,
+        credential_for=lambda role: bound.credential_id,
+    )
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        credentials, "list_credentials", AsyncMock(return_value=[bound, other])
+    )
+    store = SimpleNamespace(get=AsyncMock(side_effect=lambda ref: secrets[ref]))
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=bound), execute=_empty_execute()
+    )
+
+    scrubber, _ = await job_logs.credential_scrubber(session, store, job)
+
+    assert sorted(call.args[0] for call in store.get.await_args_list) == [
+        "bound",
+        "other",
+    ]
+    masked = scrubber(" ".join(secrets.values()))
+    assert not any(secret in masked for secret in secrets.values())
+
+
+@pytest.mark.anyio
+async def test_a_runs_gateway_keys_are_read_together():
+    """Each gateway route key's read starts before any ends."""
+    from ge_api.services import job_logs
+
+    secrets = {ref: _opaque(ref) for ref in ("route", "judge")}
+    started: list[str] = []
+    all_started = asyncio.Event()
+
+    async def together(ref: str) -> str:
+        """Answer only once both reads have started."""
+        started.append(ref)
+        if len(started) == len(secrets):
+            all_started.set()
+        await all_started.wait()
+        return secrets[ref]
+
+    job_id = uuid4()
+    job = SimpleNamespace(
+        job_id=job_id,
+        gateway_route=SimpleNamespace(
+            job_id=job_id, secret_ref="route", judge_secret_ref="judge"
+        ),
+    )
+
+    materials = await asyncio.wait_for(
+        job_logs.gateway_redaction_materials(
+            SimpleNamespace(execute=_empty_execute()),
+            SimpleNamespace(get=together),
+            job,
+        ),
+        0.5,
+    )
+
+    assert materials == [secrets["route"], secrets["judge"]]

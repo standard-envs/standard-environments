@@ -32,8 +32,8 @@ from ge_api.db.tables import (
 )
 from ge_api.performance import count_scrubber_secret, measure_stage
 from ge_api.services.credentials import (
+    current_secrets,
     live_secrets,
-    read_current_secret,
     secret_reference_attributes,
 )
 from ge_api.services.job_log_redaction import (
@@ -158,26 +158,41 @@ async def gateway_redaction_materials(
             if ref is not None:
                 refs.append(ref)
     refs.extend(await plugin_gateway_secret_refs(session, job.job_id))
+    reads = await asyncio.gather(
+        *(_vault_material(store, ref) for ref in dict.fromkeys(refs)),
+        return_exceptions=True,
+    )
     materials: list[str] = []
-    for ref in dict.fromkeys(refs):
-        materials.extend(await _vault_material(store, ref))
+    for read in reads:
+        if isinstance(read, BaseException):
+            raise read
+        materials.extend(read)
     return materials
 
 
 class _CountedSecrets:
-    """One scrubber build's secret store: each read is counted as `scrubber_secrets`."""
+    """One scrubber build's secret store: each ref is read once, counted as
+    `scrubber_secrets`, and a repeat waits on that same read."""
 
     def __init__(self, store: SecretStore) -> None:
         """Wrap the store the build reads."""
         self._store = store
+        self._reads: dict[str, asyncio.Task[str]] = {}
 
+    # Review note: a read never has two waiters that can be cancelled apart. The memo
+    # lives in one build call, whose builds run in turn with distinct refs per gather,
+    # and a caller's timeout or shield covers the whole call. Nothing retries a failed
+    # read, since a build error returns None at once and a miss leads to a new ref.
     async def get(self, ref: str) -> str:
-        """Count one vault read, then make it."""
-        count_scrubber_secret()
-        return await self._store.get(ref)
+        """Start and count *ref*'s read the first time, then wait on that one read."""
+        if ref not in self._reads:
+            count_scrubber_secret()
+            self._reads[ref] = asyncio.create_task(self._store.get(ref))
+        return await self._reads[ref]
 
-    # Review note: only `_timed_build` builds this, through `__init__`, and nothing
-    # copies or pickles it, so `_store` is always set; `_Lent` forwards the same way.
+    # Review note: only `_timed_build` and `_build_run_scrubber` build this, through
+    # `__init__`, and nothing copies or pickles it, so `_store` is always set; `_Lent`
+    # forwards the same way.
     def __getattr__(self, name: str) -> Any:
         """Pass every other store method through unchanged."""
         return getattr(self._store, name)
@@ -196,9 +211,12 @@ def _timed_build(build: _ScrubberBuild) -> _ScrubberBuild:
     async def timed(
         session: AsyncSession, store: SecretStore, job: JobSubmission
     ) -> tuple[Scrubber, str]:
-        """Run the build on a counted store inside the scrubber stage."""
+        """Run the build inside the scrubber stage on a counted store, reusing the
+        caller's store when it is already counted."""
+        if not isinstance(store, _CountedSecrets):
+            store = cast(SecretStore, _CountedSecrets(store))
         with measure_stage("scrubber_ms"):
-            return await build(session, cast(SecretStore, _CountedSecrets(store)), job)
+            return await build(session, store, job)
 
     return timed
 
@@ -224,15 +242,15 @@ async def credential_scrubber(
     ids = {
         bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
     }
+    bound: list[UserCredential] = []
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
         if credential is None or (
             job.submitted_by is not None and credential.user_id != job.submitted_by
         ):
             continue
-        with suppress(SecretNotFound):
-            _, secret = await read_current_secret(session, store, credential)
-            materials.append(secret)
+        bound.append(credential)
+    materials.extend(await current_secrets(session, store, bound))
     if job.submitted_by:
         materials.extend(
             await live_secrets(
@@ -320,6 +338,10 @@ async def _build_run_scrubber(
     ] = credential_scrubber,
 ) -> tuple[Scrubber, str] | None:
     """Build the source-joined scrubber from one loaded job row."""
+    # A regrade's two builds share one counted store, so a shared key is read once.
+    # Review note: every build passed here is a `_timed_build` (`credential_scrubber`,
+    # the default and `trial_display`'s), so these reads count inside `scrubber_ms`.
+    secrets = cast(SecretStore, _CountedSecrets(secrets))
     # A regrade serves files its source agent run wrote, that run's live keys too.
     jobs: list[JobSubmission] = [job]
     fallback: tuple[Scrubber, str] | None = None
