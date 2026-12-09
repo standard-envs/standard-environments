@@ -1614,9 +1614,8 @@ class LocalHarborRunner:
         if not prior_cleanup.complete:
             raise EvidenceCleanupIncomplete(prior_cleanup)
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # An existing retry directory may have been created under a permissive
-        # umask by an older worker. Tighten it before job.yaml, runtime links,
-        # or role-channel material can appear beneath it.
+        # Tighten retry directories from older workers before job.yaml or
+        # role-channel material can appear beneath them.
         os.chmod(job_dir, 0o700)
         self._record_failure_log_start(job_dir)
         run_id = str(uuid4())

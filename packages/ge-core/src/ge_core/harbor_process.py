@@ -30,6 +30,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -348,6 +349,7 @@ def main() -> int:
     process: subprocess.Popen[bytes] | None = None
     read_fd = -1
     write_fd = -1
+    runtime_config_dir: Path | None = None
 
     received_signal: int | None = None
     child_exit_observed = False
@@ -392,7 +394,10 @@ def main() -> int:
 
         read_fd, write_fd = os.pipe()
         args.runtime_config.unlink(missing_ok=True)
-        args.runtime_config.symlink_to(f"/dev/fd/{read_fd}")
+        # Keep the pipe link outside job trees observed by recursive native watches.
+        runtime_config_dir = Path(tempfile.mkdtemp(prefix="ge-harbor-config-"))
+        runtime_config = runtime_config_dir / args.runtime_config.name
+        runtime_config.symlink_to(f"/dev/fd/{read_fd}")
         if received_signal is not None:
             code = 128 + received_signal
         else:
@@ -403,7 +408,7 @@ def main() -> int:
                         str(args.harbor_bin),
                         "run",
                         "-c",
-                        str(args.runtime_config),
+                        str(runtime_config),
                         "--yes",
                     ]
                 else:
@@ -432,7 +437,7 @@ def main() -> int:
                         "--",
                         "run",
                         "-c",
-                        str(args.runtime_config),
+                        str(runtime_config),
                         "--yes",
                         "--plugin",
                         args.plugin,
@@ -514,6 +519,9 @@ def main() -> int:
             os.close(read_fd)
         if write_fd >= 0:
             os.close(write_fd)
+        if runtime_config_dir is not None:
+            with contextlib.suppress(FileNotFoundError):
+                shutil.rmtree(runtime_config_dir)
         args.runtime_config.unlink(missing_ok=True)
         if args.agent_channel is not None:
             args.agent_channel.unlink(missing_ok=True)
