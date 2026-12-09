@@ -872,6 +872,7 @@ export const queries = defineQueries({
         : rows.where('organizationId', args.organizationId).whereExists('organization', ownedBy(ctx.userId));
       if (args.userId !== undefined) rows = rows.where('userId', args.userId);
       if (args.feature !== undefined) rows = rows.where('feature', args.feature);
+      // Review finding (add tie-breakers before the limit) shown invalid: Zero ends every sort with the rest of the primary key.
       return rows.orderBy('launchedAt', 'desc').orderBy('subjectId', 'asc').limit(args.limit);
     }),
   },
