@@ -297,6 +297,9 @@ def build_secret_store(settings: Settings) -> EnumerableSecretStore:
             kms.mount(
                 "https://", HTTPAdapter(pool_maxsize=settings.storage.http_pool_size)
             )
+            # Review note: a KMS failure raises PermissionError or RuntimeError, never
+            # SecretNotFound, so a failed token refresh fails closed. Refreshes that
+            # overlap fetch a token twice at worst, like the vault bucket's client.
             return KmsSecretStore(
                 key=str(vault.kms_key),
                 objects=GcsNamedObjectStore(

@@ -179,6 +179,10 @@ class _CountedSecrets:
         self._store = store
         self._reads: dict[str, asyncio.Task[str]] = {}
 
+    # Review note: a read never has two waiters that can be cancelled apart, since
+    # builds run in turn and the refs in one gather are distinct. A failed read is not
+    # retried because nothing asks again: a build error returns None at once, and a
+    # miss is followed to a different ref.
     async def get(self, ref: str) -> str:
         """Start and count *ref*'s read the first time, then wait on that one read."""
         if ref not in self._reads:
@@ -186,8 +190,9 @@ class _CountedSecrets:
             self._reads[ref] = asyncio.create_task(self._store.get(ref))
         return await self._reads[ref]
 
-    # Review note: only `_timed_build` builds this, through `__init__`, and nothing
-    # copies or pickles it, so `_store` is always set; `_Lent` forwards the same way.
+    # Review note: only `_timed_build` and `_build_run_scrubber` build this, through
+    # `__init__`, and nothing copies or pickles it, so `_store` is always set; `_Lent`
+    # forwards the same way.
     def __getattr__(self, name: str) -> Any:
         """Pass every other store method through unchanged."""
         return getattr(self._store, name)
@@ -334,6 +339,8 @@ async def _build_run_scrubber(
 ) -> tuple[Scrubber, str] | None:
     """Build the source-joined scrubber from one loaded job row."""
     # A regrade's two builds share one counted store, so a shared key is read once.
+    # Review note: every build passed here is a `_timed_build` (`credential_scrubber`,
+    # the default and `trial_display`'s), so these reads count inside `scrubber_ms`.
     secrets = cast(SecretStore, _CountedSecrets(secrets))
     # A regrade serves files its source agent run wrote, that run's live keys too.
     jobs: list[JobSubmission] = [job]

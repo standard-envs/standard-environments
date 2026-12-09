@@ -2525,6 +2525,8 @@ async def current_secrets(
 ) -> list[str]:
     """Each credential's current secret, missing ones skipped. The loaded refs are read
     together, then each miss's row is read again on the session, one at a time."""
+    # Review note: `secret_ref` is unique, so a list repeats no ref, and the reads
+    # have no cap because no incident has called for one (Code rule 12).
     reads = await asyncio.gather(
         *(store.get(credential.secret_ref) for credential in credentials),
         return_exceptions=True,
