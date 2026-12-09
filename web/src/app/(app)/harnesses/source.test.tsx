@@ -1,20 +1,33 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { loads, visitFresh } from "@/test/beacons";
+import { markCases } from "@/test/mark-cases";
+import { openWithRetainedFailure } from "@/test/retained-failure";
 import { HarnessSource } from "./source";
 
-const catalog = vi.hoisted(/** Share the upstream URL with hoisted catalog mocks. */ () => ({ upstreamUrl: "javascript:alert(1)" }));
-beforeEach(/** Reset upstream metadata before each test. */ () => { catalog.upstreamUrl = "javascript:alert(1)"; });
+const catalog = vi.hoisted(/** Share the upstream URL and pending state with hoisted catalog mocks. */ () => ({
+  upstreamUrl: "javascript:alert(1)",
+  isPending: false,
+}));
+beforeEach(/** Reset upstream metadata and catalog pending state before each test. */ () => {
+  catalog.upstreamUrl = "javascript:alert(1)";
+  catalog.isPending = false;
+});
 
 vi.mock("@/lib/identity", /** Provide the authenticated source-reader identity. */ () => ({ useIdentity: /** Return the owner identity for source requests. */ () => ({ identity: { userId: "owner" } }) }));
 vi.mock("@/data/agent-catalog-hooks", /** Provide controlled catalog metadata for the source page. */ () => ({
-  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => ({ data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl,
-    family: "Coding tools", origin: "benchmark_native", description: "A retained integration description",
-    status: "blocked", blockers: ["Provider credential required"], license: "MIT",
-    upstreamRevision: "reviewed-commit", sourcePaths: ["integration/main.py"],
-    benchmarkIds: ["example benchmark"], variants: ["fast-mode"], runtimeRequirements: ["Docker required"],
-    evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md" }] } }),
+  useAgentCatalog: /** Return the source entry with its current upstream fixture. */ () => (
+    catalog.isPending
+      ? { data: undefined, isPending: true, error: null }
+      : { isPending: false, error: null, data: { items: [{ id: "test", name: "Test harness", upstreamUrl: catalog.upstreamUrl,
+          family: "Coding tools", origin: "benchmark_native", description: "A retained integration description",
+          status: "blocked", blockers: ["Provider credential required"], license: "MIT",
+          upstreamRevision: "reviewed-commit", sourcePaths: ["integration/main.py"],
+          benchmarkIds: ["example benchmark"], variants: ["fast-mode"], runtimeRequirements: ["Docker required"],
+          evidence: ["https://example.com/validation", "docs/proof.md", "javascript:alert(1)"], docsPath: "docs/harness.md" }] } }
+  ),
 }));
 afterEach(/** Restore global fetch after each test. */ () => vi.unstubAllGlobals());
 
@@ -373,3 +386,170 @@ it("preserves full file actions when the source preview is character-limited",
     );
   },
 );
+
+it("sends one page_load once the tree and selected file render, and not before", /** Verify page_load waits until both tree and selected file resolve. */ async () => {
+  let resolveTree!: (value: Response) => void;
+  let resolveFile!: (value: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(/** Hold tree and file promises until released. */ (url: string) =>
+    url.includes("/tree")
+      ? new Promise<Response>((resolve) => { resolveTree = resolve; })
+      : new Promise<Response>((resolve) => { resolveFile = resolve; }),
+  ));
+  visitFresh("/harnesses/test");
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+  expect(screen.getByText("Reading source tree…")).toBeVisible();
+  expect(loads()).toEqual([]);
+  await act(/** Resolve the source tree first while keeping file pending. */ async () => resolveTree(Response.json({
+    kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40),
+    paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original",
+  })));
+  expect(await screen.findByText("Loading file…")).toBeVisible();
+  expect(loads()).toEqual([]);
+  await act(/** Resolve the selected file preview. */ async () => resolveFile(new Response("print(42)\n")));
+  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  await waitFor(/** Confirm the page_load beacon fired for /harnesses/test. */ () =>
+    expect(loads()).toMatchObject([{ path: "/harnesses/test", view: null }]),
+  );
+});
+
+it("sends one page_load on a private version once version metadata, tree, and file settle", /** Verify private HarnessSource routes emit page_load only after metadata, tree, and file load. */ async () => {
+  let resolveVersion!: (value: Response) => void;
+  let resolveTree!: (value: Response) => void;
+  let resolveFile!: (value: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(/** Hold private version, tree, and file requests. */ (url: string) => {
+    if (url.includes("/tree")) return new Promise<Response>((resolve) => { resolveTree = resolve; });
+    if (url.includes("/file")) return new Promise<Response>((resolve) => { resolveFile = resolve; });
+    return new Promise<Response>((resolve) => { resolveVersion = resolve; });
+  }));
+  visitFresh("/harnesses/versions/private-id");
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
+  expect(loads()).toEqual([]);
+  await act(/** Resolve tree while version metadata is still pending. */ async () => {
+    resolveTree(Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["main.py"], sizes: { "main.py": 8 }, entrypoints: ["main.py"], view: "private" }));
+  });
+  expect(await screen.findByText("Loading file…")).toBeVisible();
+  expect(loads()).toEqual([]);
+  await act(/** Resolve file while version metadata remains pending. */ async () => {
+    resolveFile(new Response("print(1)\n"));
+  });
+  expect(await screen.findByText("print", { selector: "span.hljs-built_in" })).toBeVisible();
+  expect(loads()).toEqual([]);
+  await act(/** Resolve version metadata. */ async () => {
+    resolveVersion(Response.json({ version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc", name: "my-private", digest: "sha256:abc", parent: null, entrypoint: null, upstream_url: null, upstream_revision: null, created_at: "2026-10-14T12:00:00Z" }));
+  });
+  expect(await screen.findByRole("heading", { name: "my-private" })).toBeVisible();
+  await waitFor(/** Confirm the page_load beacon fired for the private version path. */ () =>
+    expect(loads()).toMatchObject([{ path: "/harnesses/versions/private-id", view: null }]),
+  );
+});
+
+/** How each row of the shared mark table puts the harness source view in its state. */
+const MARK_STATES: Record<string, () => Promise<void>> = {
+  "catalog pending": async () => {
+    catalog.isPending = true;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    expect(screen.getByText("Reading source tree…")).toBeVisible();
+  },
+  "tree pending": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Keep tree loading pending. */ () => new Promise<Response>(() => undefined)));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    expect(screen.getByText("Reading source tree…")).toBeVisible();
+  },
+  "tree read failed": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Return HTTP 404 for an unavailable original tree. */ async () =>
+      Response.json({ detail: "Original source unavailable" }, { status: 404 }),
+    ));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    await screen.findByRole("alert");
+  },
+  "file pending": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Serve tree immediately and keep file pending. */ (url: string) =>
+      url.includes("/tree")
+        ? Promise.resolve(Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original" }))
+        : new Promise<Response>(() => undefined),
+    ));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    await screen.findByText("Loading file…");
+  },
+  "file read failed": async () => {
+    renderSource("github", 422);
+    await screen.findByRole("alert");
+  },
+  "empty tree": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Serve an empty source tree. */ async () =>
+      Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths: [], sizes: {}, entrypoints: [], view: "original" }),
+    ));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    await screen.findByText("0–0 of 0 files");
+  },
+  "tree and file read": async () => {
+    renderSource("github");
+    await screen.findByText("print", { selector: "span.hljs-built_in" });
+  },
+  "tree cached with a retained failure": async () => {
+    let treeCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(/** Serve tree on first call, fail tree refresh, and keep serving file preview. */ async (url: string) => {
+      if (url.includes("/tree")) {
+        treeCalls += 1;
+        return treeCalls === 1
+          ? Response.json({ kind: "github", repository: "https://github.com/example/source", revision: "a".repeat(40), paths: ["src/main.py"], sizes: { "src/main.py": 10 }, entrypoints: ["src/main.py"], view: "original" })
+          : Response.json({ detail: "Refresh failed" }, { status: 500 });
+      }
+      return new Response("print(42)\n");
+    }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await openWithRetainedFailure({
+      ui: <QueryClientProvider client={client}><HarnessSource name="test" /></QueryClientProvider>,
+      client,
+      key: ["harness-source", "owner", "test", "original", false, ""],
+      url: "/harnesses/test",
+      loaded: () => screen.findByText("print", { selector: "span.hljs-built_in" }),
+      failed: () => screen.findByRole("alert"),
+    });
+  },
+  "external-only original source": async () => {
+    catalog.upstreamUrl = "https://huggingface.co/datasets/example/source";
+    vi.stubGlobal("fetch", vi.fn());
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="test" /></QueryClientProvider>);
+    await screen.findByText(/In-app source browsing currently supports GitHub/);
+  },
+  "private version metadata pending": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Serve tree and file while holding version metadata pending. */ (url: string) => {
+      if (url.includes("/tree")) return Promise.resolve(Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["main.py"], sizes: { "main.py": 8 }, entrypoints: ["main.py"], view: "private" }));
+      if (url.includes("/file")) return Promise.resolve(new Response("print(1)\n"));
+      return new Promise<Response>(() => undefined);
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
+    await screen.findByText("print", { selector: "span.hljs-built_in" });
+  },
+  "private version metadata failed": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Serve tree and file while failing version metadata. */ async (url: string) => {
+      if (url.includes("/tree")) return Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["main.py"], sizes: { "main.py": 8 }, entrypoints: ["main.py"], view: "private" });
+      if (url.includes("/file")) return new Response("print(1)\n");
+      return Response.json({ detail: "Version not found" }, { status: 404 });
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
+    await screen.findByRole("alert");
+  },
+  "private version tree and file read": async () => {
+    vi.stubGlobal("fetch", vi.fn(/** Serve private version metadata, tree, and file. */ async (url: string) => {
+      if (url.includes("/tree")) return Response.json({ kind: "private", repository: "Private upload", revision: "sha256:abc", paths: ["main.py"], sizes: { "main.py": 8 }, entrypoints: ["main.py"], view: "private" });
+      if (url.includes("/file")) return new Response("print(1)\n");
+      return Response.json({ version_id: "1b13b47f-d38e-4d3f-a88d-c935976449dc", name: "private", digest: "sha256:abc", parent: null, entrypoint: null, upstream_url: null, upstream_revision: null, created_at: "2026-10-14T12:00:00Z" });
+    }));
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><HarnessSource name="private-id" privateVersion /></QueryClientProvider>);
+    await screen.findByText("print", { selector: "span.hljs-built_in" });
+  },
+};
+
+it("has an arrangement for every harnesses-source row of the mark table", /** Keep test cases aligned with mark-cases.ts. */ () => {
+  expect(Object.keys(MARK_STATES).sort()).toEqual(markCases("harnesses-source").map((row) => row.state).sort());
+});
+
+it.each(markCases("harnesses-source"))("sends $marks page_load with $state", /** Assert each source state sends the expected page_load count. */ async ({ state, marks }) => {
+  visitFresh(state.startsWith("private version") ? "/harnesses/versions/private-id" : "/harnesses/test");
+  await MARK_STATES[state]!();
+  if (marks) await waitFor(/** Wait for expected page_load beacons. */ () => expect(loads()).toHaveLength(marks));
+  else expect(loads()).toEqual([]);
+});

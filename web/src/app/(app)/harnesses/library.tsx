@@ -12,6 +12,7 @@ import {
   harnessVersionsSchema,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { fetchRepoSources } from "@/data/repo-sources-client";
 
 /** Searchable upstream library and the caller's immutable local modifications. */
@@ -61,6 +62,8 @@ export function HarnessLibrary() {
     queryFn: /** Load the current page of matching private versions. */ ({ signal }) => harnessRequest(`/versions?${new URLSearchParams({ limit: "200", offset: String(offset), q: query })}`, harnessVersionsSchema, { signal }),
     enabled: mine,
   });
+  // Both Library and My harnesses keep cached rows beside a failed reread, so either tab marks once its list has data.
+  useMarkContent(queryView(mine ? versions : catalog, { keepsData: true }) === "content");
   const search = query.trim().toLowerCase();
   const items = (catalog.data?.items ?? []).filter(/** Match catalog identifiers, descriptions, and associated benchmarks. */ (item) =>
     [item.name, item.id, item.family, item.description, ...item.benchmarkIds]

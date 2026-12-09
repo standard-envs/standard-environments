@@ -16,6 +16,7 @@ import {
   type HarnessView,
 } from "@/data/harness-client";
 import { useIdentity } from "@/lib/identity";
+import { queryView, useMarkContent } from "@/lib/page-reads";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
 
@@ -96,6 +97,15 @@ export function HarnessSource({
       privateVersion ? privateHarnessUrl(name, "file", path!) : harnessFileUrl(name, view, tree.data!.revision, path!), signal,
     ),
   });
+  // An empty tree has no file to load, and a failed file preview replaces the code view even when cached.
+  const treeReady =
+    queryView(tree, { keepsData: true }) === "content" &&
+    (!path || (queryView(file) === "content" && !file.isFetching));
+  // Wait for catalog before marking public sources so external-only or future default-view rules cannot mark early.
+  const sourceReady = privateVersion
+    ? queryView(version, { keepsData: true }) === "content" && treeReady
+    : !catalog.isPending && (Boolean(external) || treeReady);
+  useMarkContent(sourceReady);
   const installedSource = tree.data?.kind === "harbor" || tree.data?.kind === "ge";
   const repository = tree.data?.repository.startsWith("https://github.com/")
     ? tree.data.repository
