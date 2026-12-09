@@ -920,7 +920,7 @@ it("clears retainedZero when Zero goes absent during provider revocation so stal
         createdAt: Date.parse("2026-12-01T00:00:00Z"),
       },
     ],
-    total: 1,
+    partial: false,
   });
 
   let resolveFreshRest!: (page: customApi.CustomBenchmarkMemberPage) => void;

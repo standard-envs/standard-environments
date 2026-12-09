@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { CustomBenchmarkDetail } from "@/app/(app)/benchmarks/custom/[id]/custom-benchmark-detail";
@@ -68,6 +68,23 @@ vi.mock("@/lib/zero-reads", /** Mock Zero custom member hooks for fallback tests
     useZeroPersonNames: /** Return mocked person names. */ () => zeroMocks.personNames(),
   };
 });
+
+const qaMocks = vi.hoisted(/** Hold an optional Task QA access answer for the catalog test. */ () => ({ access: undefined as unknown }));
+vi.mock("@/data/chat-access", /** Let one test open Task QA; the rest read the real access hook. */ async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/chat-access")>();
+  return {
+    ...actual,
+    useChatAccess: /** Return the test's access when set. */ (...args: Parameters<typeof actual.useChatAccess>) => {
+      const real = actual.useChatAccess(...args);
+      return (qaMocks.access as typeof real | undefined) ?? real;
+    },
+  };
+});
+vi.mock("@/components/task-qa", /** Render Task QA's task catalog props for assertions. */ () => ({
+  TaskQa: /** Show the catalog Task QA would start a chat from, and its error. */ ({ availableTasks, availableTasksPending, availableTasksError }: { availableTasks: { id: string }[]; availableTasksPending?: boolean; availableTasksError?: string }) => (
+    <pre data-testid="qa-catalog">{`${availableTasksPending ? "pending" : "ready"}:${availableTasks.length}${availableTasksError ? `:${availableTasksError}` : ""}`}</pre>
+  ),
+}));
 
 const BENCH_ID = "11111111-1111-4111-8111-111111111111";
 const TASK_A = "22222222-2222-4222-8222-222222222221";
@@ -197,7 +214,8 @@ beforeEach(/** Reset mocks before each custom member fallback test. */ () => {
   vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
 });
 
-afterEach(/** Unmount rendered trees after each test. */ () => {
+afterEach(/** Unmount rendered trees and drop any Task QA access override. */ () => {
+  qaMocks.access = undefined;
   cleanup();
 });
 
@@ -211,13 +229,13 @@ it("maps viewer counts and updates them when the replica changes", /** Stored fa
       { key: "user:alice", runCount: 7, gradedTrialCount: 6 },
     ],
   };
-  zeroMocks.memberList.mockReturnValue({ items: [row], total: 1 });
+  zeroMocks.memberList.mockReturnValue({ items: [row], partial: false });
   const counts = vi.spyOn(globalThis, "fetch");
   const { result, rerender } = renderHook(/** Read the complete replica list. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
     wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
   expect(result.current.data?.[0]).toMatchObject({ runCount: 7, gradedTrialCount: 6, canRun: true });
-  zeroMocks.memberList.mockReturnValue({ items: [{ ...row, viewerCounts: [{ key: "user:alice", runCount: 9, gradedTrialCount: 8 }] }], total: 1 });
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...row, viewerCounts: [{ key: "user:alice", runCount: 9, gradedTrialCount: 8 }] }], partial: false });
   rerender();
   expect(result.current.data?.[0]).toMatchObject({ runCount: 9, gradedTrialCount: 8 });
   expect(counts.mock.calls.filter(/** Count only removed endpoint calls. */ ([url]) => String(url).includes("/tasks/counts"))).toHaveLength(0);
@@ -228,7 +246,7 @@ it("falls back when a fork's viewer-specific origin is missing", /** A missing o
   zeroMocks.memberList.mockReturnValue({ items: [{
     ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent",
     forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [] },
-  }], total: 1 });
+  }], partial: false });
   const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
     items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0,
   });
@@ -244,12 +262,12 @@ it("maps the authorized fork origin and accepts an explicit null", /** Each view
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const fork = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent",
     forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 3, can_update: true } }] } };
-  zeroMocks.memberList.mockReturnValue({ items: [fork], total: 1 });
+  zeroMocks.memberList.mockReturnValue({ items: [fork], partial: false });
   const { result, rerender } = renderHook(/** Read the authorized fork fact. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
     wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
   expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "Original", forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } });
-  zeroMocks.memberList.mockReturnValue({ items: [{ ...fork, forkFacts: { ...fork.forkFacts, viewerOrigins: [{ viewerId: "alice", origin: null }] } }], total: 1 });
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...fork, forkFacts: { ...fork.forkFacts, viewerOrigins: [{ viewerId: "alice", origin: null }] } }], partial: false });
   rerender();
   expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "Original", forkOrigin: null });
 });
@@ -264,7 +282,7 @@ it("reads custom benchmark member facts from Zero and saves reorders without ext
       { ...zeroMember(1, TASK_B, "beta", "Beta Task"), runKeys: [] },
       { ...zeroMember(2, TASK_C, "gamma", "Gamma Task"), runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" } },
     ],
-    total: 3,
+    partial: false,
   });
 
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
@@ -343,7 +361,7 @@ it("fails closed on 404 from the authorized member fallback", /** An incomplete 
   );
   zeroMocks.memberList.mockReturnValue({
     items: [{ ...zeroMember(0, TASK_A, "alpha", "Stale Zero Alpha"), runReadiness: null }],
-    total: 1,
+    partial: false,
   });
 
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
@@ -359,7 +377,7 @@ it("falls back to REST members when replica readiness is incomplete", /** Missin
   });
   zeroMocks.memberList.mockReturnValue({
     items: [{ ...zeroMember(0, TASK_A, "alpha", "Zero Alpha"), runReadiness: null }],
-    total: 1,
+    partial: false,
   });
 
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
@@ -409,7 +427,7 @@ it("retains Zero-backed MemberTable and unsaved order when switching from Tasks 
   zeroMocks.memberList.mockImplementation(/** Yield undefined when disabled and rows when enabled. */ (_id?: string, enabled?: boolean) =>
     enabled === false
       ? undefined
-      : { items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")], total: 2 },
+      : { items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")], partial: false },
   );
 
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
@@ -428,11 +446,11 @@ it("keeps unsaved order while incomplete replica facts fall back to REST", /** A
     /** Hold REST fallback open to verify gating. */ () => new Promise((resolve) => { resolveRest = resolve; }),
   );
   const members = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")];
-  zeroMocks.memberList.mockReturnValue({ items: members, total: 2 });
+  zeroMocks.memberList.mockReturnValue({ items: members, partial: false });
   const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
   await waitFor(/** Wait for replica rows. */ () => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
   fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
-  zeroMocks.memberList.mockReturnValue({ items: [{ ...members[0], runReadiness: null }, members[1]], total: 2 });
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...members[0], runReadiness: null }, members[1]], partial: false });
   rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" /></QueryClientProvider>);
   await waitFor(/** Wait for the member fallback. */ () => expect(membersSpy).toHaveBeenCalledTimes(1));
   expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
@@ -451,7 +469,7 @@ it("preserves unsaved order and gates selection during a Zero disconnect fallbac
   );
   zeroMocks.memberList.mockReturnValue({
     items: [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")],
-    total: 2,
+    partial: false,
   });
 
   const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
@@ -488,7 +506,7 @@ it("refetches REST and gates selection during disconnect fallback even with fres
   );
   zeroMocks.memberList.mockReturnValue({
     items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")],
-    total: 1,
+    partial: false,
   });
 
   const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
@@ -521,7 +539,7 @@ it("keeps Zero rows and readiness gating on a failed fallback fetch even when st
   );
   zeroMocks.memberList.mockReturnValue({
     items: [zeroMember(0, TASK_A, "alpha", "Zero Alpha")],
-    total: 1,
+    partial: false,
   });
 
   const { rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />, client);
@@ -538,4 +556,127 @@ it("keeps Zero rows and readiness gating on a failed fallback fetch even when st
   expect(screen.queryByText("Stale Cached Alpha")).toBeNull();
   expect(screen.getByRole("checkbox", { name: "Select Zero Alpha" })).toBeDisabled();
   expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+});
+
+/** The task table's pager, which names the rows shown and how many there are. */
+const pager = () => within(screen.getByRole("navigation", { name: "Benchmark task pages" }));
+
+/** Render the detail page again after the mocked member list changes. */
+function rerenderDetail(rerender: (ui: React.ReactElement) => void, client: QueryClient, view: "tasks" | "qa" = "tasks") {
+  rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView={view} /></QueryClientProvider>);
+}
+
+it("shows the first member page read-only until the whole list arrives", /** Select, launch, reorder, remove, delete and Save wait for every member. */ async () => {
+  const first = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")];
+  zeroMocks.memberList.mockReturnValue({ items: first, partial: true });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Wait for the first page's rows. */ () => expect(screen.getByText("Beta Task")).toBeTruthy());
+  expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  expect(screen.queryByTestId("launch")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Move beta up" })).toBeNull();
+  expect(screen.queryByTitle("Drag beta to reorder")).toBeNull();
+  // Remove and Delete live in the row's menu.
+  expect(screen.queryByRole("button", { name: "Actions for beta" })).toBeNull();
+
+  zeroMocks.memberList.mockReturnValue({ items: [...first, zeroMember(2, TASK_C, "gamma", "Gamma Task")], partial: false });
+  rerenderDetail(rerender, client);
+  await waitFor(/** The whole list unlocks selection. */ () => expect(screen.getByRole("checkbox", { name: "Select Alpha Task" })).not.toBeDisabled());
+  expect(screen.getByRole("button", { name: "Move beta up" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Actions for beta" })).toBeTruthy();
+});
+
+it("shows no member total while the list is partial and the true total once whole", /** A first page's length is not the benchmark's size. */ async () => {
+  const first = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")];
+  zeroMocks.memberList.mockReturnValue({ items: first, partial: true });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** The pager shows the rows without a total. */ () => expect(pager().getByText("1–2")).toBeTruthy());
+  expect(pager().queryByText(/ of /)).toBeNull();
+
+  zeroMocks.memberList.mockReturnValue({ items: [...first, zeroMember(2, TASK_C, "gamma", "Gamma Task")], partial: false });
+  rerenderDetail(rerender, client);
+  await waitFor(/** The whole list shows its total. */ () => expect(pager().getByText("1–3 of 3")).toBeTruthy());
+});
+
+it("keeps the whole member list on screen while a reconnect's first page arrives", /** The table never shrinks back to the first page. */ async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(/** Hold the disconnect's REST read open. */ () => new Promise(() => {}));
+  const whole = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task"), zeroMember(2, TASK_C, "gamma", "Gamma Task")];
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Wait for the whole list. */ () => expect(screen.getByRole("checkbox", { name: "Select Gamma Task" })).not.toBeDisabled());
+
+  // The socket drops, then the reconnected view's first window lands before the rest.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client);
+  zeroMocks.memberList.mockReturnValue({ items: [whole[0]], partial: true });
+  rerenderDetail(rerender, client);
+  expect(screen.getByText("Gamma Task")).toBeTruthy();
+  expect(pager().getByText("1–3 of 3")).toBeTruthy();
+
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  rerenderDetail(rerender, client);
+  await waitFor(/** The fresh whole list unlocks selection again. */ () => expect(screen.getByRole("checkbox", { name: "Select Gamma Task" })).not.toBeDisabled());
+});
+
+it("keeps a whole REST member list on screen while a reconnect's first page arrives", /** REST's list is kept like Zero's. */ async () => {
+  const rows = [restMember(0, TASK_A, "alpha", "Alpha Task"), restMember(1, TASK_B, "beta", "Beta Task"), restMember(2, TASK_C, "gamma", "Gamma Task")];
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({ items: rows, total: 3, limit: 500, offset: 0 });
+  zeroMocks.memberList.mockReturnValue(undefined);
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Wait for the REST list. */ () => expect(pager().getByText("1–3 of 3")).toBeTruthy());
+
+  // Zero comes back, and its view's first window lands before the rest.
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  expect(screen.getByText("Gamma Task")).toBeTruthy();
+  expect(pager().getByText("1–3 of 3")).toBeTruthy();
+});
+
+it("starts no Task QA chat from a kept member list until a fresh whole list confirms it", /** Task QA waits whenever the table's selection waits. */ async () => {
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(/** Hold the disconnect's REST read open. */ () => new Promise(() => {}));
+  const whole = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task"), zeroMember(2, TASK_C, "gamma", "Gamma Task")];
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />);
+  await waitFor(/** The whole list is the catalog. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:3"));
+
+  // The socket drops: the kept list shows while REST is read, then the reconnect's first page lands.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client, "qa");
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0");
+  zeroMocks.memberList.mockReturnValue({ items: [whole[0]], partial: true });
+  rerenderDetail(rerender, client, "qa");
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0");
+
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  rerenderDetail(rerender, client, "qa");
+  await waitFor(/** The fresh whole list is the catalog again. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:3"));
+});
+
+it("shows Task QA the member read's error while a kept list waits for it", /** A failing REST read never leaves a new chat loading forever. */ async () => {
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503),
+  );
+  const whole = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")];
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />);
+  await waitFor(/** The whole list is the catalog. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:2"));
+
+  // The socket drops and the REST read that would confirm the kept list fails.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client, "qa");
+  await waitFor(/** Task QA names the failure instead of loading. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0:temporarily unavailable"));
+});
+
+it("reads run groups only once the tasks show", /** Only a later settle needs them, so the first read is the members. */ async () => {
+  zeroMocks.memberList.mockReturnValue(ZERO_PENDING);
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Wait for the loading table. */ () => expect(screen.getByText("loading…")).toBeTruthy());
+  await act(/** Flush mount effects and the reads they start. */ async () => {});
+  expect(runGroupsApi.fetchRunGroups).not.toHaveBeenCalled();
+
+  zeroMocks.memberList.mockReturnValue({ items: [zeroMember(0, TASK_A, "alpha", "Alpha Task")], partial: true });
+  rerenderDetail(rerender, client);
+  await waitFor(/** The settle watcher opens once rows show. */ () => expect(runGroupsApi.fetchRunGroups).toHaveBeenCalled());
 });

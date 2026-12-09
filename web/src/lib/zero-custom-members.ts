@@ -24,8 +24,11 @@ export type ZeroCustomMember = {
 /** One complete custom benchmark member page, with its exact total and next ordinal cursor. */
 export type ZeroCustomMemberPage = { items: ZeroCustomMember[]; total: number; next: number | null };
 
-/** The complete ordered member list of one custom benchmark, composed from keyset replica windows. */
-export type ZeroCustomMemberList = { items: ZeroCustomMember[]; total: number };
+/** The ordered member list of one custom benchmark from keyset replica windows; `partial` while only its first page is in. */
+export type ZeroCustomMemberList = { items: ZeroCustomMember[]; partial: boolean };
+
+/** The member table's default page size, not a cap: the list's first window reads one page and later windows the rest. */
+export const DEFAULT_MEMBER_PAGE_SIZE = 100;
 
 /** A keyset page request for one custom benchmark's members. */
 export type ZeroCustomMemberQuery = { benchmarkId: string; after?: number; limit: number };
@@ -110,13 +113,14 @@ export const pickCustomMemberPage = (page: ZeroCustomMemberPage): ZeroCustomMemb
 
 /** Chain keyset windows over the local replica so full-order editing makes zero REST walks. */
 export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): FileView {
-  const WINDOW = MAX_MEMBER_PAGE_SIZE;
-  const countView = zero.materialize(queries.customBenchmarks.memberCount({ benchmarkId }), { ttl: 60 }) as FileView;
+  /** The rows window *index* asks for: the table's first page, then the most one query returns. */
+  const windowSize = (index: number) => index === 0 ? DEFAULT_MEMBER_PAGE_SIZE : MAX_MEMBER_PAGE_SIZE;
   type PageSlot = { after: number | undefined; view: FileView; stop?: () => void; rows: ZeroCustomMember[] | undefined };
   const slots: PageSlot[] = [];
-  let total: number | undefined;
   let activeListener: ((value: unknown, resultType: string) => void) | null = null;
   let emitQueued = false;
+  // Only before this view's first whole list do the rows so far show; after it, shown rows stay while a window reopens.
+  let whole = false;
   /** Tear down trailing keyset windows from *start* onward. */
   const dropFrom = (start: number) => {
     for (let i = slots.length - 1; i >= start; i -= 1) {
@@ -125,17 +129,23 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
       slots.pop();
     }
   };
-  /** Emit only when the total and every chained window settle consistently. */
+  /** Publish the rows before a window still loading as the partial list, or hold until it loads. */
+  const partialOrHold = (collected: ZeroCustomMember[]) => {
+    if (!whole && collected.length > 0) activeListener?.([{ items: collected, partial: true }], "complete");
+    else activeListener?.([], "unknown");
+  };
+  /** Emit the whole list once every chained window settles consistently, and the first page before that. */
   const emit = () => {
     if (!activeListener) return;
-    if (total === undefined || slots.length === 0) { activeListener([], "unknown"); return; }
+    if (slots.length === 0) { activeListener([], "unknown"); return; }
     const collected: ZeroCustomMember[] = [];
     const seenIds = new Set<string>();
     let previousOrdinal = -Infinity;
     for (let i = 0; i < slots.length; i += 1) {
       const rows = slots[i].rows;
-      if (rows === undefined) { activeListener([], "unknown"); return; }
-      const pageItems = rows.slice(0, WINDOW);
+      if (rows === undefined) { partialOrHold(collected); return; }
+      const size = windowSize(i);
+      const pageItems = rows.slice(0, size);
       for (const item of pageItems) {
         // Review finding (same-count sibling windows across microtasks), shown invalid: ZeroContext.processChanges
         // advances #mainSources atomically and notifies all materialized views synchronously in #endTransaction()
@@ -148,21 +158,22 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
         seenIds.add(item.taskId);
         collected.push(item);
       }
-      if (rows.length > WINDOW) {
+      if (rows.length > size) {
         const nextAfter = pageItems[pageItems.length - 1]?.ordinal;
         if (nextAfter === undefined) { activeListener([], "unknown"); return; }
         if (slots[i + 1]?.after !== nextAfter) {
           dropFrom(i + 1);
-          activeListener([], "unknown");
+          partialOrHold(collected);
           openSlot(i + 1, nextAfter);
           return;
         }
       } else {
+        // A window shorter than it asked for ends the list, so no count query is needed.
         if (slots.length > i + 1) dropFrom(i + 1);
       }
     }
-    if (collected.length !== total) { activeListener([], "unknown"); return; }
-    activeListener([{ items: collected, total }], "complete");
+    whole = true;
+    activeListener([{ items: collected, partial: false }], "complete");
   };
   // Coalesce same-commit count and window updates so same-size swaps never republish removed rows.
   const scheduleEmit = /** Flush chained window state once per microtask. */ () => {
@@ -175,7 +186,8 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
   };
   /** Materialize window *index* starting after *after*. */
   const openSlot = (index: number, after: number | undefined) => {
-    const query = after === undefined ? { benchmarkId, limit: WINDOW } : { benchmarkId, after, limit: WINDOW };
+    const limit = windowSize(index);
+    const query = after === undefined ? { benchmarkId, limit } : { benchmarkId, after, limit };
     const slot: PageSlot = { after, view: zero.materialize(queries.customBenchmarks.members(query), { ttl: 60 }) as FileView, rows: undefined };
     slots[index] = slot;
     slot.stop = slot.view.addListener(/** Store this window's rows and re-check completeness. */ (value, resultType) => {
@@ -184,32 +196,26 @@ export function openCustomMemberList(zero: Zero<Schema>, benchmarkId: string): F
     });
   };
   return {
-    /** Subscribe to the total and first window, expanding on demand past 500 members. */
+    /** Subscribe to the first window, opening each later one after the window before it arrives. */
     addListener(listener) {
       activeListener = listener;
-      const stopCount = countView.addListener(/** Take the visible member total. */ (value, resultType) => {
-        total = resultType === "complete" && typeof value === "number" ? value : undefined;
-        scheduleEmit();
-      });
       openSlot(0, undefined);
-      return /** Unsubscribe the total and every open keyset window. */ () => {
+      return /** Unsubscribe every open keyset window. */ () => {
         activeListener = null;
-        stopCount();
         dropFrom(0);
       };
     },
-    /** Destroy the total view and all open keyset windows. */
+    /** Destroy all open keyset windows. */
     destroy() {
       activeListener = null;
       dropFrom(0);
-      countView.destroy();
     },
   };
 }
 
 /** Copy chained custom member list arrays into plain arrays. */
 export const pickCustomMemberList = (list: ZeroCustomMemberList): ZeroCustomMemberList => ({
-  total: list.total,
+  partial: list.partial,
   items: list.items.map(/** Detach member facts from the replica view. */ (row) => ({
     ...row, tags: [...(row.tags ?? [])], appSlugs: [...(row.appSlugs ?? [])],
     ...(row.runReadiness ? { runReadiness: { ...row.runReadiness } } : {}),

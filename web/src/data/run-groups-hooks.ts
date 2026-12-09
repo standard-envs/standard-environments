@@ -21,18 +21,19 @@ import {
   type RunGroupPage,
 } from "./run-groups-client";
 
-/** One page of a source's run groups: the replica's stored rows paged here once they arrive,
- *  else REST re-read on the viewer's own changes and on each listed group still working. */
+/** One page of a source's run groups: the replica's stored rows paged here once they arrive, else REST
+ *  re-read on the viewer's own changes and on each listed group still working; nothing while not `enabled`. */
 export function useRunGroups(
   devUserId: string,
   source: BenchmarkSource,
   page: { readonly limit: number; readonly offset: number },
+  enabled = true,
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
   const query = runGroupsQuery(devUserId, source, page);
-  const rows = useZeroRunGroupList(source, true);
+  const rows = useZeroRunGroupList(source, enabled);
   const stored = useStoredRunGroupPage(rows, page);
   // REST answers only when the replica will not: a connected one still answering is waited for.
-  const viaRest = stored === undefined && rows !== ZERO_PENDING;
+  const viaRest = enabled && stored === undefined && rows !== ZERO_PENDING;
   const groups = useQuery({ ...query, enabled: viaRest });
   const rest = viaRest ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
@@ -42,6 +43,8 @@ export function useRunGroups(
     ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
+  // A page REST filled before its gate closed is not shown while it stays closed.
+  if (!enabled) return { data: undefined, error: null };
   if (stored !== undefined) return { data: stored, error: null };
   // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
   return { data: groups.data, error: groups.error };

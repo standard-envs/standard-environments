@@ -1,0 +1,63 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:07.056116Z"
+  kind: reread
+  status: pass
+  method: "Read the custom benchmark members paragraph against openCustomMemberList, openCustomMemberPage and pickCustomMemberList in zero-custom-members.ts, useZeroCustomMemberList in zero-reads.tsx and useCustomBenchmarkMembers in custom-benchmark-members-hooks.ts. The rest of the note was not re-read."
+  details: "The member list opens no count query: a first window of 100, later windows of 500, a short window ends it; a partial first answer, never retained, and a retained whole list wins on reconnect. memberCount stays for the single-page picker."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:08.359607Z"
+  kind: reread
+  status: pass
+  method: "Read the Tasks tab paragraph against MemberTable's editable, partial and pager text, the Task QA availableTasks props in custom-benchmark-detail.tsx, and useMembersRefreshOnSettle and useRunGroups. The rest of the note was not re-read."
+  details: "The Tasks tab shows its first 100 rows before the rest, with select, launch, reorder, remove, delete and Save order off and no pager total while partial; Task QA counts it as loading; run groups wait for the rows."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:09.553011Z"
+  kind: reread
+  status: pass
+  method: "Read the stockout sentence naming useRunGroups (line 344) against useRunGroups and useReadWhenStockoutsLapse in run-groups-hooks.ts: a disabled hook lists no rows, so it subscribes to nothing and sets no re-read. The rest of the note was not re-read."
+  details: "No text change: the sentence still holds; useRunGroups now takes enabled and reads nothing while it is false."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:10.981101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page: no hits. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:10.981101Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched both for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page: no hits. Neither note was re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:12.112889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page; the one hit (benchmark-builder.md:49, search_benchmarks paging) is unrelated. None was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:12.112889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page; the one hit (benchmark-builder.md:49, search_benchmarks paging) is unrelated. None was re-read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:12.112889Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed. Searched all three for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page; the one hit (benchmark-builder.md:49, search_benchmarks paging) is unrelated. None was re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:13.363612Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/custom-benchmarks.json changed (one sentence added to its Tasks row). Searched it for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page: no hits. Not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-698-custom-members"
+  at: "2026-12-09T04:18:14.546119Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because web/src/data/run-groups-hooks.ts changed. Searched it for useZeroCustomMemberList, memberCount, customBenchmarks.members, MemberTable, useRunGroups, useMembersRefreshOnSettle, custom-benchmarks.json, Save order and first page: no hits in its text; it lists the file as a resource only. Not re-read."
