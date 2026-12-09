@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-698-runs-active-rank"
+  at: "2026-12-09T03:46:49.283158Z"
+  kind: reread
+  status: pass
+  method: "Read the run-list rows paragraph (runs.list, runs.active, byIds) against queries.ts runs.active, keyed, visibleRuns, benchmarkRuns and scopedRuns, _facts in run_list_rows.py and the run_status enum in the initial migration. The rest of the note was not re-read."
+  details: "runs.active now also asks for status_rank 1 to 2 and joins its key checks with the runs driving; the note says why, what Zero logged, and what a status added before running would do."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-698-runs-active-rank"
+  at: "2026-12-09T03:46:50.325746Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for runs.active, status_rank, in-flight, ix_run_list_rows, json_each, stat4 and flip; the one hit (campaigns.md:161, the reconcile timer) is unrelated. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-698-runs-active-rank"
+  at: "2026-12-09T03:46:50.325746Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because zero-display-sync.md changed. Searched both for runs.active, status_rank, in-flight, ix_run_list_rows, json_each, stat4 and flip; the one hit (campaigns.md:161, the reconcile timer) is unrelated. Neither note was re-read."

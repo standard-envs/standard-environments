@@ -332,10 +332,12 @@ function visibleCustomBenchmarks(rows: Query<'customBenchmarks', Schema>, ctx: S
 }
 
 type RunRows = Query<'runList', Schema>;
+/** How a run query joins its key checks: unset lets Zero's planner choose, and `{flip: false}` makes the runs drive each check. */
+type KeyJoin = {flip: boolean} | undefined;
 /** The rows holding one key, which is how a run is filtered by a value a column cannot hold. */
-const keyed = (rows: RunRows, key: string): RunRows => rows.whereExists('keys', held => held.where('key', key));
+const keyed = (rows: RunRows, key: string, join?: KeyJoin): RunRows => rows.whereExists('keys', held => held.where('key', key), join);
 /** The rows the viewer's stored keys open; a client has no keys and keeps what the server synced. */
-function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
+function visibleRuns(rows: RunRows, ctx: SyncContext, join?: KeyJoin): RunRows {
   // The handler always sets the keys (pinned in handler.test.ts), so only a client lacks them.
   // Review finding (a run read only through a per-reader live share leaves these lists) stands as decided: access follows the stored
   // keys with no per-viewer exception, `GET /runs` still answers `shared_job`, and on production no non-operator account read a run
@@ -345,7 +347,7 @@ function visibleRuns(rows: RunRows, ctx: SyncContext): RunRows {
   // waiting batches (`drain_run_asks`), drops the row of a run it cannot rewrite (`_withhold`), and REST by-id reads keep the live
   // rule.
   const keys = ctx.keys;
-  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys)) : rows;
+  return keys ? rows.whereExists('keys', held => held.where('key', 'IN', keys), join) : rows;
 }
 /** Attach only the preference parts this reader's keys open. */
 function withRunPreferences(rows: RunRows, ctx: SyncContext) {
@@ -365,19 +367,19 @@ function withRunOutcomes(rows: RunRows, ctx: SyncContext) {
 }
 /** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, held only
  *  by a published one's runs, or its organization's own key, so a scope tells no one else which runs a private benchmark's tasks have. */
-function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext): RunRows {
+function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext, join?: KeyJoin): RunRows {
   const own = `cb:${id}`, open = `cb:open:${id}`;
   // A client has no keys and keeps what the server synced under any of these keys.
-  if (!ctx.keys) return rows.whereExists('keys', held => held.where(({or, cmp}) => or(cmp('key', 'IN', [own, open]), cmp('key', 'LIKE', `cb:${MEMBER_KEY}%:${id}`))));
-  if (ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence')) return keyed(rows, own);
+  if (!ctx.keys) return rows.whereExists('keys', held => held.where(({or, cmp}) => or(cmp('key', 'IN', [own, open]), cmp('key', 'LIKE', `cb:${MEMBER_KEY}%:${id}`))), join);
+  if (ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence')) return keyed(rows, own, join);
   const organization = memberKeys(ctx.keys).map(key => `cb:${key}:${id}`);
-  return organization.length === 0 ? keyed(rows, open) : rows.whereExists('keys', held => held.where('key', 'IN', [open, ...organization]));
+  return organization.length === 0 ? keyed(rows, open, join) : rows.whereExists('keys', held => held.where('key', 'IN', [open, ...organization]), join);
 }
 /** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
-function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext): RunRows {
+function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext, join?: KeyJoin): RunRows {
   let scoped = rows;
-  if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`);
-  if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx);
+  if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`, join);
+  if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx, join);
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);
 }
@@ -590,8 +592,14 @@ export const queries = defineQueries({
     // Review (#2004), shown invalid: a bound here would be a cap, since the strip has no next page, and Code rule 12 admits none
     // without a measured or experienced incident; none is recorded, so every visible run in flight is read (`handler.test.ts`).
     active: defineQuery(runActiveArgs, ({args, ctx}) => {
-      const rows = scopedRuns(zql.runList.where('status', 'IN', ['pending', 'running']).where('purged', false), args.scope, ctx);
-      return withRunPreferences(visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx);
+      // SQLite can't size Zero's status list and the replica keeps no stat4, so only a two-ended rank range keeps it off a full scan.
+      // `statusRank` is the status's place in the Postgres `run_status` enum (`_facts`, `run_list_rows.py`): a status added before `running` hides runs.
+      const inFlight = zql.runList.where('status', 'IN', ['pending', 'running']).where('statusRank', '>=', 1).where('statusRank', '<=', 2)
+        .where('purged', false);
+      // The few runs in flight drive every key check, each an index lookup, rather than one key driving through every run it holds.
+      const join = {flip: false};
+      const rows = scopedRuns(inFlight, args.scope, ctx, join);
+      return withRunPreferences(visibleRuns(args.submittedBy ? rows.where('submittedBy', args.submittedBy) : rows, ctx, join).orderBy('submittedAt', 'desc').orderBy('jobId', 'desc'), ctx);
     }),
     // The rows a REST search named, kept live: REST already applied its filters, so only visibility narrows them.
     byIds: defineQuery(runByIdsArgs, ({args, ctx}) => withRunPreferences(visibleRuns(zql.runList.where('jobId', 'IN', args.jobIds), ctx), ctx)),
