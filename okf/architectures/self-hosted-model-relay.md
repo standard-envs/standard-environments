@@ -243,7 +243,7 @@ rows are never rewritten.
    `api_base = <target>/v1`, `api_key` = upstream token or `"none"`,
    `drop_params = true`, costs `0.0`, the owner's sampling values when set,
    `model_info` tagged with user and endpoint) through `POST /model/update`, falling back to `/model/new` only
-   when the gateway reports the model missing; delete models that
+   when the update is refused with a 400 or 404 and `GET /model/info` lists no row with that id; delete models that
    disappeared. Within one refresh, models register one at a
    time (`_GATEWAY_CONCURRENCY = 1`): each gateway write reloads that pod's whole
    router, and overlapping reloads made LiteLLM report saved models as not live.

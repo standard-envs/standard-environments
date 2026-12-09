@@ -46,8 +46,6 @@ from ge_core.scrubber import (
 from ge_core.scrubber import scrub as shape_scrub
 
 logger = logging.getLogger(__name__)
-# Seen on 1.97.0, still in the 1.100.4 source: delete -> "Model with id=<x> not
-# found in db", update -> "Authentication Error, model not found".
 #: The model_info fields a sync must land for admission to stay fresh (420).
 _PRICING_INFO_KEYS = (
     "pricing_checked_at",
@@ -71,7 +69,9 @@ def rotated_model_id(info: Mapping[str, Any]) -> str:
     return f"{info['id']}@{hashlib.sha256(stamp.encode()).hexdigest()[:12]}"
 
 
-_MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
+# Delete's refusal, unchanged from 1.97.0 to 1.109.0; an update's refusal changed
+# wording in 1.109.0, so `_update_unless_missing` asks /model/info instead.
+_MISSING_MODEL = re.compile(r"Model with id=\S+ not found in db")
 IdentityTokenProvider = Callable[[], Awaitable[str]]
 
 
@@ -475,7 +475,7 @@ class LiteLlmProxyClient:
         registration: ModelRegistration | ByokModelRegistration,
     ) -> None:
         """Upsert one deployment without a delete window (live 1.97.0: a second
-        /model/new on one id is a 500; /model/update on a missing id says so)."""
+        /model/new on one id is a 500, so an entry is created only when missing)."""
         payload = registration.payload()
         # Only a self-hosted refresh row has a live copy to fall back on; a per-job
         # BYOK route launches right after, so its saved-not-live answer stays an error.
@@ -483,17 +483,60 @@ class LiteLlmProxyClient:
         # Review (2026-10-05): for a refresh row a "saved to the database" 500 counts
         # as registered by design; the write is durable and each pod serves it after
         # its own reload interval, so the model stays visible ("dont hide models").
-        response = await self._request(
-            "POST",
-            "/model/update",
-            json=payload,
-            accept_missing_model=True,
-            accept_saved_not_live=refresh,
+        response = await self._update_unless_missing(
+            payload, accept_saved_not_live=refresh
         )
-        if self._is_missing_model_response(response):
+        if response is None:
             await self._request(
                 "POST", "/model/new", json=payload, accept_saved_not_live=refresh
             )
+
+    async def _update_unless_missing(
+        self, payload: Mapping[str, Any], *, accept_saved_not_live: bool = False
+    ) -> httpx.Response | None:
+        """`/model/update`, or None when the gateway refused it and lists no row with
+        the payload's id; the refusal's wording changes between LiteLLM releases."""
+        try:
+            return await self._request(
+                "POST",
+                "/model/update",
+                json=payload,
+                accept_saved_not_live=accept_saved_not_live,
+            )
+        except LiteLlmProxyError as refused:
+            if refused.status_code not in (400, 404):
+                raise
+            model_id = payload["model_info"]["id"]
+            try:
+                listed = await self._lists_model(model_id)
+            except LiteLlmProxyError:
+                raise refused from None
+            if listed:
+                raise
+            # Review note: a pod whose router lags its DB may not list a saved row, so
+            # this create is refused as a duplicate and the run fails as it would have;
+            # the update's own reason is logged here so that failure stays readable.
+            logger.info(
+                "gateway refused update of %s: %s; creating it",
+                model_id,
+                refused.detail,
+            )
+            return None
+
+    async def _lists_model(self, model_id: str) -> bool:
+        """Whether the gateway's `/model/info` holds a row with this id."""
+        response = await self._request("GET", "/model/info")
+        data = self._json_object(response, endpoint="/model/info").get("data")
+        if not isinstance(data, list):
+            raise LiteLlmProxyContractError(
+                "LiteLLM /model/info returned no model list"
+            )
+        return any(
+            isinstance(row, Mapping)
+            and isinstance(row.get("model_info"), Mapping)
+            and row["model_info"].get("id") == model_id
+            for row in data
+        )
 
     async def delete_model(self, alias: str) -> None:
         await self._request(
@@ -514,22 +557,19 @@ class LiteLlmProxyClient:
         if target in existing_ids:
             # An interrupted rotation already created the row: update it so
             # non-pricing metadata lands, then finish its cleanup (428 r2).
-            await self._request(
-                "POST",
-                "/model/update",
-                json={**payload, "model_info": {**info, "id": target}},
-                accept_missing_model=True,
-            )
+            # A row gone since the listing is created first, so cleanup never
+            # removes the alias's last row.
+            rotated = {**payload, "model_info": {**info, "id": target}}
+            if await self._update_unless_missing(rotated) is None:
+                await self._request("POST", "/model/new", json=rotated)
             await self._delete_others(existing_ids, keep=target)
             return "rotated"
         # The live gateway's /model/update answers 200 and keeps the old
         # model_info (prices, pricing_checked_at): apply it under the row's id
         # and, when the answer still carries the old values, rotate the row.
         requested["model_info"] = {**info, "id": existing_ids[0]}
-        response = await self._request(
-            "POST", "/model/update", json=requested, accept_missing_model=True
-        )
-        if self._is_missing_model_response(response):
+        response = await self._update_unless_missing(requested)
+        if response is None:
             await self._request("POST", "/model/new", json=payload)
             return "created"
         if self._model_info_applied(response, info):

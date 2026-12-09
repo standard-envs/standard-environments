@@ -744,10 +744,9 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
         """Record the gateway call and answer as the proxy would."""
         calls.append((request.url.path, request.read()))
         if request.url.path == "/model/update":
-            return httpx.Response(
-                404,
-                json={"error": {"message": "Authentication Error, model not found"}},
-            )
+            return httpx.Response(400, json={"error": {"message": "model not found"}})
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
         return httpx.Response(200, json={"ok": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -764,10 +763,11 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
 
     assert [path for path, _ in calls] == [
         "/model/update",
+        "/model/info",
         "/model/new",
         "/model/delete",
     ]
-    entry = json.loads(calls[1][1])
+    entry = json.loads(calls[2][1])
     assert entry["model_name"] == LOGIN_ENTRY
     assert entry["model_info"]["id"] == LOGIN_ENTRY
     assert entry["litellm_params"]["model"] == "openai/gpt-4.1-nano"
@@ -775,7 +775,7 @@ async def test_registering_a_login_model_writes_one_entry_with_its_key(
     assert entry["litellm_params"]["cache_read_input_token_cost"] == 0.00000001
     assert entry["litellm_params"]["cache_creation_input_token_cost"] == 0.00000002
     assert entry["litellm_params"]["input_cost_per_request"] == 0.01
-    assert json.loads(calls[2][1]) == {"id": LOGIN_ENTRY}
+    assert json.loads(calls[3][1]) == {"id": LOGIN_ENTRY}
 
 
 async def test_a_login_entry_that_needs_cache_markers_registers_them(
@@ -790,10 +790,9 @@ async def test_a_login_entry_that_needs_cache_markers_registers_them(
         if request.url.path == "/model/new":
             bodies.append(json.loads(request.read()))
         if request.url.path == "/model/update":
-            return httpx.Response(
-                404,
-                json={"error": {"message": "Authentication Error, model not found"}},
-            )
+            return httpx.Response(400, json={"error": {"message": "model not found"}})
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
         return httpx.Response(200, json={"ok": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -826,10 +825,9 @@ async def test_a_login_entry_carries_the_fields_its_provider_refuses(
         if request.url.path == "/model/new":
             bodies.append(json.loads(request.read()))
         if request.url.path == "/model/update":
-            return httpx.Response(
-                404,
-                json={"error": {"message": "Authentication Error, model not found"}},
-            )
+            return httpx.Response(400, json={"error": {"message": "model not found"}})
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
         return httpx.Response(200, json={"ok": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -857,10 +855,9 @@ async def test_a_login_entry_keeps_system_only_points(tmp_path: Path) -> None:
         if request.url.path == "/model/new":
             bodies.append(json.loads(request.read()))
         if request.url.path == "/model/update":
-            return httpx.Response(
-                404,
-                json={"error": {"message": "Authentication Error, model not found"}},
-            )
+            return httpx.Response(400, json={"error": {"message": "model not found"}})
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
         return httpx.Response(200, json={"ok": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:

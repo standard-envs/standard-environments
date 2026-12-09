@@ -1,0 +1,34 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-gateway-missing-route"
+  at: "2026-12-09T13:00:43.964620Z"
+  kind: reread
+  status: pass
+  method: "Read each note's upsert text (platform-gateway Management call failures, self-hosted-model-relay refresh step, relay-operations Registration bullet) against add_model, upsert_platform_model, _update_unless_missing and _lists_model in ge_core/adapters/litellm_proxy.py and LiteLLM 1.109.0's update_model; the rest of each note was not re-read."
+  details: "Registration now creates a row only when the update is refused with 400/404 and GET /model/info lists no row with that id, instead of matching the refusal's words, which changed in LiteLLM 1.109.0."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-gateway-missing-route"
+  at: "2026-12-09T13:00:43.964620Z"
+  kind: reread
+  status: pass
+  method: "Read each note's upsert text (platform-gateway Management call failures, self-hosted-model-relay refresh step, relay-operations Registration bullet) against add_model, upsert_platform_model, _update_unless_missing and _lists_model in ge_core/adapters/litellm_proxy.py and LiteLLM 1.109.0's update_model; the rest of each note was not re-read."
+  details: "Registration now creates a row only when the update is refused with 400/404 and GET /model/info lists no row with that id, instead of matching the refusal's words, which changed in LiteLLM 1.109.0."
+- note: "okf/runbooks/relay-operations.md"
+  by: "claude/fix-gateway-missing-route"
+  at: "2026-12-09T13:00:43.964620Z"
+  kind: reread
+  status: pass
+  method: "Read each note's upsert text (platform-gateway Management call failures, self-hosted-model-relay refresh step, relay-operations Registration bullet) against add_model, upsert_platform_model, _update_unless_missing and _lists_model in ge_core/adapters/litellm_proxy.py and LiteLLM 1.109.0's update_model; the rest of each note was not re-read."
+  details: "Registration now creates a row only when the update is refused with 400/404 and GET /model/info lists no row with that id, instead of matching the refusal's words, which changed in LiteLLM 1.109.0."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/fix-gateway-missing-route"
+  at: "2026-12-09T13:00:45.033831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: grep for model not found, model/update, model/new and missing found only the line listing the endpoints store_model_in_db enables, which this change does not alter; the note was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/fix-gateway-missing-route"
+  at: "2026-12-09T13:15:50.761786Z"
+  kind: reread
+  status: pass
+  method: "Read the Management call failures upsert paragraph against upsert_platform_model's interrupted-rotation branch in ge_core/adapters/litellm_proxy.py; the rest of the note was not re-read."
+  details: "An interrupted rotation whose new row is gone now creates that row before deleting the alias's other rows, so a failed create leaves the old row serving."
