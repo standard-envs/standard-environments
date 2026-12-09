@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-641-through-users-beside-direct"
+  at: "2026-12-09T05:02:32.183414Z"
+  kind: reread
+  status: pass
+  method: "Read only the map-selection steps 1 to 6 against select, _through_users, _through_routes, _aimed_at, _through_package, _importers, linked and _nearest in scripts/surface_map.py; test_a_test_aimed_at_a_user_of_a_changed_name_runs_beside_the_files_own_test fails on main and passes after (cli/tests/test_surface_map.py, 108 passed). The figures come from replaying pick() with main's surface_map.py on merge^..merge for the last 60 first-parent merges (7c0ce1ed7..35f4ad5f2). The rest of the note was not re-read."
+  details: "Step 4: tests aimed at an importer using a changed name now run beside steps 1 to 3 instead of only when they find nothing; linked and nearest moved to step 5, the #2537 importer rule to step 6."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/sta-641-through-users-beside-direct"
+  at: "2026-12-09T05:02:34.305224Z"
+  kind: reread
+  status: pass
+  method: "Read only the map-selection sentences of the pre-push paragraph against select and _through_users in scripts/surface_map.py; the rest of the note was not re-read."
+  details: "The selection summary now says the tests aimed at an importer using a changed name run even when the file has tests of its own."

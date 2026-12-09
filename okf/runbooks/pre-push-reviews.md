@@ -337,11 +337,17 @@ behaviour changed adds:
    tests link to unless the test is named after it. A test that only imports the file must
    also mention a changed name.
 3. For a package initializer, tests importing anything from that package.
-4. Only if those find nothing: tests aimed at a file importing it that uses a changed
-   name, then any test linking to it, then the nearest importer with tests, one hop
-   at a time, stopping at the first hop that has any. A nested `conftest.py` importing
-   the file runs its folder; a test root's own conftest does not run the root.
-5. Beside whatever the steps above chose (#2537): each test whose own import resolves
+4. Tests aimed at a file importing it that uses a changed name (STA-641). Before
+   2026-12-09 these ran only when steps 1 to 3 found nothing, so a file with a test of
+   its own skipped them: #3637 changed a function in `attempt_outcome.py` and merged a
+   red test aimed at `cli_run_import.py`, which calls it. Replayed over the 60 merges to
+   2026-12-08, the 18 that changed Python sources chose 2,275 test files from the map
+   instead of 1,770 (+28.5%), and a median push 63.5 instead of 50.
+5. Only if those find nothing: any test linking to the file, then the nearest importer
+   with tests, one hop at a time, stopping at the first hop that has any. A nested
+   `conftest.py` importing the file runs its folder; a test root's own conftest does
+   not run the root.
+6. Beside whatever the steps above chose (#2537): each test whose own import resolves
    to the file, not one a helper reaches, and that mentions a changed name, whatever its
    three rarest links are. A whole-file change, with no base or a moved file, includes
    direct importers even without changed names. A dotted name shared by two files resolves to only one;

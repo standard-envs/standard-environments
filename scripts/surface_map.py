@@ -1101,14 +1101,13 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
             else {}
         )
         if change.behaves_differently:
-            direct = {
-                **_through_routes(current, change),
-                **_aimed_at(current, aimed, change.path, change.names),
-                **_through_package(current, change.path),
-            }
             found = (
-                direct
-                or _through_users(current, aimed, change)
+                {
+                    **_through_users(current, aimed, change),
+                    **_through_routes(current, change),
+                    **_aimed_at(current, aimed, change.path, change.names),
+                    **_through_package(current, change.path),
+                }
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
