@@ -18,6 +18,7 @@ from ge_api.services.user_cli_models import (
     ListingClaim,
     ListingGroup,
     _after_key_removed,
+    _after_listing,
     _checked,
     _entry,
     _grouped,
@@ -443,6 +444,32 @@ def test_removing_a_key_keeps_the_other_keys_an_older_writer_added():
         "claimed_until": None,
         "attempts": 0,
     }
+
+
+def test_a_listing_leaves_a_request_queued_for_another_release():
+    """A listing answers only a request at its own release, where it is then done."""
+    group = ListingGroup("u1", "codex", SUB)
+    request = _request()
+    assert _after_listing(request, group, "0.2.0", []) == request
+    assert _after_listing(request, group, VERSION, []) is None
+
+
+@pytest.mark.parametrize(
+    ("asked", "live", "left"),
+    [
+        ((B,), [], [str(B)]),
+        ((), [str(B)], []),
+        ((A, B), [], [str(B)]),
+        ((), [str(A), str(B)], [str(B)]),
+    ],
+)
+def test_a_key_listing_drops_only_its_own_key_from_a_kind_wide_request(
+    asked, live, left
+):
+    """A key the request does not ask stays out of it, whether it was named or live."""
+    group = ListingGroup("u1", "openai", KEY, sign_in=A)
+    request = _request(KEY, asked=asked)
+    assert _after_listing(request, group, VERSION, live) == {**request, "asked": left}
 
 
 CLAIM = ListingClaim(

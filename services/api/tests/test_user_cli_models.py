@@ -128,6 +128,23 @@ def test_anthropic_listing_groups_follow_harness_lock_order() -> None:
     assert [row.harness or row.id for row in rows] == ["anthropic", "claude-code"]
 
 
+@pytest.mark.parametrize(
+    ("provider", "kind", "harnesses"),
+    [
+        (CredentialProvider.OPENAI, SUB, ["codex"]),
+        (CredentialProvider.OPENAI, KEY, ["codex", "openai"]),
+        (CredentialProvider.XAI, KEY, []),
+        (CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, []),
+    ],
+)
+def test_a_sign_in_joins_only_the_listing_rows_that_take_its_kind(
+    provider: CredentialProvider, kind: CredentialKind, harnesses: list[str]
+) -> None:
+    """A subscription is not in the direct API row; a kind no row takes is in none."""
+    rows = listing_groups(provider, kind)
+    assert [row.harness or row.id for row in rows] == harnesses
+
+
 def _group(
     kind: CredentialKind = SUB,
     sign_in: UUID | None = None,
