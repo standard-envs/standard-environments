@@ -66,6 +66,9 @@ def published(connection: sa.Connection, publication: str) -> dict[str, list[str
     return {table: sorted(columns) for table, columns in rows}
 
 
+# Review (OpenCodeReview #3782): no atttypmod. Zero 1.12's change-source.js compares
+# typeOID, notNull and pos (lines 1020, 1031), so varchar(10) -> varchar(20) keeps the
+# copy, and moving the generation for it would force a needless full copy.
 #: Each published column with what Zero 1.12 compares to keep its copy
 #: (`getTableDifference`): table oid, attnum, type, NOT NULL and primary-key place.
 REPLICA_COLUMNS = sa.text(
