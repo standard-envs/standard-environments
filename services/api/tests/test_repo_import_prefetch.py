@@ -8,11 +8,8 @@ from uuid import UUID
 
 import httpx
 import pytest
-import sqlalchemy as sa
 from custom_benchmarks_unit_support import Result, Scalars
-from selected_reads_support import passes
-from sqlalchemy.sql import operators
-from sqlalchemy.sql.elements import BooleanClauseList
+from selected_reads_support import selected_rows
 
 from ge_api.db.tables import (
     RepoBenchmark,
@@ -46,6 +43,7 @@ from ge_core.repo_tasks import POINTER_SUFFIX, StorePointer
 IMPORT_ID = UUID("00000000-0000-4000-8000-0000000000a1")
 OTHER_IMPORT = UUID("00000000-0000-4000-8000-0000000000a2")
 UNNAMED_IMPORT = UUID("00000000-0000-4000-8000-0000000000a3")
+STOPPED_IMPORT = UUID("00000000-0000-4000-8000-0000000000a4")
 SOURCE_ID = UUID("00000000-0000-4000-8000-0000000000b1")
 OTHER_SOURCE = UUID("00000000-0000-4000-8000-0000000000b2")
 TASK_ID = UUID("00000000-0000-4000-8000-0000000000c1")
@@ -114,71 +112,24 @@ def _report(path: str, root: str) -> ManifestReport:
     )
 
 
-def _conditions(statement: Any) -> list[Any]:
-    """The AND-ed filters of *statement*, or its one filter."""
-    where = statement.whereclause
-    if isinstance(where, BooleanClauseList) and where.operator is operators.and_:
-        return list(where.clauses)
-    return [where]
-
-
-def _passes(row: Any, statement: Any) -> bool:
-    """Whether *row* passes *statement*, each condition through `passes`."""
-    return all(
-        passes(row, sa.select(type(row)).where(condition))
-        for condition in _conditions(statement)
-    )
-
-
-def _joined_on_import(statement: Any) -> None:
-    """Fail unless *statement* joins a folder to its import on import_id."""
-    froms = statement.get_final_froms()
-    onclause = getattr(froms[0], "onclause", None) if len(froms) == 1 else None
-    assert onclause is not None and onclause.compare(
-        RepoImport.import_id == RepoImportTask.import_id
-    )
-
-
-def _keeps(pair: tuple[RepoImportTask, RepoImport], statement: Any) -> bool:
-    """Whether *pair* passes the join: each condition on the table that owns it."""
-    for condition in _conditions(statement):
-        entity = condition.left._annotations["parentmapper"].class_
-        if entity is RepoImportTask:
-            row = pair[0]
-        else:
-            assert entity is RepoImport
-            row = pair[1]
-        if not passes(row, sa.select(entity).where(condition)):
-            return False
-    return True
-
-
 class Folders:
-    """`pending_paths` answered by the rows its statement keeps, plus stored gets."""
+    """`pending_paths` answered by the rows its statement selects, plus stored gets."""
 
     def __init__(
         self,
-        pairs: list[tuple[RepoImportTask, RepoImport]],
+        rows: list[RepoImportTask | RepoImport],
         found: dict[tuple[type, Any], Any] | None = None,
     ) -> None:
-        """Hold *pairs* for the pending-path read and *found* for get."""
-        self.pairs = pairs
+        """Hold *rows* for the pending-path read and *found* for get."""
+        self.rows = rows
         self.found = found or {}
         self.calls: list[Any] = []
         self.log: list[str] = []
 
     async def scalars(self, statement: Any) -> Scalars:
-        """Paths the statement keeps, in its path order, at its limit."""
+        """The paths the statement selects."""
         self.calls.append(statement)
-        _joined_on_import(statement)
-        kept = [pair for pair in self.pairs if _keeps(pair, statement)]
-        clauses = statement._order_by_clauses
-        if len(clauses) == 1 and getattr(clauses[0], "key", None) == "path":
-            kept.sort(key=lambda pair: pair[0].path)
-        cap = statement._limit_clause
-        if cap is not None and cap.value is not None:
-            kept = kept[: cap.value]
-        return Scalars(task.path for task, _imported in kept)
+        return Scalars(path for (path,) in selected_rows(statement, self.rows))
 
     async def get(self, model: type, key: Any, **options: Any) -> Any:
         """The stored row, recording the lock options."""
@@ -224,25 +175,17 @@ class Legacy:
     ) -> None:
         """Hold the rows `resolve_legacy` and `name_import` read."""
         self.imports = imports
-        self.tasks = tasks
         self.links = links
+        self.rows = [*imports, *tasks, *links]
         self.log: list[str] = []
 
     async def scalars(self, statement: Any) -> Scalars:
-        """The imports, the paths, or the links the statement keeps."""
-        selected = statement.column_descriptions[0]
-        if selected["entity"] is RepoImport:
-            rows = [row for row in self.imports if _passes(row, statement)]
-        elif selected["entity"] is RepoImportTask:
-            rows = [row.path for row in self.tasks if _passes(row, statement)]
-        else:
-            rows = [row for row in self.links if _passes(row, statement)]
-        return Scalars(rows)
+        """The imports, the paths, or the links the statement selects."""
+        return Scalars(value for (value,) in selected_rows(statement, self.rows))
 
     async def scalar(self, statement: Any) -> Any:
-        """The benchmark id of a link the statement keeps, or None."""
-        held = [row for row in self.links if _passes(row, statement)]
-        return held[0].benchmark_id if held else None
+        """The benchmark id of a link the statement selects, or None."""
+        return next(iter(await self.scalars(statement)), None)
 
     async def get(self, model: type, key: Any, **_options: Any) -> Any:
         """The import *key* names."""
@@ -289,17 +232,19 @@ def _http(status: int) -> httpx.HTTPStatusError:
     return httpx.HTTPStatusError("github", request=request, response=response)
 
 
-def _page() -> list[tuple[RepoImportTask, RepoImport]]:
-    """The running import's three pending folders, plus the decoys a page must drop."""
-    running = _import(IMPORT_ID)
+def _page() -> list[RepoImportTask | RepoImport]:
+    """The running import's pending folders, plus the decoys a page must drop."""
     return [
-        (_task(IMPORT_ID, "evals/z"), running),
-        (_task(IMPORT_ID, "evals/n"), running),
-        (_task(IMPORT_ID, "evals/p"), running),
-        (_task(OTHER_IMPORT, "evals/q"), _import(OTHER_IMPORT)),
-        (_task(IMPORT_ID, "evals/r"), _import(IMPORT_ID, state="done")),
-        (_task(IMPORT_ID, "evals/a"), running),
-        (_task(IMPORT_ID, "evals/s", state="done"), running),
+        _import(IMPORT_ID),
+        _import(OTHER_IMPORT),
+        _import(STOPPED_IMPORT, state="done"),
+        _task(IMPORT_ID, "evals/z"),
+        _task(IMPORT_ID, "evals/n"),
+        _task(IMPORT_ID, "evals/p"),
+        _task(OTHER_IMPORT, "evals/q"),
+        _task(STOPPED_IMPORT, "evals/r"),
+        _task(IMPORT_ID, "evals/a"),
+        _task(IMPORT_ID, "evals/s", state="done"),
     ]
 
 
@@ -315,6 +260,7 @@ async def test_pending_paths_drops_another_import_a_stopped_one_and_the_cursor()
 
     assert found == ["evals/n", "evals/p"]
     assert session.calls[0]._limit_clause.value == 2
+    assert await pending_paths(session, STOPPED_IMPORT) == []
 
 
 @pytest.mark.asyncio
@@ -325,15 +271,6 @@ async def test_pending_paths_without_a_cursor_returns_every_pending_folder() -> 
     found = await pending_paths(session, IMPORT_ID)
 
     assert found == ["evals/a", "evals/n", "evals/p", "evals/z"]
-
-
-def test_keeps_rejects_a_condition_on_another_table() -> None:
-    """A filter on a third table fails instead of being read on the import row."""
-    statement = sa.select(RepoImportTask.path).where(RepoSource.source_id == SOURCE_ID)
-    pair = (_task(IMPORT_ID, "evals/n"), _import(IMPORT_ID))
-
-    with pytest.raises(AssertionError):
-        _keeps(pair, statement)
 
 
 @pytest.mark.asyncio
@@ -353,7 +290,7 @@ async def test_prefetch_raises_a_retryable_tree_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A 500 from the tree read is raised after the commit, and nothing is copied."""
-    session = Folders([(_task(IMPORT_ID, "evals/n"), _import(IMPORT_ID))])
+    session = Folders([_task(IMPORT_ID, "evals/n"), _import(IMPORT_ID)])
     session.found = {
         (RepoImport, IMPORT_ID): _import(IMPORT_ID),
         (RepoSource, SOURCE_ID): _source(),
@@ -388,7 +325,7 @@ async def test_prefetch_returns_when_the_tree_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """A refused owner, a lost installation, a 404 or a bad tree copies nothing."""
-    session = Folders([(_task(IMPORT_ID, "evals/n"), _import(IMPORT_ID))])
+    session = Folders([_task(IMPORT_ID, "evals/n"), _import(IMPORT_ID)])
     session.found = {
         (RepoImport, IMPORT_ID): _import(IMPORT_ID),
         (RepoSource, SOURCE_ID): _source(),
@@ -424,9 +361,10 @@ async def test_prefetch_copies_each_missing_blob_once(
     running = _import(IMPORT_ID)
     session = Folders(
         [
-            (_task(IMPORT_ID, "evals/ok"), running),
-            (_task(IMPORT_ID, "evals/skip"), running),
-            (_task(IMPORT_ID, "evals/task"), running),
+            running,
+            _task(IMPORT_ID, "evals/ok"),
+            _task(IMPORT_ID, "evals/skip"),
+            _task(IMPORT_ID, "evals/task"),
         ],
         {
             (RepoImport, IMPORT_ID): running,
