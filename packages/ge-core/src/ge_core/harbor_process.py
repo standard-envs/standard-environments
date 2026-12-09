@@ -299,6 +299,26 @@ def main() -> int:
     """Launch Harbor from the channels, supervise it, and record its exit code."""
     import tempfile
 
+    process: subprocess.Popen[bytes] | None = None
+    tail: subprocess.Popen[bytes] | None = None
+    received_signal: int | None = None
+
+    def forward_signal(signum: int, _frame: object) -> None:
+        """Record the first signal; forward every signal to Harbor and the tail."""
+        nonlocal received_signal
+        if received_signal is None:
+            received_signal = signum
+        if process is not None:
+            _signal_process_group(process, signum)
+        if tail is not None:
+            _signal_process_group(tail, signum)
+
+    for forwarded in _FORWARDED_SIGNALS:
+        signal.signal(forwarded, forward_signal)
+    # Deliver a cancel the launcher held (`hold_forwarded_signals`) to the handler
+    # before argparse, the launch-intent claim or any other I/O.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, _FORWARDED_SIGNALS)
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--harbor-bin", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
@@ -359,32 +379,15 @@ def main() -> int:
             ),
         )
 
-    process: subprocess.Popen[bytes] | None = None
     read_fd = -1
     write_fd = -1
     runtime_config_dir: Path | None = None
 
-    received_signal: int | None = None
     child_exit_observed = False
     launch_failure_type: str | None = None
     config: dict[str, Any] = {}
     checks: Any = None
     agent_env = RoleCredentialChannel()
-    tail: subprocess.Popen[bytes] | None = None
-
-    def forward_signal(signum: int, _frame: object) -> None:
-        nonlocal received_signal
-        if received_signal is None:
-            received_signal = signum
-        if process is not None:
-            _signal_process_group(process, signum)
-        if tail is not None:
-            _signal_process_group(tail, signum)
-
-    for forwarded in _FORWARDED_SIGNALS:
-        signal.signal(forwarded, forward_signal)
-    # Deliver a cancel the launcher held (`hold_forwarded_signals`) to the handler.
-    signal.pthread_sigmask(signal.SIG_UNBLOCK, _FORWARDED_SIGNALS)
 
     try:
         config = yaml.safe_load(args.config.read_text())

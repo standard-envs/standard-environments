@@ -1109,6 +1109,7 @@ async def test_failed_handle_handoff_waits_for_supervisor_descendant_cleanup(
             interrupted = True
 
         signal.signal(signal.SIGTERM, remember_signal)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])
         child = subprocess.Popen(
             [{sys.executable!r}, "-c", {stubborn_child!r}],
             start_new_session=True,
@@ -5247,9 +5248,14 @@ async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
     def hold_supervisor(
         command: list[str], *args: object, **kwargs: object
     ) -> subprocess.Popen[bytes]:
-        return real_popen(
-            [sys.executable, "-c", "import time; time.sleep(30)"], *args, **kwargs
+        """Start a stand-in that unblocks TERM as the real supervisor does, but has no
+        handler, so cancel's TERM kills it before any receipt."""
+        stand_in = (
+            "import signal, time\n"
+            "signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])\n"
+            "time.sleep(30)\n"
         )
+        return real_popen([sys.executable, "-c", stand_in], *args, **kwargs)
 
     monkeypatch.setattr(
         "ge_core.adapters.local_runner.subprocess.Popen", hold_supervisor
