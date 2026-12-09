@@ -57,6 +57,10 @@ class _Judge(_EvaluatorCompiler):
         """The value a label names."""
         return self.process(clause.element)
 
+    def visit_tuple(self, clause: Any) -> Any:
+        """Refused: one NULL column would leave the whole tuple unknown, unlike SQL."""
+        raise UnevaluatableError(f"cannot judge {clause}")
+
     def visit_function(self, clause: Any) -> Any:
         """`now()` by the test's clock, and `lower()`."""
         if clause.name == "now" and self.now is not None:

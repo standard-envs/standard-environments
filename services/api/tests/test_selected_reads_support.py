@@ -332,6 +332,9 @@ def test_rows_come_in_the_statements_order_and_window(
         sa.select(DocRevision).where(
             sa.exists().where(DocPage.revision_id == DocRevision.id)
         ),
+        sa.select(DocRevision).where(
+            sa.tuple_(DocRevision.parent_id, DocRevision.position).not_in([(GUIDE, 99)])
+        ),
         sa.select(sa.func.count(DocRevision.parent_id)),
         sa.select(sa.func.max(DocRevision.position)),
         sa.select(DRAFTS.subquery().c.slug),
@@ -351,6 +354,7 @@ def test_rows_come_in_the_statements_order_and_window(
         "having",
         "unknown function",
         "exists",
+        "tuple comparison",
         "count of a column",
         "another aggregate",
         "subquery column",
