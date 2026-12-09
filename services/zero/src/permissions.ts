@@ -2,14 +2,14 @@ import postgres from 'postgres';
 import {HELD_DEADLINE_MS, type PermissionsReader} from './handler.ts';
 import {RUN_WINDOW, type RunCountReader} from './queries.ts';
 
-/** The reader's database client: the server ends a read at the request's own deadline (`statement_timeout`),
- *  so a read the request stopped waiting for gives its connection back. */
+/** The reader's database client: the server ends a read at the request's deadline (`statement_timeout`), so a read the request
+ *  stopped waiting for frees its connection. The server plans each read with its values, because a reused generic plan took 8 s (2026-12-09). */
 export function readerClient(url: string, deadlineMs = HELD_DEADLINE_MS): postgres.Sql {
   // Review finding (a refused request's read can wait unsent in the client's queue and run later) leaves this as it is:
   // postgres 3.4.7 sends a read on an idle connection, else opens a closed one, else pipelines it on a busy one, and this timeout ends
   // it once sent. A read waits unsent only while its connection opens or every connection is full, the late read is one primary-key
   // select nobody takes, and a `cancel()` of a sent read names the backend, not the statement, so it could end another request's read.
-  return postgres(url, {connection: {statement_timeout: deadlineMs}});
+  return postgres(url, {connection: {statement_timeout: deadlineMs, plan_cache_mode: 'force_custom_plan'}});
 }
 
 /** Read each list, role and email by primary key from the upstream database, where the API's triggers keep the list current. */

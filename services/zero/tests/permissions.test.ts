@@ -22,6 +22,13 @@ test('the reader client bounds every read with the server-side statement timeout
   assert.equal(defaultDeadline.options.connection.statement_timeout, HELD_DEADLINE_MS);
 });
 
+test('the reader client has the server plan every read with its own values, never a cached generic plan', /** Read the
+ *  client's parsed options, which open no connection. */ async t => {
+  const reader = readerClient('postgresql://ge:ge@localhost:5432/ge_test_reader');
+  t.after(/** Close the client. */ () => reader.end({timeout: 1}));
+  assert.equal(reader.options.connection.plan_cache_mode, 'force_custom_plan');
+});
+
 // Review finding (no real-schema test of deactivation) shown invalid: Tests rules 5 and 9 bar a database
 // here (STA-107, STA-445). handler.test.ts refuses an account whose stored list is empty; the trigger that
 // empties it on deactivation is schema code no database-free test reaches.
