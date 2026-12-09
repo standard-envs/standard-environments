@@ -1432,7 +1432,7 @@ overrides before evidence overrides before the signed-in baseline and selects on
 runnable members, including off-page rows. The table shows its first page (100 rows) as soon as
 Zero's first window arrives, before the rest of the list. While the list is partial, selection, launch, reorder,
 remove, delete and Save order are all off, and the pager names the rows shown with no total
-("1–100"). The Task QA start picker counts the list as still loading. Once the whole list is in, all of
+("1–100"). The Task QA start picker counts the list as still loading whenever selection waits (while partial, and while a kept whole list awaits a fresh read), and shows that read's error if it fails. Once the whole list is in, all of
 these come back and the pager shows the true total. A reconnect keeps the whole list on screen, so the table never shrinks back
 to its first page. On the Tasks tab, `useMembersRefreshOnSettle` reads run groups only once member rows show. An unavailable, revoked or incomplete
 replica falls back to `GET /custom-benchmarks/{id}/tasks`; the revocation gate masks

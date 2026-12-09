@@ -571,10 +571,11 @@ function CustomBenchmarkDetailView({
                 <TaskQa
                   inline
                   benchmarkId={benchmarkId}
-                  // A first page is not the benchmark's task set, so a new chat waits for the whole list.
-                  availableTasks={(members.partial ? [] : members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
-                  availableTasksPending={(!members.data && members.isPending) || members.partial}
-                  availableTasksError={!members.data ? members.error?.message : undefined}
+                  // A first page or a kept list not yet confirmed is not the benchmark's task set, so a new chat
+                  // waits whenever the table's selection does.
+                  availableTasks={(members.restFallbackPending ? [] : members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
+                  availableTasksPending={(!members.data && members.isPending) || members.restFallbackPending}
+                  availableTasksError={!members.data || members.restFallbackPending ? members.error?.message : undefined}
                   onRetryAvailableTasks={() => void members.refetch()}
                   issueId={issue}
                   onIssueLeft={() => {

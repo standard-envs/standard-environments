@@ -69,6 +69,23 @@ vi.mock("@/lib/zero-reads", /** Mock Zero custom member hooks for fallback tests
   };
 });
 
+const qaMocks = vi.hoisted(/** Hold an optional Task QA access answer for the catalog test. */ () => ({ access: undefined as unknown }));
+vi.mock("@/data/chat-access", /** Let one test open Task QA; the rest read the real access hook. */ async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/data/chat-access")>();
+  return {
+    ...actual,
+    useChatAccess: /** Return the test's access when set. */ (...args: Parameters<typeof actual.useChatAccess>) => {
+      const real = actual.useChatAccess(...args);
+      return (qaMocks.access as typeof real | undefined) ?? real;
+    },
+  };
+});
+vi.mock("@/components/task-qa", /** Render Task QA's task catalog props for assertions. */ () => ({
+  TaskQa: /** Show the catalog Task QA would start a chat from, and its error. */ ({ availableTasks, availableTasksPending, availableTasksError }: { availableTasks: { id: string }[]; availableTasksPending?: boolean; availableTasksError?: string }) => (
+    <pre data-testid="qa-catalog">{`${availableTasksPending ? "pending" : "ready"}:${availableTasks.length}${availableTasksError ? `:${availableTasksError}` : ""}`}</pre>
+  ),
+}));
+
 const BENCH_ID = "11111111-1111-4111-8111-111111111111";
 const TASK_A = "22222222-2222-4222-8222-222222222221";
 const TASK_B = "22222222-2222-4222-8222-222222222222";
@@ -197,7 +214,8 @@ beforeEach(/** Reset mocks before each custom member fallback test. */ () => {
   vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
 });
 
-afterEach(/** Unmount rendered trees after each test. */ () => {
+afterEach(/** Unmount rendered trees and drop any Task QA access override. */ () => {
+  qaMocks.access = undefined;
   cleanup();
 });
 
@@ -544,8 +562,8 @@ it("keeps Zero rows and readiness gating on a failed fallback fetch even when st
 const pager = () => within(screen.getByRole("navigation", { name: "Benchmark task pages" }));
 
 /** Render the detail page again after the mocked member list changes. */
-function rerenderDetail(rerender: (ui: React.ReactElement) => void, client: QueryClient) {
-  rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" /></QueryClientProvider>);
+function rerenderDetail(rerender: (ui: React.ReactElement) => void, client: QueryClient, view: "tasks" | "qa" = "tasks") {
+  rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView={view} /></QueryClientProvider>);
 }
 
 it("shows the first member page read-only until the whole list arrives", /** Select, launch, reorder, remove, delete and Save wait for every member. */ async () => {
@@ -598,6 +616,43 @@ it("keeps the whole member list on screen while a reconnect's first page arrives
   zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
   rerenderDetail(rerender, client);
   await waitFor(/** The fresh whole list unlocks selection again. */ () => expect(screen.getByRole("checkbox", { name: "Select Gamma Task" })).not.toBeDisabled());
+});
+
+it("starts no Task QA chat from a kept member list until a fresh whole list confirms it", /** Task QA waits whenever the table's selection waits. */ async () => {
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(/** Hold the disconnect's REST read open. */ () => new Promise(() => {}));
+  const whole = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task"), zeroMember(2, TASK_C, "gamma", "Gamma Task")];
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />);
+  await waitFor(/** The whole list is the catalog. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:3"));
+
+  // The socket drops: the kept list shows while REST is read, then the reconnect's first page lands.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client, "qa");
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0");
+  zeroMocks.memberList.mockReturnValue({ items: [whole[0]], partial: true });
+  rerenderDetail(rerender, client, "qa");
+  expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0");
+
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  rerenderDetail(rerender, client, "qa");
+  await waitFor(/** The fresh whole list is the catalog again. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:3"));
+});
+
+it("shows Task QA the member read's error while a kept list waits for it", /** A failing REST read never leaves a new chat loading forever. */ async () => {
+  qaMocks.access = { known: true, shown: true, needsPick: false, closed: false, failed: false };
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockRejectedValue(
+    new customBenchmarksApi.CustomBenchmarkRequestError("temporarily unavailable", 503),
+  );
+  const whole = [zeroMember(0, TASK_A, "alpha", "Alpha Task"), zeroMember(1, TASK_B, "beta", "Beta Task")];
+  zeroMocks.memberList.mockReturnValue({ items: whole, partial: false });
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="qa" />);
+  await waitFor(/** The whole list is the catalog. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("ready:2"));
+
+  // The socket drops and the REST read that would confirm the kept list fails.
+  zeroMocks.memberList.mockReturnValue(undefined);
+  rerenderDetail(rerender, client, "qa");
+  await waitFor(/** Task QA names the failure instead of loading. */ () => expect(screen.getByTestId("qa-catalog")).toHaveTextContent("pending:0:temporarily unavailable"));
 });
 
 it("reads run groups only once the tasks show", /** Only a later settle needs them, so the first read is the members. */ async () => {
