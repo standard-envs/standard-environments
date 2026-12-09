@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from http_server_support import stop_http_server
+from http_server_support import start_http_server, stop_http_server
 
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "set-release.sh"
 REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
@@ -149,7 +149,7 @@ def vm(tmp_path: Path) -> Iterator[VM]:
     root.mkdir()
     bucket = Bucket(root)
     server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(bucket))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stop, thread = start_http_server(server)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gcloud").write_text(FAKE_GCLOUD)
@@ -168,7 +168,7 @@ def vm(tmp_path: Path) -> Iterator[VM]:
         "GE_RELEASE_POLL_SECONDS": "0.1",
     }
     yield VM(bucket, env)
-    stop_http_server(server)
+    stop_http_server(server, stop, thread)
 
 
 def _run(vm: VM, release: str) -> subprocess.CompletedProcess[str]:

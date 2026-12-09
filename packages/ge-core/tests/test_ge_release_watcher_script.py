@@ -5,14 +5,13 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from http_server_support import stop_http_server
+from http_server_support import start_http_server, stop_http_server
 
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "main-vm" / "ge-release.sh"
 PROJECT = "general-envs-poc-20260824"
@@ -208,8 +207,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     """Fake metadata/storage server; BASH_ENV replaces the external sleep."""
     state = Vm()
     server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(state))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
+    stop, thread = start_http_server(server)
     base = f"http://127.0.0.1:{server.server_address[1]}"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -252,7 +250,7 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
         "GE_SWAPS": "api=18001 web=13000",
     }
     yield Watcher(state, root, docker_log, env)
-    stop_http_server(server)
+    stop_http_server(server, stop, thread)
 
 
 def _compose(root: Path, *args: str) -> str:
