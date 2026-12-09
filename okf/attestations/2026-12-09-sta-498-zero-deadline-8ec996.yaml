@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-498"
+  at: "2026-12-09T14:56:20.986677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for spawnScript, release-helpers, release-script test, process group and deadline kill; no matches. Did not reread the notes."
+  details: "Only the Zero release-script test helper changed."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-498"
+  at: "2026-12-09T14:56:20.986677Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for spawnScript, release-helpers, release-script test, process group and deadline kill; no matches. Did not reread the notes."
+  details: "Only the Zero release-script test helper changed."
