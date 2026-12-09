@@ -24,9 +24,17 @@ links:
 
 ## Status
 
-Accepted on 2026-12-09 on STA-469. The principal asked for one search over Zero, from a stored index
-of all metadata, MCP names and task text. Matching per benchmark (decision 3) is the team's choice
-and stays open to the principal's change on STA-469.
+Accepted on 2026-12-09 on [STA-469](https://linear.app/standard-environments/issue/STA-469). The
+principal's two rulings that day are the agreement, quoted as written:
+
+> 262 did the opposite then it removed the zero search 262 was the make the checkbox on search the
+> only option and over zero by creating an elasitc search type index on the zero read
+
+> yeah we want to be able to pull all the metadata, mcp names etc so its useful liek elastic search
+> and fast
+
+Matching per benchmark (decision 3) is the team's recommendation, which the principal has not yet
+confirmed; the question is open on STA-469.
 
 ## Date
 
