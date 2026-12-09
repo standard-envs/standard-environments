@@ -639,6 +639,9 @@ function CustomBenchmarkDetailView({
                     readinessPending={members.restFallbackPending}
                     partial={members.partial}
                     active={view === "tasks"}
+                    // Review finding (editing stays on while a kept whole list awaits a fresh read), shown invalid: a kept list
+                    // has every member, and Save order sends the order it started from as `expected_task_ids`, which the server
+                    // refuses with 409 if the members changed since; only a first page, which lacks members, turns editing off.
                     editable={editable && !members.partial}
                     canLaunch={launchable}
                     devUserId={identity.userId}

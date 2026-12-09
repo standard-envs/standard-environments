@@ -50,7 +50,8 @@ function customMemberFromZero(row: ZeroCustomMember, fact: BenchmarkTaskCount): 
   };
 }
 
-/** Every member in saved order from Zero when live, falling back to REST page walks. */
+/** Every member in saved order from Zero when live, falling back to REST page walks. `restFallbackPending`: rows not yet
+ *  confirmed, so selection, launch and Task QA wait; `partial`: only a first page, so editing and the pager's total wait too. */
 export function useCustomBenchmarkMembers(
   devUserId: string,
   benchmarkId: string,
