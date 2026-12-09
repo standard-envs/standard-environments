@@ -627,8 +627,10 @@ _USAGE_COUNTS = {
     "blocks_in": "ru_inblock",
 }
 # The open full pass's start, and the passes the loop's next task step logs.
-_full_pass_started = 0.0
+_full_pass_started: float | None = None
 _full_pass_usage: Any = None
+# Review finding shown invalid: only the loop thread drains this list (task steps and
+# the timer's stop, from the lifespan), and the GIL build runs one collection at a time.
 _full_passes: list[dict[str, Any]] = []
 
 
@@ -655,9 +657,13 @@ def _keep_full_pass(phase: str, info: dict[str, int]) -> None:
     if phase == "start":
         _full_pass_started, _full_pass_usage = perf_counter(), usage
         return
+    # A pass under way when the timer was installed has no start to measure from.
+    started, _full_pass_started = _full_pass_started, None
+    if started is None:
+        return
     _full_passes.append(
         {
-            "wall_ms": round((perf_counter() - _full_pass_started) * 1000, 2),
+            "wall_ms": round((perf_counter() - started) * 1000, 2),
             **_usage_change(_full_pass_usage, usage),
             "collected": info["collected"],
             "uncollectable": info["uncollectable"],
@@ -772,6 +778,8 @@ class _TimedSteps(Coroutine[Any, Any, Any]):
                 _log_slow_step(
                     self._coro, spent, perf_counter() - wall, _gc_seconds - gc_seconds
                 )
+            # Review finding shown invalid: handlers catch their own errors and these
+            # fields always serialize, so this cannot replace the step's result.
             if _full_passes:
                 _log_full_passes()
 
@@ -786,8 +794,9 @@ def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
             """Leave the timer to the caller that installed it."""
 
         return leave_it
-    global _loop_thread
+    global _loop_thread, _full_pass_started
     _loop_thread = threading.get_ident()
+    _full_pass_started = None
     gc.callbacks.append(_count_gc)
     previous: Any = loop.get_task_factory()
 

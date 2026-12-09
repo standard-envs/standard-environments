@@ -396,9 +396,13 @@ async def test_a_full_collection_logs_one_gc_full_pass_line_with_its_thread_usag
     logged_by_the_next_step: list[int] = []
 
     async def collects() -> None:
-        """Run a young pass and a full pass in separate steps."""
+        """Run a young pass, then a full pass over 100 cycles, in separate steps."""
         gc.collect(0)
         await asyncio.sleep(0)
+        cycles: list[list[object]] = [[] for _ in range(100)]
+        for cycle in cycles:
+            cycle.append(cycle)
+        del cycles, cycle
         gc.collect(2)
         await asyncio.sleep(0)
         logged_by_the_next_step.append(len(_full_pass_lines(caplog)))
@@ -412,8 +416,9 @@ async def test_a_full_collection_logs_one_gc_full_pass_line_with_its_thread_usag
         gc.enable()
     assert logged_by_the_next_step == [1]
     (line,) = _full_pass_lines(caplog)
-    assert line["wall_ms"] > 0 and line["allocated_blocks"] > 0
-    assert line["collected"] >= 0 and line["uncollectable"] == 0
+    assert 0 < line["wall_ms"] < 60_000
+    assert line["allocated_blocks"] > 10_000
+    assert line["collected"] >= 100
     del line["wall_ms"], line["allocated_blocks"], line["collected"]
     assert line == {
         "uncollectable": 0,
@@ -466,3 +471,17 @@ async def test_without_per_thread_usage_a_full_pass_logs_its_usage_as_null(
     usage = ("user_ms", "system_ms", "major_faults", "minor_faults")
     usage += ("voluntary_switches", "involuntary_switches", "blocks_in")
     assert {name: line[name] for name in usage} == dict.fromkeys(usage)
+
+
+async def test_a_full_pass_whose_start_came_before_the_timer_logs_nothing(caplog):
+    """A full pass already under way when the timer was installed reaches the callback
+    only at its stop; with no start to measure from, it keeps no record."""
+    caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
+    gc.disable()
+    stop = time_loop_steps(asyncio.get_running_loop())
+    try:
+        _count_gc("stop", {"generation": 2, "collected": 0, "uncollectable": 0})
+    finally:
+        stop()
+        gc.enable()
+    assert _full_pass_lines(caplog) == []

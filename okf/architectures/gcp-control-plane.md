@@ -453,7 +453,9 @@ Since 2026-12-09 the same GC callback also keeps each full collection (generatio
 any API thread runs, because a pass on another thread holds the GIL against the loop too.
 The callback only records the pass: a write from inside it could re-enter the stream whose
 allocation set the pass off. The loop's next task step, or the timer's removal, logs one
-`gc_full_pass` record per pass through the same logger at INFO level:
+`gc_full_pass` record per pass through the same logger at INFO level. A pass already under
+way when the timer is installed reaches the callback only at its end, so it logs nothing.
+The record's fields:
 
 - `wall_ms`: the pass's wall time.
 - `user_ms`, `system_ms`, `major_faults`, `minor_faults`, `voluntary_switches`,
