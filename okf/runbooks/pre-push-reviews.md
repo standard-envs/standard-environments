@@ -361,17 +361,17 @@ is, which only runs one more test. Since 2026-11-26 a test that names a changed 
 trailing slash (`services/api/src/ge_api/docs_seed/`, read whole by the guide checks in
 `docs-code.test.ts` and `docs-context.test.tsx`) is also selected. Those two tests also name the
 manifest `services/api/src/ge_api/docs_seed.json` by path, so a push that only lists a new guide runs
-them. The deleted `cli/tests/test_seed_guide_readers.py` guard checked that a web test naming the
-manifest or a guide (from `docs_seed` on) is selected by an edit to that file, and it caught the
-Analyze board test when it split the guide's path in two. It found readers with `git ls-files`
-(including untracked files), rather than the selector's own `web/src` and `web/scripts` scan, and
-counted the two guide tests as readers of the manifest and every guide. Its API checks also required
-selection of tests that name the manifest or a guide, or call `load_seed_guides()`. STA-662 deletes
-this 93-line file under Tests rule 9 after its warm mean measured 8.6 s/test; STA-490 owns restoring
-these web and API reader-selection checks as mocked tests under one second. Until then, these checks
-have no dedicated test. Before STA-662, a `SHARED_GUARD_INPUTS` row (`web/*.test.*` and
-`services/api/tests/test_*.py`) ran the guard whenever a web or API test changed; STA-662 removes
-that row with the guard, and STA-490 will restore the checks. The selector reads shared-guard rows
+them. `cli/tests/test_seed_guide_readers.py` checks the same decisions on mocked texts: a web
+test naming the manifest and the `docs_seed/` folder is selected for either, a test naming one guide
+is selected for that guide, and a media file selects none; a Python test naming a guide and a test
+calling `load_seed_guides()` are selected for that guide, and a media file selects none. It feeds
+`web_readers` and `touched_surfaces` small texts instead of listing the repository, which is what
+put the deleted whole-tree guard at 8.6 s/test (STA-662). The old `SHARED_GUARD_INPUTS` row
+(`web/*.test.*` and `services/api/tests/test_*.py`) is not restored: these tests read the texts they
+write, so an edit to a real reader changes nothing they assert, and the row would run them on every
+web or API test edit. The `GUIDE_READERS` row stays, and one test reads `services/api/tests`
+and requires the files calling `load_seed_guides(` to equal that row, so a new caller or a
+dropped row fails it. The selector reads shared-guard rows
 for test files and OKF notes too, which no row matched before. A Python test outside
 `services/api/tests` that reads a guide is not covered by the
 deleted guard, so a test edit in another package does not run the guard's `tools` shard
