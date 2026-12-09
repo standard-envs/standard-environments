@@ -35,6 +35,13 @@ it("does not sign out an account GE still verifies", async () => {
   expect(response.headers.get("cache-control")).toBe("no-store");
 });
 
+it("does not sign out an account when the recheck cannot reach GE", async () => {
+  vi.mocked(withAuth).mockResolvedValue(SESSION as never);
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new DOMException("Timed out", "TimeoutError")));
+  await expect(GET()).rejects.toThrow("could not be verified");
+  expect(signOut).not.toHaveBeenCalled();
+});
+
 it("sends a request with no session to sign-in", async () => {
   vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
   const fetcher = vi.fn();
