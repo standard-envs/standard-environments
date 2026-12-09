@@ -245,3 +245,27 @@ async def test_a_hidden_key_is_found_however_its_stored_text_writes_it(
     ]
     assert board["cells"][0]["key"] == "hidden task 1"
     assert board["tool_names"] == [{"config": "c1", "tool": "hidden task 1"}]
+
+
+async def test_a_longer_string_holding_a_hidden_key_is_left_as_is(
+    monkeypatch: Any,
+) -> None:
+    """Only a string equal to a hidden key is aliased: one holding the key inside longer
+    text keeps it, in the key's own part and in another task's."""
+    plain, label = "acme/plain-hidden", "prefix acme/plain-hidden suffix"
+    document = {
+        "cells": [
+            {**_cell("c1", plain), "key": label},
+            {**_cell("c1", SEEN), "key": label},
+        ],
+        "task_field": [],
+        "tool_names": [],
+        "tasks": [],
+    }
+    names = {plain: "hidden task 1"}
+    body = (await _serve(monkeypatch, names, {}, _texts(document)))[0]
+    board = _loads(body)["board"]
+    assert [(c["task"], c["key"]) for c in board["cells"]] == [
+        (SEEN, label),
+        ("hidden task 1", label),
+    ]

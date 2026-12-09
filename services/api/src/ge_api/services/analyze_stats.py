@@ -4231,6 +4231,10 @@ def _alias_edits(
             text.count(token) * k.count("/") for k, token in own.items()
         ):
             return _SLASHED.sub(literal, text)
+        # Review finding (this replace also rewrites a key inside a longer string) does
+        # not hold: the token keeps its quotes and JSON has no `/` outside strings, so
+        # it matches only a whole literal; a longer string holding the key adds a `/`
+        # the count above misses, and that text takes the decode path.
         for k in own.keys() & names.keys():
             text = text.replace(own[k], json.dumps(names[k]))
         return text
