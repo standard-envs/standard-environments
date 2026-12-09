@@ -87,3 +87,22 @@ test('empty swap timing overrides fall back to Zero defaults', /** Verify blank 
   assert.equal(parsed.replicationLag.initialReadinessThresholdMs, 1000);
   assert.equal(parsed.changeStreamer.startupDelayMs, 15_000);
 });
+
+/** Parse one `zero.env` sync worker count through the launcher's environment into Zero's options. */
+function syncWorkers(value?: string): number | undefined {
+  const env = zeroEnvironment({ZERO_UPSTREAM_DB: 'postgresql://localhost/ge_test',
+    ...(value === undefined ? {} : {ZERO_NUM_SYNC_WORKERS: value})}, '/data/operators', 4912);
+  return parseOptions(zeroOptions, {envNamePrefix: ZERO_ENV_VAR_PREFIX, emitDeprecationWarnings: false, env, argv: []}).numSyncWorkers;
+}
+
+test('the launcher runs one sync worker when the operator sets no count', /** Pin today's single worker as the default. */ () => {
+  assert.equal(syncWorkers(), 1);
+});
+
+test('the operator sync worker count reaches zero-cache', /** Verify a count in `zero.env` survives the launcher's environment. */ () => {
+  assert.equal(syncWorkers('2'), 2);
+});
+
+test('an empty sync worker count falls back to Zero default parallelism', /** Verify a blank operator value yields Zero's own `availableParallelism() - 1`. */ () => {
+  assert.equal(syncWorkers(''), undefined);
+});

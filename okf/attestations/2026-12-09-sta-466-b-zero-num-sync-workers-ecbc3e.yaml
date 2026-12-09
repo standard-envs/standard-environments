@@ -1,0 +1,28 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/sta-466-b-zero-num-sync-workers"
+  at: "2026-12-09T15:26:21.809102Z"
+  kind: reread
+  status: pass
+  method: "Read the note's VM-CPU 'Still not verified' list, the 'Release swaps' paragraph, the launcher/zeroEnvironment paragraphs and the Wire size section against services/zero/src/config.ts and the pinned Zero 1.12.0 normalize.js; searched the whole note for sync worker, ZERO_NUM_SYNC_WORKERS, e2-standard and free -m, and the per-tenant sections were not reread."
+  details: "ZERO_NUM_SYNC_WORKERS now defaults to one worker in zeroEnvironment and yields to an operator value in zero.env (STA-466)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent10/sta-466-b-zero-num-sync-workers"
+  at: "2026-12-09T15:30:15.988930Z"
+  kind: reread
+  status: pass
+  method: "Read the note's VM-CPU 'Still not verified' list, 'Release swaps' paragraph, launcher and Wire size sections against services/zero/src/config.ts and pinned Zero 1.12.0's zero-cache/src/server/main.js (cvr.maxConns per worker, startup refusal) and server/syncer.js (per-worker replica reader, operator storage, CVR pool); searched the whole note for sync worker, ZERO_NUM_SYNC_WORKERS, e2-standard and free -m, and the per-tenant sections were not reread."
+  details: "ZERO_NUM_SYNC_WORKERS now defaults to one worker in zeroEnvironment and yields to an operator value in zero.env (STA-466)."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/sta-466-b-zero-num-sync-workers"
+  at: "2026-12-09T15:39:07.912120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: both notes name zero-display-sync.md in their sources and it changed. Searched campaigns.md for ZERO_NUM_SYNC_WORKERS, sync worker, e2-standard, parallelism and zero-display-sync, and zero-comparison-2026-10-20.md for the same; neither states a sync worker count or VM size, and both were left unread beyond those searches."
+  details: "zero-display-sync.md now records that ZERO_NUM_SYNC_WORKERS defaults to one worker and yields to zero.env; campaign reads and the 2026-10-20 comparison are unaffected."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent10/sta-466-b-zero-num-sync-workers"
+  at: "2026-12-09T15:39:07.912120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: both notes name zero-display-sync.md in their sources and it changed. Searched campaigns.md for ZERO_NUM_SYNC_WORKERS, sync worker, e2-standard, parallelism and zero-display-sync, and zero-comparison-2026-10-20.md for the same; neither states a sync worker count or VM size, and both were left unread beyond those searches."
+  details: "zero-display-sync.md now records that ZERO_NUM_SYNC_WORKERS defaults to one worker and yields to zero.env; campaign reads and the 2026-10-20 comparison are unaffected."

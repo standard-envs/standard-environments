@@ -72,7 +72,8 @@ export function swapEnvironment(environment: NodeJS.ProcessEnv = process.env): N
   };
 }
 
-/** Build the environment both Zero children start with: the operator's values, then the launcher's fixed settings. */
+/** Build the environment both Zero children start with: the operator's values, then the launcher's settings,
+ *  where one sync worker is the default unless the operator sets a count. */
 export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirectory: string, queryPort: number): NodeJS.ProcessEnv {
   // Neither auth interval is set or passed through: zero-cache keeps its own 300 s token check, and a changed
   // permission list reaches an open view by event, the tab's fresh token (`viewer.generation`).
@@ -81,7 +82,8 @@ export function zeroEnvironment(environment: NodeJS.ProcessEnv, operatorDirector
   const inherited = Object.fromEntries(Object.entries(environment).filter(([name]) => !AUTH_INTERVALS.includes(name)));
   return {...inherited, ZERO_APP_ID: 'ge_display', ZERO_APP_PUBLICATIONS: PUBLICATION_NAME,
     ZERO_ENABLE_TELEMETRY: 'false', ...storageEnvironment(operatorDirectory), ...transportEnvironment(environment),
-    ...swapEnvironment(environment), ZERO_ENABLE_CRUD_MUTATIONS: 'false', ZERO_NUM_SYNC_WORKERS: '1',
+    ...swapEnvironment(environment), ZERO_ENABLE_CRUD_MUTATIONS: 'false',
+    ZERO_NUM_SYNC_WORKERS: environment.ZERO_NUM_SYNC_WORKERS ?? '1',
     ZERO_QUERY_URL: `http://127.0.0.1:${queryPort}${QUERY_PATH}`, ZERO_MUTATE_URL: `http://127.0.0.1:${queryPort}${MUTATE_PATH}`};
 }
 
