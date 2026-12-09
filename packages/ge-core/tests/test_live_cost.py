@@ -1,11 +1,44 @@
 from __future__ import annotations
 
+import importlib.abc
+import importlib.machinery
+import importlib.util
 import math
+import os
 import sys
+from collections.abc import Sequence
+from types import ModuleType
 
 import pytest
 
 import ge_core.live.cost as live_cost
+
+
+class _FakeLitellm(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+    """Serves an empty `litellm`, recording the `LITELLM_MODE` it is imported under."""
+
+    def __init__(self) -> None:
+        """Start with no imports seen."""
+        self.modes: list[str | None] = []
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Sequence[str] | None,
+        target: ModuleType | None = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        """Claim only `litellm`; every other name resolves as usual."""
+        if fullname != "litellm":
+            return None
+        return importlib.machinery.ModuleSpec(fullname, self)
+
+    def create_module(self, spec: importlib.machinery.ModuleSpec) -> ModuleType | None:
+        """Take the default module object."""
+        return None
+
+    def exec_module(self, module: ModuleType) -> None:
+        """Record the mode real litellm's import-time `load_dotenv()` would read."""
+        self.modes.append(os.environ.get("LITELLM_MODE"))
 
 
 def test_missing_token_breakdown_does_not_fabricate_zero() -> None:
@@ -104,27 +137,30 @@ def test_unknown_model_is_unpriced() -> None:
     )
 
 
-def test_importing_the_worker_does_not_load_a_dotenv_into_the_process() -> None:
-    """litellm in DEV mode runs load_dotenv() at import, and from a worktree the
-    file it finds is the parent checkout's .env — which flipped every later
-    Settings() to GCS and leaked a real API key into the suite's environment.
-    Config is the only reader of .env; the import may add only litellm's own knobs and
-    the GRPC_VERBOSITY default ge_core.grpc_logging sets on purpose (#585)."""
-    import subprocess
-    import sys
+@pytest.mark.parametrize(
+    ("operator_mode", "expected"), [(None, "PRODUCTION"), ("DEV", "DEV")]
+)
+def test_cost_disarms_litellm_dotenv_before_litellm_imports(
+    monkeypatch: pytest.MonkeyPatch, operator_mode: str | None, expected: str
+) -> None:
+    """litellm in DEV mode runs load_dotenv() at import, reading a parent checkout's
+    .env; cost.py sets PRODUCTION before that import unless the operator chose."""
+    environ = {k: v for k, v in os.environ.items() if k != "LITELLM_MODE"}
+    if operator_mode is not None:
+        environ["LITELLM_MODE"] = operator_mode
+    fake = _FakeLitellm()
+    monkeypatch.setattr(os, "environ", environ)
+    monkeypatch.setattr(sys, "meta_path", [fake, *sys.meta_path])
+    saved = sys.modules.pop("litellm", None)
+    spec = importlib.util.spec_from_file_location("cost_under_test", live_cost.__file__)
+    assert spec is not None and spec.loader is not None
+    fresh = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(fresh)
+        assert fresh.litellm_module() is not None
+    finally:
+        sys.modules.pop("litellm", None)
+        if saved is not None:
+            sys.modules["litellm"] = saved
 
-    probe = (
-        "import os\n"
-        "pre = set(os.environ)\n"
-        "import ge_worker.service\n"
-        "added = set(os.environ) - pre\n"
-        "own = ('LITELLM', 'TIKTOKEN')\n"
-        "bad = [k for k in added if not k.startswith(own) and k != 'GRPC_VERBOSITY']\n"
-        "print('\\n'.join(sorted(bad)))\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
-    )
-    assert result.stdout.strip() == "", (
-        f"importing ge_worker.service injected env vars: {result.stdout.split()}"
-    )
+    assert fake.modes == [expected]

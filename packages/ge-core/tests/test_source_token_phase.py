@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+import sys
+import textwrap
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
@@ -74,6 +77,40 @@ async def setup(tmp_path, monkeypatch, *, kind="private", phase=BatchPhase.AGENT
     ), staged
 
 
+def waiting_harbor(tmp_path, up):
+    """A fake `harbor` that opens the `up` FIFO once started, then waits for SIGTERM."""
+    script = tmp_path / "waiting-harbor.py"
+    script.write_text(
+        textwrap.dedent(
+            f"""\
+            import signal
+            signal.alarm(30)
+            with open({str(up)!r}, "w") as stream:
+                stream.write("up")
+                stream.flush()
+                signal.pause()
+            """
+        )
+    )
+    binary = tmp_path / "harbor-waiting"
+    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    binary.chmod(0o755)
+    return binary
+
+
+async def harbor_is_up(up):
+    """Return once the fake harbor wrote to `up`, so its supervisor has its handlers."""
+    ready = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    fd = os.open(up, os.O_RDONLY | os.O_NONBLOCK)
+    loop.add_reader(fd, ready.set)
+    try:
+        await asyncio.wait_for(ready.wait(), 10)
+    finally:
+        loop.remove_reader(fd)
+        os.close(fd)
+
+
 @pytest.mark.parametrize("kind", ["shared", "scratch", "public"])
 async def test_phases_without_private_source_dependencies_never_mint(
     tmp_path, monkeypatch, kind
@@ -118,6 +155,10 @@ async def test_private_source_phase_owns_token_and_failure_lifecycle(
     tmp_path, monkeypatch, phase, failure
 ):
     options, staged = await setup(tmp_path, monkeypatch, phase=phase)
+    up = tmp_path / "harbor-up"
+    if failure == "renewal":
+        os.mkfifo(up)
+        options["harbor_bin"] = str(waiting_harbor(tmp_path, up))
     channels = []
     renew = asyncio.Event()
     attempted = asyncio.Event()
@@ -164,6 +205,7 @@ async def test_private_source_phase_owns_token_and_failure_lifecycle(
         )
         assert not channels[0].path.is_relative_to(options["work"])
         if failure == "renewal":
+            await harbor_is_up(up)
             renew.set()
             await asyncio.wait_for(attempted.wait(), 1)
 
@@ -179,8 +221,8 @@ async def test_private_source_phase_owns_token_and_failure_lifecycle(
             )
         assert "provider-secret" not in str(caught.value)
     else:
-        done = await run_phase(
-            **options, source_build_token_source=mint, on_started=started
+        done = await asyncio.wait_for(
+            run_phase(**options, source_build_token_source=mint, on_started=started), 10
         )
         assert done.status is (RunStatus.FAILED if failure else RunStatus.SUCCEEDED)
         restored = tmp_path / "receipt"
@@ -190,6 +232,8 @@ async def test_private_source_phase_owns_token_and_failure_lifecycle(
         if failure:
             assert "source registry authentication renewal failed" in done.error
             assert cancellations == [options["job_id"]]
+            # The supervisor's own receipt for the TERM it forwarded to the harbor.
+            assert done.harbor_exit_code == 143
         else:
             result = json.loads(
                 (restored / "jobs" / str(options["job_id"]) / "result.json").read_text()
