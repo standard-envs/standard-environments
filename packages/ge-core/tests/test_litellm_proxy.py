@@ -1291,7 +1291,16 @@ async def test_a_gone_rotated_row_is_created_before_cleanup() -> None:
     payload = _pricing_payload()
     target = rotated_model_id(payload["model_info"])  # type: ignore[arg-type]
     seen: list[str] = []
-    respond = _refusing_gateway(seen, listed=[])
+    refusing = _refusing_gateway(seen, listed=[])
+    written: list[tuple[str, str]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record which row each create and delete names."""
+        if request.url.path == "/model/new":
+            written.append(("new", json.loads(request.content)["model_info"]["id"]))
+        if request.url.path == "/model/delete":
+            written.append(("delete", json.loads(request.content)["id"]))
+        return refusing(request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         proxy = LiteLlmProxyClient(
@@ -1303,6 +1312,7 @@ async def test_a_gone_rotated_row_is_created_before_cleanup() -> None:
 
     assert outcome == "rotated"
     assert seen == ["/model/update", "/model/info", "/model/new", "/model/delete"]
+    assert written == [("new", target), ("delete", "cheaperinference/gpt-4.1-nano")]
 
 
 async def test_a_failed_recreate_of_the_rotated_row_keeps_the_stale_row() -> None:
