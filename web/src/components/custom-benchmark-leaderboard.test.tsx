@@ -62,7 +62,7 @@ it("shows fractional mean, separate pass@k, settings and contributing evidence",
   const extra = { task_id: ID, task_name: "ge-d02", trial_id: EXTRA, job_id: EXTRA, group_id: ID, round_number: 3, score: 0, included: false };
   mount(() => page({ items: [row({ evidence: [...row().evidence, extra] })] }));
   expect(await screen.findAllByText("0.1400")).toHaveLength(2);
-  expect(screen.getByText("pass@2")).toBeInTheDocument();
+  expect(screen.getByRole("columnheader", { name: "pass@2" })).toBeInTheDocument();
   expect(screen.getByText("10.00%")).toBeInTheDocument();
   // A later attempt feeds pass@k; it is no round in progress.
   expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
