@@ -4981,6 +4981,9 @@ async def submit_task_job(
             if team is not None and team.budget_usd is not None
             else DEFAULT_TEAM_BUDGET_USD
         )
+        # Review finding (count the models too) shown invalid: a team launch runs one
+        # model; the gateway intent refuses a second, and off the gateway no credential
+        # maps to `team-agent`, so any named model is refused.
         team_budget_total = per_trial_budget * trial_count
         base_estimated_usd = max(base_estimated_usd, team_budget_total)
         estimated_usd = max(estimated_usd, team_budget_total + additional_estimated_usd)
@@ -5105,6 +5108,8 @@ async def submit_task_job(
         )
         served_models = served_row.models if served_row is not None else ()
         gateway_provider = None
+        # Review finding (require the inner CLI's effort) shown invalid: `team-agent`
+        # admits no effort option, so there is no level a team launch could name.
         if gateway_model is not None and effective_agents[0] != TEAM_AGENT_NAME:
             gateway_provider, _, _ = gateway_model.partition("/")
             served_models = await gateway_option_models(
