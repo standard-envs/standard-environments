@@ -673,7 +673,7 @@ def _registration() -> ModelRegistration:
 
 _UPDATE_MISSING = {
     "error": {
-        "message": "Authentication Error, model not found",
+        "message": "model not found",
         "type": "auth_error",
         "param": "None",
         "code": "400",
@@ -704,6 +704,8 @@ async def test_add_model_failure_leaves_the_existing_deployment_alone() -> None:
         seen.append(request.url.path)
         if request.url.path == "/model/update":
             return httpx.Response(400, json=_UPDATE_MISSING)
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
         return httpx.Response(500, json={"error": "db"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -719,6 +721,9 @@ async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> Non
     seen: list[tuple[str, dict[str, Any]]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/info":
+            seen.append((request.url.path, {}))
+            return httpx.Response(200, json={"data": []})
         body = json.loads(request.content)
         seen.append((request.url.path, body))
         if request.url.path == "/model/update":
@@ -739,8 +744,8 @@ async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> Non
                 endpoint_id=UUID("1a2b3c4d-1111-2222-3333-444444444444"),
             )
         )
-    assert [path for path, _ in seen] == ["/model/update", "/model/new"]
-    payload = seen[1][1]
+    assert [path for path, _ in seen] == ["/model/update", "/model/info", "/model/new"]
+    payload = seen[2][1]
     params = payload["litellm_params"]
     assert payload["model_name"] == "sh-1a2b3c4d-qwen"
     assert params["model"] == "openai/qwen/qwen3.8-27b"
@@ -754,17 +759,15 @@ async def test_add_model_replaces_then_registers_a_zero_cost_deployment() -> Non
     assert payload["model_info"]["ge_provenance"] == "self_hosted"
 
 
-def test_missing_model_matching_follows_the_two_observed_refusals() -> None:
+def test_missing_model_matching_covers_only_the_delete_refusal() -> None:
+    """Delete's refusal is read by its words; an update's goes by /model/info."""
     check = LiteLlmProxyClient._is_missing_model_response
     delete = httpx.Response(
         400,
         json={"error": {"message": "{'error': 'Model with id=sh-x not found in db'}"}},
     )
-    update = httpx.Response(
-        400, json={"error": {"message": "Authentication Error, model not found"}}
-    )
     other = httpx.Response(400, json={"error": {"message": "route not found for key"}})
-    assert check(delete) and check(update)
+    assert check(delete)
     assert not check(other)
     assert not check(
         httpx.Response(500, json={"error": {"message": "model not found"}})

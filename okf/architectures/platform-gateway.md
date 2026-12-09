@@ -943,6 +943,12 @@ one entry default measured to switch thinking on both routes; `reasoning_effort`
 
 ## Management call failures (2026-10-05)
 
+Since 2026-12-09 an upsert (`add_model`, `upsert_platform_model`) decides that a row is missing from
+`GET /model/info`, never from the refusal's words: LiteLLM 1.109.0 answers an update of a missing id with
+a bare `model not found`, which the old match on `Authentication Error, model not found` missed, so every
+new saved key's first plugin run failed at route setup. A 400 or 404 refusal of an id the gateway still
+lists, and every 5xx, raises as before. Only `/model/delete` still reads its refusal's words.
+
 A failed management call raises `LiteLlmProxyError` whose message names only the path and the
 status (`LiteLLM /model/update returned HTTP 500`). The gateway's response body rides along as
 `detail` for logs only, capped at 300 characters. `ge_core.scrubber` first masks, by exact value,

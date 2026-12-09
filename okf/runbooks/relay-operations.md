@@ -114,7 +114,8 @@ but registers nothing and the run surface offers none.
   `model_info.ge_user_id` and `ge_endpoint_id`; `GET /model/info` with the
   master key lists them for an audit.
 - Registration is an upsert: `POST /model/update`, then `/model/new` only if
-  the proxy reports the model missing (a second `/model/new` on one id is a
+  the update is refused with a 400 or 404 and `GET /model/info` lists no row
+  with that id (a second `/model/new` on one id is a
   500 on 1.97.0). Either call reaches the live router immediately when the
   proxy already has a router (any configured model); a proxy started with an
   empty `model_list` routes new deployments only after its periodic DB sync.
