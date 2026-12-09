@@ -1,7 +1,7 @@
 import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 
 import type { DatasetCollection, DatasetDetail, DatasetSummary } from "./dataset-client";
-import { type DatasetFilterMode, metadataMatchesDataset } from "./dataset-facets-zero";
+import { type DatasetFilterMode, metadataMatchesDataset, type SearchWordMatches } from "./dataset-facets-zero";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
 /** Convert an optional epoch-ms timestamp to ISO-8601; returns undefined on invalid input. */
@@ -76,27 +76,29 @@ export function datasetCollectionFromZero(
   return { items, total: items.length };
 }
 
-/** Filter replicated current publications by metadata keywords in REST order, or undefined if any row is incomplete. */
+/** Filter replicated current publications by keywords in metadata or stored word sets, in REST order; undefined if a row is incomplete. */
 export function datasetCollectionFromZeroMetadata(
   rows: readonly ZeroDatasetPublication[],
   words: readonly string[],
+  found?: SearchWordMatches,
 ): DatasetCollection | undefined {
   const ordered = [...rows].sort(comparePublications);
   const items: DatasetSummary[] = [];
   for (const row of ordered) {
     const summary = datasetSummaryFromZero(row);
     if (!summary) return undefined;
-    if (metadataMatchesDataset(row, words)) {
+    if (metadataMatchesDataset(row, words, found)) {
       items.push(summary);
     }
   }
   return { items, total: items.length };
 }
 
-/** Filter current publications by single-select taxonomy counts and optional metadata keywords, or undefined for REST fallback. */
+/** Filter current publications by single-select taxonomy counts and optional keywords, or undefined for REST fallback. */
 export function datasetCollectionFromZeroTaxonomy(
   snapshot: ZeroDatasetFacetCountsSnapshot,
   mode: Extract<DatasetFilterMode, { kind: "single_taxonomy" }>,
+  found?: SearchWordMatches,
 ): DatasetCollection | undefined {
   if (snapshot.countsTaxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version) return undefined;
   if (
@@ -120,7 +122,7 @@ export function datasetCollectionFromZeroTaxonomy(
     const summary = datasetSummaryFromZero(row);
     if (!summary) return undefined;
     const matched = countsByDataset.get(row.datasetId) ?? 0;
-    if (matched > 0 && metadataMatchesDataset(row, mode.words)) {
+    if (matched > 0 && metadataMatchesDataset(row, mode.words, found)) {
       items.push({ ...summary, matchingTaskCount: matched });
     }
   }

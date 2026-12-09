@@ -105,6 +105,8 @@ const repoImportsArgs = z.object({
 const billingOrganizationArgs = z.object({organizationId: lowerUuid}).strict();
 /** One canonical dataset publication header, by id. */
 const datasetArgs = z.object({datasetId: lowerUuid}).strict();
+/** One Library search word, as `splitSearchWords` cuts it from the keywords. */
+const searchWordArgs = z.strictObject({word: z.string().min(1)});
 /** The viewer's own row takes no argument: the account is the token's, never one a client names. */
 const viewerArgs = z.strictObject({});
 /** One plugin's stored source display; authority always comes from the verified context. */
@@ -203,13 +205,15 @@ const taskFacetArgs = z.object({
   domain: z.string().trim().min(1).optional(),
   category: z.string().trim().min(1).optional(),
 }).strict();
+/** A LIKE pattern holding *word* anywhere, with `\`, `%` and `_` taken literally. */
+const containing = (word: string) => `%${word.replace(/[\\%_]/g, '\\$&')}%`;
 type CanonicalTaskFilter = Partial<z.output<typeof canonicalTaskArgs>> & {datasetId: string};
 /** The member rows under one benchmark, after the `after` ordinal and matching the filters. */
 const canonicalTaskRows = (args: CanonicalTaskFilter, keys: string[] | undefined) => {
   let rows = zql.canonicalDatasetTaskMembers.where('datasetId', args.datasetId);
   if (args.after !== undefined) rows = rows.where('ordinal', '>', args.after);
   if (args.q) for (const word of new Set(args.q.split(/\s+/).filter((word) => word.length > 0))) {
-    rows = rows.where('searchText', 'ILIKE', `%${word.replace(/[\\%_]/g, '\\$&')}%`);
+    rows = rows.where('searchText', 'ILIKE', containing(word));
   }
   if (args.domain) rows = rows.where('domain', args.domain);
   if (args.category) rows = rows.where('category', args.category);
@@ -298,7 +302,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
   'datasets.facets': viewerArgs, 'datasets.facetSummaries': viewerArgs,
   'datasets.facetCounts': datasetFacetCountsArgs, 'datasets.facetState': viewerArgs,
-  'datasets.viewerOnlyFacetMemberCount': viewerArgs,
+  'datasets.viewerOnlyFacetMemberCount': viewerArgs, 'datasets.searchWord': searchWordArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
   'canonicalBenchmarks.taskFacets': taskFacetArgs,
 };
@@ -740,6 +744,11 @@ export const queries = defineQueries({
       const rows = zql.benchmarkFacetViewerOnlyCounts;
       return (ctx.keys ? rows.where('key', 'IN', ctx.keys) : rows).count();
     }),
+    // One search word: each current publication drives one indexed chunk read (`flip: false`), so a match syncs at most 3 chunks.
+    searchWord: defineQuery(searchWordArgs, /** Current publications whose stored word set holds *word* inside one of its tokens. */ ({args}) =>
+      zql.canonicalDatasetPublications.where('isCurrent', true)
+        .whereExists('searchChunks', /** A chunk of whole lowercase tokens holding the word. */ chunks =>
+          chunks.where('words', 'LIKE', containing(args.word.toLowerCase())), {flip: false})),
   },
   customBenchmarks: {
     /** Published, live benchmarks with only the viewer's access metadata. */

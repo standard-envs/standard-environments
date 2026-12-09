@@ -109,15 +109,18 @@ export function controlledFilterKeys(axis: FacetAxis, values: readonly string[])
   return keys;
 }
 
-/** Check whether a replicated publication matches every keyword in name, org, or description. */
-export function metadataMatchesDataset(row: ZeroDatasetPublication, words: readonly string[]): boolean {
+/** The publications each search word's stored word-set read found, keyed by the word. */
+export type SearchWordMatches = ReadonlyMap<string, ReadonlySet<string>>;
+
+/** Check whether a replicated publication holds every keyword in name, org, description or its stored word set. */
+export function metadataMatchesDataset(row: ZeroDatasetPublication, words: readonly string[], found?: SearchWordMatches): boolean {
   if (words.length === 0) return true;
   if (!row.dataset) return false;
   const name = row.name.toLowerCase();
   const org = row.dataset.org.toLowerCase();
   const description = (row.dataset.description ?? "").toLowerCase();
-  return words.every(/** Match every keyword across the three benchmark metadata fields. */ (word) =>
-    name.includes(word) || org.includes(word) || description.includes(word),
+  return words.every(/** Match every keyword in the live metadata or the word set Zero matched. */ (word) =>
+    name.includes(word) || org.includes(word) || description.includes(word) || Boolean(found?.get(word)?.has(row.datasetId)),
   );
 }
 
@@ -187,6 +190,7 @@ function countAxisFacets(
 export function datasetFacetsFromZero(
   snapshot: ZeroDatasetFacetsSnapshot,
   filters: DatasetFilters = {},
+  found?: SearchWordMatches,
 ): DatasetFacets | undefined {
   if (
     snapshot.taxonomyVersion !== BUNDLED_TAXONOMY_REGISTRY.version ||
@@ -206,7 +210,7 @@ export function datasetFacetsFromZero(
   const allowedDatasetIds = new Set<string>();
   for (const publication of snapshot.publications) {
     if (!publication.dataset) return undefined;
-    if (metadataMatchesDataset(publication, words)) {
+    if (metadataMatchesDataset(publication, words, found)) {
       allowedDatasetIds.add(publication.datasetId);
     }
   }

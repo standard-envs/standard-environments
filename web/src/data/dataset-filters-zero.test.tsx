@@ -15,9 +15,11 @@ const replica = vi.hoisted(/** Hold mutable mocked Zero answers for Library list
   list: undefined as unknown,
   facets: undefined as unknown,
   facetCounts: undefined as unknown,
+  searchWords: undefined as unknown,
   listEnabled: [] as boolean[],
   facetsEnabled: [] as boolean[],
   facetCountsCalls: [] as Array<{ domainKey: string | null; capabilityKey: string | null; enabled: boolean }>,
+  searchWordsCalls: [] as Array<{ words: readonly string[]; enabled: boolean }>,
 }));
 
 vi.mock("@/lib/zero-reads", /** Replace only the dataset list, facets, and facet counts replica hooks. */ async (importOriginal) => ({
@@ -37,6 +39,10 @@ vi.mock("@/lib/zero-reads", /** Replace only the dataset list, facets, and facet
   ) => {
     replica.facetCountsCalls.push({ domainKey, capabilityKey, enabled });
     return enabled ? replica.facetCounts : undefined;
+  },
+  useZeroDatasetSearchWords: /** Return the controlled per-word stored word-set matches. */ (words: readonly string[], enabled: boolean) => {
+    replica.searchWordsCalls.push({ words, enabled });
+    return enabled ? replica.searchWords : undefined;
   },
 }));
 
@@ -154,9 +160,11 @@ beforeEach(/** Reset controlled replica state before each test. */ () => {
   replica.list = undefined;
   replica.facets = undefined;
   replica.facetCounts = undefined;
+  replica.searchWords = new Map();
   replica.listEnabled = [];
   replica.facetsEnabled = [];
   replica.facetCountsCalls = [];
+  replica.searchWordsCalls = [];
 });
 
 afterEach(/** Restore spies after each test. */ () => {
@@ -259,6 +267,42 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     );
     expect(blankTaskSearch.result.current.fromZero).toBe(true);
     expect(blankTaskSearch.result.current.data?.total).toBe(3);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("finds a benchmark by its stored word set over Zero with 0 REST calls, each word from metadata or the word set", /** Verify the page's one search matches task text and MCP names from Zero. */ () => {
+    replica.list = [
+      zeroPublication(),
+      zeroPublication({
+        datasetId: AGENCY_ID,
+        name: "gair/agency-bench",
+        dataset: { datasetId: AGENCY_ID, name: "gair/agency-bench", org: "gair", taskCount: 24, description: "Clinical health workflows." },
+      }),
+    ];
+    replica.searchWords = new Map([["playwright", new Set([AGENCY_ID])], ["gair", new Set<string>()]]);
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { Wrapper } = makeWrapper();
+
+    const search = renderHook(
+      /** "gair" matches Agency's org; "playwright" only its stored word set. */ () => useDatasets("dev-contributor", { q: "gair Playwright" }),
+      { wrapper: Wrapper },
+    );
+    expect(search.result.current.fromZero).toBe(true);
+    expect(search.result.current.data?.items.map(/** Extract matching ids. */ (item) => item.id)).toEqual([AGENCY_ID]);
+    expect(search.result.current.data?.items[0]?.matchingTaskCount).toBeNull();
+    expect(replica.searchWordsCalls.at(-1)).toEqual({ words: ["gair", "playwright"], enabled: true });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("stays pending without REST while a word's stored word-set read is ZERO_PENDING", /** Verify a pending word read masks REST like the list read. */ () => {
+    replica.list = [zeroPublication()];
+    replica.searchWords = ZERO_PENDING;
+    const fetch = vi.spyOn(datasetApi, "fetchDatasets");
+    const { Wrapper } = makeWrapper();
+
+    const pending = renderHook(/** Search while the word read is pending. */ () => useDatasets("dev-contributor", { q: "playwright" }), { wrapper: Wrapper });
+    expect(pending.result.current.isPending).toBe(true);
+    expect(pending.result.current.data).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -427,6 +471,20 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     // 99 ASCII chars + 1 supplementary emoji = 100 code points (101 UTF-16 code units): must stay one chunk without splitting surrogates.
     const hundredCodePoints = "a".repeat(99) + "😀";
     expect(splitSearchWords(hundredCodePoints)).toEqual([hundredCodePoints]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("narrows facets to benchmarks a stored word set matched, with 0 REST calls", /** Verify facets under a word-set search count only matched benchmarks. */ () => {
+    replica.facets = zeroFacetsSnapshot();
+    replica.searchWords = new Map([["playwright", new Set([AGENCY_ID])]]);
+    const fetch = vi.spyOn(datasetApi, "fetchDatasetFacets");
+    const { Wrapper } = makeWrapper();
+
+    const search = renderHook(/** Facets for a word only Agency's word set holds. */ () => useDatasetFacets("dev-contributor", { q: "playwright" }), { wrapper: Wrapper });
+    expect(search.result.current.data?.domains).toEqual([
+      { key: "health_medicine", label: "Health & Medicine", value: "Health & Medicine", benchmark_count: 1 },
+      { key: "software_computing", label: "Software & Computing", value: "Software & Computing", benchmark_count: 1 },
+    ]);
     expect(fetch).not.toHaveBeenCalled();
   });
 

@@ -24,7 +24,6 @@ function filtersFromParams(params: URLSearchParams): DatasetFilters {
     q,
     domain: params.getAll("domain").filter(Boolean),
     capability: [...new Set(capabilities)],
-    searchTasks: Boolean(q),
   };
 }
 
@@ -36,8 +35,7 @@ export function useBenchmarkFilters() {
     const current = filtersFromParams(url.searchParams);
     for (const key of ["q", "domain", "capability", "category", "search_tasks"]) url.searchParams.delete(key);
     const next = clear ? {} : { ...current, ...patch };
-    const filters = { ...next, searchTasks: Boolean(next.q?.trim()) };
-    for (const [key, value] of datasetFilterParams(filters)) {
+    for (const [key, value] of datasetFilterParams(next)) {
       url.searchParams.append(key, value);
     }
     if (url.href !== window.location.href) {

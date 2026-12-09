@@ -41,26 +41,27 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it("always searches task text, including legacy opt-out links", async () => {
+it("sends one search with no task-search flag, whatever a legacy link says", async () => {
   const user = userEvent.setup();
   window.history.replaceState(null, "", "/benchmarks?q=health&search_tasks=false");
   mount();
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "health", domain: [], capability: [], searchTasks: true,
+    q: "health", domain: [], capability: [],
   }), { timeout: 200 });
   await waitFor(() => expect(api.fetchDatasetFacets).toHaveBeenLastCalledWith(
-    expect.objectContaining({ q: "health", searchTasks: true }), expect.any(AbortSignal),
+    { q: "health", domain: [], capability: [] }, expect.any(AbortSignal),
   ), { timeout: 200 });
   expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
 
   await user.clear(input);
   await user.type(input, "biology");
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
-    q: "biology", domain: [], capability: [], searchTasks: true,
+    q: "biology", domain: [], capability: [],
   }));
   expect(input).toHaveFocus();
   expect(new URLSearchParams(window.location.search).get("q")).toBe("biology");
+  expect(new URLSearchParams(window.location.search).has("search_tasks")).toBe(false);
 });
 
 it("selects multiple searchable facets by key and clears all filters", async () => {
@@ -126,9 +127,10 @@ it("merges capability and legacy category parameters without losing either selec
   await user.type(screen.getByRole("searchbox"), "health");
 
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
-    q: "health", searchTasks: true,
+    q: "health",
     capability: ["analysis_reasoning", "research_information_retrieval"],
   })));
+  expect(vi.mocked(api.fetchDatasets).mock.lastCall?.[1]).not.toHaveProperty("searchTasks");
   expect(new URLSearchParams(window.location.search).getAll("capability")).toEqual([
     "analysis_reasoning",
     "research_information_retrieval",
@@ -143,8 +145,9 @@ it("restores URL filters and back navigation while cancelling pending keyword ed
   expect(input).toHaveValue("health");
   expect(screen.queryByText(/Search within tasks/)).not.toBeInTheDocument();
   await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({
-    q: "health", searchTasks: true,
+    q: "health",
   })), { timeout: 200 });
+  expect(vi.mocked(api.fetchDatasets).mock.lastCall?.[1]).not.toHaveProperty("searchTasks");
   fireEvent.change(input, { target: { value: "discard this" } });
   act(() => {
     window.history.replaceState(null, "", "/benchmarks?q=finance");
