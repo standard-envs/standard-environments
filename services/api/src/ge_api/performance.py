@@ -8,6 +8,8 @@ import gc
 import json
 import logging
 import re
+import resource
+import sys
 import threading
 from collections.abc import Callable, Coroutine, Generator, Iterator
 from contextlib import contextmanager
@@ -614,11 +616,75 @@ _gc_seconds = 0.0
 _gc_started = 0.0
 _loop_thread: int | None = None
 
+#: `getrusage`'s calling-thread target, which only Linux has; None on macOS.
+_THREAD_USAGE: int | None = getattr(resource, "RUSAGE_THREAD", None)
+#: `gc_full_pass` count fields, each the change in one `getrusage` field across a pass.
+_USAGE_COUNTS = {
+    "major_faults": "ru_majflt",
+    "minor_faults": "ru_minflt",
+    "voluntary_switches": "ru_nvcsw",
+    "involuntary_switches": "ru_nivcsw",
+    "blocks_in": "ru_inblock",
+}
+# The open full pass's start, and the passes the loop's next task step logs.
+_full_pass_started: float | None = None
+_full_pass_usage: Any = None
+# Review finding shown invalid: only the loop thread drains this list (task steps and
+# the timer's stop, from the lifespan), and the GIL build runs one collection at a time.
+_full_passes: list[dict[str, Any]] = []
+
+
+def _usage_change(before: Any, after: Any) -> dict[str, float | int | None]:
+    """The collecting thread's CPU split, faults, switches and block reads between two
+    `getrusage` readings; every field null where the platform has none."""
+    if before is None or after is None:
+        return {"user_ms": None, "system_ms": None, **dict.fromkeys(_USAGE_COUNTS)}
+    return {
+        "user_ms": round((after.ru_utime - before.ru_utime) * 1000, 2),
+        "system_ms": round((after.ru_stime - before.ru_stime) * 1000, 2),
+        **{
+            name: getattr(after, field) - getattr(before, field)
+            for name, field in _USAGE_COUNTS.items()
+        },
+    }
+
+
+def _keep_full_pass(phase: str, info: dict[str, int]) -> None:
+    """Keep a full GC pass's wall time and usage for `_log_full_passes`; never log here,
+    where a write could re-enter the stream whose allocation set off the pass."""
+    global _full_pass_started, _full_pass_usage
+    usage = None if _THREAD_USAGE is None else resource.getrusage(_THREAD_USAGE)
+    if phase == "start":
+        _full_pass_started, _full_pass_usage = perf_counter(), usage
+        return
+    # A pass under way when the timer was installed has no start to measure from.
+    started, _full_pass_started = _full_pass_started, None
+    if started is None:
+        return
+    _full_passes.append(
+        {
+            "wall_ms": round((perf_counter() - started) * 1000, 2),
+            **_usage_change(_full_pass_usage, usage),
+            "collected": info["collected"],
+            "uncollectable": info["uncollectable"],
+            "allocated_blocks": sys.getallocatedblocks(),
+            "loop": threading.get_ident() == _loop_thread,
+        }
+    )
+
+
+def _log_full_passes() -> None:
+    """Write one `gc_full_pass` line for each full GC pass kept so far, oldest first."""
+    while _full_passes:
+        logger.info("gc_full_pass %s", json.dumps(_full_passes.pop(0)))
+
 
 def _count_gc(phase: str, info: dict[str, int]) -> None:
     """Add each GC pass the loop thread runs to `_gc_seconds`; a pass on another thread
-    is not counted."""
+    is not counted. A full pass on any thread is kept for its `gc_full_pass` line."""
     global _gc_seconds, _gc_started
+    if info["generation"] == 2:
+        _keep_full_pass(phase, info)
     if threading.get_ident() != _loop_thread:
         return
     if phase == "start":
@@ -712,6 +778,10 @@ class _TimedSteps(Coroutine[Any, Any, Any]):
                 _log_slow_step(
                     self._coro, spent, perf_counter() - wall, _gc_seconds - gc_seconds
                 )
+            # Review finding shown invalid: handlers catch their own errors and these
+            # fields always serialize, so this cannot replace the step's result.
+            if _full_passes:
+                _log_full_passes()
 
 
 def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
@@ -724,8 +794,9 @@ def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
             """Leave the timer to the caller that installed it."""
 
         return leave_it
-    global _loop_thread
+    global _loop_thread, _full_pass_started
     _loop_thread = threading.get_ident()
+    _full_pass_started = None
     gc.callbacks.append(_count_gc)
     previous: Any = loop.get_task_factory()
 
@@ -742,8 +813,10 @@ def time_loop_steps(loop: asyncio.AbstractEventLoop) -> Callable[[], None]:
     loop.set_task_factory(timed_task)
 
     def stop() -> None:
-        """Restore the factory set before and stop counting GC passes."""
+        """Restore the factory set before, stop counting GC passes and log the full
+        passes no step has logged yet."""
         loop.set_task_factory(previous)
         gc.callbacks.remove(_count_gc)
+        _log_full_passes()
 
     return stop
