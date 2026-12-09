@@ -32,8 +32,11 @@ from ge_core.models.saved_key_routes import (
     saved_key_providers,
     saved_key_route,
 )
+from scripts.repo_scans import scanned_files
 
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/litellm/callbacks/*",)
 
 
 def _callbacks():
@@ -636,11 +639,7 @@ def test_the_gateway_mounts_every_file_beside_the_hook() -> None:
     """The hook reads its rules file at import, so a file in `callbacks/` that
     Terraform does not mount would stop the gateway revision from starting."""
     terraform = (ROOT / "infra" / "litellm" / "gcp" / "main.tf").read_text()
-    beside = sorted(
-        path.name
-        for path in (ROOT / "infra" / "litellm" / "callbacks").iterdir()
-        if path.is_file()
-    )
+    beside = [path.name for path in scanned_files(ROOT, SCANS, untracked=True)]
 
     assert beside
     for name in beside:

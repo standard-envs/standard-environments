@@ -8,8 +8,14 @@ from pathlib import Path
 
 from ge_worker.workflows import retry
 from ge_worker.workflows.retry import RESTART_EXEMPT
+from scripts.repo_scans import scanned_files
 
-WORKFLOWS = Path(retry.__file__).parent
+REPO = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = (
+    "services/worker/src/ge_worker/workflows/*.py",
+    "!services/worker/src/ge_worker/workflows/retry.py",
+)
 
 
 def _caps(node: ast.AST) -> bool:
@@ -41,9 +47,7 @@ def test_every_workflow_activity_is_restart_safe_or_exempt_with_a_reason() -> No
     inline: list[str] = []
     unnamed: list[str] = []
     used: set[str] = set()
-    for path in sorted(WORKFLOWS.glob("*.py")):
-        if path.name == "retry.py":
-            continue
+    for path in scanned_files(REPO, SCANS, untracked=True):
         for node in ast.walk(ast.parse(path.read_text())):
             if _caps(node):
                 inline.append(f"{path.name}:{node.lineno}")

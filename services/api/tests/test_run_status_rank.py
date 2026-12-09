@@ -11,6 +11,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_core.ports.runner import RunStatus
+from scripts.repo_scans import scanned_files
 
 CHANGES_STATUS_TYPE = re.compile(
     r"(alter|create|drop)\s+type\s+(if\s+exists\s+)?run_status\b", re.I
@@ -18,6 +19,9 @@ CHANGES_STATUS_TYPE = re.compile(
 INITIAL_SCHEMA = (
     Path(__file__).parents[1] / "migrations/versions/20260817_1812_initial_schema.py"
 )
+REPO = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/migrations/versions/*.py",)
 
 
 def test_pending_and_running_lead_the_status_order_the_rank_counts(
@@ -48,7 +52,7 @@ def test_no_later_migration_reorders_the_status_type() -> None:
     so a migration that changes the type must keep both first and be listed here."""
     changed = [
         path.name
-        for path in sorted(INITIAL_SCHEMA.parent.glob("*.py"))
+        for path in scanned_files(REPO, SCANS, untracked=True)
         if path != INITIAL_SCHEMA and CHANGES_STATUS_TYPE.search(path.read_text())
     ]
     assert changed == []

@@ -12,7 +12,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = (".github/workflows/*.yml", "infra/**/*.sh", "scripts/*.py", "scripts/*.sh")
 RETRY = ROOT / "scripts" / "retry_network.sh"
 # The three failures of 2026-12-02 (Deploy 46799254696 twice, Build images 46801298160).
 SEEN = [
@@ -298,12 +302,7 @@ LEFT_OUT = {
 def test_every_file_that_spawns_gh_is_wrapped_or_named_with_its_reason() -> None:
     """A new `gh` caller, or a new call in a LEFT_OUT file, fails here until it is
     wrapped or its count and reason are reviewed, so a gap is a stated one."""
-    paths = [
-        *ROOT.glob(".github/workflows/*.yml"),
-        *ROOT.glob("infra/**/*.sh"),
-        *ROOT.glob("scripts/*.py"),
-        *ROOT.glob("scripts/*.sh"),
-    ]
+    paths = scanned_files(ROOT, SCANS, untracked=True)
     spawning = {
         str(path.relative_to(ROOT)): len(GH_SPAWN.findall(path.read_text()))
         for path in paths

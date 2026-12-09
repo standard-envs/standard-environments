@@ -3,9 +3,10 @@ from __future__ import annotations
 import re
 import subprocess
 import tomllib
-from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
+
+from scripts.repo_scans import scanned_files
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 UNOWNED_DIRS = {
@@ -21,9 +22,66 @@ UNOWNED_DIRS = {
     "docs",
     "node_modules",
 }
-# Recorded output a package's tests read (a vendor CLI stream, an API body) is data
-# that can neither import nor pin a package; fixture code beside it is still scanned.
-TEST_DATA_SUFFIXES = {".json", ".jsonl", ".log", ".md", ".stderr", ".tsv", ".txt"}
+#: The files this guard reads: code, project files and root config, by Git
+#: (tracked and untracked); grammar: `scripts/repo_scans.py`.
+SCANS = {
+    "owned": (
+        "packages/**",
+        "services/**",
+        "cli/src/**",
+        "cli/tests/**",
+        # The code-review plugin is its own product: its skills name boto3 as a
+        # finding to look for in reviewed code, not a platform dependency.
+        "!packages/plugins/**",
+        # Recorded output a package's tests read (a vendor CLI stream, an API body)
+        # is data that can neither import nor pin a package; code beside it is read.
+        "!packages/*/tests/**/*.json",
+        "!services/*/tests/**/*.json",
+        "!cli/tests/**/*.json",
+        "!packages/*/tests/**/*.jsonl",
+        "!services/*/tests/**/*.jsonl",
+        "!cli/tests/**/*.jsonl",
+        "!packages/*/tests/**/*.log",
+        "!services/*/tests/**/*.log",
+        "!cli/tests/**/*.log",
+        "!packages/*/tests/**/*.md",
+        "!services/*/tests/**/*.md",
+        "!cli/tests/**/*.md",
+        "!packages/*/tests/**/*.stderr",
+        "!services/*/tests/**/*.stderr",
+        "!cli/tests/**/*.stderr",
+        "!packages/*/tests/**/*.tsv",
+        "!services/*/tests/**/*.tsv",
+        "!cli/tests/**/*.tsv",
+        "!packages/*/tests/**/*.txt",
+        "!services/*/tests/**/*.txt",
+        "!cli/tests/**/*.txt",
+        "**/pyproject.toml",
+        "**/uv.lock",
+        "**/compose*.yml",
+        "**/compose*.yaml",
+        "**/docker-compose*.yml",
+        "**/docker-compose*.yaml",
+        "**/Dockerfile*",
+        "**/.env*",
+        "**/Makefile",
+        # Third-party proxy dependencies are isolated from the application surface.
+        "!infra/litellm/uv.lock",
+        "!packages/ge-core/tests/test_storage_removal_guard.py",
+        "!**/.agents/**",
+        "!**/.backup/**",
+        "!**/.ge-data/**",
+        "!**/.git/**",
+        "!**/.notes/**",
+        "!**/.pytest_cache/**",
+        "!**/.venv/**",
+        "!**/.worktrees/**",
+        "!**/__pycache__/**",
+        "!**/docs/**",
+        "!**/node_modules/**",
+    ),
+    "aws": ("scripts/aws*", "scripts/aws*/**"),
+}
 
 FORBIDDEN = re.compile(
     r"\bS3ObjectStorage\b"
@@ -71,51 +129,7 @@ def _first_party_lock_findings(lock: dict[str, Any]) -> list[str]:
 
 def _owned_surfaces(root: Path = REPO_ROOT) -> list[Path]:
     """The tracked files the platform owns: code, project files and root config."""
-    result = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-        cwd=root,
-        capture_output=True,
-        check=True,
-        text=True,
-    )
-    root_patterns = (
-        "compose*.yml",
-        "compose*.yaml",
-        "docker-compose*.yml",
-        "docker-compose*.yaml",
-        "Dockerfile*",
-        ".env*",
-        "Makefile",
-    )
-    files: set[Path] = set()
-    for relative_text in result.stdout.splitlines():
-        relative = Path(relative_text)
-        if UNOWNED_DIRS.intersection(relative.parts):
-            continue
-        # The code-review plugin is its own product: its skills name boto3 as a
-        # finding to look for in reviewed code, not a platform dependency.
-        in_plugin = relative.parts[:2] == ("packages", "plugins")
-        tests_at = 1 if relative.parts[:1] == ("cli",) else 2
-        is_test_data = (
-            relative.parts[tests_at : tests_at + 1] == ("tests",)
-            and relative.suffix in TEST_DATA_SUFFIXES
-        )
-        in_code_surface = not (in_plugin or is_test_data) and (
-            relative.parts[:1] in (("packages",), ("services",))
-            or relative.parts[:2] in (("cli", "src"), ("cli", "tests"))
-        )
-        is_project_file = relative.name in {"pyproject.toml", "uv.lock"}
-        is_root_surface = any(
-            fnmatch(relative.name, pattern) for pattern in root_patterns
-        )
-        if in_code_surface or is_project_file or is_root_surface:
-            path = root / relative
-            if path.is_file():
-                files.add(path)
-    files.discard(Path(__file__).resolve())
-    # Third-party proxy dependencies are isolated from the application surface.
-    files.discard(root / "infra" / "litellm" / "uv.lock")
-    return sorted(files)
+    return scanned_files(root, SCANS["owned"], untracked=True)
 
 
 def _surface_findings(root: Path, paths: list[Path]) -> list[str]:
@@ -221,7 +235,7 @@ def test_the_retired_ec2_lane_leaves_no_setting_or_module_name() -> None:
 
 def test_no_script_drives_the_retired_aws_estate() -> None:
     """Review finding: the AWS estate is gone, so no `scripts/aws*` tool is left."""
-    assert sorted(path.name for path in (REPO_ROOT / "scripts").glob("aws*")) == []
+    assert scanned_files(REPO_ROOT, SCANS["aws"], untracked=True) == []
 
 
 def _lock(name: str, source: dict[str, str], *deps: str) -> dict[str, Any]:

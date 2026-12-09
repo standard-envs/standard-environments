@@ -17,6 +17,8 @@ from cli.tests.test_compile_graph import REAL_COMPILE_GRAPH, _use_graph
 from cli.tests.test_pnpm_modules_purge import _workspaces
 from scripts import run_touched_tests as gate
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 @pytest.fixture(autouse=True)
 def _empty_compile_graph(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -68,6 +70,18 @@ def _facts(files: dict[str, str]) -> dict[str, dict[str, Any]]:
         for path, text in files.items()
         if path.endswith(".py")
     }
+
+
+def _scans_of(guard: str) -> str:
+    """The real *guard*'s `SCANS` statement, so a stub declares what the guard reads."""
+    text = (ROOT / guard).read_text()
+    statement = next(
+        node
+        for node in ast.parse(text).body
+        if isinstance(node, ast.Assign)
+        and any(getattr(target, "id", None) == "SCANS" for target in node.targets)
+    )
+    return f"{ast.get_source_segment(text, statement)}\n"
 
 
 def _memory_map(
@@ -1198,11 +1212,123 @@ def test_static_import_candidates_do_not_attest_runtime_execution(
 
 #: Files beside a source no test links to: guards a source change always runs.
 SOURCE_GUARDS = {
-    "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-        "def test_boundary(): pass\n"
-    ),
-    "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+    guard: f"{_scans_of(guard)}{body}"
+    for guard, body in {
+        "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+            "def test_boundary(): pass\n"
+        ),
+        "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+    }.items()
 }
+
+
+def test_a_declared_scan_selects_its_guard_for_the_paths_it_covers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each group of a guard's `SCANS` selects it, exclusions included."""
+    guard = "cli/tests/test_scanner.py"
+    scans = '{"tf": ("infra/**/*.tf", "!infra/**/tests/**"), "docs": ("docs/*.md",)}'
+    _fixture(monkeypatch, tmp_path, {guard: f"SCANS = {scans}\n"})
+    paths = ["infra/a/main.tf", "infra/a/tests/t.tf", "docs/a.md", "docs/a/b.md"]
+    selected = [path for path in paths if guard in gate._shared_guard_readers(path)]
+    assert selected == ["infra/a/main.tf", "docs/a.md"]
+
+
+def test_a_json_source_selects_its_guard_for_its_globs_and_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source's globs select the guard, and so does an edit to the source itself."""
+    guard = "cli/tests/test_policy.py"
+    files = {
+        guard: 'SCANS = {"flow": {"json": "okf/policy.json", "key": "required"}}\n',
+        "okf/policy.json": json.dumps({"required": ["web/src/app/**"]}),
+    }
+    _fixture(monkeypatch, tmp_path, files)
+    paths = ["web/src/app/page.tsx", "okf/policy.json", "web/src/lib/x.ts"]
+    selected = [path for path in paths if guard in gate._shared_guard_readers(path)]
+    assert selected == ["web/src/app/page.tsx", "okf/policy.json"]
+
+
+@pytest.mark.parametrize("policy", [None, "{}", '{"required": "web/**"}', "not json"])
+def test_an_unreadable_json_source_selects_its_guard_for_any_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy: str | None
+) -> None:
+    """A source the selector cannot read selects its guard, which then reports why."""
+    guard = "cli/tests/test_policy.py"
+    files = {guard: 'SCANS = {"json": "okf/policy.json", "key": "required"}\n'}
+    if policy is not None:
+        files["okf/policy.json"] = policy
+    _fixture(monkeypatch, tmp_path, files)
+    assert gate._shared_guard_readers("services/worker/src/ge_worker/x.py") == [guard]
+
+
+def test_an_undeclared_scan_selects_its_guard_inside_its_own_package_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test listing repository files with no `SCANS` runs for its package's paths;
+    a guard with a registry row keeps only its row."""
+    walker = "services/worker/tests/test_walker.py"
+    row = "services/worker/tests/test_suite_sibling_imports.py"
+    body = 'ROOT = Path(__file__).parents[1]\nFILES = list(ROOT.rglob("*.py"))\n'
+    _fixture(monkeypatch, tmp_path, {walker: body, row: body})
+    assert gate._shared_guard_readers("services/worker/src/ge_worker/x.py") == [walker]
+    assert gate._shared_guard_readers("services/api/src/ge_api/x.py") == []
+
+
+def _real_readers(
+    monkeypatch: pytest.MonkeyPatch, guards: list[str], path: str
+) -> list[str]:
+    """What this checkout's *guards* select for *path*, their facts read from disk;
+    the scans cached for this checkout are forgotten before and after."""
+    facts = _facts({guard: (ROOT / guard).read_text() for guard in guards})
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(gate.surface_map, "cache_path", lambda root: Path(root))
+    monkeypatch.setattr(
+        gate.surface_map, "read_facts", lambda *_args: (facts, len(facts))
+    )
+    _clear_scans()
+    try:
+        return [guard for guard in gate._shared_guard_readers(path) if guard in guards]
+    finally:
+        _clear_scans()
+
+
+STORAGE_GUARDS = [
+    "packages/ge-core/tests/test_control_plane_stores_nothing.py",
+    "packages/ge-core/tests/test_storage_removal_guard.py",
+]
+
+
+@pytest.mark.parametrize(
+    ("path", "selected"),
+    [
+        ("packages/ge-core/src/ge_core/harbor_process.py", STORAGE_GUARDS),
+        ("landing/src/pages/index.astro", []),
+        ("packages/plugins/run-analysis/src/scripts/ra_report.py", []),
+    ],
+)
+def test_the_storage_guards_scans_select_core_code_and_not_landing_or_plugins(
+    monkeypatch: pytest.MonkeyPatch, path: str, selected: list[str]
+) -> None:
+    """The storage guards' real `SCANS` take a core source, not a landing page or a
+    plugin script."""
+    assert _real_readers(monkeypatch, STORAGE_GUARDS, path) == selected
+
+
+@pytest.mark.parametrize(
+    ("path", "selected"),
+    [
+        ("okf/coverage-policy.json", True),
+        ("web/src/app/(app)/runs/run-link.ts", True),
+        ("web/src/app/(app)/runs/page.tsx", False),
+    ],
+)
+def test_the_coverage_policy_selects_the_tooling_guard(
+    monkeypatch: pytest.MonkeyPatch, path: str, selected: bool
+) -> None:
+    """The tooling guard's real policy source takes the policy file and its globs."""
+    guard = "cli/tests/test_repo_tooling.py"
+    assert (_real_readers(monkeypatch, [guard], path) == [guard]) is selected
 
 
 def test_unlinked_mapped_source_refuses_despite_guards(
@@ -1531,8 +1657,16 @@ def test_a_file_no_test_ran_selects_only_the_tests_that_name_it(
     assert gate.touched_surfaces(["services/api/src/ge_api/never_run.py"])[0] == []
 
 
-def _empty_map(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Answer the map and its linked check without building a repository map."""
+def _empty_map(
+    monkeypatch: pytest.MonkeyPatch, files: dict[str, str] | None = None
+) -> None:
+    """Answer the map and its linked check without building a repository map; the
+    facts the guards' `SCANS` are read from are those of *files*."""
+    facts = _facts(files or {})
+    monkeypatch.setattr(gate.surface_map, "cache_path", lambda root: Path(root))
+    monkeypatch.setattr(
+        gate.surface_map, "read_facts", lambda *_args: (facts, len(facts))
+    )
     picked = gate.surface_map.Picked(gate.surface_map.NO_MAP, [], {}, 0, 0.0)
     monkeypatch.setattr(gate.surface_map, "pick", lambda *_args: picked)
     monkeypatch.setattr(gate.surface_map, "linked", lambda *_args: True)
@@ -1547,18 +1681,17 @@ def test_a_new_migration_selects_the_check_of_the_head_constant(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No test names a new revision, yet the head constant must move with it."""
-    _write(
-        tmp_path,
-        {
-            "services/api/tests/test_migrations_report.py": "",
-            "services/api/tests/test_migration_dml_guard.py": "",
-            "services/api/tests/test_schema_revision.py": "",
-        },
-    )
+    report = "services/api/tests/test_migrations_report.py"
+    files = {
+        report: _scans_of(report),
+        "services/api/tests/test_migration_dml_guard.py": "",
+        "services/api/tests/test_schema_revision.py": "",
+    }
+    _write(tmp_path, files)
     monkeypatch.chdir(tmp_path)
-    _empty_map(monkeypatch)
+    _empty_map(monkeypatch, files)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
-    assert "services/api/tests/test_migrations_report.py" in roots
+    assert report in roots
 
 
 def test_a_new_migration_selects_the_check_of_the_head_file(
@@ -1577,9 +1710,11 @@ def test_a_new_migration_selects_the_dml_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Any migration edit selects the static DML/while-loop guard."""
-    _write(tmp_path, {"services/api/tests/test_migration_dml_guard.py": ""})
+    guard = "services/api/tests/test_migration_dml_guard.py"
+    files = {guard: _scans_of(guard)}
+    _write(tmp_path, files)
     monkeypatch.chdir(tmp_path)
-    _empty_map(monkeypatch)
+    _empty_map(monkeypatch, files)
     roots, _, _ = gate.touched_surfaces(["services/api/migrations/versions/new.py"])
     assert "services/api/tests/test_migration_dml_guard.py" in roots
 
@@ -1624,17 +1759,20 @@ def test_worker_change_does_not_select_web_or_terraform(
     assert "lint-web" not in targets.split()
     assert "contracts" not in targets.split()
     assert "contracts-terraform" not in targets.split()
-    # Three guards read worker sources; the fixture carries their files because the
-    # row's answer is under test. A moved row is caught on the real tree elsewhere.
+    # Three guards read worker sources; the fixture carries their real `SCANS`, whose
+    # answer is under test. A moved guard is caught on the real tree elsewhere.
     reader = "services/worker/tests/test_schema_gate.py"
     guards = {
-        "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
-            "def test_store(): pass\n"
-        ),
-        "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-            "def test_boundary(): pass\n"
-        ),
-        "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+        guard: f"{_scans_of(guard)}{body}"
+        for guard, body in {
+            "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
+                "def test_store(): pass\n"
+            ),
+            "services/api/tests/test_r4b_trust_ingest_boundary.py": (
+                "def test_boundary(): pass\n"
+            ),
+            "services/api/tests/test_row_lock_strength.py": "def test_locks(): pass\n",
+        }.items()
     }
     files = {
         worker: "def run():\n    return 1\n",
@@ -1649,13 +1787,20 @@ def test_worker_change_does_not_select_web_or_terraform(
 
 
 @pytest.mark.parametrize(
-    "path", ["okf/attestations/change.yaml", "okf/runbooks/worker.md"]
+    ("path", "readers"),
+    [
+        ("okf/attestations/change.yaml", []),
+        ("okf/runbooks/worker.md", ["cli/tests/test_temp_folder_guard.py"]),
+    ],
 )
-def test_okf_records_select_validation_without_application_suites(path: str) -> None:
-    """An attestation is knowledge data, not a change to the OKF implementation."""
+def test_okf_records_select_validation_without_application_suites(
+    path: str, readers: list[str]
+) -> None:
+    """An attestation is knowledge data, not a change to the OKF implementation; a
+    note's code blocks are read by the temp-folder guard, whose `SCANS` names it."""
     targets, _ = gate.production_gate([path])
     assert targets.split() == ["contracts-okf", "contracts-temp"]
-    assert gate.touched_surfaces([path]) == ([], False, [])
+    assert gate.touched_surfaces([path]) == (readers, False, [])
 
 
 def test_script_reader_does_not_select_unrelated_package_tests(
@@ -1774,10 +1919,12 @@ def test_web_dependency_edit_keeps_security_floor_reader(path: str) -> None:
 def test_new_retired_doc_keeps_the_directory_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The docs-directory rule covers names no existing reader can mention."""
-    monkeypatch.chdir(tmp_path)
-    roots, _, _ = gate.touched_surfaces(["docs/never-mentioned-before.md"])
-    assert "cli/tests/test_repo_tooling.py" in roots
+    """The tooling guard's `SCANS` covers names no existing reader can mention."""
+    guard = "cli/tests/test_repo_tooling.py"
+    policy = {"okf/coverage-policy.json": json.dumps({"required": ["web/src/x.ts"]})}
+    _fixture(monkeypatch, tmp_path, {guard: _scans_of(guard), **policy})
+    assert guard in gate.touched_surfaces(["docs/never-mentioned-before.md"])[0]
+    assert guard not in gate.touched_surfaces(["landing/never-mentioned.md"])[0]
 
 
 @pytest.mark.parametrize(
@@ -2927,9 +3074,9 @@ def test_generic_guard_does_not_replace_unmapped_code_fallback(path: str) -> Non
 def test_landing_code_is_owned_by_its_node_package() -> None:
     """landing/ scripts and tests belong to the landing package, not unmapped code."""
     paths = ["landing/worker/contact.ts", "landing/tests/contact.test.mjs"]
-    # This file names the paths as test data, so it is their one Python reader.
+    # This file names the paths as test data; the temp-folder guard reads the script.
     assert gate.touched_surfaces(paths) == (
-        ["cli/tests/test_prepush_scope.py"],
+        ["cli/tests/test_temp_folder_guard.py", "cli/tests/test_prepush_scope.py"],
         False,
         [],
     )
@@ -3112,16 +3259,12 @@ def test_a_reader_of_another_infra_file_is_not_a_folder_reader(
 def test_an_image_definition_runs_the_scanner_of_every_node_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
-    """The scanner lists tracked files, so no test names the one that changed."""
-    monkeypatch.chdir(tmp_path)
-    scanner = tmp_path / "cli/tests/test_aikido_dependency_floors.py"
-    scanner.parent.mkdir(parents=True)
-    scanner.write_text('LISTED = ["git", "ls-files"]\n')
-    (tmp_path / path).parent.mkdir(parents=True)
-    (tmp_path / path).write_text("FROM node:24\n")
-    assert (
-        "cli/tests/test_aikido_dependency_floors.py" in gate.touched_surfaces([path])[0]
-    )
+    """The scanner's `SCANS` covers every image definition, though no test names the
+    one that changed."""
+    scanner = "cli/tests/test_aikido_dependency_floors.py"
+    files = {scanner: _scans_of(scanner), path: "FROM node:24\n"}
+    _fixture(monkeypatch, tmp_path, files)
+    assert scanner in gate.touched_surfaces([path])[0]
 
 
 def test_a_module_of_constants_selects_the_tests_importing_it(
@@ -3222,9 +3365,6 @@ def test_motion_sources_are_owned_by_their_node_package() -> None:
     _, _, unknown = gate.touched_surfaces(paths)
     assert unknown == []
     assert gate.node_packages(paths) == ["motion/"]
-
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_a_web_file_motion_imports_also_runs_the_motion_package(

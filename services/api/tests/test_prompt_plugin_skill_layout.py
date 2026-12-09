@@ -3,7 +3,8 @@ this repository's own tree and manifests."""
 
 from __future__ import annotations
 
-import subprocess
+import hashlib
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,27 +22,26 @@ from ge_api.services.skill_refinement_targets import editable_overlay_path
 from ge_core.github_app import GithubFileMissing, TreeEntry
 from ge_core.repo_manifest import parse_manifest
 from ge_core.run_plugins import copy_skill, load_plugins, parse_skill_manifest
+from scripts.repo_scans import scanned_files
 
 ROOT = Path(__file__).resolve().parents[3]
 PLUGINS = ROOT / "packages" / "plugins"
 RUN_ANALYSIS = "packages/plugins/run-analysis"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("packages/plugins/**",)
 
 
 def _tree() -> list[TreeEntry]:
-    """The tracked files and their folders, as a recursive tree read lists them."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-s", "-z", "--", "packages/plugins"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    """The tracked files and their folders, as a recursive tree read lists them; a
+    blob's sha is Git's hash of its bytes, the key `_Blobs` reads it back by."""
     entries: list[TreeEntry] = []
     folders: set[str] = set()
-    for row in filter(None, listed.split("\0")):
-        head, path = row.split("\t", 1)
-        mode, sha, _ = head.split(" ")
-        entries.append(TreeEntry(path, mode, "blob", sha, (ROOT / path).stat().st_size))
+    for file in scanned_files(ROOT, SCANS, untracked=False):
+        path = file.relative_to(ROOT).as_posix()
+        data = file.read_bytes()
+        sha = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+        mode = "100755" if os.access(file, os.X_OK) else "100644"
+        entries.append(TreeEntry(path, mode, "blob", sha, len(data)))
         parts = path.split("/")
         folders.update("/".join(parts[:i]) for i in range(1, len(parts)))
     entries += [TreeEntry(f, "040000", "tree", "0" * 40, 0) for f in sorted(folders)]

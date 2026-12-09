@@ -15,6 +15,7 @@ sources:
   - "cli/tests/parser_install.py"
   - "cli/tests/test_polling_parser_setup.py"
   - "scripts/polling_parser_install.py"
+  - "scripts/repo_scans.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
   - "scripts/terraform_roots.py"
@@ -34,6 +35,7 @@ sources:
   - "cli/tests/test_bounded_suite_skip_report.py"
   - "cli/tests/test_surface_map.py"
   - "cli/tests/test_prepush_scope.py"
+  - "cli/tests/test_repo_scans.py"
   - "cli/tests/test_review_rebase.py"
   - "cli/tests/test_web_gate_selection.py"
   - "cli/tests/test_compile_graph.py"
@@ -447,8 +449,32 @@ imports it. The full import walk answers only that yes-or-no question, since fro
 hub file it reaches 600 tests. Support-file launches count only when a runnable test
 reaches that helper. Generic guards do not supply that link. A missing link stops the
 push before checks start; add an affected test that imports or reads the source.
-A generic guard that scans many files runs for the input patterns listed beside it in
-`SHARED_GUARD_INPUTS` (`scripts/run_touched_tests.py`). Since 2026-11-10 that includes
+A guard that lists repository files declares which in a module-level literal `SCANS` and
+lists them only through `scripts/repo_scans.py` (STA-708, 2026-12-09). The selector reads
+that literal from the surface map's facts and runs the guard for each changed path it
+matches, with the same matcher. A pattern is repo-relative and matched one segment at a
+time with `fnmatch`, so `*`, `?` and `[...]` never cross `/`; `**` spans any number of
+folders (one or more at the end), a leading `!` excludes, and the last matching pattern
+decides. A dict names groups, each matched on its own. A group may be a JSON source,
+`{"json": file, "key": key}`, whose list of globs is the group: `cli/tests/test_repo_tooling.py`
+reads the critical-flow globs from `okf/coverage-policy.json` this way, and
+`cli/tests/test_repo_scans.py` checks that the policy's own matcher agrees on every one.
+An edit to the source file selects the guard too, and a source the selector cannot read
+selects the guard for every path, so the guard reports the fault. `scanned_files` lists
+Git's tracked files (`untracked=True` adds unignored new ones) past any repository a hook
+exports, and raises when Git fails, when the folder is not a checkout's root, or on a
+missing source file or key or a value that is not a list of strings, never answering an
+empty list. A guard that builds its cases at import, where no process may start, uses
+`walked_files` (`test_member_lock_writers.py`, `test_migration_dml_guard.py`): it walks
+only each pattern's literal folder, raises on a pattern with none, and is checked to list
+what Git lists for both. A test that lists files above its own folder with no literal
+`SCANS` runs for every path in its own package (`test_ci_gate.py`,
+`test_collection_spawns_nothing.py`, `test_deletion_openapi.py`, and the benchmark-builder,
+code-review and run-analysis generator tests); its own folder holds fixtures, which the
+selector reaches by name, and a guard with a row keeps only its row. Rows in
+`SHARED_GUARD_INPUTS` (`scripts/run_touched_tests.py`) remain for inputs that are not a
+file listing: the Harbor and guide readers, `test_suite_sibling_imports.py`,
+`test_schema_revision.py`, the plugin-exec tests and the two image pins. Since 2026-11-10 that includes
 `cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
@@ -468,7 +494,7 @@ Since 2026-11-15 a new revision under `services/api/migrations/versions/` also s
 single head so two migration PRs conflict on that file. Before then a revision selected only
 `test_migrations_report.py` and the owned `test_migrations.py`, and neither reads the file.
 Since 2026-12-04 (`STA-307`), a revision change also selects
-`services/api/tests/test_migration_dml_guard.py` via `SHARED_GUARD_INPUTS` so unmarked DML,
+`services/api/tests/test_migration_dml_guard.py` (by its `SCANS` since STA-708) so unmarked DML,
 `while` loops, and dynamic SQL fail pre-push even without schema changes (while pre-existing
 revisions in `_DATED_MIGRATION_DML_ALLOWLIST` remain pinned by their total violation count).
 Since 2026-12-04 (`STA-367`) a `ge_api` module change also selects
@@ -558,12 +584,12 @@ Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_
 recreates a `node_modules` whose recorded settings no longer match instead of aborting with
 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs
 (#2498; `cli/tests/test_pnpm_modules_purge.py` runs each root's pinned pnpm against a stale `node_modules`).
-That test reads the roots from git, so no test names a workspace file. Its `SHARED_GUARD_INPUTS` row
-selects it for a change to any `pnpm-workspace.yaml`, a new root's included. Its `git ls-files` drops
+That test reads the roots from git, so no test names a workspace file. Its `SCANS`
+selects it for a change to any `pnpm-workspace.yaml`, a new root's included. `scanned_files` drops
 git's repository-location variables (`GIT_INDEX_FILE`, `GIT_DIR` and the rest of ge-core's `_REPOSITORY_ENV`),
-so a hook's exported index cannot hide the roots. It fails when git lists no workspace file, and on a root
-whose workspace file pnpm cannot read. It skips only when git cannot list the checkout's files, or when the
-pinned pnpm cannot run at all.
+so a hook's exported index cannot hide the roots. It fails when git lists no workspace file, when git
+cannot list the checkout's files (a skip before STA-708), and on a root whose workspace file pnpm cannot
+read. It skips only when pnpm is not installed or the pinned pnpm cannot run at all.
 A developer's own `pnpm install` in a terminal no longer asks before recreating `node_modules` either.
 Each pytest testpath imports only modules its own folder holds, so the merge check's per-suite
 collection cannot fail on a test that imports another suite's module, as the worker suite did

@@ -2,7 +2,6 @@
 and the demo's sources use the names of the mcp major it pins."""
 
 import importlib.util
-import os
 import re
 import subprocess
 import tomllib
@@ -11,7 +10,12 @@ from pathlib import Path
 import pytest
 from packaging.version import Version
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[2]
+#: Every path naming a Dockerfile, outside hidden folders and node_modules (their
+#: copies stay out); grammar: `scripts/repo_scans.py`.
+SCANS = ("**/*Dockerfile*", "**/*Dockerfile*/**", "!**/.*/**", "!**/node_modules/**")
 # A pip command, up to the next `&&`, `;` or `|`, naming mcp or fastmcp as a package.
 MCP_INSTALL = re.compile(
     r"\b(?:pip3?|uv pip)\s+install\b[^&;|\n]*(?<![\w./-])(?:fast)?mcp(?=[\s=<>~!\[]|$)"
@@ -105,20 +109,16 @@ def _floors(lock_text: str) -> dict[str, Version]:
 
 
 def _dockerfile_names(root: Path) -> list[str]:
-    """Repo-relative `Dockerfile` paths under root, skipping hidden dirs."""
-    names = []
-    for folder, dirs, filenames in os.walk(root):
-        # Hidden dirs (git, worktrees, venvs, local data) and node_modules are skipped
-        # so their copies stay out; a tracked file under one is not checked.
-        dirs[:] = [
-            name for name in dirs if not name.startswith(".") and name != "node_modules"
-        ]
-        for filename in filenames:
-            path = Path(folder, filename)
-            relative = path.relative_to(root).as_posix()
-            if "Dockerfile" in relative and path.is_file():
-                names.append(relative)
-    return sorted(names)
+    """Repo-relative `Dockerfile` paths Git lists under checkout *root*."""
+    return [
+        path.relative_to(root).as_posix()
+        for path in scanned_files(root, SCANS, untracked=True)
+    ]
+
+
+def _checkout(root: Path) -> None:
+    """Make *root* a Git checkout, whose untracked files the listing reads."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
 
 
 def _mcp_dockerfiles() -> list[str]:
@@ -307,7 +307,9 @@ def test_the_locked_version_is_read_by_exact_package_name() -> None:
 def test_a_path_with_a_space_is_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The walk keeps a path whole, so a space in a directory name does not split it."""
+    """The listing keeps a path whole, so a space in a directory name does not split
+    it."""
+    _checkout(tmp_path)
     name = "odd dir/Dockerfile"
     (tmp_path / "odd dir").mkdir()
     (tmp_path / name).write_text("RUN pip install mcp==1.13.1\n")
@@ -334,7 +336,8 @@ def test_importing_the_module_starts_no_process(
 def test_nested_dockerfile_is_listed_but_hidden_and_node_modules_are_not(
     tmp_path: Path,
 ) -> None:
-    """The walk keeps a nested Dockerfile and prunes hidden dirs and node_modules."""
+    """The listing keeps a nested Dockerfile and drops hidden dirs and node_modules."""
+    _checkout(tmp_path)
     for folder in ("app", ".hidden", "node_modules"):
         (tmp_path / folder / "sub").mkdir(parents=True)
         (tmp_path / folder / "sub" / "Dockerfile").write_text("FROM scratch\n")
@@ -345,6 +348,7 @@ def test_a_hidden_directory_is_not_scanned(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Local data and virtualenvs in hidden directories stay out of the scan."""
+    _checkout(tmp_path)
     (tmp_path / ".ge-data").mkdir()
     (tmp_path / ".ge-data" / "Dockerfile").write_text("RUN pip install mcp==1.13.1\n")
 

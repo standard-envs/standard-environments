@@ -16,7 +16,11 @@ import pytest
 import yaml
 from test_deploy_workflow_script import _commit, _git, _repo
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/beast/*",)
 FIXTURE = Path(__file__).parent / "fixtures" / "release_healer" / "runs-2026-10-19.json"
 INCIDENT = "4d8daa516b51aadb28c4d3b271ca95b52cd3b0a8"
 HEALTHY = "f4b6307086d3db1ec72ffa77590f8246ae26df2b"
@@ -517,9 +521,10 @@ def test_what_beast_runs_from_its_release_worktree_is_deployable() -> None:
     healer-only fix must count or it never reaches beast."""
     from scripts import deploy_decide
 
-    beast = sorted(
-        str(path.relative_to(ROOT)) for path in (ROOT / "infra" / "beast").iterdir()
-    )
+    beast = [
+        str(path.relative_to(ROOT))
+        for path in scanned_files(ROOT, SCANS, untracked=True)
+    ]
     runs = ["scripts/release_healer.py", *beast]
 
     assert deploy_decide.deployable(runs) == runs

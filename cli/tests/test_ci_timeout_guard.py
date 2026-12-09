@@ -16,8 +16,11 @@ from scripts.polling_guard.shell import (
     shell_commands,
     unreadable_heredocs,
 )
+from scripts.repo_scans import scanned_files
 
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 
 
 def workflow():
@@ -27,11 +30,7 @@ def workflow():
 
 def _workflow_files() -> list[Path]:
     """Every GitHub Actions workflow file, `.yml` or `.yaml` only (no lookalikes)."""
-    return sorted(
-        path
-        for path in (ROOT / ".github/workflows").iterdir()
-        if path.suffix in {".yml", ".yaml"}
-    )
+    return scanned_files(ROOT, SCANS, untracked=True)
 
 
 def _pairs(node: yaml.MappingNode) -> list[tuple[yaml.ScalarNode, yaml.Node]]:

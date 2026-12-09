@@ -5,8 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
-TERRAFORM = sorted((ROOT / "infra/gcpbatch").glob("*.tf"))
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/gcpbatch/*.tf",)
 #: Outside named run and conversion outputs, neither role can delete or overwrite.
 _NON_DELETING = {"roles/storage.objectViewer", "roles/storage.objectCreator"}
 _RUNNER = "google_service_account.runner.email"
@@ -15,7 +18,7 @@ _RUNNER = "google_service_account.runner.email"
 def _blocks(kind: str) -> list[str]:
     """Every `resource "<kind>"` block, matched by brace depth, not by indentation."""
     found = []
-    for path in TERRAFORM:
+    for path in scanned_files(ROOT, SCANS, untracked=True):
         text = path.read_text()
         for start in re.finditer(rf'resource "{kind}" "[^"]+" \{{', text):
             depth, index = 1, start.end()

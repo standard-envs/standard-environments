@@ -12,9 +12,16 @@ from typing import Any
 
 import pytest
 
-import ge_api
+from scripts.repo_scans import scanned_files, walked_files
 
-SERVICES = Path(ge_api.__file__).parent / "services"
+REPO = Path(__file__).resolve().parents[3]
+SERVICES = REPO / "services/api/src/ge_api/services"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`); `services` builds
+#: the per-module cases at import, so it is walked rather than listed by Git.
+SCANS = {
+    "services": ("services/api/src/ge_api/services/**/*.py",),
+    "routers": ("services/api/src/ge_api/routers/**/*.py",),
+}
 
 #: Models whose tables' statement triggers write member rows or task keys on any write.
 ANY_WRITE = {
@@ -270,7 +277,7 @@ def _module(path: Path) -> str:
 def _scanned() -> list[str]:
     """Each services module `_MARKED` finds a write shape in, and each holding a
     `COVERED` writer; collection runs that regex alone and parses nothing."""
-    paths = sorted(SERVICES.rglob("*.py"))
+    paths = walked_files(REPO, SCANS["services"])
     marked = {_module(path) for path in paths if _MARKED.search(path.read_text())}
     modules = [_module(path) for path in paths]
     return sorted(
@@ -285,21 +292,28 @@ def _scanned() -> list[str]:
     )
 
 
-_ROOTS = ((SERVICES, ""), (SERVICES.parent / "routers", "routers."))
-
-
 def _callers(
-    names: Collection[str], roots: Collection[tuple[Path, str]] = _ROOTS
+    names: Collection[str],
+    roots: Collection[tuple[Path, str, list[Path]]] | None = None,
 ) -> tuple[dict[str, dict[str, list[int]]], dict[str, Any], dict[str, set[str]]]:
-    """Each function under *roots* calling one of *names* (`module.function`), the call
-    lines and each name's spellings; a private name is called only in its module."""
+    """Each function in *roots* (folder, module prefix, files; services and routers by
+    default) calling one of *names*, its call lines and each name's spellings."""
+    if roots is None:
+        roots = [
+            (SERVICES, "", scanned_files(REPO, SCANS["services"], untracked=True)),
+            (
+                SERVICES.parent / "routers",
+                "routers.",
+                scanned_files(REPO, SCANS["routers"], untracked=True),
+            ),
+        ]
     calls: dict[str, dict[str, list[int]]] = {name: {} for name in names}
     bare = {name.rsplit(".", 1)[1]: name for name in names}
     spellings = {name: {spelled} for spelled, name in bare.items()}
     found = re.compile(rf"\b(?:{'|'.join(map(re.escape, bare))})\b")
     functions: dict[str, Any] = {}
-    for root, prefix in roots:
-        for path in sorted(root.rglob("*.py")):
+    for root, prefix, paths in roots:
+        for path in paths:
             if not found.search(text := path.read_text()):
                 continue
             module = prefix + ".".join(path.relative_to(root).with_suffix("").parts)
@@ -572,7 +586,8 @@ def test_a_registered_writer_whose_file_is_gone_fails_its_modules_case(
 ) -> None:
     """A `COVERED` writer whose module file is gone still gets that module's case, which
     fails naming the writer, as the registry-wide compare did."""
-    monkeypatch.setitem(globals(), "SERVICES", tmp_path)
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    monkeypatch.setitem(globals(), "SERVICES", tmp_path / "services/api/src/ge_api")
     monkeypatch.setitem(globals(), "COVERED", {"gone.writer": "lock_task_writes"})
     assert _scanned() == ["gone"]
     with pytest.raises(AssertionError, match="gone.writer"):
@@ -609,7 +624,8 @@ def test_a_delegated_writer_called_by_an_alias_is_found(tmp_path: Path) -> None:
     (tmp_path / "caller.py").write_text(
         "from m import writer as w\n\nasync def go(s):\n    await w(s)\n"
     )
-    calls, functions, spellings = _callers({"m.writer"}, ((tmp_path, ""),))
+    roots = ((tmp_path, "", [tmp_path / "caller.py"]),)
+    calls, functions, spellings = _callers({"m.writer"}, roots)
     assert calls == {"m.writer": {"caller.go": [4]}}
     hit = partial(_calls, spellings["m.writer"])
     assert _unlocked(functions["caller.go"], "lock_task_writes", [4], hit) == [4]

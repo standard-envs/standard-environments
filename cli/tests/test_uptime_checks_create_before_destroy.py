@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/**/*.tf", "!infra/**/.terraform/**")
 _CHECK = re.compile(
     r'^resource\s+"google_monitoring_uptime_check_config"\s+"([^"]+)"\s*\{', re.M
 )
@@ -37,9 +41,7 @@ def destroy_first_checks(text: str) -> list[str]:
 def test_every_uptime_check_is_created_before_it_is_destroyed() -> None:
     """Monitoring refuses to delete a check a policy names, so destroy-first fails."""
     texts = {
-        path: path.read_text()
-        for path in (ROOT / "infra").rglob("*.tf")
-        if ".terraform" not in path.parts
+        path: path.read_text() for path in scanned_files(ROOT, SCANS, untracked=True)
     }
     assert any(_CHECK.search(text) for text in texts.values())
     found = sorted(

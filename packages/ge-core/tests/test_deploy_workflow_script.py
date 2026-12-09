@@ -15,7 +15,11 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("web/src/**/*.ts*",)
 WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yml"
 
 
@@ -568,7 +572,7 @@ def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
     # The build resolves each relative import that leaves `web/` inside its context.
     outside = {
         os.path.relpath(os.path.normpath(file.parent / spec), ROOT)
-        for file in (ROOT / "web" / "src").rglob("*.ts*")
+        for file in scanned_files(ROOT, SCANS, untracked=True)
         for spec in re.findall(
             r"""(?:from|import\()\s*['"](\.[^'"]+)['"]""", file.read_text()
         )

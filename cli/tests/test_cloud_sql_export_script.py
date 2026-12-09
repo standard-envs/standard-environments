@@ -7,7 +7,12 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[2] / "infra/db-dumps/cloud-sql-export.sh"
+from scripts.repo_scans import scanned_files
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "infra/db-dumps/cloud-sql-export.sh"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/cloud-sql-backups/*.tf",)
 ARGS = [
     "source-project",
     "backup-project",
@@ -291,8 +296,9 @@ def test_verify_failure_never_reports_an_unverified_export(export, case):
 
 def test_backup_root_does_not_grant_source_project_iam():
     """The proposal adds backup-bucket IAM, not new database export authority."""
-    root = SCRIPT.parent.parent / "cloud-sql-backups"
-    sources = "\n".join(path.read_text() for path in sorted(root.glob("*.tf")))
+    sources = "\n".join(
+        path.read_text() for path in scanned_files(ROOT, SCANS, untracked=True)
+    )
     project_iam = set(
         re.findall(r'resource "google_project_iam_([^"]+)" "([^"]+)"', sources)
     )

@@ -140,5 +140,6 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["../.."]
 addopts = "-p ge_core.pytest_target_guard"
 asyncio_mode = "auto"

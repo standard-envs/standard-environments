@@ -1,0 +1,76 @@
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:45.352123Z"
+  kind: reread
+  status: pass
+  method: "Read the floors-test paragraph (test_every_node_pin_follows_nvmrc scans every tracked Dockerfile, task.toml and bundle.toml) against the STA-708 diff of cli/tests/test_aikido_dependency_floors.py: its SCANS images group lists the same tracked files through scripts/repo_scans.py scanned_files (untracked=False). The pin tables and the rest of the note were not re-read."
+  details: "The floors test now lists its files through a literal SCANS and scanned_files; the files it reads are unchanged."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:47.468670Z"
+  kind: reread
+  status: pass
+  method: "Read sections 5 and 6 (floor rows in test_aikido_security_floor and test_node_security_floor, _node_manifest_pins, test_npm_locks_keep_the_libc_of_each_linux_binding) against the STA-708 diff of cli/tests/test_aikido_dependency_floors.py: only how the test lists tracked Dockerfiles, scripts, workflows and package-lock files changed (SCANS plus scanned_files); rows, helpers and commands are unchanged. Other sections were not re-read."
+  details: "The floors test lists files through SCANS and scanned_files; the runbook's steps stand."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:49.588778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because their source cli/tests/test_aikido_dependency_floors.py changed. Searched each note for claims about how that test lists files (ls-files, tracked, Dockerfile, task.toml, bundle.toml, package-lock, scanner); none makes one, and the STA-708 diff changes only that listing, not a floor row. The rest of each note was not read."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:49.588778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because their source cli/tests/test_aikido_dependency_floors.py changed. Searched each note for claims about how that test lists files (ls-files, tracked, Dockerfile, task.toml, bundle.toml, package-lock, scanner); none makes one, and the STA-708 diff changes only that listing, not a floor row. The rest of each note was not read."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:49.588778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because their source cli/tests/test_aikido_dependency_floors.py changed. Searched each note for claims about how that test lists files (ls-files, tracked, Dockerfile, task.toml, bundle.toml, package-lock, scanner); none makes one, and the STA-708 diff changes only that listing, not a floor row. The rest of each note was not read."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:49.588778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because their source cli/tests/test_aikido_dependency_floors.py changed. Searched each note for claims about how that test lists files (ls-files, tracked, Dockerfile, task.toml, bundle.toml, package-lock, scanner); none makes one, and the STA-708 diff changes only that listing, not a floor row. The rest of each note was not read."
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:49.588778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because their source cli/tests/test_aikido_dependency_floors.py changed. Searched each note for claims about how that test lists files (ls-files, tracked, Dockerfile, task.toml, bundle.toml, package-lock, scanner); none makes one, and the STA-708 diff changes only that listing, not a floor row. The rest of each note was not read."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:49.588778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because their source cli/tests/test_aikido_dependency_floors.py changed. Searched each note for claims about how that test lists files (ls-files, tracked, Dockerfile, task.toml, bundle.toml, package-lock, scanner); none makes one, and the STA-708 diff changes only that listing, not a floor row. The rest of each note was not read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:51.692158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/pyproject.toml changed. Searched both notes for pytest, pythonpath, ini_options and testpaths; none appears. STA-708 adds only pythonpath = [\"../..\"] to that file's pytest options so ge-core's guards import scripts.repo_scans; the Harbor pin lines are unchanged. The rest was not read."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:51.692158Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/pyproject.toml changed. Searched both notes for pytest, pythonpath, ini_options and testpaths; none appears. STA-708 adds only pythonpath = [\"../..\"] to that file's pytest options so ge-core's guards import scripts.repo_scans; the Harbor pin lines are unchanged. The rest was not read."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:53.811086Z"
+  kind: reread
+  status: pass
+  method: "Read the claim that test_review_runner_access.py fails if any other Terraform file names ge-review-runner against the STA-708 diff: the test now lists infra/**/*.tf minus .terraform folders through scanned_files (untracked=True), the same files its rglob read. The rest of the note was not re-read."
+  details: "The access test lists Terraform through SCANS and scanned_files; the rule it holds is unchanged."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/sta-708-repo-scanning-guard-selection"
+  at: "2026-12-09T11:53:56.010153Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph saying test_migration_dml_guard.py enforces bounded DML on every file under services/api/migrations/versions/ against the STA-708 diff: _MIGRATIONS now comes from walked_files over SCANS services/api/migrations/versions/*.py, the same files the old glob(*.py) listed, with no process at import. The rest of the note was not re-read."
+  details: "The DML guard lists revisions through SCANS and walked_files; what it checks is unchanged."

@@ -4,23 +4,27 @@ import ast
 import re
 from pathlib import Path
 
-import ge_api
+from scripts.repo_scans import scanned_files
 
+REPO = Path(__file__).resolve().parents[3]
+SOURCE = REPO / "services/api/src/ge_api"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/src/ge_api/**/*.py",)
 _FOLLOW_CALLS = ("repoint_members", "_follow", "follow_pushed_version")
 _FOLLOW_CALL_PATTERN = re.compile(
     r"\b(?:repoint_members|_follow|follow_pushed_version)\b"
 )
 
 
-def _follow_callers(root: Path) -> dict[str, set[tuple[str, str]]]:
+def _follow_callers() -> dict[str, set[tuple[str, str]]]:
     """Collect callers of each version-follow helper in one source pass."""
     callers: dict[str, set[tuple[str, str]]] = {name: set() for name in _FOLLOW_CALLS}
 
-    for source in root.rglob("*.py"):
+    for source in scanned_files(REPO, SCANS, untracked=True):
         source_text = source.read_text(encoding="utf-8")
         if not _FOLLOW_CALL_PATTERN.search(source_text):
             continue
-        relative = str(source.relative_to(root))
+        relative = str(source.relative_to(SOURCE))
         for function in ast.walk(ast.parse(source_text)):
             if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
@@ -37,7 +41,7 @@ def _follow_callers(root: Path) -> dict[str, set[tuple[str, str]]]:
 
 def test_follow_helpers_keep_the_approved_caller_roster() -> None:
     """New follow-helper callers must preserve the sealed transaction path."""
-    callers = _follow_callers(Path(ge_api.__file__).parent)
+    callers = _follow_callers()
     assert callers["repoint_members"] == {
         ("services/private_versions.py", "_follow"),
         ("services/fork_updates.py", "apply_prepared_update"),

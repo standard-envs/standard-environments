@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/**/*.tf", "!infra/**/.terraform/**")
 REVIEW_RUNNERS_TF = ROOT / "infra/control-plane/dev/review_runners.tf"
 #: Every way the Terraform names the account.
 _ACCOUNT = re.compile(
@@ -25,8 +29,8 @@ def test_no_other_terraform_file_names_the_runner_account() -> None:
     """A grant added elsewhere gives the VM that runs PR-authored code more access."""
     named = sorted(
         path.relative_to(ROOT).as_posix()
-        for path in (ROOT / "infra").rglob("*.tf")
-        if ".terraform" not in path.parts and _ACCOUNT.search(path.read_text())
+        for path in scanned_files(ROOT, SCANS, untracked=True)
+        if _ACCOUNT.search(path.read_text())
     )
 
     assert named == [

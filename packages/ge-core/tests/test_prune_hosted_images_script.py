@@ -14,7 +14,11 @@ from pathlib import Path
 
 import pytest
 
+from scripts.repo_scans import scanned_files
+
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("packages/plugins/*/evals/generator/bundle.toml",)
 
 
 def _load():
@@ -1037,9 +1041,7 @@ def test_every_committed_eval_bundle_names_images_under_the_pruned_registry() ->
     """A ref outside `DEFAULT_REGISTRY` is not read as a pin, so the prune would
     delete its image."""
     module = _load()
-    bundles = sorted(
-        SCRIPTS.parent.glob("packages/plugins/*/evals/generator/bundle.toml")
-    )
+    bundles = scanned_files(SCRIPTS.parent, SCANS, untracked=True)
 
     holds = module.bundle_holds(bundles, module.DEFAULT_REGISTRY)
 

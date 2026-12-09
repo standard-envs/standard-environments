@@ -5,9 +5,12 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import ge_api
+from scripts.repo_scans import scanned_files
 
-SOURCE = Path(ge_api.__file__).parent
+REPO = Path(__file__).resolve().parents[3]
+SOURCE = REPO / "services/api/src/ge_api"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/src/ge_api/**/*.py",)
 # Review finding shown invalid in part: aliases, asyncio.gather, straight-line pairs
 # and locks taken inside a called function go undetected, since telling them from
 # exclusive branches (review.py) needs flow analysis and an allowlist states each
@@ -46,7 +49,7 @@ def test_only_bundles_orders_several_task_identity_locks():
     deadlock against them, so all of them go through `lock_task_identities`."""
     looped = [
         site
-        for path in sorted(SOURCE.rglob("*.py"))
+        for path in scanned_files(REPO, SCANS, untracked=True)
         if path != SOURCE / "services" / "bundles.py"
         for site in _looped_identity_locks(path)
     ]

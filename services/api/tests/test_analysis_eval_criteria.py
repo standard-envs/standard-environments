@@ -5,27 +5,33 @@ from pathlib import Path
 import pytest
 
 from ge_api.services.authoring_criteria import project_criteria_sources
+from scripts.repo_scans import scanned_files
 
-EVAL_TASKS = (
-    Path(__file__).resolve().parents[3] / "packages/plugins/run-analysis/evals/tasks"
-)
+REPO = Path(__file__).resolve().parents[3]
+EVAL_TASKS = REPO / "packages/plugins/run-analysis/evals/tasks"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("packages/plugins/run-analysis/evals/tasks/*/steps/*/tests/rubric/**/*.toml",)
 
 
-def _rubric(case: str) -> Path:
-    """The case's one rubric folder, in whichever step grades the report."""
-    (rubric,) = (EVAL_TASKS / case).glob("steps/*/tests/rubric")
-    return rubric
+def _rubric(case: str) -> tuple[Path, list[Path]]:
+    """The case's one rubric folder, in whichever step grades the report, and its
+    TOML files."""
+    files = [
+        path
+        for path in scanned_files(REPO, SCANS, untracked=True)
+        if path.is_relative_to(EVAL_TASKS / case)
+    ]
+    depth = len((EVAL_TASKS / case).parts) + 4
+    (rubric,) = {Path(*path.parts[:depth]) for path in files}
+    return rubric, files
 
 
 @pytest.mark.parametrize("case", ["ra-2e58999a", "ra-6596d796", "ra-be80aadf"])
 def test_real_analysis_eval_rubrics_keep_scales_and_penalties(case: str) -> None:
     """Project actual generated eval rubrics without simplifying their scoring."""
-    rubric = _rubric(case)
+    rubric, files = _rubric(case)
     root = rubric.parents[1]
-    sources = [
-        (p.relative_to(root).as_posix(), p.read_text())
-        for p in sorted(rubric.rglob("*.toml"))
-    ]
+    sources = [(p.relative_to(root).as_posix(), p.read_text()) for p in files]
     result = project_criteria_sources(sources)
     assert result.aggregation == "reported"
     assert len(result.criteria) > 10

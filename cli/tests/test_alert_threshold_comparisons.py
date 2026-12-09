@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/**/*.tf", "!infra/**/.terraform/**")
 #: Monitoring refuses any other threshold comparison when the policy is created.
 ACCEPTED = {"COMPARISON_GT", "COMPARISON_LT"}
 _COMPARISON = re.compile(r'^\s*comparison\s*=\s*"([^"]*)"', re.M)
@@ -20,8 +24,7 @@ def test_every_alert_threshold_uses_a_comparison_monitoring_accepts() -> None:
     """`terraform test` only plans, so a refused comparison first fails at apply."""
     refused = sorted(
         f"{path.relative_to(ROOT)}: {value}"
-        for path in (ROOT / "infra").rglob("*.tf")
-        if ".terraform" not in path.parts
+        for path in scanned_files(ROOT, SCANS, untracked=True)
         for value in refused_comparisons(path.read_text())
     )
     assert refused == []

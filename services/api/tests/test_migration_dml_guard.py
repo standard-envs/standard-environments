@@ -11,10 +11,13 @@ from migration_dml_guard_allowlist import (
 from migration_dml_guard_sql import strip_sql_non_top_level
 from migration_dml_guard_support import migration_dml_violations
 
+from scripts.repo_scans import walked_files
+
+#: The revisions this guard reads (grammar: `scripts/repo_scans.py`), walked rather
+#: than listed by Git since each is a case built at import.
+SCANS = ("services/api/migrations/versions/*.py",)
 #: Each migration by its file name, the key the allowlist uses.
-_MIGRATIONS = {
-    path.name: path for path in (API_ROOT / "migrations" / "versions").glob("*.py")
-}
+_MIGRATIONS = {path.name: path for path in walked_files(API_ROOT.parents[1], SCANS)}
 
 
 @pytest.mark.parametrize("filename", sorted(_DATED_MIGRATION_DML_ALLOWLIST))

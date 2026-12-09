@@ -5,7 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/**/*.tf", "!infra/**/.terraform/**")
 #: The one file allowed to bind the job's account to secrets, and its names' prefix.
 ALERT_TRIAGE_TF = ROOT / "infra/control-plane/dev/alert_triage.tf"
 ALERT_TRIAGE_PREFIX = "alert-triage-"
@@ -62,11 +66,7 @@ def _granted_names() -> list[str]:
 
 def test_terraform_grants_the_job_only_alert_triages_secrets() -> None:
     """The worker grants each run's secret; only alert triage's four are Terraform's."""
-    terraform = sorted(
-        path
-        for path in (ROOT / "infra").rglob("*.tf")
-        if ".terraform" not in path.parts
-    )
+    terraform = scanned_files(ROOT, SCANS, untracked=True)
     assert any(_ACCOUNT.search(path.read_text()) for path in terraform)
 
     assert _unnamed_grants(terraform) == []

@@ -5,7 +5,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = (
+    "infra/**/*.tf",
+    "infra/**/*.tfvars",
+    "!infra/**/tests/**",
+    "!infra/**/.terraform/**",
+)
 
 
 def _cleaned_packages() -> list[str]:
@@ -22,10 +31,7 @@ def test_no_cleaned_package_is_pinned_by_digest_in_infra() -> None:
     assert packages
     pinned = sorted(
         f"{path.relative_to(ROOT)}: {package}"
-        for path in (ROOT / "infra").rglob("*")
-        if path.suffix in {".tf", ".tfvars"}
-        and "tests" not in path.parts
-        and ".terraform" not in path.parts
+        for path in scanned_files(ROOT, SCANS, untracked=True)
         for package in packages
         if _pins_a_cleaned_package(path.read_text(), [package])
     )

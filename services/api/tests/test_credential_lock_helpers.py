@@ -24,8 +24,12 @@ from ge_api.services.credentials import (
     _read_credential_for_update,
     lock_secret_registry,
 )
+from scripts.repo_scans import scanned_files
 
 VERSIONS = Path(__file__).parents[1] / "migrations/versions"
+REPO = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/migrations/versions/*.py",)
 TRIGGER_FUNCTION = "credential_vault_usage_lock()"
 #: A migration's own revision id, and the revisions it follows.
 REVISION = re.compile(r"^revision\b[^=]*=\s*[\"']([^\"']+)[\"']", re.M)
@@ -130,7 +134,7 @@ def _trigger_revisions() -> list[Path]:
     """The migrations naming the usage trigger's lock function, base to head, by each
     file's own `revision` and `down_revision`."""
     files, follows = {}, {}
-    for path in VERSIONS.glob("*.py"):
+    for path in scanned_files(REPO, SCANS, untracked=True):
         text = path.read_text()
         (revision,) = REVISION.findall(text)
         (down,) = DOWN_REVISION.findall(text)
