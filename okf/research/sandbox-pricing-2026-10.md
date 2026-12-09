@@ -22,7 +22,6 @@ related:
   - "okf/strategy/vision-plan.md"
   - "okf/research/sandbox-providers-and-byok.md"
   - "okf/architectures/two-vm-gcp-batch.md"
-  - "okf/research/market-landscape-2026-10.md"
 depends_on: []
 implements: []
 supersedes: []

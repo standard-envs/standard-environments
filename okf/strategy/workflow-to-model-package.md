@@ -20,7 +20,6 @@ verified:
 stale_after: "2027-01-04T00:00:00Z"
 related:
   - "okf/strategy/vision-plan.md"
-  - "okf/research/market-landscape-2026-10.md"
   - "okf/datasets/custom-benchmarks.md"
   - "okf/datasets/dataset-taxonomy-publication.md"
   - "okf/architectures/self-hosted-model-relay.md"
@@ -31,7 +30,7 @@ supersedes: []
 
 # Workflow-to-Model Package
 
-Status: proposal, 4 October 2026. Nothing in the Steps section is built unless the table below says so. It belongs to Stage 2 of the [vision and plan](vision-plan.md).
+Status: proposal, 4 October 2026. Nothing in the Steps section is built unless the table below says so. The [vision and plan](vision-plan.md) gives the wider context.
 
 ## What it is
 
@@ -76,13 +75,12 @@ The package documents more than one training route (continued pretraining, super
 - **Keep the test set out of training.** A model trained on the tasks it is scored on reports an inflated score. Fixing the test set at step 3 keeps every later score comparable, and adjusting training against a validation set keeps the test score independent. Published benchmarks are not trained on as they stand: a user forks the tasks they want into a private benchmark, and that benchmark is what gets split.
 - **Search can reuse the classifier.** Jev already reads each task to label it. The same task record and labels can narrow the library before a model scores the remaining tasks against the description.
 - **Where the data lives.** When training runs on the business's own hardware, internal documents stay on its machines, and a self-hosted model reaches the platform through the relay. A hosted trainer would receive those documents, so that route needs its own data terms. Tasks generated from internal documents would be stored on the platform as private tasks, so an on-premises option is an open question.
-- **Provider terms.** Training a model on its own graded attempts is how reinforcement learning works. Permission to train an open model and to use the result comes from that model's own licence. A provider's terms on training with outputs come into play only when a closed frontier model generates the training tasks, produces the training runs or grades them. Closed models remain usable for the baseline. The clauses are in the [market landscape note](../research/market-landscape-2026-10.md).
+- **Provider terms.** Training a model on its own graded attempts is how reinforcement learning works. Permission to train an open model and to use the result comes from that model's own licence. A provider's terms on training with outputs come into play only when a closed frontier model generates the training tasks, produces the training runs or grades them. Closed models remain usable for the baseline. The clauses are in each provider's own terms.
 - **Library licences.** A forked task keeps its source licence. Its attribution and notice terms apply when a fork is shared or redistributed (CC-BY 4.0 ties them to sharing, Apache 2.0 to redistribution), and its terms on use apply to tasks that enter the training set. The owner says most library sources are Apache-licensed, with Creative Commons the strictest, and reads those licences as allowing that use. The one card checked, Mercor's APEX-Agents, is CC-BY 4.0 and also says the set is "intended exclusively for model evaluation"; which statement governs is not settled here. The platform's benchmark listing shows every licence as unknown today, and that fault is being traced. The platform shows the licence and leaves the choice to the user.
 
 ## Open questions
 
-1. Price and form: a fixed-price package, a subscription, or a service delivered with community builders.
-2. Who runs the training: the business with a local recipe, or a hosted partner.
-3. How many tasks a benchmark needs before a baseline is meaningful for one workflow.
-4. Whether the platform offers an on-premises or private-cloud deployment for businesses that cannot store tasks outside.
-5. Whether forked library tasks are split into training and test, or kept as the test set with training done only on the business's own tasks. The owner expects to settle this when the training step is built.
+1. Who runs the training: the business with a local recipe, or a hosted partner.
+2. How many tasks a benchmark needs before a baseline is meaningful for one workflow.
+3. Whether the platform offers an on-premises or private-cloud deployment for businesses that cannot store tasks outside.
+4. Whether forked library tasks are split into training and test, or kept as the test set with training done only on the business's own tasks. The owner expects to settle this when the training step is built.
