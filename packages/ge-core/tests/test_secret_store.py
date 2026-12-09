@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import fcntl
 import json
 import multiprocessing
 import os
@@ -47,14 +48,46 @@ from ge_core.scrubber import (
 )
 
 
-def _put_reserved_in_process(root, ref, secret, start, results) -> None:
-    start.wait()
-    try:
-        asyncio.run(LocalFileSecretStore(Path(root)).put_at(ref, secret))
-    except BaseException as exc:  # pragma: no cover - asserted in parent
-        results.put(f"{type(exc).__name__}: {exc}")
-    else:
-        results.put(None)
+def _hold_reserved_write(root, ref, secret, conn) -> None:
+    """Write `secret` at `ref`, pausing inside the store lock before the rename."""
+    replace = os.replace
+
+    def replace_on_cue(src, dst, **kwargs) -> None:
+        """Report the lock held, then rename once the parent answers."""
+        conn.send("holding")
+        conn.recv()
+        replace(src, dst, **kwargs)
+
+    os.replace = replace_on_cue
+    asyncio.run(LocalFileSecretStore(Path(root)).put_at(ref, secret))
+    conn.send("written")
+
+
+def _write_without_waiting(root, ref, secret, conn) -> None:
+    """On each true cue, try the write once, raising where the lock would wait."""
+    flock = fcntl.flock
+
+    def flock_now(fd, operation) -> None:
+        """Take the real lock, refusing instead of waiting on another holder."""
+        if operation != fcntl.LOCK_UN:
+            operation |= fcntl.LOCK_NB
+        flock(fd, operation)
+
+    fcntl.flock = flock_now
+    store = LocalFileSecretStore(Path(root))
+    while conn.recv():
+        try:
+            asyncio.run(store.put_at(ref, secret))
+        except BlockingIOError:
+            conn.send("refused")
+        else:
+            conn.send("written")
+
+
+def _reply(conn) -> str:
+    """The child's next message, failing within ten seconds rather than hanging."""
+    assert conn.poll(10), "the child sent nothing"
+    return conn.recv()
 
 
 #: Shaped like `claude setup-token` output; not one.
@@ -143,33 +176,47 @@ async def test_overlapping_reserved_writes_are_thread_serialized(
     assert not target.with_name(f".{target.name}.tmp").exists()
 
 
-async def test_reserved_writes_are_serialized_across_spawned_processes(
-    tmp_path: Path,
-) -> None:
+def test_reserved_writes_are_serialized_across_processes(tmp_path: Path) -> None:
+    """A write in progress in one process refuses another's until it lands."""
     root = tmp_path / "secrets"
     store = LocalFileSecretStore(root)
     ref = store.reference_for("gateway:job-7")
-    context = multiprocessing.get_context("spawn")
-    start = context.Event()
-    results = context.Queue()
-    candidates = [f"process-secret-{index}" for index in range(4)]
+    target = root / ref.removeprefix("file:")
+    # Fork, not spawn: a spawned child spends about 1.1 s importing ge_core.adapters.
+    # They fork before any lock exists, so they share only the kernel flock; fcntl
+    # already rules out Windows, and on macOS they make only file and pipe calls.
+    context = multiprocessing.get_context("fork")
+    holder, holder_end = context.Pipe()
+    prober, prober_end = context.Pipe()
     processes = [
         context.Process(
-            target=_put_reserved_in_process,
-            args=(str(root), ref, secret, start, results),
-        )
-        for secret in candidates
+            target=_hold_reserved_write,
+            args=(str(root), ref, "held-secret", holder_end),
+        ),
+        context.Process(
+            target=_write_without_waiting,
+            args=(str(root), ref, "later-secret", prober_end),
+        ),
     ]
     for process in processes:
         process.start()
+    holder_end.close()
+    prober_end.close()
     try:
-        start.set()
+        assert _reply(holder) == "holding"
+        prober.send(True)
+        assert _reply(prober) == "refused"
+        holder.send(True)
+        assert _reply(holder) == "written"
+        assert asyncio.run(store.get(ref)) == "held-secret"
+        prober.send(True)
+        assert _reply(prober) == "written"
+        prober.send(False)
         for process in processes:
             process.join(timeout=10)
-        assert all(not process.is_alive() for process in processes)
-        assert [process.exitcode for process in processes] == [0] * len(processes)
-        assert [results.get(timeout=1) for _ in processes] == [None] * len(processes)
-        assert await store.get(ref) in candidates
+        assert [process.exitcode for process in processes] == [0, 0]
+        assert asyncio.run(store.get(ref)) == "later-secret"
+        assert not target.with_name(f".{target.name}.tmp").exists()
     finally:
         for process in processes:
             if process.is_alive():
