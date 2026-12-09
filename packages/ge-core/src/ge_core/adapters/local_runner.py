@@ -1766,6 +1766,8 @@ class LocalHarborRunner:
                 # not put the same timeout around this wait and kill the
                 # supervisor at its deadline; that can orphan Harbor's group
                 # immediately before the supervisor performs its final KILL.
+                # A supervisor still starting holds this TERM until main() (STA-709);
+                # one stuck before main() is the residual live-events item 13 names.
                 process.wait()
             # Only the launcher-owned pre-spawn state is safe to abandon here.
             # If the supervisor claimed it, a separately-sessioned runtime may
@@ -2167,6 +2169,9 @@ class LocalHarborRunner:
         # trusted supervisor takes at most five seconds to reap the complete
         # Harbor group and publish its exit code; leave the handle RUNNING if
         # that proof does not arrive so the worker retries fail-closed.
+        # Review finding shown invalid: a supervisor slower than this to start used
+        # to die by TERM with no receipt (RUNNING too); now its main() gets the held
+        # TERM and writes 143.
         deadline = time.monotonic() + 6.0
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         observed = False

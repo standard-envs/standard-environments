@@ -2123,6 +2123,8 @@ async def test_cancel_right_after_submit_writes_the_cancel_receipt(
 ) -> None:
     """A cancel that reaches the real supervisor before its handlers exist waits for
     them, so the supervisor writes the TERM receipt and cancel returns CANCELLED."""
+    # Review finding shown invalid: a mock cannot carry a signal mask across exec,
+    # and the supervisor needs about 0.2 s to reach main(), so this TERM lands first.
     harbor = tmp_path / "harbor"
     harbor.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
     harbor.chmod(0o755)

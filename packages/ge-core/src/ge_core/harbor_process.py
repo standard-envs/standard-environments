@@ -316,7 +316,9 @@ def main() -> int:
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
     # Deliver a cancel the launcher held (`hold_forwarded_signals`) to the handler
-    # before argparse, the launch-intent claim or any other I/O.
+    # before argparse, the launch-intent claim or any other I/O. Review finding shown
+    # invalid: unblocking all three is the contract, since a supervisor that keeps them
+    # blocked can never forward a cancel or write its receipt.
     signal.pthread_sigmask(signal.SIG_UNBLOCK, _FORWARDED_SIGNALS)
 
     parser = argparse.ArgumentParser()
