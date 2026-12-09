@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for runs.list, flip, run_list_keys, planner and runList; the only hits are their links to zero-display-sync.md and campaigns.md:169 and :252 (campaign_readable and stored run summaries), unrelated to how a run list joins. Neither note was re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:24:52.263907Z"
+  kind: reread
+  status: pass
+  method: "Reread the runs.list count sentences of the run-list rows paragraph (line 611), including the new fallback list, against runs.list, runDriverKeys and keyJoins in services/zero/src/queries.ts and runCounts in handler.ts; the rest of the paragraph was not reread."
+  details: "With no counts the planner chooses as before, now also for a list filtered by status, graded only, task, or since under a status or reward sort."
