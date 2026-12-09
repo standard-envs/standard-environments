@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import {spawn, type SpawnSyncReturns} from 'node:child_process';
 import test from 'node:test';
-import {hookTimeoutMs, isRunning, runBash, spawnScript, waitStdoutHook} from './release-helpers.ts';
+import {deadlineStatus, hookTimeoutMs, isRunning, runBash, spawnScript, waitStdoutHook} from './release-helpers.ts';
+
+/** Run spawnScript to its deadline, require the deadline error, and return the spawn result it carries. */
+function deadlineResult(args: string[], timeoutMs: number): SpawnSyncReturns<string> {
+  try {
+    spawnScript(args, process.env, {timeoutMs});
+  } catch (err) {
+    assert.equal((err as Error).message, `script outlived its ${timeoutMs} ms deadline`);
+    return (err as Error & {result: SpawnSyncReturns<string>}).result;
+  }
+  return assert.fail('spawnScript returned at its deadline instead of throwing');
+}
 
 /** The grandchild id printed on the first line. Empty output is not a pid. */
 function descendantPid(stdout: string): number {
@@ -44,9 +55,9 @@ test('spawnScript kills a script that outlives its deadline', {timeout: hookTime
   /** Verify a hung release script fails its test instead of blocking node and outliving it as an orphan. */
   () => {
     const started = performance.now();
-    const res = spawnScript(['-c', 'sleep 3 & echo $!; wait'], process.env, {timeoutMs: 200});
+    const res = deadlineResult(['-c', 'sleep 3 & echo $!; wait'], 200);
     assert.ok(performance.now() - started < 1000, 'returns at the deadline, not when the child exits');
-    assert.equal(res.signal, 'SIGKILL');
+    assert.equal(res.status, deadlineStatus);
     const child = Number(res.stdout.trim());
     assert.ok(child > 0);
     assert.equal(isRunning(child), false, 'the script child dies with it');
@@ -56,10 +67,27 @@ test('spawnScript keeps its deadline after bash exits while a child still holds 
   /** Verify a script that exits early cannot leave node waiting on a pipe its background child keeps open. */
   () => {
     const started = performance.now();
-    const res = spawnScript(['-c', 'sleep 3 & echo $!'], process.env, {timeoutMs: 200});
+    const res = deadlineResult(['-c', 'sleep 3 & echo $!'], 200);
     assert.ok(performance.now() - started < 1000, 'returns at the deadline, not when the child closes the pipe');
-    assert.equal(res.signal, 'SIGKILL');
+    assert.equal(res.status, deadlineStatus);
     assert.equal(isRunning(Number(res.stdout.trim())), false, 'the child holding the pipe is killed');
+  });
+
+test('spawnScript throws at the deadline even when the script already finished its work', {timeout: hookTimeoutMs},
+  /** Verify a test that reads only the output or state a hung script left behind cannot pass. */
+  () => {
+    const res = deadlineResult(['-c', 'echo applied; sleep 3'], 200);
+    assert.equal(res.stdout, 'applied\n', 'the work was done before the kill');
+    assert.equal(res.status, deadlineStatus);
+  });
+
+test('spawnScript returns a result when a script kills itself before its deadline', {timeout: hookTimeoutMs},
+  /** Verify a deliberate SIGKILL, as the stubs send, stays a result a caller can assert on. */
+  () => {
+    const res = spawnScript(['-c', 'echo applied; kill -KILL $$'], process.env);
+    assert.equal(res.signal, 'SIGKILL');
+    assert.equal(res.status, null);
+    assert.equal(res.stdout, 'applied\n');
   });
 
 test('runBash kills the process group when the deadline passes', {timeout: hookTimeoutMs},
@@ -71,7 +99,7 @@ test('runBash kills the process group when the deadline passes', {timeout: hookT
     t.after(/** Kill the grandchild if the deadline left it running. */ () => {
       try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
     });
-    assert.equal(res.status, 124);
+    assert.equal(res.status, deadlineStatus);
     assert.ok(Date.now() - started < 2000, String(Date.now() - started));
     assert.equal(isRunning(pid), false);
   });
