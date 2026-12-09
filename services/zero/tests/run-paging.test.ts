@@ -225,7 +225,7 @@ test('runs.active returns every pending or running run and no other, newest firs
 /** SQLite's plan for each statement `runs.active` sends to the run table, on a replica planned as production's run table is. */
 async function runTablePlans(args: object, context: object): Promise<string[]> {
   const db = replicaDatabase([3, 4]);
-  // Production's row count (about 19,490 in Zero's log, 2026-12-09) over five ranks, and no stat4: Zero analyzes under a limit.
+  // Production's row count (about 19,490 in Zero's log, 2026-12-09 UTC) over five ranks, and no stat4: Zero analyzes under a limit.
   db.exec('ANALYZE');
   db.exec(`DELETE FROM sqlite_stat1 WHERE tbl = 'runList'`);
   db.exec('DELETE FROM sqlite_stat4');

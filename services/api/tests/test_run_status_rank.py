@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from runpy import run_path
 from unittest.mock import Mock
@@ -11,6 +12,9 @@ import sqlalchemy as sa
 
 from ge_core.ports.runner import RunStatus
 
+CHANGES_STATUS_TYPE = re.compile(
+    r"(alter|create|drop)\s+type\s+(if\s+exists\s+)?run_status\b", re.I
+)
 INITIAL_SCHEMA = (
     Path(__file__).parents[1] / "migrations/versions/20260817_1812_initial_schema.py"
 )
@@ -37,3 +41,14 @@ def test_pending_and_running_lead_the_status_order_the_rank_counts(
     assert created
     assert all(labels[:2] == ["pending", "running"] for labels in created)
     assert list(RunStatus)[:2] == [RunStatus.PENDING, RunStatus.RUNNING]
+
+
+def test_no_later_migration_reorders_the_status_type() -> None:
+    """A later `ALTER TYPE run_status ... BEFORE` would push `running` past rank 2,
+    so a migration that changes the type must keep both first and be listed here."""
+    changed = [
+        path.name
+        for path in sorted(INITIAL_SCHEMA.parent.glob("*.py"))
+        if path != INITIAL_SCHEMA and CHANGES_STATUS_TYPE.search(path.read_text())
+    ]
+    assert changed == []
