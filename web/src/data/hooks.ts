@@ -685,6 +685,8 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
     /** Build the REST-ordered Library collection from replicated Zero publications and stored facet counts. */
     () => {
       if (mode.kind === "unfiltered") return zeroRows ? datasetCollectionFromZero(zeroRows) : undefined;
+      // Review finding (word answers trusted before the first build) does not hold: a task's text is found after the
+      // next catalog-index build, which `catalog-search-index.md` states for users, and REST reads the same chunks.
       if (!wordsAnswered) return undefined;
       if (mode.kind === "metadata") return zeroRows ? datasetCollectionFromZeroMetadata(zeroRows, mode.words, found) : undefined;
       if (mode.kind === "single_taxonomy") {

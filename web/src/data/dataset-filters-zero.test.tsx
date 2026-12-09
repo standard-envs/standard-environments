@@ -474,6 +474,11 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("splits a query on the whitespace Python's str.split uses, as split_words does", /** Verify NEL and separators split and a BOM does not. */ () => {
+    expect(splitSearchWords("Play\u0085Wright\u001cmcp")).toEqual(["play", "wright", "mcp"]);
+    expect(splitSearchWords("a\ufeffb c")).toEqual(["a\ufeffb", "c"]);
+  });
+
   it("narrows facets to benchmarks a stored word set matched, with 0 REST calls", /** Verify facets under a word-set search count only matched benchmarks. */ () => {
     replica.facets = zeroFacetsSnapshot();
     replica.searchWords = new Map([["playwright", new Set([AGENCY_ID])]]);

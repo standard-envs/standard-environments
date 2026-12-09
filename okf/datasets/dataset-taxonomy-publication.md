@@ -561,6 +561,9 @@ substring of the benchmark name, organization, or description, or lie inside a t
 the benchmark's stored word set (`okf/architectures/catalog-search-index.md`, Library word
 sets): its benchmark members' names, titles, summaries, domains, categories, tags,
 taxonomy labels and generated metadata, MCP server names included (2026-12-09, STA-469).
+A task's text is found after the next catalog-index build, so right after the migration that
+adds the word sets, until the first build commits, a keyword finds benchmarks only by name,
+organization and description, over Zero and REST alike, for every signed-in viewer.
 Different words may come from different tasks, and with no taxonomy filter a card has no
 `matching_task_count`, so the page drops its "N matching tasks" line for a plain search.
 With task search, it also examines member-task name, title, summary, domain, category,

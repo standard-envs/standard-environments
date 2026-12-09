@@ -6,6 +6,8 @@ import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 type FacetAxis = "domain" | "capability";
 
 const CHUNK_CHARACTERS = 100;
+/** The characters Python's `str.split()` splits on, which `split_words` and the stored word sets use. */
+const PYTHON_WHITESPACE = /[\t-\r\x1c-\x20\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/;
 
 /** Lookup registry terms by key and label for one Library facet axis. */
 function registryMaps(axis: FacetAxis): {
@@ -78,7 +80,7 @@ export function classifyDatasetFilters(filters: DatasetFilters = {}): DatasetFil
 export function splitSearchWords(q: string): string[] {
   const seen = new Set<string>();
   const words: string[] = [];
-  for (const rawWord of q.toLowerCase().split(/\s+/)) {
+  for (const rawWord of q.toLowerCase().split(PYTHON_WHITESPACE)) {
     if (!rawWord) continue;
     const characters = Array.from(rawWord);
     for (let start = 0; start < characters.length; start += CHUNK_CHARACTERS) {

@@ -96,3 +96,24 @@
   status: pass
   method: "Named because test_harbor_dataset_import.py changed. Read the passage that names the test (lines 1524-1536, its concurrency loops over event and task state) against the change, which only adds benchmark_search_documents to the row census's external_consumers and adds no loop or wait. The rest of the note was not re-read."
   details: "No change to the note: the census row does not touch what it says about the test."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-469-library-word-sets"
+  at: "2026-12-09T17:13:05.637998Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 3815: re-read the Rules users see bullets of catalog-search-index.md and its Build section (60 s wait, 28.5 s production build on 2026-11-09), the GET /datasets keyword paragraph of dataset-taxonomy-publication.md, and the Library paragraph of zero-display-sync.md, against publish_catalog_index, document_match, openDatasetSearchWords and splitSearchWords (PYTHON_WHITESPACE checked code point by code point against str.isspace). The rest of each note was not re-read."
+  details: "States that until the first word-set build commits a keyword finds benchmarks only by name, organization and description; the browser splits a query on Python's whitespace set."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-469-library-word-sets"
+  at: "2026-12-09T17:13:05.637998Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 3815: re-read the Rules users see bullets of catalog-search-index.md and its Build section (60 s wait, 28.5 s production build on 2026-11-09), the GET /datasets keyword paragraph of dataset-taxonomy-publication.md, and the Library paragraph of zero-display-sync.md, against publish_catalog_index, document_match, openDatasetSearchWords and splitSearchWords (PYTHON_WHITESPACE checked code point by code point against str.isspace). The rest of each note was not re-read."
+  details: "States that until the first word-set build commits a keyword finds benchmarks only by name, organization and description; the browser splits a query on Python's whitespace set."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-469-library-word-sets"
+  at: "2026-12-09T17:13:05.637998Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 3815: re-read the Rules users see bullets of catalog-search-index.md and its Build section (60 s wait, 28.5 s production build on 2026-11-09), the GET /datasets keyword paragraph of dataset-taxonomy-publication.md, and the Library paragraph of zero-display-sync.md, against publish_catalog_index, document_match, openDatasetSearchWords and splitSearchWords (PYTHON_WHITESPACE checked code point by code point against str.isspace). The rest of each note was not re-read."
+  details: "States that until the first word-set build commits a keyword finds benchmarks only by name, organization and description; the browser splits a query on Python's whitespace set."

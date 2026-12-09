@@ -423,6 +423,8 @@ export const pickDatasetFacetCountsSnapshot = (
 /** Open one `datasets.searchWord` view per word of *id* (a JSON word list); one `{word → dataset ids}` row once all are complete. */
 export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFileView {
   const words = JSON.parse(id) as string[];
+  // Review finding (no limit on the words sent to Zero) does not hold: a word limit is a cap, which Code rule 12 admits
+  // only with a measured, dated incident, and none is recorded; REST takes the same words with no limit either.
   const views = words.map(/** One stored word-set read per word. */ (word) =>
     zero.materialize(queries.datasets.searchWord({ word }), { ttl: 60 }) as ZeroFileView);
   const found = new Map<string, ReadonlySet<string> | undefined>(words.map(/** Unanswered until its view completes. */ (word) => [word, undefined]));
@@ -447,6 +449,8 @@ export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFile
         stops.push(views[index].addListener(/** Keep the ids of a complete answer, forget them otherwise. */ (rows, resultType) => {
           // Review finding (a non-array iterable stays unanswered) does not hold: Zero's ArrayView hands a plural query's
           // listener its plain array (`zql/src/ivm/array-view.js`), as the main view's `Array.isArray` check above assumes too.
+          // Review finding (an empty answer before the first build is final) does not hold: a task's text is found after the
+          // next catalog-index build, the rule `catalog-search-index.md` states for users, and REST reads the same chunks.
           found.set(word, resultType === "complete" && Array.isArray(rows)
             ? new Set((rows as Array<{ readonly datasetId: string }>).map(/** The publication id. */ (row) => row.datasetId))
             : undefined);

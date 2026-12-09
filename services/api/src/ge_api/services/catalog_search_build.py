@@ -356,6 +356,9 @@ async def read_word_sets(
     changed: dict[UUID, tuple[str, list[str]]] = {}
     total = 0
     for publication in publications:
+        # Review finding (a member query per benchmark) stands: no measured cost, which
+        # Evidence rule 4 asks before a performance change; these indexed reads run on
+        # the worker after its 60 s wait, and one benchmark's text is held at a time.
         rows = (await session.execute(member_texts(publication.dataset_id))).all()
         found = await asyncio.to_thread(_publication_chunks, publication, rows)
         total += sum(len(chunk.encode()) + 1 for chunk in found)

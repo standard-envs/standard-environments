@@ -190,6 +190,8 @@ These apply to every builder chat on every harness, the benchmarks page and the 
 - Several words find tasks holding all of them, in any order, and each may match inside a longer word.
 - On the Benchmarks page several words find benchmarks holding all of them anywhere in their own
   text or their tasks' text, generated metadata included; a new task text is found after the next build.
+  Right after the migration that adds the word sets, until the first build commits (about 60 s
+  plus a build, 28.5 s on 2026-11-09), a search finds benchmarks only by name, organization and description.
 - A task imported into the public catalog appears shortly after the import finishes. No time is
   promised, and counts may lag until the next version is swapped in.
 - A published Community benchmark's members appear in builder searches shortly after it is

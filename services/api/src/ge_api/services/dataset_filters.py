@@ -206,10 +206,10 @@ def document_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
         *[
             sa.or_(
                 _metadata_holds(word),
-                # Review finding (no index for the substring scan) measured, stands:
-                # 39-50 ms a word over 48 MB of chunks, Postgres 18, 2026-12-09; a
-                # trigram index made it 0.2-3.4 ms for 120 MB more, and zero-cache's
-                # own scan is 12-58 ms.
+                # Review findings (unindexed substring scan) measured, stand: 39-50 ms
+                # a word over 48 MB on Postgres 18 (2026-12-09), zero-cache 12-58 ms.
+                # A trigram index adds 120 MB and a plain copy in zero-cache's replica;
+                # a word limit would be a cap (Code rule 12).
                 sa.exists().where(
                     BenchmarkSearchChunk.dataset_id == Publication.dataset_id,
                     BenchmarkSearchChunk.words.contains(word, autoescape=True),
