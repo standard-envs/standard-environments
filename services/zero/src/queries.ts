@@ -419,12 +419,14 @@ export type RunWalk = {sets: string[][]; order: 'asc' | 'desc'; since?: number; 
 /** The stored rows that choose what starts a runs list: each key's run count, and whether a list's walk keeps a whole window (`RUN_WINDOW`)
  *  among its first *within* runs (`permissions.ts` reads both in Postgres). */
 export type RunCountReader = {keys: (keys: string[]) => Promise<Record<string, number>>; fills: (walk: RunWalk, within: number) => Promise<boolean>};
-/** The keys that could start a runs list, and its walk. A list no single key could start, or one filtered or sorted by a column the walk does
- *  not read (status, graded, task, rank or reward), gets none, which leaves the planner to choose. */
+/** The keys that could start a runs list, and its walk. A list no single key could start, one filtered or sorted by a column the walk does not read (status, graded,
+ *  task, rank or reward), or one naming a submitter or agent key the viewer does not hold, whose count's duration reveals runs it cannot read, gets none. */
 function runPlan(args: z.output<typeof runListArgs>, ctx: SyncContext): {drivers: string[]; walk: RunWalk} | undefined {
   const driving = runDriverKeys(args, ctx), drivers = Object.values(driving).filter(key => key !== undefined);
   const {datasetId, customBenchmarkId, taskId, grouped} = args.scope;
   if (!ctx.keys || !drivers.length || args.statuses || args.gradedOnly || taskId || args.sort !== 'submittedAt') return undefined;
+  const {keys} = ctx;
+  if ([driving.user, driving.agent].some(key => key !== undefined && !keys.includes(key))) return undefined;
   const scope: string[][] = [];
   if (datasetId) scope.push([datasetKey(datasetId)]);
   else if (customBenchmarkId) scope.push(benchmarkKeys(customBenchmarkId, ctx.keys));

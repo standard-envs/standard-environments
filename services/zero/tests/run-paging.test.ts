@@ -281,25 +281,26 @@ const planned = plannedReplica();
 /** The query server's two reads as Postgres answers them over these runs: the count of each key that has runs, and whether reading newest
  *  first keeps a whole window among the first *within* runs (every list read here is newest first, unbounded and holds no purged run). */
 const plannedReader: RunCountReader = {
-  keys: async keys => Object.fromEntries(keys.flatMap(key => key in planned.held ? [[key, planned.held[key]]] : [])),
-  fills: async ({sets, grouped}, within) => [...planned.runs].reverse().slice(0, within)
+  keys: /** Each key's stored count, leaving out a key no run holds. */ async keys => Object.fromEntries(keys.flatMap(key => key in planned.held ? [[key, planned.held[key]]] : [])),
+  fills: /** Whether the newest *within* runs hold a window that matches every set and *grouped*. */ async ({sets, grouped}, within) => [...planned.runs].reverse().slice(0, within)
     .filter(run => (grouped === undefined || run.grouped === grouped) && sets.every(set => set.some(key => run.keys.includes(key)))).length >= RUN_WINDOW,
 };
 
 /** `runs.list` through Zero's own planner and cost model, as zero-cache runs it: the ids it returns in order, and the run rows SQLite visited. */
 async function plannedList(args: object, context: object): Promise<{ids: string[]; visited: number}> {
   // The cost model and pipeline builder ship without type declarations, so they load by path.
-  const zero = (path: string) => import(new URL(`../node_modules/@rocicorp/zero/out/${path}`, import.meta.url).href);
+  const zero = /** One of Zero's modules, by its path under `out/`. */ (path: string) => import(new URL(`../node_modules/@rocicorp/zero/out/${path}`, import.meta.url).href);
   const [{createSQLiteCostModel}, {buildPipeline}, {asQueryInternals}] = await Promise.all(
     ['zqlite/src/sqlite-cost-model.js', 'zql/src/builder/builder.js', 'zql/src/query/query-internals.js'].map(zero));
   const {db} = planned, prepare = db.prepare.bind(db);
   let visited = 0;
-  db.prepare = (sql: string) => {
+  db.prepare = /** Prepare as SQLite does, counting the run rows the statement's reads visit. */ (sql: string) => {
     const statement: any = prepare(sql), batches = statement.batches.bind(statement);
-    statement.batches = (params: unknown[]) => {
+    statement.batches = /** Read as SQLite does, with the statement's scan counts started afresh. */ (params: unknown[]) => {
       statement.scanStatusReset();
       const cursor = batches(params);
-      return {next: (capacity: number) => cursor.next(capacity), close() {
+      return {next: /** The next rows, as SQLite gives them. */ (capacity: number) => cursor.next(capacity),
+        /** Add the run rows this read visited, then close it. */ close() {
         // Each loop's SQLITE_SCANSTAT_NVISIT (1) over the run table, named by its SQLITE_SCANSTAT_EXPLAIN (4); SELECTID (5) ends the loops.
         for (let loop = 0; statement.scanStatus(loop, 5, 1) !== undefined; loop++) {
           if (/^(SCAN|SEARCH) runList( |$)/.test(statement.scanStatus(loop, 4, 1) ?? '')) visited += Number(statement.scanStatus(loop, 1, 1) ?? 0);
@@ -327,7 +328,9 @@ async function plannedList(args: object, context: object): Promise<{ids: string[
 
 /** On 2026-12-09 Zero's planner read all 7,693 RandomBench runs in 256-id chunks for one 51-row window (7.8 s on a cold replica). */
 test('runs.list visits run rows in proportion to its window, or to the fewest runs one of its keys holds', async () => {
-  const scope = {customBenchmarkId: BIG}, reader = (user: string) => ({userId: user, keys: ['audience:public', `user:${user}`, `bench:${BIG}`]});
+  const scope = {customBenchmarkId: BIG};
+  const reader = /** A viewer holding the public audience, *user*'s own key and the benchmark's grant. */ (user: string) =>
+    ({userId: user, keys: ['audience:public', `user:${user}`, `bench:${BIG}`]});
   for (const [args, context, most] of [
     [{scope, submittedBy: 'u1'}, reader('u1'), 3 * 51],
     [{scope}, reader('u1'), 3 * 51],
@@ -354,7 +357,8 @@ test('runs.list returns the same rows in the same order whichever key or the run
   for (const [driver, held] of [['scope', {[`cb:${BIG}`]: 1, 'user:u1': PLANNED_RUNS}], ['submitter', {[`cb:${BIG}`]: PLANNED_RUNS, 'user:u1': 1}],
     ['runs', {[`cb:${BIG}`]: PLANNED_RUNS, 'user:u1': PLANNED_RUNS}], ['planner', undefined]] as const) {
     const args = {scope, submittedBy: 'u1'}, context = {userId: 'u1', keys};
-    const chosen = held && await runDrivers({keys: async () => held, fills: async () => true}, [args], context);
+    const counts = held && {keys: /** The case's counts. */ async () => held, fills: /** Every walk fills a window. */ async () => true};
+    const chosen = counts && await runDrivers(counts, [args], context);
     assert.equal(chosen && Object.values(chosen)[0], {scope: `cb:${BIG}`, submitter: 'user:u1', runs: null, planner: undefined}[driver]);
     assert.deepEqual((await plannedList(args, {...context, runDrivers: chosen})).ids, expected, `driven by the ${driver}`);
   }

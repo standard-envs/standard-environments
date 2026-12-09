@@ -33,7 +33,8 @@ async function heldAccess(access: Access, userId: string): Promise<ViewerAccess 
 }
 
 // Review finding (the count read races no deadline) left as is: the count reads add no timer of their own, and the reader's `statement_timeout`
-// (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses.
+// (`readerClient`, `HELD_DEADLINE_MS`) ends one that runs past it, after which the planner chooses; a count read waits unsent, with
+// that timeout not yet started, only while every connection is opening or held full, as `readerClient`'s note says.
 /** What starts each of this request's run lists, chosen from stored rows (`runDrivers`), or nothing when no list can be sized or a read fails,
  *  which leaves the planner to choose with no retry; the log names the error and its database code, no key. */
 async function runListDrivers(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<SyncContext['runDrivers']> {
@@ -123,6 +124,6 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   ctx.runDrivers = await runListDrivers(access, body.data[1], ctx);
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
+    handler: /** Build the named query with this request's context. */ (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }

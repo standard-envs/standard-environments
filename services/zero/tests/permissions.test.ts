@@ -59,7 +59,7 @@ function rendering(row: object, statements: string[], bound: unknown[][]): postg
     }} : {listed: strings}) as unknown as postgres.Sql;
 }
 
-test('the run count reader binds the keys as one list and answers each key that holds runs', async () => {
+test('the run count reader binds the keys as one list and answers each key that holds runs', /** Render the reads it sends over a stand-in client. */ async () => {
   const statements: string[] = [], bound: unknown[][] = [];
   assert.deepEqual(await runCountReader(rendering({keys: {'cb:a': 7693}}, statements, bound)).keys(['cb:a', 'user:b']), {'cb:a': 7693});
   assert.deepEqual(statements, ["SELECT coalesce(json_object_agg(key, held), '{}') AS keys "
