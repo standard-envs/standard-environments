@@ -34,6 +34,7 @@ from ge_api.db.tables import (
     ComputeUsageMonthLines,
     Organization,
 )
+from ge_core.metering.charges import charge_cents
 from ge_core.metering.cost_classes import CostClass
 from ge_core.metering.payer import AttemptOutcome, Payer
 from ge_core.metering.pricing import (
@@ -323,6 +324,9 @@ class AttemptFacts:
     lane: str
     started_at: datetime
     organization_id: str | None = None
+    subject_kind: str = ""
+    subject_id: str = ""
+    charge_micros_per_second: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,6 +336,7 @@ class CloseFacts:
     ended_at: datetime
     payer: Payer
     outcome: AttemptOutcome
+    running_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -345,6 +350,8 @@ class AttemptView:
     allocated: Number
     #: Its billed and allocated cents by part (`pricing.part_of`).
     parts: dict[str, PartCents] = field(default_factory=dict)
+    #: What the account is charged for it; None for no charge (`charge_cents`).
+    charge_cents: int | None = None
 
     @property
     def outcome(self) -> str:
@@ -471,9 +478,13 @@ async def attempt_views(
                 ComputeUsageAttempt.lane,
                 ComputeUsageAttempt.started_at,
                 ComputeUsageAttempt.organization_id,
+                ComputeUsageAttempt.subject_kind,
+                ComputeUsageAttempt.subject_id,
+                ComputeUsageAttempt.charge_micros_per_second,
                 ComputeUsageClose.ended_at,
                 ComputeUsageClose.payer,
                 ComputeUsageClose.outcome,
+                ComputeUsageClose.running_at,
                 stored.version,
                 stored.estimate_cents,
                 stored.billed_cents,
@@ -509,7 +520,7 @@ async def attempt_views(
         close = (
             None
             if row.ended_at is None
-            else CloseFacts(row.ended_at, row.payer, row.outcome)
+            else CloseFacts(row.ended_at, row.payer, row.outcome, row.running_at)
         )
         attempt = AttemptFacts(
             row.attempt_id,
@@ -519,6 +530,9 @@ async def attempt_views(
             row.lane,
             row.started_at,
             row.organization_id,
+            row.subject_kind,
+            row.subject_id,
+            row.charge_micros_per_second,
         )
         views.append(_view(attempt, close, numbers, newest_day))
     return views
@@ -688,6 +702,14 @@ def _view(
         else Number(None, NumberState.NOT_BILLED_PER_RUN),
         number(numbers.allocated, waiting),
         numbers.parts,
+        charge_cents(
+            lane=attempt.lane,
+            charge_micros_per_second=attempt.charge_micros_per_second,
+            payer=close.payer if close is not None and attempt.user_id else None,
+            started_at=attempt.started_at,
+            running_at=close.running_at if close is not None else None,
+            ended_at=close.ended_at if close is not None else None,
+        ),
     )
 
 
@@ -726,6 +748,7 @@ class Totals:
     unmatched: int = 0
     gpu_billed_cents: int = 0
     gpu_allocated_cents: int = 0
+    charged_cents: int = 0
 
     def add(self, view: AttemptView) -> None:
         """Count *view* in."""
@@ -737,6 +760,7 @@ class Totals:
         self.estimate_cents += view.estimate.cents or 0
         self.billed_cents += view.billed.cents or 0
         self.allocated_cents += view.allocated.cents or 0
+        self.charged_cents += view.charge_cents or 0
         self.running += view.close is None
         self.unpriced += view.estimate.state is NumberState.UNPRICED
         self.pending_export += NumberState.PENDING_EXPORT in (

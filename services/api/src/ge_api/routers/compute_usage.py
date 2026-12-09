@@ -117,6 +117,7 @@ def _totals(totals: Totals, markup: Markup | None) -> ComputeTotalsRead:
         unmatched=totals.unmatched,
         gpu_billed_cents=totals.gpu_billed_cents,
         gpu_allocated_cents=totals.gpu_allocated_cents,
+        charged_cents=totals.charged_cents,
     )
 
 

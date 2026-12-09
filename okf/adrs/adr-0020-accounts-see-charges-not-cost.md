@@ -1,0 +1,77 @@
+---
+type: adr
+title: "ADR-0020: Accounts See What They Are Charged, Never Our Cost"
+description: "An account sees its own charges and an owner sees their shared organization's, from tables that hold no cost; a charge uses the rate fixed when the run launched."
+resource: "packages/ge-core/src/ge_core/metering/charges.py"
+tags:
+  - adr
+  - billing
+  - compute-usage
+  - organizations
+timestamp: "2026-12-08T18:00:00Z"
+status: stable
+sources:
+  - "packages/ge-core/src/ge_core/metering/charges.py"
+  - "services/api/migrations/versions/20261208_compute_charges.py"
+  - "services/api/src/ge_api/services/compute_charges.py"
+  - "services/api/src/ge_api/routers/charges.py"
+  - "services/zero/src/queries.ts"
+related:
+  - "okf/architectures/compute-usage-metering.md"
+  - "okf/architectures/organizations.md"
+  - "okf/architectures/zero-display-sync.md"
+  - "okf/adrs/adr-0014-private-means-organization.md"
+depends_on:
+  - "okf/architectures/compute-usage-metering.md"
+---
+
+# ADR-0020: Accounts See What They Are Charged, Never Our Cost
+
+## Status
+
+Accepted. It is built in two PRs (STA-65). The first is in the code: the tables, the API and
+live sync. The second adds the page.
+
+## Date
+
+2026-12-08
+
+## Context
+
+Settings → Compute usage shows only the platform owner what runs cost. Accounts need to see
+what they are charged, and an organization's owners need to see what it is charged. Our cost
+and our markup stay private.
+
+The usage rows hold our cost, and live sync sends whole rows. Hiding a column on the page
+would still send it to the browser.
+
+## Decision
+
+1. **Who sees what.** An account sees its own charges. An owner of a shared organization also
+   sees that organization's, by person. A plain member sees only their own. The platform owner
+   keeps the full breakdown.
+2. **Charges have their own tables, with no cost in them.** Nobody but the platform owner is
+   sent our cost, the markup, a price per second, the machine, its region, or when it started
+   and stopped.
+3. **A charge uses the rate fixed when the run launched**, times the seconds it ran, in whole
+   cents. Runs launched before 2026-12-08 are left out, because they carry an older markup.
+4. **Each run's charge is shown**, with its retries added together.
+
+## Alternatives considered
+
+- **Cost in cents times the markup**, as the owner's page shows. The amounts would give the
+  markup away: whole cents times 1.25, rounded, never come to 2, 7 or 12. A new markup would
+  also change charges people had already seen.
+- **Monthly totals only.** An account with one run in the month could still work back from its
+  total.
+- **A permission key on the rows.** Every change of owner would have to update a key. Matching
+  the owner's own membership row needs nothing kept in step.
+
+## Consequences
+
+- Someone can still estimate the markup. We price from Google's public list prices, so a person
+  who times their own run can divide its charge by the list price. This shows our price, and
+  not our bill.
+- The owner's "at the markup" amount and an account's charge can differ, so the owner's reads
+  also carry the charge.
+- A new column on either table reaches accounts once it is published, so none may hold a cost.

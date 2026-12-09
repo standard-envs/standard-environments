@@ -161,6 +161,7 @@ def attempt_document(
         "estimate": _stored_number(view.estimate),
         "billed": _stored_number(view.billed),
         "allocated": _stored_number(view.allocated),
+        "charge_cents": view.charge_cents,
         "parts": [
             {
                 "part": part,

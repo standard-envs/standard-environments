@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
@@ -646,3 +646,21 @@ async def test_store_views_names_each_organization(monkeypatch) -> None:
         "shared",
         "bob",
     )
+
+
+async def test_a_rebuilt_month_brings_its_charges(monkeypatch) -> None:
+    """The month's charge rows come from the attempts its document was built from."""
+    session = AsyncMock()
+    session.scalars.return_value = []
+    rows = [("2026-10", False, None), ("2026-11", False, None)]
+    _targeted_pass(monkeypatch, session, AsyncMock(return_value=rows))
+    views: list[Any] = []
+    sync = AsyncMock()
+    monkeypatch.setattr(stored, "attempt_views", AsyncMock(return_value=views))
+    monkeypatch.setattr(stored, "sync_charges", sync)
+
+    assert await stored.store_views(session)
+
+    [(used, month, given)] = [call.args for call in sync.await_args_list]
+    assert (used, month) == (session, "2026-10")
+    assert given is views

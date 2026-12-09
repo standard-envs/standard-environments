@@ -399,6 +399,32 @@
       ]
     },
     {
+      "table": "compute_charge_totals",
+      "columns": [
+        "charge_cents",
+        "feature",
+        "month",
+        "organization_id",
+        "running",
+        "runs",
+        "user_id"
+      ]
+    },
+    {
+      "table": "compute_charges",
+      "columns": [
+        "charge_cents",
+        "feature",
+        "launched_at",
+        "month",
+        "organization_id",
+        "state",
+        "subject_id",
+        "subject_kind",
+        "user_id"
+      ]
+    },
+    {
       "table": "compute_usage_attempt_views",
       "columns": [
         "attempt_id",

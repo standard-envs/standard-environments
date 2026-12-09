@@ -1,0 +1,132 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:47.181510Z"
+  kind: reread
+  status: pass
+  method: "Read the month close and stored views paragraphs and the new charges section against ge_core/metering/charges.py, services/compute_charges.py, compute_usage.py, compute_usage_projection.py, compute_usage_stored.py, routers/charges.py and migration 8f3a6d1c50e7, and ran the reads on a local Postgres, API and Zero as five accounts. The rest of the note was not re-read."
+  details: "Added what accounts are charged: the rule, the two tables, the Zero and REST reads and who gets them. VIEWS_VERSION is 4."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:48.214471Z"
+  kind: reread
+  status: pass
+  method: "Read the Live reads and Rollout boundary sections against services/organizations.py, routers/charges.py and services/zero/src/queries.ts. The rest of the note was not re-read."
+  details: "Rollout boundary says an organization's owners can read its charges through the API and Zero, and that no page shows them yet."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:49.256058Z"
+  kind: reread
+  status: pass
+  method: "Read the Billing organizations and Compute usage sections and the new Charges section against services/zero/src/queries.ts, schema.ts, publication.json and tests/charges.test.ts, and watched an owner's rows go when they were removed on a local Zero. The rest of the note was not re-read."
+  details: "Added the Charges section; Compute usage names version 4 of the stored month."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:50.286921Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-65 paragraphs against the regenerated web/rest-inventory.json. The rest of the note was not re-read."
+  details: "Added the three charges reads and why one is listed as page-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:51.350180Z"
+  kind: reread
+  status: pass
+  method: "Read the Invite-only hosting surfaces bullets and the new Charges bullet against routers/charges.py, services/zero/src/queries.ts and publication.json. The rest of the note was not re-read."
+  details: "Added who reads charges and what the tables leave out."
+- note: "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:52.419593Z"
+  kind: reread
+  status: pass
+  method: "Wrote it against ge_core/metering/charges.py, services/compute_charges.py, routers/charges.py and services/zero/src/queries.ts."
+  details: "New decision."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/adrs/adr-0014-private-means-organization.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:37:53.452537Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with grep for compute_charge, /charges, require_owner_to_read, _require_owner, VIEWS_VERSION, no-store and publication.json: the only matches are other routes' no-store rules and dataset-taxonomy-publication's file list. None of these notes was re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:38:30.442379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for compute_charge, /charges, VIEWS_VERSION, compute-usage/ and publication.json (no matches). Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-65-account-charges"
+  at: "2026-12-08T17:38:30.442379Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for compute_charge, /charges, VIEWS_VERSION, compute-usage/ and publication.json (no matches). Neither note was re-read."

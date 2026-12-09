@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     ComputeUsageViewAsk,
     ComputeUsageViewState,
 )
+from ge_api.services.compute_charges import sync_charges
 from ge_api.services.compute_usage import (
     LINES_VERSION,
     NUMBERS_VERSION,
@@ -65,7 +66,7 @@ FIRST_BACKOFF_SECONDS = 1.0
 _LOCK_CLASS = 1526
 _NUMBERS_LOCK = "numbers"
 _VIEWS_LOCK = "views"
-VIEWS_VERSION = 3
+VIEWS_VERSION = 4
 #: Derived from PostgreSQL v3 Bind's Int16 parameter limit (32,767) across 15 insert
 #: columns; needed by the 2026-12-03 STA-225 10k-attempt backfill (140,000 params).
 _ATTEMPT_VIEW_BATCH = 32_767 // 15
@@ -409,6 +410,7 @@ async def store_views(session: AsyncSession) -> bool:
             )
         )
         await _sync_attempt_views(session, month, month_views)
+        await sync_charges(session, month, month_views)
     # A pending month's stored lines are still stale. Keep its asks, including a
     # global ask that covers it, until its own month pass commits.
     answered = [

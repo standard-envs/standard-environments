@@ -540,3 +540,51 @@ class ComputeUsageAttemptView(Base):
     version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     owner_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     computed_at: Mapped[datetime] = created_at()
+
+
+class ComputeChargeTotal(Base):
+    """What one account is charged in a month, by organization and kind of work. Zero
+    sends accounts these rows whole, so no column may hold or hint at our cost."""
+
+    __tablename__ = "compute_charge_totals"
+    __table_args__ = (
+        sa.Index("ix_compute_charge_totals_user", "user_id"),
+        sa.Index("ix_compute_charge_totals_organization", "organization_id"),
+    )
+
+    month: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The organization's id, or `platform` for attempts that have none.
+    organization_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    feature: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    charge_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    runs: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    running: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
+class ComputeCharge(Base):
+    """What one run is charged in a month, its attempts added together. Zero sends
+    accounts these rows whole, so no column may hold or hint at our cost."""
+
+    __tablename__ = "compute_charges"
+    __table_args__ = (
+        sa.Index("ix_compute_charges_user", "user_id", "month", "launched_at"),
+        sa.Index(
+            "ix_compute_charges_organization",
+            "organization_id",
+            "month",
+            "launched_at",
+        ),
+    )
+
+    month: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    organization_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    feature: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: The attempt's soft reference: "job", "analysis" or "task_qa_session", and its id.
+    subject_kind: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    subject_id: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    launched_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    charge_cents: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    #: "running", "charged" or "not_charged".
+    state: Mapped[str] = mapped_column(sa.Text, nullable=False)

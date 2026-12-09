@@ -154,6 +154,16 @@ export const usageAttemptsArgs = z.strictObject({
 });
 /** Inferred argument type for `computeUsage.attempts`. */
 export type UsageAttemptsArgs = z.input<typeof usageAttemptsArgs>;
+/** A month's runs: the viewer's own, or with an organization those its owners read, narrowed to a person or a kind of work. */
+export const chargeRunsArgs = z.strictObject({
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+  organizationId: lowerUuid.optional(),
+  userId: z.string().min(1).optional(),
+  feature: z.string().min(1).optional(),
+  limit: z.int().positive(),
+});
+/** Inferred argument type for `charges.runs`. */
+export type ChargeRunsArgs = z.input<typeof chargeRunsArgs>;
 // Review (REST's page-size cap): a client can request more windows even with a cap, and no measured incident calls for one here (Code rule 12).
 /** A bounded definitions window, starting after the previous window's last row. */
 export const pipelineDefinitionsArgs = z.strictObject({limit: z.int().positive(), start: z.strictObject({
@@ -254,6 +264,9 @@ function readyForkFacts(facts: Query<'benchmarkMemberForkFacts', Schema, Row<Sch
       .where(({or, cmp, exists}) => or(cmp('latestTaskId', 'IS', null), exists('latestTaskKeys', held => held.where('key', 'IN', keys))));
   });
 }
+/** Picks a shared organization that *userId* owns now. */
+const ownedBy = (userId: string) => /** Never a personal or the internal one. */ (organization: Query<'billingOrganizations', Schema>) => organization
+  .where('kind', 'shared').whereExists('members', /** Their own row. */ member => member.where('userId', userId).where('role', 'owner'));
 export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'datasetPipelines.definitions': pipelineDefinitionsArgs, 'datasetPipelines.definitionCount': viewerArgs,
   'datasetPipelines.runs': pipelineRunsArgs, 'datasetPipelines.runCount': viewerArgs,
@@ -275,6 +288,7 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'computeUsage.index': viewerArgs, 'computeUsage.month': usageMonthArgs, 'computeUsage.markups': viewerArgs,
   'computeUsage.pendingMonths': usageMonthArgs, 'computeUsage.pendingViews': usageMonthArgs,
   'computeUsage.attempts': usageAttemptsArgs,
+  'charges.mine': viewerArgs, 'charges.organization': billingOrganizationArgs, 'charges.runs': chargeRunsArgs,
   'customBenchmarks.get': benchmarkArgs, 'customBenchmarks.community': viewerArgs,
   'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
   'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
@@ -840,6 +854,26 @@ export const queries = defineQueries({
       // and `activityFromZero` + the one-shot expiry timer exclude expired buckets without polling.
       const rows = zql.activityLaunchBuckets.where('bucketAt', '>=', Date.now() - ACTIVITY_WINDOW_MS);
       return keys ? rows.where('ownerKey', 'IN', keys) : rows;
+    }),
+  },
+  charges: {
+    // By account and current ownership, never by a key, so removing an owner takes the rows away as the change replicates.
+    mine: defineQuery(viewerArgs, /** The viewer's own totals, newest month first. */ ({ctx}) => zql.computeChargeTotals
+      .where('userId', ctx.userId)
+      .orderBy('month', 'desc').orderBy('organizationId', 'asc').orderBy('feature', 'asc')),
+    organization: defineQuery(billingOrganizationArgs, /** A shared organization's totals by person, for its owners. */ ({args, ctx}) => zql.computeChargeTotals
+      .where('organizationId', args.organizationId)
+      .whereExists('organization', ownedBy(ctx.userId))
+      .orderBy('month', 'desc').orderBy('userId', 'asc').orderBy('feature', 'asc')),
+    runs: defineQuery(chargeRunsArgs, /** A month's runs, newest first, within the requested page window. */ ({args, ctx}) => {
+      let rows = zql.computeCharges.where('month', args.month);
+      rows = args.organizationId === undefined
+        ? rows.where('userId', ctx.userId)
+        : rows.where('organizationId', args.organizationId).whereExists('organization', ownedBy(ctx.userId));
+      if (args.userId !== undefined) rows = rows.where('userId', args.userId);
+      if (args.feature !== undefined) rows = rows.where('feature', args.feature);
+      // Review finding (add tie-breakers before the limit) shown invalid: Zero ends every sort with the rest of the primary key.
+      return rows.orderBy('launchedAt', 'desc').orderBy('subjectId', 'asc').limit(args.limit);
     }),
   },
   computeUsage: {

@@ -11,6 +11,7 @@ sources:
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/metering/__init__.py"
+  - "packages/ge-core/src/ge_core/metering/charges.py"
   - "packages/ge-core/src/ge_core/metering/cost_classes.py"
   - "packages/ge-core/src/ge_core/metering/payer.py"
   - "packages/ge-core/src/ge_core/metering/pricing.py"
@@ -28,6 +29,7 @@ covers:
   - "packages/ge-core/tests/test_billing_export_adapter.py"
   - "packages/ge-core/tests/test_cloud_run_jobs.py"
   - "packages/ge-core/tests/test_gcp_batch_metering.py"
+  - "packages/ge-core/tests/test_metering_charges.py"
   - "packages/ge-core/tests/test_metering_pricing.py"
   - "packages/ge-core/tests/test_metering_registries.py"
   - "packages/ge-core/tests/test_price_catalog.py"
@@ -38,11 +40,15 @@ covers:
   - "services/api/migrations/versions/20261202_compute_usage_month_views.py"
   - "services/api/migrations/versions/20261203_compute_usage_attempt_views.py"
   - "services/api/migrations/versions/20261207_compute_markup_125.py"
+  - "services/api/migrations/versions/20261208_compute_charges.py"
   - "services/api/src/ge_api/db/tables/compute_usage.py"
+  - "services/api/src/ge_api/routers/charges.py"
   - "services/api/src/ge_api/routers/compute_usage.py"
+  - "services/api/src/ge_api/services/compute_charges.py"
   - "services/api/src/ge_api/services/compute_usage.py"
   - "services/api/src/ge_api/services/compute_usage_projection.py"
   - "services/api/src/ge_api/services/compute_usage_stored.py"
+  - "services/api/tests/test_compute_charges.py"
   - "services/api/tests/test_compute_usage_api.py"
   - "services/api/tests/test_compute_usage_projection.py"
   - "services/api/tests/test_compute_usage_stored.py"
@@ -370,7 +376,8 @@ under the organization stored on it, or under `platform` when it has none. Picki
 Lines, accuracy, Cloud Run by day and the close always cover all of them.
 `GET /months/{month}/organizations` lists them, and the users, features and attempts routes take an
 optional `organization_id`. All four are owner only, like the rest: an organization's own owners
-and members cannot read them.
+and members cannot read them, and read [what they are charged](#what-accounts-are-charged-sta-65)
+instead.
 
 The read routes take their numbers from two stored tables (migration `c7d2e5a19f43`,
 2026-11-14), not from the books. On 2026-11-14 from 19:10 UTC the page's four month reads took
@@ -423,7 +430,7 @@ only month the run asks for. The month close still reads the books live under th
 
 The same consumer also prepares `compute_usage_month_views`, one owner-keyed document per
 month with its lines, raw totals, user-paid totals, users, per-user ranked `user_features`
-(since version 2), `organizations` (since `VIEWS_VERSION = 3`), accuracy, days and close, plus `compute_usage_attempt_views`
+(since version 2), `organizations` (since version 3), each sum's `charged_cents` (since `VIEWS_VERSION = 4`), accuracy, days and close, plus `compute_usage_attempt_views`
 (migration `e8c4b1f92a61`, 2026-12-03, STA-225), one owner-keyed row per attempt (`attempt_id`
 PK) carrying `organization_id` (migration `c41f7d90b2e6`: the attempt's, or `platform`; null on a
 row not yet rewritten) and its REST sort columns (`month`, `user_id`, `feature`, `started_at_key`,
@@ -476,6 +483,48 @@ A missing legacy attempt retains the session-creation start and current-template
 The eligible-session query joins the current generation's recorded start by attempt key.
 The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
 Existing closes are preserved, including a provider report that the execution never started.
+
+## What accounts are charged (STA-65)
+
+Since 2026-12-08 an account can read what it is charged, and an owner of a shared organization
+what that organization is charged. Neither is sent our cost or the markup
+([ADR-0020](../adrs/adr-0020-accounts-see-charges-not-cost.md)). No payment is taken, and no page
+shows charges yet.
+
+`charge_cents` (`ge_core/metering/charges.py`) is the one rule for an attempt: the charge rate
+fixed at its launch, times the seconds it ran, in whole cents. It gives no charge to an attempt
+that:
+
+- is still running;
+- the platform pays for;
+- launched with no charge rate;
+- launched before 2026-12-08 on the bill day's calendar (`CHARGES_FROM`).
+
+The view rebuild writes two tables in its own transaction (migration `8f3a6d1c50e7`). It leaves an
+unchanged row alone, and raising `VIEWS_VERSION` to 4 filled them. Both leave out launches before
+`CHARGES_FROM` and attempts with no user.
+
+| Table | One row per | Holds |
+| --- | --- | --- |
+| `compute_charge_totals` | month, organization, user and feature | the charge in cents, how many runs, how many still running |
+| `compute_charges` | those and the run | when it launched, its charge in cents, and `running`, `charged` or `not_charged` |
+
+A run's attempts are added together, so a retry is not a separate charge. A run still going shows
+the charge of its finished attempts. An attempt with no organization is under `platform`.
+
+| Read | Zero | REST |
+| --- | --- | --- |
+| an account's totals | `charges.mine` | `GET /charges` |
+| an organization's totals by person | `charges.organization` | `GET /organizations/{organization_id}/charges` |
+| a month's runs, of either | `charges.runs` | `GET /charges/runs` |
+
+The organization reads are for its current owners. REST answers 404 to someone not in it, and 403
+to a plain member and for a personal or the internal organization. Zero sends those viewers no
+rows, and takes an owner's rows away when they are removed.
+
+The platform owner's reads carry the same amounts: `charge_cents` on each attempt and
+`charged_cents` in each sum. They can differ from the amounts at the markup, which apply today's
+markup to every month.
 
 ## Spend by user and organization in Google billing (#1796, STA-65)
 

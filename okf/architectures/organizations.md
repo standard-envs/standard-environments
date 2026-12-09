@@ -7,6 +7,7 @@ tags: [architecture, billing, identity, organizations]
 related:
   - "okf/architectures/compute-usage-metering.md"
   - "okf/adrs/adr-0014-private-means-organization.md"
+  - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
   - "okf/architectures/task-orgs.md"
   - "okf/runbooks/workos-auth-foundation.md"
 depends_on: []
@@ -495,5 +496,7 @@ Launches are filed under the launcher's shared organization. Its members use its
 and benchmarks and see each other's runs
 ([ADR-0014](../adrs/adr-0014-private-means-organization.md)).
 Settings → Compute usage groups attempts by the organization stored on them, for the platform owner only
-([compute usage](compute-usage-metering.md)). Also still to come: organization owners' own
-usage, and per-user invoice line items.
+([compute usage](compute-usage-metering.md)). An organization's owners can read what it is charged
+through the API and Zero, and plain members cannot
+([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). Also still to come: a page
+that shows charges, and per-user invoice line items.

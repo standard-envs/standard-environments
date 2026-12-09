@@ -5518,7 +5518,7 @@ class ComputeMarkupRead(BaseModel):
 
 class ComputeTotalsRead(BaseModel):
     """Summed numbers for a group of attempts, each beside its price at the markup,
-    with how many attempts lack each number."""
+    with how many attempts lack each number and what accounts are charged for them."""
 
     attempts: int
     estimate_cents: int
@@ -5533,6 +5533,7 @@ class ComputeTotalsRead(BaseModel):
     unmatched: int
     gpu_billed_cents: int
     gpu_allocated_cents: int
+    charged_cents: int
 
 
 class ComputeOrganizationRead(ComputeTotalsRead):
@@ -5612,6 +5613,7 @@ class ComputeAttemptRead(BaseModel):
     estimate: ComputeNumberRead
     billed: ComputeNumberRead
     allocated: ComputeNumberRead
+    charge_cents: int | None
     parts: list[ComputePartRead]
 
 
@@ -5623,6 +5625,52 @@ class ComputeAttemptsRead(BaseModel):
     page_size: int
     total: int
     sort: str
+
+
+class ChargeTotalRead(BaseModel):
+    """What one account is charged in a month for one kind of work; `organization_id`
+    is `platform` for runs that have none."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    month: str
+    organization_id: str
+    user_id: str
+    feature: str
+    charge_cents: int
+    runs: int
+    running: int
+
+
+class ChargesRead(BaseModel):
+    """An account's or an organization's totals, newest month first."""
+
+    totals: list[ChargeTotalRead]
+
+
+class ChargeRunRead(BaseModel):
+    """What one run is charged so far, and whether it runs, is charged or is not."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    month: str
+    organization_id: str
+    user_id: str
+    feature: str
+    subject_kind: str
+    subject_id: str
+    launched_at: datetime
+    charge_cents: int
+    state: Literal["running", "charged", "not_charged"]
+
+
+class ChargeRunsRead(BaseModel):
+    """One page of a month's runs."""
+
+    runs: list[ChargeRunRead]
+    page: int
+    page_size: int
+    total: int
 
 
 class ComputeAccuracyRead(BaseModel):
