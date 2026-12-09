@@ -33,7 +33,8 @@ GE_GATEWAY_FILE_KWARG = "ge_gateway_file"
 DEFAULT_TEAM_HARNESS = "codex"
 #: Inner harnesses supported on GE's OpenAI/Anthropic gateway (`provider_support.py`).
 TEAM_ADMITTED_HARNESSES = frozenset({"codex", "claude-code"})
-#: Upstream `TeamEnvironment` default per-trial proxy cap (`environment.py:207`).
+#: Upstream `TeamEnvironment` default per-trial proxy cap (`environment.py:207`), which
+#: `ge_api.services.jobs` reserves for a launch that names no budget.
 DEFAULT_TEAM_BUDGET_USD = 5.0
 #: Coroutine-scoped hub gateway keys for `upstream.resolve` (zero `os.environ` writes).
 _GATEWAY_ENV_CTX: ContextVar[dict[str, str] | None] = ContextVar(

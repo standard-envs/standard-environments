@@ -9,6 +9,7 @@ from pathlib import Path
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
+from ge_api.schemas import JobSubmitRequest
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -1001,3 +1002,9 @@ def test_plugins_guide_states_conversational_and_external_unsaved_defaults():
 
     assert "conversational and external plugins" in text
     assert "count as Admins only" in text
+
+
+def test_the_team_run_example_is_a_request_the_api_accepts():
+    """A reader can send the guide's team example as it is written."""
+    example = _text(_block("run-setup", "run-setup-team-agent-example"))
+    JobSubmitRequest.model_validate_json(example)

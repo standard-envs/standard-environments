@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -18,7 +20,17 @@ from ge_core.ports.gateway_route import (
     GatewayRouteRequest,
     GatewayRuntime,
 )
-from ge_worker.service import JobService
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    ModelCatalog,
+    ModelPrice,
+)
+from ge_worker.service import (
+    JobService,
+    _model_price_to_per_million,
+    _team_route_pricing,
+)
 
 
 class _CapturingGatewayLifecycle:
@@ -144,16 +156,6 @@ async def test_worker_gateway_runtime_uses_catalog_pricing_and_omits_unset_budge
     None
 ):
     """Paid platform routes read catalog pricing; unset `budget_usd` stays None."""
-    from datetime import UTC, datetime, timedelta
-    from decimal import Decimal
-
-    from ge_core.ports.model_gateway import (
-        CatalogFreshness,
-        CatalogModel,
-        ModelCatalog,
-        ModelPrice,
-    )
-
     job_id = uuid4()
     lifecycle = _CapturingGatewayLifecycle()
     services = SimpleNamespace(
@@ -226,3 +228,40 @@ async def test_worker_gateway_runtime_uses_catalog_pricing_and_omits_unset_budge
     assert runtime is not None
     assert runtime.budget_usd is None
     assert runtime.model_pricing == {"input": 0.3, "output": 1.2}
+
+
+def test_team_route_prices_keep_rates_too_small_for_six_decimals() -> None:
+    """A tiny rate reaches the hub unrounded, an ordinary one without float noise."""
+    route = JobGatewayRoute(
+        model="openrouter/qwen/qwen3-coder",
+        input_cost_per_token=1e-13,
+        output_cost_per_token=0.0000003,
+        cache_read_input_token_cost=2e-13,
+    )
+    expected = {"input": 1e-7, "output": 0.3, "cache_read": 2e-7}
+    assert _team_route_pricing(route) == expected
+    price = ModelPrice(
+        input_usd_per_token=Decimal("1e-13"),
+        output_usd_per_token=Decimal("0.0000003"),
+        input_cache_read_usd_per_token=Decimal("2e-13"),
+        observed_at=datetime.now(UTC),
+    )
+    assert _model_price_to_per_million(price) == expected
+
+
+@pytest.mark.parametrize(
+    "catalog",
+    [
+        AsyncMock(side_effect=RuntimeError("catalog down")),
+        AsyncMock(return_value=SimpleNamespace(models=())),
+    ],
+    ids=["lookup fails", "model not listed"],
+)
+async def test_a_team_route_with_no_price_of_ours_is_logged(catalog, caplog) -> None:
+    """The hub then uses its bundled rates, and the log says so."""
+    worker = JobService.__new__(JobService)
+    worker._model_catalogs = SimpleNamespace(catalog=catalog)  # type: ignore[attr-defined]
+    route = JobGatewayRoute(model="openrouter/qwen/qwen3-coder")
+    with caplog.at_level("WARNING", logger="ge_worker.service"):
+        assert await worker._resolve_team_route_pricing(route) is None
+    assert "openrouter/qwen/qwen3-coder" in caplog.text

@@ -964,23 +964,24 @@ def _preparation_due(job: JobSubmission) -> datetime | None:
     return expiry
 
 
+def _per_million(usd_per_token: Decimal | float) -> float:
+    """USD per 1M tokens, exactly: no float noise, and no rate rounded to zero."""
+    return float(Decimal(str(usd_per_token)) * 1_000_000)
+
+
 # Review finding note (PR #3686): ModelPrice and JobGatewayRoute store no separate
 # cache_write_1h column; _merged_proxy_pricing preserves upstream cache_write_1h tiers
 # for paid models while overriding GE's input/output/cache_read/cache_write rates.
 def _model_price_to_per_million(price: ModelPrice) -> dict[str, float]:
     """Convert per-token `ModelPrice` fields into USD-per-1M-token proxy rates."""
     rates: dict[str, float] = {
-        "input": round(float(price.input_usd_per_token) * 1_000_000, 6),
-        "output": round(float(price.output_usd_per_token) * 1_000_000, 6),
+        "input": _per_million(price.input_usd_per_token),
+        "output": _per_million(price.output_usd_per_token),
     }
     if price.input_cache_read_usd_per_token is not None:
-        rates["cache_read"] = round(
-            float(price.input_cache_read_usd_per_token) * 1_000_000, 6
-        )
+        rates["cache_read"] = _per_million(price.input_cache_read_usd_per_token)
     if price.input_cache_write_usd_per_token is not None:
-        rates["cache_write"] = round(
-            float(price.input_cache_write_usd_per_token) * 1_000_000, 6
-        )
+        rates["cache_write"] = _per_million(price.input_cache_write_usd_per_token)
     return rates
 
 
@@ -992,17 +993,13 @@ def _team_route_pricing(row: JobGatewayRoute) -> dict[str, float] | None:
     """Return USD-per-1M-token rates stored on *row*, or zero for free/self-hosted."""
     if row.input_cost_per_token is not None and row.output_cost_per_token is not None:
         rates: dict[str, float] = {
-            "input": round(float(row.input_cost_per_token) * 1_000_000, 6),
-            "output": round(float(row.output_cost_per_token) * 1_000_000, 6),
+            "input": _per_million(row.input_cost_per_token),
+            "output": _per_million(row.output_cost_per_token),
         }
         if row.cache_read_input_token_cost is not None:
-            rates["cache_read"] = round(
-                float(row.cache_read_input_token_cost) * 1_000_000, 6
-            )
+            rates["cache_read"] = _per_million(row.cache_read_input_token_cost)
         if row.cache_creation_input_token_cost is not None:
-            rates["cache_write"] = round(
-                float(row.cache_creation_input_token_cost) * 1_000_000, 6
-            )
+            rates["cache_write"] = _per_million(row.cache_creation_input_token_cost)
         return rates
     if row.model.endswith(":free") or is_self_hosted_model(row.model):
         return {"input": 0.0, "output": 0.0}
@@ -1498,7 +1495,12 @@ class JobService:
             # Review finding (require a fresh catalog) shown invalid: without our last
             # known price the hub has only the table bundled with the upstream package.
             catalog = await self._model_catalogs.catalog(provider.id)
-        except (KeyError, Exception):  # noqa: BLE001 -- best-effort pricing overlay
+        except Exception as exc:  # noqa: BLE001 -- best-effort pricing overlay
+            logger.warning(
+                "no price of ours for team route %s, so its hub uses bundled rates: %s",
+                row.model,
+                shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+            )
             return None
         for entry in catalog.models:
             if (
@@ -1506,6 +1508,11 @@ class JobService:
                 or entry.harbor_model_name == row.model
             ) and entry.price is not None:
                 return _model_price_to_per_million(entry.price)
+        logger.warning(
+            "no price of ours for team route %s, so its hub uses bundled rates: "
+            "the catalog lists none",
+            row.model,
+        )
         return None
 
     def _require_lane_reaches_gateway(self, job: JobSubmission) -> None:
