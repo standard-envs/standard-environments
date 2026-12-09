@@ -572,6 +572,7 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
     parks = _Parks(monkeypatch)
     started = asyncio.Event()
     cancelled = asyncio.Event()
+    rearm_failed = asyncio.Event()
     recovered = asyncio.Event()
     allow_recovery = False
     runners: list[_ChildRunner] = []
@@ -585,6 +586,7 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
         def __init__(self, paths, *, predicate):
             """Retain the first watcher or a permitted replacement."""
             if observers and not allow_recovery:
+                rearm_failed.set()
                 raise RuntimeError("native subscription unavailable")
             self.changed = asyncio.Event()
             self.error = None
@@ -636,7 +638,8 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
         observers[0].error = RuntimeError("native watch lost")
         observers[0].changed.set()
         await asyncio.wait_for(cancelled.wait(), 5)
-        await parks.beyond(waits)
+        await asyncio.wait_for(rearm_failed.wait(), 5)
+        await parks.beyond(waits + 1)
         assert not task.done() and cancellations == [options["job_id"]]
         assert channels[0].path is not None and channels[0].path.exists()
         if recover:
