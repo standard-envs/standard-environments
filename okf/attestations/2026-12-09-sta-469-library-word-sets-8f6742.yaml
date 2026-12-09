@@ -117,3 +117,10 @@
   status: pass
   method: "Review round 1 on PR 3815: re-read the Rules users see bullets of catalog-search-index.md and its Build section (60 s wait, 28.5 s production build on 2026-11-09), the GET /datasets keyword paragraph of dataset-taxonomy-publication.md, and the Library paragraph of zero-display-sync.md, against publish_catalog_index, document_match, openDatasetSearchWords and splitSearchWords (PYTHON_WHITESPACE checked code point by code point against str.isspace). The rest of each note was not re-read."
   details: "States that until the first word-set build commits a keyword finds benchmarks only by name, organization and description; the browser splits a query on Python's whitespace set."
+- note: "okf/adrs/adr-0026-library-search-over-zero-word-sets.md"
+  by: "claude/12-09-26-mac-sta-469-zero-search-index"
+  at: "2026-12-09T18:17:06.690120Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Status section against the run's R-469U research (sections 3, 5, 7) and the principal's 12-09 ruling to settle design questions by research; decision 3 checked against read_word_sets, which builds one word set per benchmark from all its members, and the new test_a_benchmark_matches_words_its_different_tasks_hold."
+  details: "Decision 3 (per-benchmark matching) is settled by research ticket R-469U, no longer open; names its two trade-offs: cross-task two-word matches and no N matching tasks line on plain keyword searches."

@@ -33,8 +33,10 @@ principal's two rulings that day are the agreement, quoted as written:
 > yeah we want to be able to pull all the metadata, mcp names etc so its useful liek elastic search
 > and fast
 
-Matching per benchmark (decision 3) is the team's recommendation, which the principal has not yet
-confirmed; the question is open on STA-469.
+Matching per benchmark (decision 3) was settled on 2026-12-09 by research ticket R-469U, under the
+principal's ruling that day that the run settles such design questions by research. It accepts two
+trade-offs: a two-word query can match a benchmark whose two words are in different tasks, and a plain
+keyword search drops the "N matching tasks" line from the cards.
 
 ## Date
 

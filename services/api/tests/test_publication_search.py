@@ -128,6 +128,22 @@ async def test_a_word_set_holds_task_text_mcp_names_and_benchmark_text() -> None
     assert matches(rewritten[edited][1], "train")
 
 
+async def test_a_benchmark_matches_words_its_different_tasks_hold() -> None:
+    """Matching is per benchmark (R-469U): one task's "python" and another's "docker"
+    match "python docker", which the per-task index never matches."""
+    suite = uuid4()
+    publications = [
+        SimpleNamespace(
+            dataset_id=suite, name="acme/suite", org="Acme", description=None
+        )
+    ]
+    members = [_member(title="Write a python script"), _member(tags=["docker"])]
+    _, changed = await read_word_sets(_Session([[], publications, members]))  # type: ignore[arg-type]
+    stored = changed[suite][1]
+    assert matches(stored, "python docker")
+    assert not matches(stored, "python kubernetes")
+
+
 async def test_a_write_replaces_changed_chunks_and_drops_sets_no_longer_current() -> (
     None
 ):
