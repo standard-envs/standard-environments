@@ -30,7 +30,7 @@ supersedes: []
 
 # Workflow-to-Model Package
 
-Status: proposal, 4 October 2026. Nothing in the Steps section is built unless the table below says so. It belongs to Stage 2 of the [vision and plan](vision-plan.md).
+Status: proposal, 4 October 2026. Nothing in the Steps section is built unless the table below says so. The [vision and plan](vision-plan.md) gives the wider context.
 
 ## What it is
 
@@ -80,8 +80,7 @@ The package documents more than one training route (continued pretraining, super
 
 ## Open questions
 
-1. Price and form: a fixed-price package, a subscription, or a service delivered with community builders.
-2. Who runs the training: the business with a local recipe, or a hosted partner.
-3. How many tasks a benchmark needs before a baseline is meaningful for one workflow.
-4. Whether the platform offers an on-premises or private-cloud deployment for businesses that cannot store tasks outside.
-5. Whether forked library tasks are split into training and test, or kept as the test set with training done only on the business's own tasks. The owner expects to settle this when the training step is built.
+1. Who runs the training: the business with a local recipe, or a hosted partner.
+2. How many tasks a benchmark needs before a baseline is meaningful for one workflow.
+3. Whether the platform offers an on-premises or private-cloud deployment for businesses that cannot store tasks outside.
+4. Whether forked library tasks are split into training and test, or kept as the test set with training done only on the business's own tasks. The owner expects to settle this when the training step is built.
