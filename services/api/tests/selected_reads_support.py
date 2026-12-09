@@ -78,6 +78,40 @@ class _Judge(_EvaluatorCompiler):
         left = self.process(clause.left)
         return self.visit_in_op_binary_op(None, left, lambda _rows: listed, clause)
 
+    def visit_and_clauselist_op(self, _operator: Any, parts: Any, _clause: Any) -> Any:
+        """False when any part is, as SQL's AND, though an earlier part is NULL."""
+
+        def holds(rows: dict[Any, Any]) -> bool | None:
+            """The parts' AND over one row."""
+            values = [part(rows) for part in parts]
+            if any(value is not None and not value for value in values):
+                return False
+            return None if None in values else True
+
+        return holds
+
+    def visit_in_op_binary_op(
+        self, _operator: Any, left: Any, right: Any, _clause: Any
+    ) -> Any:
+        """List membership as SQL's IN: NULL where a NULL leaves it unknown."""
+
+        def member(rows: dict[Any, Any]) -> bool | None:
+            """Whether the row's value is in the list."""
+            value, listed = left(rows), right(rows)
+            if value is not None and value in listed:
+                return True
+            unknown = listed and (value is None or None in listed)
+            return None if unknown else False
+
+        return member
+
+    def visit_not_in_op_binary_op(
+        self, operator: Any, left: Any, right: Any, clause: Any
+    ) -> Any:
+        """IN's opposite, NULL where IN is."""
+        member = self.visit_in_op_binary_op(operator, left, right, clause)
+        return lambda rows: None if (found := member(rows)) is None else not found
+
     visit_add_binary_op = _EvaluatorCompiler._straight_evaluate
     visit_sub_binary_op = _EvaluatorCompiler._straight_evaluate
     visit_is_distinct_from_binary_op = _EvaluatorCompiler.visit_is_not_binary_op
@@ -85,10 +119,12 @@ class _Judge(_EvaluatorCompiler):
 
 
 def passes(row: Any, statement: Any, *, now: datetime | None = None) -> bool:
-    """Whether *row*, or a tuple of joined rows, passes *statement*'s filter, each
-    condition judged on the row whose table owns it."""
+    """Whether *row*, or a tuple of rows from different tables, passes *statement*'s
+    filter, each condition judged on the row whose table owns it."""
     rows = row if isinstance(row, tuple) else (row,)
     held = {type(one).__table__: one for one in rows}
+    if len(held) != len(rows):
+        raise UnevaluatableError("two rows of one table: use selected_rows")
     where = statement.whereclause
     return where is None or bool(_Judge(held, now).process(where)(held))
 
@@ -149,6 +185,7 @@ def selected_rows(
             keyword not in ("UNION", "UNION ALL")
             or statement._order_by_clauses
             or any(clause is not None for clause in windowed)
+            or statement._fetch_clause is not None
         ):
             raise UnevaluatableError(f"cannot judge {statement}")
         found = [
@@ -156,7 +193,9 @@ def selected_rows(
             for branch in statement.selects
             for row in selected_rows(branch, stored, now=now)
         ]
-        return found if keyword == "UNION ALL" else list(dict.fromkeys(found))
+        if keyword == "UNION ALL":
+            return found
+        return [row for at, row in enumerate(found) if row not in found[:at]]
     sources = statement.get_final_froms()
     if (
         len(sources) != 1

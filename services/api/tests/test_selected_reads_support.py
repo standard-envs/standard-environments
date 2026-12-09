@@ -170,6 +170,12 @@ def test_passes_judges_each_condition_on_the_joined_row_that_owns_it() -> None:
         passes(page, both)
 
 
+def test_passes_raises_on_two_rows_of_one_table() -> None:
+    """Nothing says which of the two a column reads, so neither is judged."""
+    with pytest.raises(UnevaluatableError):
+        passes((STORED[2], STORED[3]), sa.select(DocRevision))
+
+
 @pytest.mark.parametrize(
     ("condition", "kept"),
     [
@@ -184,10 +190,19 @@ def test_passes_judges_each_condition_on_the_joined_row_that_owns_it() -> None:
         (DocRevision.parent_id.is_distinct_from(GUIDE), [LIVE, DRAFT]),
         (DocRevision.parent_id != OTHER, [LONE]),
         (sa.func.lower(DocRevision.slug) == sa.func.lower("OLD"), [LIVE]),
+        (
+            sa.not_((DocRevision.parent_id == OTHER) & (DocRevision.position == 2)),
+            [LIVE, LONE],
+        ),
+        (DocRevision.id.not_in([LIVE]), [DRAFT, LONE]),
+        (DocRevision.id.not_in([LIVE, None]), []),
+        (DocRevision.id.in_([LIVE, None]), [LIVE]),
+        (DocRevision.parent_id.not_in([]), [LIVE, DRAFT, LONE]),
     ],
 )
 def test_a_filter_keeps_the_rows_sql_would(condition: Any, kept: list[UUID]) -> None:
-    """AND and OR groups, null-safe equality, a comparison with NULL and `lower()`."""
+    """AND and OR groups, null-safe equality, `lower()`, and NULL in a comparison, a
+    negated group or a list."""
     rows = selected_rows(sa.select(DocRevision.id).where(condition), STORED)
 
     assert rows == [(revision_id,) for revision_id in kept]
@@ -254,6 +269,14 @@ def test_a_union_holds_every_branch_and_each_row_once() -> None:
     assert len(selected_rows(DRAFTS.union_all(DRAFTS), STORED)) == 4
 
 
+def test_a_union_of_list_columns_holds_each_list_once() -> None:
+    """An array column's lists, which Python cannot hash, are still told apart."""
+    keys = sa.select(CustomBenchmark.domain_keys)
+    stored = [CustomBenchmark(domain_keys=[key]) for key in "aba"]
+
+    assert selected_rows(keys.union(keys), stored) == [(["a"],), (["b"],)]
+
+
 def test_a_count_counts_the_rows_its_source_selects() -> None:
     """A count over a filtered table or a joined subquery is that read's row count."""
     count = sa.select(sa.func.count())
@@ -314,6 +337,7 @@ def test_rows_come_in_the_statements_order_and_window(
         sa.select(DRAFTS.subquery().c.slug),
         sa.select(DRAFTS.cte().c.slug),
         DRAFTS.union(PUBLISHED).limit(1),
+        DRAFTS.union(PUBLISHED).fetch(1),
         DRAFTS.union(PUBLISHED).order_by("slug"),
         DRAFTS.intersect(PUBLISHED),
         sa.select(sa.func.now()),
@@ -332,6 +356,7 @@ def test_rows_come_in_the_statements_order_and_window(
         "subquery column",
         "cte",
         "union window",
+        "union fetch",
         "union order",
         "intersect",
         "no table",
