@@ -325,6 +325,10 @@ def _publication_chunks(publication: Any, rows: Sequence[Any]) -> list[str]:
     return chunks(word_set(texts))
 
 
+# Review finding (bound the word-set build's memory) stands down: a budget is a cap,
+# which Code rule 12 admits only with a dated incident, and none exists; the merge hold
+# measures it (production word_set_bytes <= 100 MB, STA-469-SZ). It reads only admin-
+# published benchmarks, one at a time: the member text the Tantivy build already reads.
 async def read_word_sets(
     session: AsyncSession,
 ) -> tuple[set[UUID], dict[UUID, tuple[str, list[str]]]]:
