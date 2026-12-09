@@ -417,6 +417,7 @@ def test_recipe_contract_public_exports_are_complete():
 
 def test_recipe_change_moves_contract(monkeypatch):
     """A Dockerfile tool or base change must invalidate the runner image."""
+    monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: "3" * 16)
     before = runner_contract.runner_contract_digest()
     monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: "f" * 16)
     assert runner_contract.runner_contract_digest() != before

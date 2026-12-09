@@ -119,14 +119,6 @@ def test_a_bootstrap_change_moves_the_digest(monkeypatch) -> None:
 
 
 @pytest.mark.usefixtures("fixed_recipe")
-def test_a_recipe_change_moves_the_digest(monkeypatch) -> None:
-    """A Dockerfile tool or base change invalidates the runner image."""
-    before = runner_contract_digest()
-    monkeypatch.setattr(runner_contract, "recipe_ingredient", lambda: "f" * 16)
-    assert runner_contract_digest() != before
-
-
-@pytest.mark.usefixtures("fixed_recipe")
 def test_an_image_with_an_older_lock_is_behind() -> None:
     """An image built for another lock is behind this worker."""
     image = image_contract_digest(_labels(**{REQUIREMENTS_LABEL: "2d1b4e740f99fb6f"}))
