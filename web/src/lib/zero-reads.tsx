@@ -1303,8 +1303,18 @@ function useZeroRowsAnswer<Row>(id: string | undefined, deadlineKey: string, ope
   return { answer, held };
 }
 
-/** The replica view of one stored board's parts. */
-const openBoardParts = (zero: Zero<Schema>, boardId: string) => zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 }) as FileView;
+/** The replica view of one stored board's parts, which arrive under one of the board's key rows. */
+const openBoardParts = (zero: Zero<Schema>, boardId: string): FileView => {
+  const view = zero.materialize(queries.analyzeBoards.parts({ boardId }), { ttl: 60 });
+  return {
+    /** Hand the shared reader the key row's parts; no key row is no parts. */
+    // Review finding, shown invalid: a missing key row and one whose parts are unsynced both give [], as a withheld board
+    // and an unsynced one did before; the resultType passed on still tells a partial answer from a complete one.
+    addListener: (listener) => view.addListener((held, resultType) => listener(held?.parts ?? [], resultType)),
+    /** Release the underlying materialized query. */
+    destroy: () => view.destroy(),
+  };
+};
 /** A board part's own fields, off the live row. */
 const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
 

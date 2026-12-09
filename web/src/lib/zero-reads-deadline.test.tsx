@@ -276,12 +276,12 @@ deadlineCase("9", async () => {
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(1));
     // A replicated board always has parts, so an empty first answer is the grant not yet in.
-    act(() => sync.listeners[0]([], "complete"));
+    act(() => sync.listeners[0](undefined, "complete"));
     await elapse(ZERO_WAIT_DEADLINE_MS - MARGIN_MS);
     expect(screen.getByTestId("parts")).toHaveTextContent("pending");
     await elapse(2 * MARGIN_MS);
     expect(screen.getByTestId("parts")).toHaveTextContent("rest");
-    act(() => sync.listeners[0]([{ part: "tasks", digest: "d1", content: {} }], "complete"));
+    act(() => sync.listeners[0]({ boardId: "b1", key: "user:u1", parts: [{ part: "tasks", digest: "d1", content: {} }] }, "complete"));
     expect(screen.getByTestId("parts")).toHaveTextContent("rows");
   } finally {
     vi.useRealTimers();

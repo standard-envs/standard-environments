@@ -199,16 +199,18 @@ it("returns a board's parts once they arrive complete, and a revocation when the
   const view = render(<ZeroReadProvider><Probe id="b1" /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   expect(sync.queries[0]).toEqual({ boardId: "b1" });
-  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "unknown"));
+  // The parts arrive under the board's key row the viewer holds; no key row is no parts.
+  const held = { boardId: "b1", key: "user:u1", parts: [{ boardId: "b1", part: '["board"]', digest: "d", content: {} }] };
+  act(() => sync.listeners[0](held, "unknown"));
   expect(screen.getByTestId("parts")).toHaveTextContent("pending");
-  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "complete"));
+  act(() => sync.listeners[0](held, "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent('["board"]');
-  act(() => sync.listeners[0]([], "complete"));
+  act(() => sync.listeners[0](undefined, "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent("revoked");
   view.rerender(<ZeroReadProvider><Probe id="b2" /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   // Measured cold start: an empty "complete" comes before the grant replicates; still pending.
-  act(() => sync.listeners[1]([], "complete"));
+  act(() => sync.listeners[1](undefined, "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent("pending");
 });
 
@@ -715,9 +717,9 @@ it("keeps REST through an Analyze board's empty first answer after a failed conn
   act(() => connectTo("connected"));
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   expect(screen.getByTestId("parts")).toHaveTextContent("rest");
-  act(() => sync.listeners[0]([], "complete"));
+  act(() => sync.listeners[0](undefined, "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent("rest");
-  act(() => sync.listeners[0]([{ boardId: "b1", part: '["board"]', digest: "d", content: {} }], "complete"));
+  act(() => sync.listeners[0]({ boardId: "b1", key: "user:u1", parts: [{ boardId: "b1", part: '["board"]', digest: "d", content: {} }] }, "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent('["board"]');
 });
 
@@ -741,7 +743,7 @@ it("reads REST afresh once Zero reconnects under REST's hold, so a grant withdra
   act(() => connectTo("connected"));
   await waitFor(() => expect(restBoard).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0]([], "complete"));
+  act(() => sync.listeners[0](undefined, "complete"));
   await act(async () => {});
   expect(restBoard).toHaveBeenCalledTimes(2);
 });
