@@ -128,8 +128,10 @@ description, sorted and cut into chunks of whole tokens of at most 256 bytes
 benchmarks get none. The chunks live in `benchmark_search_chunks`, under one
 `benchmark_search_documents` row per publication whose digest lets a build rewrite only
 the sets that changed, in the transaction that announces the index version. A publication
-no longer current loses its rows. `member_texts` reads one publication's members at a time,
-so the build holds one benchmark's text, and `test_member_texts_reads_only_columns_the_index_triggers_announce`
+no longer current loses its rows. The write locks the changed sets' publications
+(`FOR KEY SHARE`) and skips one deleted since the snapshot, so a deletion cannot fail the
+announce. `member_texts` reads one publication's members at a time, so the build holds one
+benchmark's task text and the chunks of the sets that changed, and `test_member_texts_reads_only_columns_the_index_triggers_announce`
 holds it to the columns the triggers above name. The build logs
 `search word sets: N benchmarks, B bytes, C changed`.
 

@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0026: The Library Has One Keyword Search, Read Over Zero From Stored Per-Benchmark Word Sets"
-description: "The Benchmark Library's keyword search is one search, without a task-search checkbox, that reads over Zero from word sets the catalog-index build stores per current benchmark, holding its name, organization, description and every member task's names, text and metadata (MCP server names included); a benchmark matches when each word is somewhere in it."
+description: "The Benchmark Library's keyword search reads over Zero, with no REST call, from word sets the catalog-index build stores per current benchmark, holding its name, organization, description and every member task's names, text and metadata (MCP server names included); a benchmark matches when each word is somewhere in it."
 tags:
   - adr
   - search
@@ -34,9 +34,9 @@ and stays open to the principal's change on STA-469.
 
 ## Context
 
-Plain words on `/benchmarks` matched only a benchmark's name, organization and description over Zero.
-A "search tasks" checkbox sent the search to REST and the Tantivy index instead. Matching each task's
-text with `ILIKE` inside zero-cache was too slow (#3305).
+Every keyword on `/benchmarks` went to REST as `search_tasks` and read the Tantivy index, whose page
+scope (`BENCHMARKS_PAGE`) holds no generated metadata, so an MCP server name found nothing. A trial
+that matched each task's text with `ILIKE` inside zero-cache took 3.4–6.5 s a search (#3305).
 
 ## Decision
 
@@ -49,11 +49,12 @@ text with `ILIKE` inside zero-cache was too slow (#3305).
 3. **Per-benchmark matching.** A benchmark matches when each word is in its name, organization or
    description, or in one of its chunks; the words may come from different tasks. `GET /datasets?q=`
    applies the same rule. The builder's `search_tasks` keeps Tantivy.
-4. **No checkbox.** The page sends no `search_tasks`, and a link that carries it searches the same way.
+4. **The page sends no `search_tasks`.** A link that carries it searches the same way; the flag stays
+   for the builder and API callers.
 
 ## Alternatives considered
 
-- **Per-task `ILIKE` in zero-cache** (#3305): too slow.
+- **Per-task `ILIKE` in zero-cache** (#3305): 3.4–6.5 s a search, and 340.6 MB more replica.
 - **One row per word** in zero-cache's SQLite: 86–497 ms a word over 10–60 MB of word sets, against
   12–58 ms for 256-byte chunks (measured 2026-12-09, `publication_search.CHUNK_BYTES`).
 - **One row per benchmark holding its whole set**: 7–32 ms, but a common word syncs 9.7–58 MB to the

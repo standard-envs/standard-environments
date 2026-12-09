@@ -671,6 +671,8 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const wordsZeroEnabled = (listZeroEnabled || taxonomyZeroEnabled) && words.length > 0;
   const zeroList = useZeroDatasets(listZeroEnabled);
   const zeroFacetCounts = useZeroDatasetFacetCounts(domainKey, capabilityKey, taxonomyZeroEnabled);
+  // Review finding (a new word set now waits on Zero where the metadata search answered at once) does not hold: before
+  // STA-469 every keyword went to REST (`searchTasks: Boolean(q)`), which shows loading too; this read is the shorter wait.
   const zeroWords = useZeroDatasetSearchWords(words, wordsZeroEnabled);
   const found = zeroWords instanceof Map ? zeroWords : undefined;
   const wordsAnswered = words.length === 0 || found !== undefined;

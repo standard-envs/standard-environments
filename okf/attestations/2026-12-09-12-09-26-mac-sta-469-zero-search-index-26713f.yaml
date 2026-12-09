@@ -68,3 +68,17 @@
   status: pass
   method: "New in this PR. Each decision read against publication_search.py (CHUNK_BYTES and its 2026-12-09 measurement), catalog_search_build.py (read_word_sets, write_word_sets, publish_catalog_index), queries.ts datasets.searchWord, dataset_filters.py document_match and benchmark-filters.tsx filtersFromParams; the alternatives' figures were checked against the STA-469 experiment record."
   details: "Records the Library's one keyword search over Zero from stored per-benchmark word sets (STA-469)."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/12-09-26-mac-sta-469-zero-search-index"
+  at: "2026-12-09T16:05:49.385549Z"
+  kind: reread
+  status: pass
+  method: "After the local review: re-read the Library word sets section against write_word_sets (FOR KEY SHARE lock, skipped deleted publications) and read_word_sets, and ADR-0026's Context and decision 4 against origin/main benchmark-filters.tsx (searchTasks: Boolean(q)) and catalog_search.py BENCHMARKS_PAGE."
+  details: "The write skips a publication deleted since the snapshot; the memory sentence names the changed chunks kept; ADR-0026's context now says every keyword went to REST and Tantivy before."
+- note: "okf/adrs/adr-0026-library-search-over-zero-word-sets.md"
+  by: "claude/12-09-26-mac-sta-469-zero-search-index"
+  at: "2026-12-09T16:05:49.385549Z"
+  kind: reread
+  status: pass
+  method: "After the local review: re-read the Library word sets section against write_word_sets (FOR KEY SHARE lock, skipped deleted publications) and read_word_sets, and ADR-0026's Context and decision 4 against origin/main benchmark-filters.tsx (searchTasks: Boolean(q)) and catalog_search.py BENCHMARKS_PAGE."
+  details: "The write skips a publication deleted since the snapshot; the memory sentence names the changed chunks kept; ADR-0026's context now says every keyword went to REST and Tantivy before."

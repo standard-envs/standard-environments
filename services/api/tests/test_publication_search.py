@@ -37,6 +37,10 @@ class _Result:
         """The same rows, as SQLAlchemy's tuple view returns them."""
         return self
 
+    def scalars(self) -> list[Any]:
+        """The rows as single values."""
+        return self.rows
+
 
 class _Session:
     """Answers each `execute` with the next queued rows and records each statement."""
@@ -130,18 +134,37 @@ async def test_a_write_replaces_changed_chunks_and_drops_sets_no_longer_current(
     """One delete for sets gone from the catalog, then each changed set's chunks are
     replaced and numbered in order."""
     current, edited = {uuid4()}, uuid4()
-    session = _Session([])
+    session = _Session([[], [edited]])
     await write_word_sets(session, current, {edited: ("d1", ["a b", "c"])})  # type: ignore[arg-type]
     sql = [_sql(statement) for statement, _ in session.statements]
     assert sql[0].startswith("DELETE FROM benchmark_search_documents")
     assert "NOT IN" in sql[0]
-    assert "ON CONFLICT (dataset_id) DO UPDATE" in sql[1]
-    assert sql[2].startswith("DELETE FROM benchmark_search_chunks")
-    assert sql[3].startswith("INSERT INTO benchmark_search_chunks")
-    assert session.statements[3][1] == [
+    assert "ON CONFLICT (dataset_id) DO UPDATE" in sql[2]
+    assert sql[3].startswith("DELETE FROM benchmark_search_chunks")
+    assert sql[4].startswith("INSERT INTO benchmark_search_chunks")
+    assert session.statements[4][1] == [
         {"dataset_id": edited, "chunk": 0, "words": "a b"},
         {"dataset_id": edited, "chunk": 1, "words": "c"},
     ]
+
+
+async def test_a_write_skips_a_set_whose_publication_was_deleted_after_the_read() -> (
+    None
+):
+    """The publications still there are locked against deletion and only their sets are
+    written, so a deletion since the snapshot cannot fail the announce on the key."""
+    kept, gone = uuid4(), uuid4()
+    session = _Session([[], [kept]])
+    changed = {kept: ("d1", ["a"]), gone: ("d2", ["b"])}
+    await write_word_sets(session, {kept, gone}, changed)  # type: ignore[arg-type]
+    assert "FOR KEY SHARE" in _sql(session.statements[1][0])
+    named = [
+        values
+        for statement, params in session.statements[2:]
+        for values in [statement.compile().params, *(params or [])]
+    ]
+    assert any(kept in values.values() for values in named)
+    assert not any(gone in values.values() for values in named)
 
 
 def test_the_library_search_reads_stored_word_sets_and_task_search_does_not() -> None:

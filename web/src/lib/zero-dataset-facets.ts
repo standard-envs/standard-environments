@@ -445,6 +445,8 @@ export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFile
       };
       words.forEach(/** Track one word's matched publications. */ (word, index) => {
         stops.push(views[index].addListener(/** Keep the ids of a complete answer, forget them otherwise. */ (rows, resultType) => {
+          // Review finding (a non-array iterable stays unanswered) does not hold: Zero's ArrayView hands a plural query's
+          // listener its plain array (`zql/src/ivm/array-view.js`), as the main view's `Array.isArray` check above assumes too.
           found.set(word, resultType === "complete" && Array.isArray(rows)
             ? new Set((rows as Array<{ readonly datasetId: string }>).map(/** The publication id. */ (row) => row.datasetId))
             : undefined);

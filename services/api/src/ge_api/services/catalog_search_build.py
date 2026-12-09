@@ -329,7 +329,7 @@ async def read_word_sets(
     session: AsyncSession,
 ) -> tuple[set[UUID], dict[UUID, tuple[str, list[str]]]]:
     """Each current benchmark's id, and the digest and chunks of each whose set changed;
-    one benchmark's text is held at a time."""
+    reads one benchmark's task text at a time and keeps changed chunks to write."""
     stored = dict(
         (
             await session.execute(
@@ -375,13 +375,25 @@ async def write_word_sets(
     current: set[UUID],
     changed: Mapping[UUID, tuple[str, list[str]]],
 ) -> None:
-    """Rewrite each changed word set's chunks and drop the sets no longer current."""
+    """Rewrite each changed word set's chunks and drop the sets no longer current; a
+    publication deleted since the snapshot is skipped, the rest locked until commit."""
     await session.execute(
         sa.delete(BenchmarkSearchDocument).where(
             BenchmarkSearchDocument.dataset_id.not_in(current)
         )
     )
+    present = set(
+        (
+            await session.execute(
+                sa.select(Publication.dataset_id)
+                .where(Publication.dataset_id.in_(list(changed)))
+                .with_for_update(read=True, key_share=True)
+            )
+        ).scalars()
+    )
     for dataset_id, (key, found) in changed.items():
+        if dataset_id not in present:
+            continue
         await session.execute(
             insert(BenchmarkSearchDocument)
             .values(dataset_id=dataset_id, digest=key)
