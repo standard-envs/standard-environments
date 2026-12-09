@@ -14,7 +14,11 @@ from unittest.mock import patch
 
 import pytest
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("infra/litellm/gcp/*.auto.tfvars",)
 SERVICE = "google_cloud_run_v2_service.gateway"
 PROXY = "google_cloud_run_v2_service.runtime_proxy"
 PROJECT = "projects/general-envs-poc-20260824/secrets/"
@@ -338,7 +342,7 @@ def test_deploy_reads_from_state_exactly_the_variables_with_no_value() -> None:
     no_default = {name for name, body in declared if "default" not in body}
     given = {
         line.split("=")[0].strip()
-        for path in tf.glob("*.auto.tfvars")
+        for path in scanned_files(ROOT, SCANS, untracked=True)
         for line in path.read_text().splitlines()
         if "=" in line and not line.lstrip().startswith("#")
     }

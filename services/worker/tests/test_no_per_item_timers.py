@@ -8,9 +8,12 @@ from collections import Counter
 from pathlib import Path
 
 import ge_api.activity_heartbeat
-import ge_worker
+from scripts.repo_scans import scanned_files
 
-ROOT = Path(ge_worker.__file__).parent
+REPO = Path(__file__).resolve().parents[3]
+ROOT = REPO / "services/worker/src/ge_worker"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/worker/src/ge_worker/**/*.py",)
 #: Helpers outside the worker package whose timers run inside worker activities.
 SHARED = (Path(ge_api.activity_heartbeat.__file__),)
 
@@ -134,18 +137,18 @@ def _timers(path: Path) -> list[str]:
     return found
 
 
-def _site_counts(root: Path) -> Counter[str]:
-    """`<path>:<function>` under *root* with how many timers each holds."""
+def _site_counts(root: Path, paths: list[Path]) -> Counter[str]:
+    """`<path>:<function>` of *paths* under *root* with how many timers each holds."""
     return Counter(
         f"{path.relative_to(root).as_posix()}:{function}"
-        for path in sorted(root.rglob("*.py"))
+        for path in paths
         for function in _timers(path)
     )
 
 
 def _worker_site_counts() -> Counter[str]:
     """Timer sites in the worker package and in the shared helpers it runs."""
-    counts = _site_counts(ROOT)
+    counts = _site_counts(ROOT, scanned_files(REPO, SCANS, untracked=True))
     for path in SHARED:
         counts.update(f"ge_api/{path.name}:{function}" for function in _timers(path))
     return counts
@@ -169,4 +172,4 @@ def test_site_counts_keep_a_second_timer_in_one_function(tmp_path: Path) -> None
     (tmp_path / "m.py").write_text(
         "async def run():\n    await sleep(1)\n    await sleep(2)\n", encoding="utf-8"
     )
-    assert _site_counts(tmp_path) == {"m.py:run": 2}
+    assert _site_counts(tmp_path, [tmp_path / "m.py"]) == {"m.py:run": 2}

@@ -15,7 +15,15 @@ from typing import NamedTuple
 import pytest
 from packaging.version import Version
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[2]
+#: The tracked files each check reads (`scripts/repo_scans.py` has the grammar).
+SCANS = {
+    "images": ("**/*Dockerfile*", "**/task.toml", "**/bundle.toml"),
+    "uv_pins": ("**/*Dockerfile*", "**/*.sh", ".github/workflows/**"),
+    "npm_locks": ("**/*package-lock.json",),
+}
 
 
 @pytest.mark.parametrize(
@@ -252,15 +260,7 @@ ZERO = "@rocicorp/zero"
 
 def _node_image_files() -> list[Path]:
     """Every tracked Dockerfile, task.toml and bundle.toml (where images are named)."""
-    listed = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.splitlines()
-    names = {"task.toml", "bundle.toml"}
-    return [
-        ROOT / p
-        for p in listed
-        if "Dockerfile" in Path(p).name or Path(p).name in names
-    ]
+    return scanned_files(ROOT, SCANS["images"], untracked=False)
 
 
 def test_nvmrc_is_at_the_node_floor() -> None:
@@ -688,17 +688,11 @@ def _zero_dependabot_updates() -> list[dict]:
 def test_npm_locks_keep_the_libc_of_each_linux_binding() -> None:
     """npm 10 writes no `libc` into a lock, and a musl image then installs the glibc
     binding beside its own (PR 1582); each `-gnu` or `-musl` Linux binding names it."""
-    locks = subprocess.run(
-        ["git", "ls-files", "*package-lock.json"],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+    locks = scanned_files(ROOT, SCANS["npm_locks"], untracked=False)
     missing = [
-        f"{lock}: {key}"
+        f"{lock.relative_to(ROOT)}: {key}"
         for lock in locks
-        for key, entry in json.loads((ROOT / lock).read_text())["packages"].items()
+        for key, entry in json.loads(lock.read_text())["packages"].items()
         if re.search(r"-(gnu|musl)$", key)
         and "linux" in entry.get("os", [])
         and not entry.get("libc")
@@ -782,23 +776,15 @@ def _setup_uv_versions(text: str) -> list[str]:
 
 def _uv_pins() -> dict[str, list[str]]:
     """Every uv version pinned in a tracked Dockerfile, shell script or workflow."""
-    listed = subprocess.run(
-        ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
-    ).stdout.splitlines()
     pins: dict[str, list[str]] = {}
-    for p in listed:
-        path = Path(p)
-        if (
-            "Dockerfile" in path.name
-            or path.suffix == ".sh"
-            or p.startswith(".github/workflows/")
-        ):
-            text = (ROOT / p).read_text()
-            found = ["".join(m) for m in UV_PIN.findall(text)]
-            if p.startswith(".github/workflows/"):
-                found += _setup_uv_versions(text)
-            if found:
-                pins[p] = found
+    for path in scanned_files(ROOT, SCANS["uv_pins"], untracked=False):
+        p = path.relative_to(ROOT).as_posix()
+        text = path.read_text()
+        found = ["".join(m) for m in UV_PIN.findall(text)]
+        if p.startswith(".github/workflows/"):
+            found += _setup_uv_versions(text)
+        if found:
+            pins[p] = found
     return pins
 
 

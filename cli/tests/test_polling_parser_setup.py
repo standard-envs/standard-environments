@@ -21,12 +21,15 @@ from scripts import polling_parser_install
 from scripts import run_touched_tests as gate
 from scripts.polling_guard import javascript
 from scripts.polling_parser_install import ensure_parser_installed
+from scripts.repo_scans import scanned_files
 
 # The gate's import graph lists this file as a reader, and the guard below asks every
 # reader to request the fixture; most tests here install into a copy of the package.
 pytestmark = pytest.mark.usefixtures("parser_setup")
 
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("cli/tests/*.py",)
 PACKAGE = ROOT / "scripts/polling_guard/parser"
 NODE_VERSION = (ROOT / ".nvmrc").read_text().strip()
 PROBE = json.dumps(
@@ -448,7 +451,7 @@ def test_every_test_that_reads_the_parser_uses_the_one_shared_fixture(
         assert _requests_parser_setup((ROOT / path).read_text()), (
             f"{path} does not request the shared fixture"
         )
-    for path in (ROOT / "cli/tests").glob("*.py"):
+    for path in scanned_files(ROOT, SCANS, untracked=True):
         source = path.read_text()
         for node in ast.walk(ast.parse(source)):
             if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):

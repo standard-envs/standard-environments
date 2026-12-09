@@ -8,22 +8,25 @@ from pathlib import Path
 import pytest
 
 from scripts import run_touched_tests as gate
+from scripts.repo_scans import scanned_files
 
 REAL_COMPILE_GRAPH = gate.compile_graph
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = {"motion": ("motion/src/**/*.ts*",), "web": ("web/src/**/*.ts*",)}
 
 
 def test_motions_graph_holds_every_web_file_its_sources_import() -> None:
     """Each web file motion imports through `@/` is in the graph its tsc lists."""
     imported = {
         name
-        for source in (ROOT / "motion/src").rglob("*.ts*")
+        for source in scanned_files(ROOT, SCANS["motion"], untracked=True)
         for name in re.findall(r'from "@/([^"]+)"', source.read_text())
     }
     files = {
         str(path.relative_to(ROOT))
-        for name in imported
-        for path in (ROOT / "web/src").glob(f"{name}.ts*")
+        for path in scanned_files(ROOT, SCANS["web"], untracked=True)
+        if path.relative_to(ROOT / "web/src").as_posix().partition(".ts")[0] in imported
     }
     graph = REAL_COMPILE_GRAPH(str(ROOT), *gate.NODE_PACKAGE_GRAPHS["motion/"])
     assert files and graph is not None and files <= graph

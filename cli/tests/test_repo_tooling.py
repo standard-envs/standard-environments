@@ -29,6 +29,7 @@ import yaml
 from ge_api.services.review_runners import LABELS
 from ge_okf.graph import GRAPH_EXPORTS
 from scripts import run_touched_tests
+from scripts.repo_scans import scanned_files
 from scripts.surface_map import dotted_names, is_source
 
 #: Tooling files shared by every synthetic pre-push repository.
@@ -36,6 +37,7 @@ HOOK_TOOLING_FILES = (
     "gate_temp.py",
     "run_touched_tests.py",
     "surface_map.py",
+    "repo_scans.py",
     "compile_graph.py",
     "import_cache.py",
     "review_receipt.py",
@@ -46,6 +48,19 @@ HOOK_TOOLING_FILES = (
     "ssh_keepalive.sh",
 )
 GE_CORE_SRC = Path(__file__).parents[2] / "packages/ge-core/src"
+#: The tracked files each check reads (grammar: `scripts/repo_scans.py`); the critical
+#: flow is every file a required glob of the OKF coverage policy names.
+SCANS = {
+    "docs": ("docs", "docs/**"),
+    "notes": (".notes", ".notes/**"),
+    "okf": ("okf/*",),
+    "snapshot": ("okf/diagrams/graph.html",),
+    "code_review": (
+        "packages/plugins/code-review/**",
+        ".github/workflows/code-review*.yml",
+    ),
+    "critical_flow": {"json": "okf/coverage-policy.json", "key": "required"},
+}
 
 
 def _ge_core_imports(source: Path) -> set[str]:
@@ -650,13 +665,7 @@ def test_code_review_title_or_body_edit_leaves_the_review_check_alone() -> None:
 def test_no_file_is_tracked_under_docs() -> None:
     """okf/ is the only documentation; plans and working notes go to .notes."""
     repo = Path(__file__).parents[2]
-    tracked = subprocess.run(
-        ["git", "ls-files", "--", "docs"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    tracked = scanned_files(repo, SCANS["docs"], untracked=False)
     assert tracked == [], "move these into okf/ as notes, or out of the repo"
 
 
@@ -664,14 +673,7 @@ def test_the_notes_link_is_ignored_and_not_tracked() -> None:
     """`.notes` is each clone's own link, never tracked, ignored by this repository's
     own rule; a `.notes/` line fails this, as it matches only a folder."""
     repo = Path(__file__).parents[2]
-    tracked = subprocess.run(
-        ["git", "ls-files", "--", ".notes"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    assert tracked == []
+    assert scanned_files(repo, SCANS["notes"], untracked=False) == []
     # -v names the matching rule, so a global or info/exclude `.notes` cannot stand in.
     rule = subprocess.run(
         ["git", "check-ignore", "-v", ".notes"],
@@ -712,13 +714,11 @@ def test_okf_graph_exports_are_ignored_not_committed() -> None:
     repo = Path(__file__).parents[2]
     exports = [f"okf/{export.file_name}" for export in GRAPH_EXPORTS]
     assert "okf/graph.json" in exports and "okf/graph.html" in exports
-    tracked = subprocess.run(
-        ["git", "ls-files", "--", *exports],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    tracked = [
+        name
+        for path in scanned_files(repo, SCANS["okf"], untracked=False)
+        if (name := path.relative_to(repo).as_posix()) in exports
+    ]
     ignored = subprocess.run(
         ["git", "check-ignore", "--", *exports],
         cwd=repo,
@@ -734,13 +734,10 @@ def test_okf_graph_html_snapshot_is_committed_not_ignored() -> None:
     """The dated page under okf/diagrams is tracked; only okf/graph.html is ignored."""
     repo = Path(__file__).parents[2]
     snapshot = "okf/diagrams/graph.html"
-    tracked = subprocess.run(
-        ["git", "ls-files", "--", snapshot],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
+    tracked = [
+        path.relative_to(repo).as_posix()
+        for path in scanned_files(repo, SCANS["snapshot"], untracked=False)
+    ]
     ignored = subprocess.run(
         ["git", "check-ignore", "--", snapshot],
         cwd=repo,
@@ -3111,11 +3108,10 @@ def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
         (root / "okf/coverage-policy.json").read_text(), "okf/coverage-policy.json"
     )
     coverage = _coverage_index(root / "okf", root)
-    tracked = (
-        subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
-        .decode()
-        .split("\0")
-    )
+    tracked = [
+        path.relative_to(root).as_posix()
+        for path in scanned_files(root, SCANS["critical_flow"], untracked=False)
+    ]
     critical = [
         path
         for path in tracked
@@ -3172,11 +3168,10 @@ def test_okf_requires_the_code_review_plugins_code_but_not_its_prompts() -> None
         f"{plugin}/src/review_core/**/*.py",
         f"{plugin}/src/review_core/**/*.toml",
     }
-    tracked = (
-        subprocess.check_output(["git", "ls-files", "-z"], cwd=root)
-        .decode()
-        .split("\0")
-    )
+    tracked = [
+        path.relative_to(root).as_posix()
+        for path in scanned_files(root, SCANS["code_review"], untracked=False)
+    ]
     for pattern in sorted(ours):
         files = [path for path in tracked if _matches(path, pattern)]
         assert files, f"{pattern} matches no tracked file"

@@ -13,12 +13,15 @@ from pathlib import Path
 
 import pytest
 
+from scripts.repo_scans import scanned_files
+
 REPO = Path(__file__).resolve().parents[3]
 ALLOWLIST = Path(__file__).with_name("control_plane_allowlist.toml")
-ROOTS = (
-    "services/api/src/ge_api",
-    "services/worker/src/ge_worker",
-    "packages/ge-core/src/ge_core",
+#: The control-plane roots this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = (
+    "services/api/src/ge_api/**/*.py",
+    "services/worker/src/ge_worker/**/*.py",
+    "packages/ge-core/src/ge_core/**/*.py",
 )
 # Review (pre-push), shown not a defect: no code is machine-checked, DERIVED included;
 # each row's reason is the claim a reviewer reads, as for EH and SCRATCH.
@@ -173,12 +176,11 @@ def _candidate_source(source: str) -> bool:
 def _control_plane_sites() -> list[Site]:
     """Every guarded use under the control-plane roots."""
     found: list[Site] = []
-    for root in ROOTS:
-        for path in sorted((REPO / root).rglob("*.py")):
-            module = str(path.relative_to(REPO))
-            source = path.read_text()
-            if _candidate_source(source):
-                found.extend(sites(source, module))
+    for path in scanned_files(REPO, SCANS, untracked=True):
+        module = str(path.relative_to(REPO))
+        source = path.read_text()
+        if _candidate_source(source):
+            found.extend(sites(source, module))
     return found
 
 

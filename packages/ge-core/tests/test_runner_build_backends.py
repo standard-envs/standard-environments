@@ -12,6 +12,10 @@ import pytest
 from test_build_batch_runner_image_script import _load, _repo
 
 from ge_core.harbor.pin import HarborPin
+from scripts.repo_scans import scanned_files
+
+#: The backend pins the toolchain test reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("images/batch-runner/build-backends/*.txt",)
 
 
 @pytest.fixture
@@ -190,7 +194,7 @@ def test_the_toolchain_pins_every_backend_wheel() -> None:
     assert "--only-binary=:all:" in wheelhouse[0]
     assert "--dest /opt/ge/build-backend-wheels" in wheelhouse[0]
     assert "build-backends/*.txt" in wheelhouse[0]
-    for pin_file in sorted((root / "images/batch-runner/build-backends").glob("*.txt")):
+    for pin_file in scanned_files(root, SCANS, untracked=True):
         bodies = (
             pin.split("#", 1)[0].strip()
             for pin in pin_file.read_text().replace("\\\n", " ").splitlines()

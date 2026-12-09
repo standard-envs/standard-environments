@@ -14,9 +14,11 @@ from source_scan_support import marked_lines, spans
 
 from ge_api.db.base import Base
 from ge_api.db.tables import score_projection
+from scripts.repo_scans import scanned_files
 
 REPO = Path(__file__).resolve().parents[3]
-ROOTS = (*REPO.glob("services/*/src"), *REPO.glob("packages/*/src"))
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/*/src/**/*.py", "packages/*/src/**/*.py")
 #: (module, function) -> why that site still holds the parent row `FOR UPDATE`.
 KEEPS_FOR_UPDATE: dict[tuple[str, str], str] = {}
 #: Calls whose arguments filter or shape rows; only their receiver names locked rows.
@@ -226,10 +228,9 @@ def exclusive_parent_locks() -> list[Site]:
     """Every exclusive parent-row lock in the services' and packages' sources."""
     parents = projection_parents()
     found: list[Site] = []
-    for root in ROOTS:
-        for path in sorted(root.rglob("*.py")):
-            module = path.relative_to(REPO).as_posix()
-            found.extend(sites(path.read_text(), module, parents))
+    for path in scanned_files(REPO, SCANS, untracked=True):
+        module = path.relative_to(REPO).as_posix()
+        found.extend(sites(path.read_text(), module, parents))
     return found
 
 

@@ -24,6 +24,7 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
+    import repo_scans
     import surface_map
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import (
@@ -44,7 +45,7 @@ try:
     from surface_map import test_roots
     from terraform_roots import reads as terraform_reads
 except ModuleNotFoundError:
-    from scripts import surface_map
+    from scripts import repo_scans, surface_map
     from scripts.compile_graph import compile_graph, reached, reads_graph
     from scripts.gate_temp import (
         GATE_ROOT_ENV,
@@ -139,43 +140,15 @@ SHARED_GUARD_INPUTS = {
     # Review finding invalid: a guard row selects its test but leaves the path on the
     # hook's `no test surface` line, since a guard sets no source dependency, as
     # `test_unlinked_mapped_source_refuses_despite_guards` asserts.
-    # A new revision is named by no test, and the head constant is written by hand.
-    # The timeout guard reads every workflow, and no workflow change names it.
-    "cli/tests/test_ci_timeout_guard.py": (".github/workflows/*",),
     # Reads every testpath for imports; a service test or `testpaths` edit runs it, and
     # a package or cli test edit does not, so it adds no worker lane to those.
     "services/worker/tests/test_suite_sibling_imports.py": (
         "services/*/tests/*.py",
         "pyproject.toml",
     ),
-    "services/api/tests/test_migrations_report.py": (
-        "services/api/migrations/versions/*",
-    ),
-    # A new revision must pass the static DML/while-loop guard on push.
-    "services/api/tests/test_migration_dml_guard.py": (
-        "services/api/migrations/versions/*",
-    ),
     # A new revision is named by no test, and `migrations/HEAD` must move with it.
     "services/api/tests/test_schema_revision.py": (
         "services/api/migrations/versions/*",
-    ),
-    # Lists every tracked image definition, so no test names the one that changed.
-    "cli/tests/test_aikido_dependency_floors.py": (
-        "*Dockerfile*",
-        "task.toml",
-        "bundle.toml",
-    ),
-    "packages/ge-core/tests/test_storage_removal_guard.py": (
-        "Dockerfile*",
-        "compose*.yml",
-        "compose*.yaml",
-        "docker-compose*.yml",
-        "docker-compose*.yaml",
-        ".env*",
-        "Makefile",
-        "pyproject.toml",
-        "uv.lock",
-        "scripts/aws*",
     ),
     # Hashes what the facade image is built from; `packages/*` because the digest takes
     # whichever workspace packages the facade's lockfile export names.
@@ -192,10 +165,6 @@ SHARED_GUARD_INPUTS = {
         "images/litellm-proxy/*",
         "infra/litellm/uv.lock",
     ),
-    "packages/ge-core/tests/test_control_plane_stores_nothing.py": (
-        "services/api/src/ge_api/*",
-        "services/worker/src/ge_worker/*",
-    ),
     "packages/ge-core/tests/test_run_plugins.py": (
         "packages/plugins/run-analysis/plugin.toml",
         "packages/plugins/run-analysis/src/*",
@@ -211,26 +180,6 @@ SHARED_GUARD_INPUTS = {
             "packages/plugins/run-analysis/src/*",
         ),
     ),
-    # These parse every production module as text, so the map links neither.
-    "services/api/tests/test_r4b_trust_ingest_boundary.py": (
-        "packages/ge-core/src/*",
-        "packages/ge-criteria/src/*",
-        "packages/ge-adapter-apex/src/*",
-        "services/api/src/*",
-        "services/worker/src/*",
-        "cli/src/*",
-    ),
-    # Pins who calls the follow path by scanning `ge_api`, so a new caller in any
-    # module runs it.
-    "services/api/tests/test_benchmark_access_marks_boards.py": (
-        "services/api/src/ge_api/*.py",
-    ),
-    "services/api/tests/test_row_lock_strength.py": (
-        "services/*/src/*",
-        "packages/*/src/*",
-    ),
-    # Reads every tracked pnpm-workspace.yaml from git; no test names the changed one.
-    "cli/tests/test_pnpm_modules_purge.py": ("pnpm-workspace.yaml",),
 }
 
 
@@ -1558,9 +1507,60 @@ def _tree_owners(path: str) -> list[str]:
     return [] if surface_map.is_source(path) else runnable_plugin_suites(path)
 
 
-def _shared_guard_readers(path: str) -> list[str]:
-    """Select existing generic guards whose declared input patterns cover a path."""
+@functools.cache
+def _declared_scanners(tree: str) -> dict[str, tuple[Any, ...]]:
+    """Each tracked runnable test's `SCANS` groups, read from the test itself, since a
+    literal needs no map and a documentation-only selection reads no import cache."""
+    found: dict[str, tuple[Any, ...]] = {}
+    for test in _tracked_python_files(tree):
+        source = Path(tree, test)
+        if python_test_role(test) != "runnable" or not source.is_file():
+            continue
+        text = source.read_text(errors="replace")
+        # Only a top-level statement declares `SCANS`, and it starts a line.
+        if not (text.startswith("SCANS") or "\nSCANS" in text):
+            continue
+        with contextlib.suppress(SyntaxError, ValueError):
+            if groups := repo_scans.declared_scans(ast.parse(text)):
+                found[test] = groups
+    return found
+
+
+@functools.cache
+def _undeclared_scanners(tree: str) -> list[str]:
+    """The runnable tests listing repository files with no `SCANS`, from the surface
+    map's cached facts of *tree*."""
+    root = Path(tree)
+    with surface_map.mapping(root):
+        try:
+            files, _ = surface_map.read_facts(root, surface_map.cache_path(root))
+        except subprocess.CalledProcessError:
+            # Review finding invalid: an unreadable map selects no fallback test, as
+            # `pick` and this file's other Git readers fall back to empty; raising would
+            # add a refusal (Code 14), and a source change already stops as unmapped.
+            files = {}
     return [
+        test
+        for test, facts in files.items()
+        if python_test_role(test) == "runnable" and facts["scans_repo"]
+    ]
+
+
+@functools.cache
+def _source_patterns(tree: str, source: str, key: str) -> tuple[str, ...]:
+    """A JSON source's patterns and the file itself; every path when it cannot be read,
+    so the guard runs and reports the fault rather than the push stopping here."""
+    try:
+        globs = repo_scans.patterns(Path(tree), {"json": source, "key": key})
+    except (OSError, ValueError, KeyError, TypeError):
+        return ("**",)
+    return (*globs, source)
+
+
+def _shared_guard_readers(path: str) -> list[str]:
+    """Select guards whose registry row or `SCANS` covers a path, and each test that
+    lists repository files with neither for a path in its own package tree."""
+    rows = [
         guard
         for guard, patterns in SHARED_GUARD_INPUTS.items()
         if Path(guard).is_file()
@@ -1569,6 +1569,29 @@ def _shared_guard_readers(path: str) -> list[str]:
             for pattern in patterns
         )
     ]
+    tree = str(Path.cwd())
+    scans = [
+        guard
+        for guard, groups in _declared_scanners(tree).items()
+        if any(
+            repo_scans.scan_matches(
+                _source_patterns(tree, group["json"], group["key"])
+                if isinstance(group, dict)
+                else group,
+                path,
+            )
+            for group in groups
+        )
+    ]
+    # A fallback test's own package is under cli/, packages/ or services/.
+    undeclared = _undeclared_scanners(tree) if python_surface(path) else []
+    trees = [
+        test
+        for test in undeclared
+        if test not in SHARED_GUARD_INPUTS
+        and path.startswith(surface_map.test_root(test).removesuffix("tests"))
+    ]
+    return list(dict.fromkeys([*rows, *scans, *trees]))
 
 
 # Motion's install from its own lockfile, which its check and its compile graph run.
@@ -1754,8 +1777,6 @@ def _touched_surfaces(
             continue
         if Path(path).name in PYTHON_LINT_CONFIGS:
             continue
-        if path.startswith("docs/"):
-            python_roots.append("cli/tests/test_repo_tooling.py")
         guards = _shared_guard_readers(path)
         python_roots.extend(guards)
         owners = _tree_owners(path)

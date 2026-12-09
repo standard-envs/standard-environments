@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 import tomllib
 from collections.abc import Iterator
 from itertools import pairwise
@@ -13,20 +12,27 @@ from pathlib import Path
 
 import pytest
 
+from scripts.repo_scans import scan_matches, scanned_files
+
 REPO = Path(__file__).resolve().parents[2]
 ALLOWLIST = REPO / "packages" / "ge-core" / "tests" / "control_plane_allowlist.toml"
-#: The app's own roots: `test_control_plane_stores_nothing.py` guards those by AST.
-APP_ROOTS = (
-    "services/api/src/ge_api/",
-    "services/worker/src/ge_worker/",
-    "packages/ge-core/src/ge_core/",
+#: The tracked files this guard reads (grammar: `scripts/repo_scans.py`): not the app
+#: roots another guard parses, web source or test Python; `kind` narrows the rest.
+SCANS = (
+    "**",
+    "!services/api/src/ge_api/**",
+    "!services/worker/src/ge_worker/**",
+    "!packages/ge-core/src/ge_core/**",
+    "!web/src/**",
+    "!**/tests/**/*.py",
+    "!**/__tests__/**/*.py",
+    "!**/test_*.py",
+    # Prose records of what a reviewer read (`ge-okf attest`), never executed.
+    "!okf/attestations/*.yaml",
 )
 CODE_SUFFIXES = frozenset({".sh", ".toml", ".service", ".yml", ".yaml"})
 #: JavaScript tooling (build scripts, configs); the web app's own source is not read.
 JS_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".ts", ".mts", ".cts"})
-WEB_SOURCE = "web/src/"
-#: OKF attestation records (`ge-okf attest`), written as prose and never executed.
-ATTESTATIONS = "okf/attestations/"
 #: `tempfile` calls that pick the OS temp folder unless given `dir=`.
 TEMPFILE_CALLS = frozenset(
     {
@@ -86,11 +92,7 @@ def kind(path: str, text: str = "") -> str | None:
     read; *text* lets a script with no extension be known by its `#!` line."""
     name = Path(path).name
     shell = name.endswith(".sh") or ("." not in name and text.startswith("#!"))
-    if path.startswith((*APP_ROOTS, WEB_SOURCE)) or _is_test_data(path):
-        return None
-    if f"{Path(path).parent}/" == ATTESTATIONS and name.endswith(".yaml"):
-        # Prose records of what a reviewer read; YAML here is never run, so naming a
-        # path such as /tmp in a finding is not a use of the temp folder.
+    if not scan_matches(SCANS, path) or _is_test_data(path):
         return None
     dockerfile = name.startswith("Dockerfile") or name.endswith(".Dockerfile")
     if _is_test(path):
@@ -279,11 +281,11 @@ def temp_uses(text: str, file_kind: str) -> list[tuple[int, str]]:
 
 
 def _tracked() -> list[str]:
-    """Every tracked path."""
-    listed = subprocess.run(
-        ["git", "ls-files"], cwd=REPO, capture_output=True, check=True, text=True
-    )
-    return listed.stdout.splitlines()
+    """Every tracked path `SCANS` selects."""
+    return [
+        path.relative_to(REPO).as_posix()
+        for path in scanned_files(REPO, SCANS, untracked=False)
+    ]
 
 
 def _repo_uses() -> dict[str, list[tuple[int, str]]]:

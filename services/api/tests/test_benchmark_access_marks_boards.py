@@ -11,11 +11,15 @@ from uuid import uuid4
 
 from sqlalchemy.dialects import postgresql
 
-import ge_api
 from ge_api.services.task_access import public_benchmark
 from ge_core.ports.identity import ADMIN_ROLES
+from scripts.repo_scans import scanned_files
 
 MIGRATIONS = Path(__file__).parents[1] / "migrations/versions"
+REPO = Path(__file__).resolve().parents[3]
+SOURCE = REPO / "services/api/src/ge_api"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/src/ge_api/**/*.py",)
 
 #: The follow path: each of these can repoint benchmark members in its caller's
 #: transaction, which then holds the locks the repoint takes.
@@ -199,10 +203,9 @@ async def test_a_repoint_moves_members_before_queued_scores_project() -> None:
 def _callers() -> dict[str, set[tuple[str, str]]]:
     """Each of `FOLLOW_PATH` to its (file, function) callers under ge_api. Only a file
     whose text names one is parsed, which keeps this under a second."""
-    root = Path(ge_api.__file__).parent
     named = re.compile(rf"\b({'|'.join(sorted(FOLLOW_PATH))})\b".encode())
     found: dict[str, set[tuple[str, str]]] = {name: set() for name in FOLLOW_PATH}
-    for path in root.rglob("*.py"):
+    for path in scanned_files(REPO, SCANS, untracked=True):
         source = path.read_bytes()
         if not named.search(source):
             continue
@@ -213,7 +216,7 @@ def _callers() -> dict[str, set[tuple[str, str]]]:
                 if isinstance(call, ast.Call):
                     called = getattr(call.func, "id", getattr(call.func, "attr", None))
                     if called in FOLLOW_PATH:
-                        found[called].add((str(path.relative_to(root)), func.name))
+                        found[called].add((str(path.relative_to(SOURCE)), func.name))
     return found
 
 

@@ -6,8 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from scripts.repo_scans import scanned_files
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrations_report.py"
 REAL_VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+REPO = Path(__file__).resolve().parents[3]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/migrations/versions/*.py", "!**/__init__.py")
 
 
 def _load():
@@ -80,7 +85,7 @@ def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
     scripts = m.script_directory(REAL_VERSIONS)
     ordered = m.chain(scripts)
     assert ordered[-1].revision == alembic_head()
-    files = [p for p in REAL_VERSIONS.glob("*.py") if p.name != "__init__.py"]
+    files = scanned_files(REPO, SCANS, untracked=True)
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
     # Recorded joins preserve the dataset, Skill2Env, analysis, draft, refinement,

@@ -27,8 +27,11 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.gateway_cleanup import CleanupVersion
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
+from scripts.repo_scans import scanned_files
 
 SERVICES = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/src/**/*.py", "services/worker/src/**/*.py")
 OLD = CleanupVersion("secret", "file:old")
 LIFECYCLE = SimpleNamespace(secret_ref=lambda route_id: f"file:key-{route_id}")
 
@@ -268,8 +271,7 @@ def test_only_a_plugin_routes_retired_marker_is_ever_cleared() -> None:
     )
     clearing = {
         path.name
-        for service in ("api", "worker")
-        for path in (SERVICES / service / "src").rglob("*.py")
+        for path in scanned_files(SERVICES.parent, SCANS, untracked=True)
         if cleared.search(path.read_text())
     }
 

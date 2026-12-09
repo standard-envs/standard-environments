@@ -10,8 +10,11 @@ from pathlib import Path
 import pytest
 from source_scan_support import marked_lines, spans
 
+from scripts.repo_scans import scanned_files
+
 ROOT = Path(__file__).resolve().parents[3]
-SOURCES = ("services/*/src", "packages/*/src")
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/*/src/**/*.py", "packages/*/src/**/*.py")
 MUTATORS = {"update", "pop", "setdefault", "clear", "popitem"}
 PAYLOAD = "harbor_payload"
 
@@ -267,12 +270,10 @@ def test_every_whole_payload_write_is_a_named_exception() -> None:
     """Source writes a payload whole or in place only where `ALLOWED` names that write,
     and each name still matches a write."""
     found: list[Write] = []
-    for pattern in SOURCES:
-        for path in sorted(ROOT.glob(pattern)):
-            for module in sorted(path.rglob("*.py")):
-                relative = str(module.relative_to(ROOT))
-                for function, kind in _whole_payload_writes(module.read_text()):
-                    found.append((relative, function, kind))
+    for module in scanned_files(ROOT, SCANS, untracked=True):
+        relative = str(module.relative_to(ROOT))
+        for function, kind in _whole_payload_writes(module.read_text()):
+            found.append((relative, function, kind))
 
     unlisted, stale = _differences(found, [write[:3] for write in ALLOWED])
     assert unlisted == [], (

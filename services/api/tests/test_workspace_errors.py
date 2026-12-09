@@ -8,7 +8,6 @@ from pathlib import Path
 import httpx
 import pytest
 
-import ge_api
 from ge_api.services.prompt_workspaces import (
     WorkspaceInvalid,
     WorkspaceNotFound,
@@ -20,6 +19,7 @@ from ge_api.services.task_tree import (
     TaskTreeUnavailable,
 )
 from ge_api.workspace_errors import workspace_error
+from scripts.repo_scans import scanned_files
 from scripts.surface_map import (
     UNRESOLVED_DYNAMIC_IMPORT,
 )
@@ -27,14 +27,17 @@ from scripts.surface_map import (
     imported as source_imports,
 )
 
-SOURCE = Path(ge_api.__file__).parent
+REPO = Path(__file__).resolve().parents[3]
+SOURCE = REPO / "services/api/src/ge_api"
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/src/ge_api/**/*.py",)
 
 
 @cache
 def _module_sources() -> dict[str, Path]:
     """Index API source files by importable module name."""
     sources: dict[str, Path] = {}
-    for source in SOURCE.rglob("*.py"):
+    for source in scanned_files(REPO, SCANS, untracked=True):
         relative = source.relative_to(SOURCE).with_suffix("")
         parts = relative.parts[:-1] if relative.name == "__init__" else relative.parts
         module = "ge_api" if not parts else f"ge_api.{'.'.join(parts)}"

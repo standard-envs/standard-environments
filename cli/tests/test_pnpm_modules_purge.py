@@ -10,8 +10,11 @@ from pathlib import Path
 import pytest
 
 from ge_core.runner_contract import _REPOSITORY_ENV
+from scripts.repo_scans import scanned_files
 
 ROOT = Path(__file__).resolve().parents[2]
+#: The files this guard reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("**/pnpm-workspace.yaml",)
 LAYOUT = re.compile(r'("?layoutVersion"?:\s*)(\d+)')
 
 
@@ -36,20 +39,12 @@ def _pnpm(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _workspaces(root: Path = ROOT) -> list[Path] | None:
+def _workspaces(root: Path = ROOT) -> list[Path]:
     """Every pnpm root *root*'s git tracks, so a new root is held to the same install,
-    read past a hook's GIT_INDEX_FILE or GIT_DIR; None when git cannot list."""
-    listed = subprocess.run(
-        ["git", "ls-files", "-z", "*pnpm-workspace.yaml"],
-        cwd=root,
-        env={k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV},
-        check=False,
-        capture_output=True,
-    )
-    if listed.returncode:
-        return None
-    paths = (Path(os.fsdecode(p)) for p in listed.stdout.split(b"\0"))
-    return sorted(p for p in paths if p.name == "pnpm-workspace.yaml")
+    read past a hook's GIT_INDEX_FILE or GIT_DIR; raises when git cannot list."""
+    return [
+        path.relative_to(root) for path in scanned_files(root, SCANS, untracked=False)
+    ]
 
 
 def _scratch_project(scratch: Path, workspace: Path) -> tuple[Path, str]:
@@ -110,8 +105,6 @@ def test_a_stale_node_modules_is_recreated_without_a_tty(tmp_path: Path) -> None
     if shutil.which("pnpm") is None:
         pytest.skip("pnpm is not installed")
     workspaces = _workspaces()
-    if workspaces is None:
-        pytest.skip("git cannot list this checkout's files")
     assert workspaces, "git lists no pnpm-workspace.yaml"
 
     failures: dict[str, str] = {}

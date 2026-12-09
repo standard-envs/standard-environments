@@ -24,6 +24,12 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+# Run as a script the sibling is importable; as `scripts.surface_map` it is not.
+try:
+    import repo_scans
+except ModuleNotFoundError:
+    from scripts import repo_scans
+
 MAP_NAME = "ge-surface-map.json"
 #: A test is aimed at the few files it links to that the fewest other tests link to.
 #: 3 selected a median of 10 test files over 44 merges when measured on 2026-11-08;
@@ -87,7 +93,13 @@ PLAIN_DECORATORS = frozenset(
         "deleter",
     }
 )
-EMPTY: dict[str, Any] = {"imports": [], "words": [], "paths": [], "handlers": {}}
+EMPTY: dict[str, Any] = {
+    "imports": [],
+    "words": [],
+    "paths": [],
+    "handlers": {},
+    "scans_repo": False,
+}
 TEST_TREES = frozenset({"cli", "packages", "services"})
 IMPORT = "import:"
 
@@ -342,7 +354,8 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
 
 def extract(source: str, package: str) -> dict[str, Any]:
     """What one file says: the modules it imports, the names it mentions, the URL
-    pieces in its strings, and the route handlers it declares."""
+    pieces in its strings, its route handlers, and whether it lists repository files
+    with no `SCANS`."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError):
@@ -367,6 +380,7 @@ def extract(source: str, package: str) -> dict[str, Any]:
         "words": sorted(set(WORD.findall(source))),
         "paths": sorted(tokens),
         "handlers": _handlers(module),
+        "scans_repo": repo_scans.scans_undeclared(module),
     }
 
 
@@ -629,8 +643,10 @@ def _tracked(tree: Path) -> list[str]:
 
 
 def _fingerprint() -> str:
-    """Changes whenever this file does, so a new extractor rereads everything."""
-    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    """Changes whenever this file or `repo_scans` does, so a new extractor rereads
+    everything."""
+    extractor = Path(__file__).read_bytes() + Path(repo_scans.__file__).read_bytes()
+    return hashlib.sha256(extractor).hexdigest()
 
 
 def _load_cache(path: Path) -> dict[str, Any]:

@@ -37,19 +37,21 @@ import ast
 import re
 from pathlib import Path
 
+from scripts.repo_scans import scan_matches, scanned_files
+
 REPO = Path(__file__).resolve().parents[3]
 
 #: Every production source root. `_TrialEvidence` is private to
 #: `ge_api.services.results` today and nothing outside it references the name,
 #: but a second door is a second door wherever it is opened, so all four roots
 #: are scanned rather than only the package that currently owns the type.
-PRODUCTION_ROOTS = (
-    "packages/ge-core/src",
-    "packages/ge-criteria/src",
-    "packages/ge-adapter-apex/src",
-    "services/api/src",
-    "services/worker/src",
-    "cli/src",
+SCANS = (
+    "packages/ge-core/src/**/*.py",
+    "packages/ge-criteria/src/**/*.py",
+    "packages/ge-adapter-apex/src/**/*.py",
+    "services/api/src/**/*.py",
+    "services/worker/src/**/*.py",
+    "cli/src/**/*.py",
 )
 
 #: The one site allowed to build evidence carrying an authority, and the one
@@ -68,22 +70,21 @@ def _production_modules() -> list[tuple[str, ast.Module]]:
     A hit spelled without those two patterns would be missed.
     """
     modules = []
-    for root in PRODUCTION_ROOTS:
-        base = REPO / root
-        assert base.is_dir(), f"production root missing: {root}"
-        for path in sorted(base.rglob("*.py")):
-            text = path.read_text()
-            if (
-                _EVIDENCE_CALL.search(text) is None
-                and _EVIDENCE_KEYWORD.search(text) is None
-            ):
-                continue
-            modules.append(
-                (
-                    path.relative_to(base).as_posix(),
-                    ast.parse(text, filename=str(path)),
-                )
-            )
+    paths = scanned_files(REPO, SCANS, untracked=True)
+    names = [path.relative_to(REPO).as_posix() for path in paths]
+    for root in SCANS:
+        found = any(scan_matches((root,), name) for name in names)
+        assert found, f"production root missing: {root}"
+    for path, name in zip(paths, names, strict=True):
+        text = path.read_text()
+        if (
+            _EVIDENCE_CALL.search(text) is None
+            and _EVIDENCE_KEYWORD.search(text) is None
+        ):
+            continue
+        # Named from its source root, as `EVIDENCE_SOURCE` is.
+        module = name.split("/src/", 1)[1]
+        modules.append((module, ast.parse(text, filename=str(path))))
     return modules
 
 

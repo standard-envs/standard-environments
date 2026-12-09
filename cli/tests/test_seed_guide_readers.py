@@ -5,12 +5,15 @@ from pathlib import Path
 import pytest
 
 from scripts import run_touched_tests as gate
+from scripts.repo_scans import scanned_files
 
 SEED = "services/api/src/ge_api/"
 MANIFEST = f"{SEED}docs_seed.json"
 GUIDE = f"{SEED}docs_seed/runs.json"
 FOLDER = f"{SEED}docs_seed/"
 MEDIA = f"{SEED}docs_seed/media/board.mp4"
+#: The API tests the reader check lists (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/tests/test_*.py",)
 
 WEB_MANIFEST = "web/src/components/docs/docs-code.test.ts"
 WEB_FOLDER = "web/src/lib/docs-context.test.tsx"
@@ -91,7 +94,7 @@ def test_every_seed_loader_is_a_guide_reader() -> None:
     root = Path(gate.__file__).resolve().parents[1]
     callers = {
         str(path.relative_to(root))
-        for path in (root / "services/api/tests").glob("test_*.py")
+        for path in scanned_files(root, SCANS, untracked=True)
         if "load_seed_guides(" in path.read_text()
     }
 

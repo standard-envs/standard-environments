@@ -10,6 +10,10 @@ from alembic.script import ScriptDirectory
 
 from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT
+from scripts.repo_scans import scanned_files
+
+#: The revisions the downgrade check reads (grammar: `scripts/repo_scans.py`).
+SCANS = ("services/api/migrations/versions/*.py",)
 
 
 def test_exactly_one_alembic_head() -> None:
@@ -38,7 +42,7 @@ def test_no_downgrade_commits_part_way() -> None:
     import ast
 
     committing = []
-    for path in sorted((API_ROOT / "migrations" / "versions").glob("*.py")):
+    for path in scanned_files(API_ROOT.parents[1], SCANS, untracked=True):
         functions = {
             node.name: node
             for node in ast.parse(path.read_text()).body
