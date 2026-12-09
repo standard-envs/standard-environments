@@ -7,7 +7,7 @@ import json
 import math
 import threading
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -178,7 +178,7 @@ async def test_a_single_event_drains_the_current_transcript_burst(
         if source == "codex-session":
             transcript = trial / "agent" / "sessions" / "rollout.jsonl"
             transcript.parent.mkdir()
-        records = []
+        records: list[dict[str, object]] = []
         if source == "codex-fallback-empty":
             records.append({"type": "thread.started", "thread_id": "x" * 200})
         for index, message in enumerate(expected):
@@ -214,6 +214,7 @@ async def test_a_single_event_drains_the_current_transcript_burst(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
     )
     monkeypatch.setattr(vm, "_AsyncTreeChanges", _watcher_fixture(changes))
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0)  # the window is not under test
     store = LocalNamedObjectStore(tmp_path / "bucket")
     reader = LiveRelayReader(store, job_id=job_id, phase="agent")
     snapshots: asyncio.Queue[list[dict]] = asyncio.Queue()
@@ -273,6 +274,7 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
     """A native thread failure wakes the async waiter and still permits finish."""
+    from ge_core.live import vm
 
     failed = threading.Event()
     closed = []
@@ -298,6 +300,7 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
             closed.append(True)
 
     monkeypatch.setattr("ge_core.filesystem_events._NativeTreeChanges", FailingNative)
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0)  # the window is not under test
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),
@@ -475,9 +478,12 @@ class _ObservedPublication(VmLivePublication):
 
 
 async def test_native_publication_stays_idle_and_follows_new_output(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
     """Absent output, atomic replacement and Harbor logs each wake publication."""
+    from ge_core.live import vm
+
+    monkeypatch.setattr(vm, "_EVENT_BATCH_SECONDS", 0)  # the window is not under test
     stop = asyncio.Event()
     output = tmp_path / "jobs" / "output"
     publication = _ObservedPublication(
@@ -779,6 +785,60 @@ async def test_missing_output_and_log_do_not_trigger_retry(tmp_path: Path) -> No
     assert await publication.tick() == 0
 
 
+class _Window:
+    """Virtual time for vm's batch window: a timed wait or sleep there ends only on
+    `elapse()` (a wait also on its awaitables), and an untimed wait sets `parked`."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Route vm's `asyncio.wait` and `asyncio.sleep` through this clock."""
+        from ge_core.live import vm
+
+        self.delays: list[float] = []
+        self.opened = asyncio.Event()
+        self.parked = asyncio.Event()
+        self._elapsed = asyncio.Event()
+        wait = asyncio.wait
+
+        async def timed_wait(aws, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+            """Wait as asyncio does, the timeout ending on `elapse()`, not time."""
+            if timeout is None:
+                self.parked.set()
+                return await wait(aws, return_when=return_when)
+            clock = asyncio.ensure_future(self._window(timeout))
+            inner = asyncio.ensure_future(wait(aws, return_when=return_when))
+            try:
+                await wait({inner, clock}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                clock.cancel()
+                inner.cancel()
+                await asyncio.gather(clock, inner, return_exceptions=True)
+            return {aw for aw in aws if aw.done()}, {aw for aw in aws if not aw.done()}
+
+        async def sleep(delay, result=None):
+            """Sleep until the test elapses the window: vm calls none, but a window
+            written as a sleep that ignores stop must not pass by waiting out time."""
+            await self._window(delay)
+            return result
+
+        proxy = ModuleType("asyncio")
+        proxy.__dict__.update(vars(asyncio), wait=timed_wait, sleep=sleep)
+        monkeypatch.setattr(vm, "asyncio", proxy)
+
+    async def _window(self, delay: float) -> None:
+        """Hold one window of *delay* seconds open until the test elapses it."""
+        self.delays.append(delay)
+        self.opened.set()
+        try:
+            await self._elapsed.wait()
+        finally:
+            self.opened.clear()
+
+    def elapse(self) -> None:
+        """End the open window as if its time had passed."""
+        self._elapsed.set()
+        self._elapsed = asyncio.Event()
+
+
 async def test_source_burst_is_coalesced_and_stop_flushes(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -789,6 +849,7 @@ async def test_source_burst_is_coalesced_and_stop_flushes(
         changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
     )
     monkeypatch.setattr(vm, "_AsyncTreeChanges", _watcher_fixture(changes))
+    window = _Window(monkeypatch)
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),
@@ -802,18 +863,25 @@ async def test_source_burst_is_coalesced_and_stop_flushes(
     task = asyncio.create_task(publication.run(stop))
     try:
         await asyncio.wait_for(publication.snapshots.get(), 2)
-        for _ in range(4):
-            changes.changed.set()
-            await asyncio.sleep(0.04)
-        assert publication.snapshots.empty()
-        await asyncio.wait_for(publication.snapshots.get(), 1)
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(publication.snapshots.get(), 0.1)
+        await asyncio.wait_for(window.parked.wait(), 2)
         changes.changed.set()
-        await asyncio.sleep(0.01)
+        await asyncio.wait_for(window.opened.wait(), 2)
+        for _ in range(3):
+            changes.changed.set()
+            await asyncio.sleep(0)
+        assert publication.snapshots.empty() and len(window.delays) == 1
+        window.parked.clear()
+        window.elapse()
+        await asyncio.wait_for(publication.snapshots.get(), 2)
+        # Parked on the next event with nothing queued: the burst cost one publication.
+        await asyncio.wait_for(window.parked.wait(), 2)
+        assert publication.snapshots.empty() and len(window.delays) == 1
+        changes.changed.set()
+        await asyncio.wait_for(window.opened.wait(), 2)
         stop.set()
-        await asyncio.wait_for(task, 0.2)
+        await asyncio.wait_for(task, 2)  # the window never elapses: stop ended it
         assert publication.snapshots.empty()
+        assert window.delays == [1.0, 1.0]  # live-events.md: one 1 s window per burst
         await publication.finish()
         assert not publication.snapshots.empty()
     finally:
