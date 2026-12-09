@@ -219,3 +219,48 @@ def test_an_empty_index_finds_nothing(tmp_path: Path) -> None:
         {},
         {},
     )
+
+
+def test_stored_word_set_chunks_find_what_the_index_finds(tmp_path: Path) -> None:
+    """The Zero word set mirrors Tantivy for punctuation, case and substrings (from
+    `origin/sta-469-zero-search`, now held to the stored chunks)."""
+    from ge_api.services.publication_search import chunks, matches, word_set
+
+    tasks = [
+        _Task(
+            names="Molecular Biology", body="Data about analysis; 50% of tool & API use"
+        ),
+        _Task(body="chemistry .net c++ node.js a/b # --flag"),
+        _Task(names="Health", body="heart and artwork", meta="github playwright-mcp"),
+    ]
+    index = _build(tmp_path, tasks)
+    stored = [
+        chunks(word_set([task.names, task.body, task.meta, task.bench]))
+        for task in tasks
+    ]
+    for q in (
+        "",
+        "   ",
+        "biolog",
+        "OLECUL",
+        "analysis data",
+        "50%",
+        "tool & api",
+        "c++",
+        ".net",
+        "node.js",
+        "a/b",
+        "#",
+        "--flag",
+        "art",
+        "heart",
+        "playwright",
+        "mcp github",
+    ):
+        found = _found(index, q)
+        mirrored = {
+            task.task_id
+            for task, held in zip(tasks, stored, strict=True)
+            if matches(held, q)
+        }
+        assert mirrored == found, q

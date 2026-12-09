@@ -181,3 +181,24 @@ test('datasets.facetCounts narrows benchmark_facet_counts to the selected single
   assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, ''))).status, 401);
   assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, TOKEN), access([]))).status, 401);
 });
+
+test('datasets.searchWord matches one lowercase literal word in a current publication\'s chunks, parent-driven', /** Assert the word-set search AST and its auth guards. */ async () => {
+  const res = await handleRequest(request('datasets.searchWord', {word: 'Play%wright_\\'}));
+  assert.equal(res.status, 200);
+  const ast: QueryAST = (await res.json()).queries[0].ast;
+  assert.equal(ast.table, 'canonical_dataset_publications');
+  requireScalar(ast, 'is_current', '=', true);
+  const exists = conjuncts(ast.where).find(/** The chunk check. */ condition => condition.type === 'correlatedSubquery') as
+    (Predicate & {flip?: boolean}) | undefined;
+  assert.ok(exists, 'datasets.searchWord must check the chunks with EXISTS');
+  assert.equal(exists.op, 'EXISTS');
+  assert.equal(exists.flip, false);
+  assert.equal(exists.related?.subquery.table, 'benchmark_search_chunks');
+  assert.deepEqual(exists.related?.correlation, {parentField: ['dataset_id'], childField: ['dataset_id']});
+  requireScalar(exists.related!.subquery, 'words', 'LIKE', '%play\\%wright\\_\\\\%');
+
+  assert.equal((await handleRequest(request('datasets.searchWord', {word: ''}))).status, 400);
+  assert.equal((await handleRequest(request('datasets.searchWord', {word: 'x', extra: 1}))).status, 400);
+  assert.equal((await handleRequest(request('datasets.searchWord', {word: 'x'}, ''))).status, 401);
+  assert.equal((await handleRequest(request('datasets.searchWord', {word: 'x'}, TOKEN), access([]))).status, 401);
+});

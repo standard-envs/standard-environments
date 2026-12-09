@@ -685,6 +685,8 @@ __all__ = [
     "BenchmarkFacetSummaryStale",
     "BenchmarkFacetViewerOnlyCount",
     "BenchmarkFacetViewerOnlyStale",
+    "BenchmarkSearchChunk",
+    "BenchmarkSearchDocument",
     "CatalogSearchIndexVersion",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
@@ -758,7 +760,11 @@ from ge_api.db.tables.benchmark_facets import (
     BenchmarkFacetViewerOnlyCount,
     BenchmarkFacetViewerOnlyStale,
 )
-from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
+from ge_api.db.tables.catalog_search import (
+    BenchmarkSearchChunk,
+    BenchmarkSearchDocument,
+    CatalogSearchIndexVersion,
+)
 from ge_api.db.tables.leaderboard_model_groups import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,

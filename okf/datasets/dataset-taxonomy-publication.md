@@ -556,12 +556,18 @@ classification is applied.
 
 `GET /datasets` accepts `q`, repeated `domain`, repeated `capability`, the
 deprecated `category` alias, and `search_tasks` (false by default for API callers).
-Each word of a keyword search must be a case-insensitive literal substring of the
-benchmark name, organization, or description. With task search, it also examines
-member-task name, title, summary, domain, category, tags, and taxonomy labels. The
-Benchmarks page always uses task search for a nonblank keyword, even when a legacy page
-URL has `search_tasks=false`. The page has no task-search toggle. Search never fetches
-bundle contents or instructions. Domain and category are exact matches and must
+Without task search, each word of a keyword search must be a case-insensitive literal
+substring of the benchmark name, organization, or description, or lie inside a token of
+the benchmark's stored word set (`okf/architectures/catalog-search-index.md`, Library word
+sets): its benchmark members' names, titles, summaries, domains, categories, tags,
+taxonomy labels and generated metadata, MCP server names included (2026-12-09, STA-469).
+Different words may come from different tasks, and with no taxonomy filter a card has no
+`matching_task_count`, so the page drops its "N matching tasks" line for a plain search.
+With task search, it also examines member-task name, title, summary, domain, category,
+tags, and taxonomy labels through the index, on one task. The Benchmarks page sends no
+`search_tasks` and ignores it in legacy page URLs, so every page keyword is the word-set
+search, for signed-in readers and visitors alike. The page has no task-search toggle.
+Search never fetches bundle contents or instructions. Domain and category are exact matches and must
 hold on the same visible, publication-pinned task. A task keyword match must
 hold on that same task; a benchmark metadata match qualifies its taxonomy-matching
 tasks without requiring them to repeat the keyword. A keyword search reads the catalog search
@@ -1121,8 +1127,11 @@ members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_task
 served by Tantivy REST), stale/unbuilt/version-skewed facet snapshots, and signed-out
 visitors read REST directly.
 
-The Benchmarks page sends `search_tasks=true` for every nonblank keyword and reads the
-listing and facet results from REST.
+The Benchmarks page sends no `search_tasks` (2026-12-09, STA-469). A signed-in keyword
+search is answered over Zero: `datasets.searchWord` per word over the stored word sets,
+with the live name, organization and description, for cards and facets alike. REST's
+`document_match` applies the same rule for visitors, multi-select taxonomy filters and
+fallbacks.
 
 The browser reads completed rounds from `GET /datasets/{id}/leaderboard/snapshot`,
 which returns at most 1,000 rows and a generation timestamp. Progress is a separate

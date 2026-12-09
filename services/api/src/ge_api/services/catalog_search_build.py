@@ -15,15 +15,17 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import CanonicalDatasetPublication as Publication
-from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import (
+    BenchmarkSearchChunk,
+    BenchmarkSearchDocument,
     CatalogSearchIndexVersion,
     Dataset,
     Task,
     TaskMetadataDocument,
     TaskTaxonomyAssignment,
 )
+from ge_api.db.tables import CanonicalDatasetPublication as Publication
+from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
 from ge_api.services.catalog_search import (
     ADMITTED,
@@ -44,6 +46,7 @@ from ge_api.services.dataset_filters import (
     LEGACY_COLUMNS,
     current_publication_ids,
 )
+from ge_api.services.publication_search import chunks, chunks_digest, word_set
 from ge_api.services.run_admission import admitted_by_columns
 from ge_api.services.task_access import (
     public_benchmark,
@@ -191,6 +194,31 @@ def _facets(
     return terms
 
 
+def _assigned(row: Any) -> dict[str, list[str]]:
+    """Each axis's assigned term keys of one task row."""
+    assigned: dict[str, list[str]] = {}
+    for pair in row.assigned or ():
+        axis, _, key = pair.partition(":")
+        assigned.setdefault(axis, []).append(key)
+    return assigned
+
+
+def _task_texts(row: Any, assigned: Mapping[str, list[str]]) -> dict[str, str]:
+    """One task's text in every field but `bench`, which its benchmarks add."""
+    labels = [
+        term.label
+        for axis, keys in assigned.items()
+        for key in keys
+        if (term := TAXONOMY_REGISTRY.term(TaxonomyAxis(axis), key)) is not None
+    ]
+    body = (row.summary, row.domain, row.category, " ".join(row.tags or ()), *labels)
+    return {
+        NAMES: "\n".join(part for part in (row.name, row.title) if part),
+        BODY: "\n".join(part for part in body if part),
+        META: _LINE_NAME.sub("", row.search_text or ""),
+    }
+
+
 def _add_rows(
     writer: CatalogIndexWriter,
     rows: Sequence[Any],
@@ -207,29 +235,11 @@ def _add_rows(
         members = sorted(
             [*published, *(positions[key] for key in row.community_ids or ())]
         )
-        assigned: dict[str, list[str]] = {}
-        for pair in row.assigned or ():
-            axis, _, key = pair.partition(":")
-            assigned.setdefault(axis, []).append(key)
-        labels = [
-            term.label
-            for axis, keys in assigned.items()
-            for key in keys
-            if (term := TAXONOMY_REGISTRY.term(TaxonomyAxis(axis), key)) is not None
-        ]
-        body = (
-            row.summary,
-            row.domain,
-            row.category,
-            " ".join(row.tags or ()),
-            *labels,
-        )
+        assigned = _assigned(row)
         writer.add(
             row.task_id,
             {
-                NAMES: "\n".join(part for part in (row.name, row.title) if part),
-                BODY: "\n".join(part for part in body if part),
-                META: _LINE_NAME.sub("", row.search_text or ""),
+                **_task_texts(row, assigned),
                 BENCH: "\n".join(
                     descriptions[position] for position in sorted(published)
                 ),
@@ -262,12 +272,146 @@ async def read_catalog_into(session: AsyncSession, target: Path) -> int:
     return writer.count
 
 
+def member_texts(dataset_id: UUID) -> sa.Select[Any]:
+    """Each benchmark member *dataset_id* pins, with the columns `_task_texts` reads."""
+    assigned = (
+        sa.select(
+            sa.func.array_agg(
+                sa.func.concat(
+                    TaskTaxonomyAssignment.axis, ":", TaskTaxonomyAssignment.term_key
+                )
+            )
+        )
+        .where(
+            TaskTaxonomyAssignment.task_id == Task.task_id,
+            TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
+        )
+        .correlate(Task)
+        .scalar_subquery()
+    )
+    return (
+        sa.select(
+            Task.name,
+            Task.title,
+            Task.summary,
+            Task.domain,
+            Task.category,
+            Task.tags,
+            TaskMetadataDocument.search_text,
+            assigned.label("assigned"),
+        )
+        .select_from(Membership)
+        .join(
+            Task,
+            sa.and_(
+                Task.task_id == Membership.task_id,
+                Task.digest == Membership.task_digest,
+            ),
+        )
+        .outerjoin(TaskMetadataDocument, TaskMetadataDocument.task_id == Task.task_id)
+        .where(
+            Membership.dataset_id == dataset_id,
+            Task.visibility == TaskVisibility.BENCHMARK,
+        )
+    )
+
+
+def _publication_chunks(publication: Any, rows: Sequence[Any]) -> list[str]:
+    """The stored chunks of one benchmark: its own text and every member's."""
+    texts = [publication.name, publication.org or "", publication.description or ""]
+    texts += [
+        text for row in rows for text in _task_texts(row, _assigned(row)).values()
+    ]
+    return chunks(word_set(texts))
+
+
+async def read_word_sets(
+    session: AsyncSession,
+) -> tuple[set[UUID], dict[UUID, tuple[str, list[str]]]]:
+    """Each current benchmark's id, and the digest and chunks of each whose set changed;
+    one benchmark's text is held at a time."""
+    stored = dict(
+        (
+            await session.execute(
+                sa.select(
+                    BenchmarkSearchDocument.dataset_id, BenchmarkSearchDocument.digest
+                )
+            )
+        )
+        .tuples()
+        .all()
+    )
+    publications = (
+        await session.execute(
+            sa.select(
+                Publication.dataset_id,
+                Publication.name,
+                Dataset.org,
+                Dataset.description,
+            )
+            .join(Dataset, Dataset.dataset_id == Publication.dataset_id)
+            .where(Publication.dataset_id.in_(current_publication_ids()))
+        )
+    ).all()
+    changed: dict[UUID, tuple[str, list[str]]] = {}
+    total = 0
+    for publication in publications:
+        rows = (await session.execute(member_texts(publication.dataset_id))).all()
+        found = await asyncio.to_thread(_publication_chunks, publication, rows)
+        total += sum(len(chunk.encode()) + 1 for chunk in found)
+        if stored.get(publication.dataset_id) != (key := chunks_digest(found)):
+            changed[publication.dataset_id] = (key, found)
+    logger.info(
+        "search word sets: %d benchmarks, %d bytes, %d changed",
+        len(publications),
+        total,
+        len(changed),
+    )
+    return {publication.dataset_id for publication in publications}, changed
+
+
+async def write_word_sets(
+    session: AsyncSession,
+    current: set[UUID],
+    changed: Mapping[UUID, tuple[str, list[str]]],
+) -> None:
+    """Rewrite each changed word set's chunks and drop the sets no longer current."""
+    await session.execute(
+        sa.delete(BenchmarkSearchDocument).where(
+            BenchmarkSearchDocument.dataset_id.not_in(current)
+        )
+    )
+    for dataset_id, (key, found) in changed.items():
+        await session.execute(
+            insert(BenchmarkSearchDocument)
+            .values(dataset_id=dataset_id, digest=key)
+            .on_conflict_do_update(
+                index_elements=[BenchmarkSearchDocument.dataset_id],
+                set_={"digest": key},
+            )
+        )
+        await session.execute(
+            sa.delete(BenchmarkSearchChunk).where(
+                BenchmarkSearchChunk.dataset_id == dataset_id
+            )
+        )
+        if found:
+            await session.execute(
+                insert(BenchmarkSearchChunk),
+                [
+                    {"dataset_id": dataset_id, "chunk": place, "words": words}
+                    for place, words in enumerate(found)
+                ],
+            )
+
+
 async def publish_catalog_index(
     sessionmaker: async_sessionmaker[AsyncSession],
     storage: ObjectStorage,
     workspace: Path,
 ) -> str:
-    """Build, store and announce one version, then drop those past the newest two."""
+    """Build, store and announce one version with the Library's word sets from the same
+    snapshot, then drop versions past the newest two."""
     target = workspace / uuid4().hex
     try:
         async with sessionmaker() as session, session.begin():
@@ -275,6 +419,7 @@ async def publish_catalog_index(
                 sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             )
             count = await read_catalog_into(session, target)
+            current, changed = await read_word_sets(session)
         stored = await storage.put_dir(target)
     finally:
         await asyncio.to_thread(shutil.rmtree, target, True)
@@ -291,6 +436,7 @@ async def publish_catalog_index(
         await session.execute(
             sa.select(sa.func.pg_notify(READY_CHANNEL, stored.digest))
         )
+        await write_word_sets(session, current, changed)
         stale = list(
             await session.scalars(
                 sa.select(CatalogSearchIndexVersion.digest)

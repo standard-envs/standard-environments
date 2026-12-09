@@ -1,0 +1,163 @@
+"""The Library's stored word sets: what one holds, which builds rewrite it, and the REST
+rule that reads it, all against mocked sessions."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import visitors
+
+from ge_api.db.tables import Task
+from ge_api.services.catalog_search_build import (
+    member_texts,
+    read_word_sets,
+    task_rows,
+    write_word_sets,
+)
+from ge_api.services.dataset_filters import PublicationFilters, publication_conditions
+from ge_api.services.publication_search import CHUNK_BYTES, chunks, matches
+
+
+class _Result:
+    """One awaited `execute` result: rows for `.all()` and `.tuples().all()`."""
+
+    def __init__(self, rows: list[Any]) -> None:
+        """Hold *rows*."""
+        self.rows = rows
+
+    def all(self) -> list[Any]:
+        """Every row."""
+        return self.rows
+
+    def tuples(self) -> _Result:
+        """The same rows, as SQLAlchemy's tuple view returns them."""
+        return self
+
+
+class _Session:
+    """Answers each `execute` with the next queued rows and records each statement."""
+
+    def __init__(self, answers: list[list[Any]]) -> None:
+        """Queue *answers* in call order."""
+        self.answers = answers
+        self.statements: list[tuple[Any, Any]] = []
+
+    async def execute(self, statement: Any, params: Any = None) -> _Result:
+        """Record *statement* and answer with the next rows."""
+        self.statements.append((statement, params))
+        return _Result(self.answers.pop(0) if self.answers else [])
+
+
+def _member(**text: Any) -> SimpleNamespace:
+    """One `member_texts` row, empty apart from *text*."""
+    fields = dict.fromkeys(("name", "title", "summary", "domain", "category"))
+    return SimpleNamespace(
+        **{**fields, "tags": [], "search_text": None, "assigned": None, **text}
+    )
+
+
+def _sql(statement: Any) -> str:
+    """*statement* as Postgres SQL."""
+    return str(statement.compile(dialect=postgresql.dialect()))
+
+
+def test_chunks_hold_whole_tokens_in_order_within_the_size() -> None:
+    """No token is cut, order is kept, and only a token over the size stands alone."""
+    tokens = sorted({f"word{n:04d}é" for n in range(200)} | {"x" * (CHUNK_BYTES + 40)})
+    stored = chunks(tokens)
+    assert [token for chunk in stored for token in chunk.split(" ")] == tokens
+    for chunk in stored:
+        assert len(chunk.encode()) <= CHUNK_BYTES or " " not in chunk
+    assert len(stored) > 1
+
+
+def test_member_texts_reads_only_columns_the_index_triggers_announce() -> None:
+    """The word-set read reads no task column `task_rows` does not, so the same
+    `catalog_search_changed` triggers keep it current."""
+
+    def read(statement: sa.Select[Any]) -> set[str]:
+        """The task columns *statement* reads."""
+        return {
+            element.name
+            for element in visitors.iterate(statement)
+            if isinstance(element, sa.Column) and element.table is Task.__table__
+        }
+
+    assert read(member_texts(uuid4())) <= read(task_rows())
+
+
+async def test_a_word_set_holds_task_text_mcp_names_and_benchmark_text() -> None:
+    """MCP server names and the benchmark's own text match; metadata line names do not,
+    and a build rewrites only the sets whose words changed."""
+    kept, edited = uuid4(), uuid4()
+    publications = [
+        SimpleNamespace(dataset_id=kept, name="acme/web", org="Acme", description=None),
+        SimpleNamespace(
+            dataset_id=edited, name="gair/agency", org="GAIR", description="Clinic"
+        ),
+    ]
+    members = [
+        _member(
+            title="Book a flight",
+            tags=["travel"],
+            search_text='mcp_servers: ["github", "playwright-mcp"]\nsoftware: chrome',
+        )
+    ]
+    first = _Session([[], publications, [_member(title="Scrape")], members])
+    current, changed = await read_word_sets(first)  # type: ignore[arg-type]
+    assert current == {kept, edited}
+    stored = changed[edited][1]
+    for q in ("playwright", "github", "chrome", "flight travel", "gair clinic"):
+        assert matches(stored, q), q
+    assert not matches(stored, "mcp_servers")
+    assert not matches(stored, "software")
+
+    earlier = [(kept, changed[kept][0]), (edited, changed[edited][0])]
+    members[0].title = "Book a train"
+    again = _Session([earlier, publications, [_member(title="Scrape")], members])
+    _, rewritten = await read_word_sets(again)  # type: ignore[arg-type]
+    assert set(rewritten) == {edited}
+    assert matches(rewritten[edited][1], "train")
+
+
+async def test_a_write_replaces_changed_chunks_and_drops_sets_no_longer_current() -> (
+    None
+):
+    """One delete for sets gone from the catalog, then each changed set's chunks are
+    replaced and numbered in order."""
+    current, edited = {uuid4()}, uuid4()
+    session = _Session([])
+    await write_word_sets(session, current, {edited: ("d1", ["a b", "c"])})  # type: ignore[arg-type]
+    sql = [_sql(statement) for statement, _ in session.statements]
+    assert sql[0].startswith("DELETE FROM benchmark_search_documents")
+    assert "NOT IN" in sql[0]
+    assert "ON CONFLICT (dataset_id) DO UPDATE" in sql[1]
+    assert sql[2].startswith("DELETE FROM benchmark_search_chunks")
+    assert sql[3].startswith("INSERT INTO benchmark_search_chunks")
+    assert session.statements[3][1] == [
+        {"dataset_id": edited, "chunk": 0, "words": "a b"},
+        {"dataset_id": edited, "chunk": 1, "words": "c"},
+    ]
+
+
+def test_the_library_search_reads_stored_word_sets_and_task_search_does_not() -> None:
+    """A keyword without `search_tasks` matches metadata or a stored chunk per word,
+    taken literally; the builder's `search_tasks` path keeps Tantivy."""
+    page = sa.and_(
+        *publication_conditions(None, PublicationFilters(q="Play%wright mcp"))
+    )
+    compiled = page.compile(dialect=postgresql.dialect())
+    assert str(compiled).count("FROM benchmark_search_chunks") == 2
+    assert "benchmark_search_chunks.words LIKE" in str(compiled)
+    assert {"play/%wright", "mcp"} <= {
+        value for value in compiled.params.values() if isinstance(value, str)
+    }
+
+    tasks = PublicationFilters(q="mcp", search_tasks=True, text_counts={})
+    assert "benchmark_search_chunks" not in _sql(
+        sa.and_(*publication_conditions(None, tasks))
+    )
