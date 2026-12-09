@@ -145,6 +145,10 @@ def test_cost_disarms_litellm_dotenv_before_litellm_imports(
 ) -> None:
     """litellm in DEV mode runs load_dotenv() at import, reading a parent checkout's
     .env; cost.py sets PRODUCTION before that import unless the operator chose."""
+    # Review note (shown invalid): the old subprocess test inherited the suite's
+    # LITELLM_MODE, so it passed with this guard deleted, and a clean import of
+    # ge_worker.service loads no litellm; that fresh import costs 4-9 s, over the
+    # one-second limit (STA-332).
     environ = {k: v for k, v in os.environ.items() if k != "LITELLM_MODE"}
     if operator_mode is not None:
         environ["LITELLM_MODE"] = operator_mode

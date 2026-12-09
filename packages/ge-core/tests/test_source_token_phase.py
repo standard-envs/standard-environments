@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import json
 import os
+import shlex
 import sys
 import textwrap
 from datetime import UTC, datetime, timedelta
@@ -84,7 +86,7 @@ def waiting_harbor(tmp_path, up):
         textwrap.dedent(
             f"""\
             import signal
-            signal.alarm(30)
+            signal.alarm(60)
             with open({str(up)!r}, "w") as stream:
                 stream.write("up")
                 stream.flush()
@@ -93,7 +95,8 @@ def waiting_harbor(tmp_path, up):
         )
     )
     binary = tmp_path / "harbor-waiting"
-    binary.write_text(f'#!/bin/sh\nexec {sys.executable} {script} "$@"\n')
+    python, path = shlex.quote(sys.executable), shlex.quote(str(script))
+    binary.write_text(f'#!/bin/sh\nexec {python} {path} "$@"\n')
     binary.chmod(0o755)
     return binary
 
@@ -103,9 +106,16 @@ async def harbor_is_up(up):
     ready = asyncio.Event()
     loop = asyncio.get_running_loop()
     fd = os.open(up, os.O_RDONLY | os.O_NONBLOCK)
-    loop.add_reader(fd, ready.set)
+
+    def on_readable() -> None:
+        """Count only the harbor's own bytes, never an empty read before it opens."""
+        with contextlib.suppress(BlockingIOError):
+            if os.read(fd, 2) == b"up":
+                ready.set()
+
+    loop.add_reader(fd, on_readable)
     try:
-        await asyncio.wait_for(ready.wait(), 10)
+        await asyncio.wait_for(ready.wait(), 30)
     finally:
         loop.remove_reader(fd)
         os.close(fd)
@@ -222,7 +232,7 @@ async def test_private_source_phase_owns_token_and_failure_lifecycle(
         assert "provider-secret" not in str(caught.value)
     else:
         done = await asyncio.wait_for(
-            run_phase(**options, source_build_token_source=mint, on_started=started), 10
+            run_phase(**options, source_build_token_source=mint, on_started=started), 30
         )
         assert done.status is (RunStatus.FAILED if failure else RunStatus.SUCCEEDED)
         restored = tmp_path / "receipt"

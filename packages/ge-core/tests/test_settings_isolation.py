@@ -111,6 +111,10 @@ def operator_dotenv(tmp_path, monkeypatch):
 
 def _configure_collection(request, markexpr):
     """Run the root conftest's `pytest_configure` for a run selecting `markexpr`."""
+    # Review note (shown invalid): the old child pytest ran with plugin autoload off,
+    # so it never pinned `tryfirst` or import order; its `ge_api.main` import read
+    # settings only through `get_api_settings()` (create_app), asserted by the tests
+    # below in the same state.
     root = Path(__file__).resolve().parents[3]
     namespace = runpy.run_path(str(root / "conftest.py"))
     config = SimpleNamespace(
