@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/12-09-26-mac-sta-458-astro-immutable"
+  at: "2026-12-09T15:22:54.991950Z"
+  kind: reread
+  status: pass
+  method: "Reread the /_astro sentence in the public-site paragraph (cherry-picked from the owner's sta-458-astro-immutable) against landing/public/_headers, landing/wrangler.jsonc (run_worker_first omits /_astro/*) and a wrangler dev run of this branch's build: a hashed chunk and stylesheet answered Cache-Control public, max-age=31536000, immutable; /about/, /benchmarks/ and /nope/ kept max-age=0, must-revalidate; a missing /_astro/Missing.abcd1234.js answered 404 with the immutable header. All 22 built /_astro names carry a hash. Not checked on the deployed site. The rest of the note was not reread."
+  details: "Public-site paragraph: _headers gives every /_astro/ file the immutable header, pages keep their own headers, and a missing /_astro/ path's 404 page carries the header too; the stamp follows the measurement above."
