@@ -34,7 +34,7 @@ function renderFacets(datasetId: string) {
 }
 
 it("hides the filters while Zero is pending and does not read REST", () => {
-  zeroFacets.mockReturnValue(ZERO_PENDING);
+  zeroFacets.mockReturnValue({ rows: ZERO_PENDING, held: false });
   const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets");
   const view = renderFacets(DATASET);
   expect(screen.getByTestId("out")).toHaveTextContent("pending");
@@ -43,11 +43,14 @@ it("hides the filters while Zero is pending and does not read REST", () => {
 });
 
 it("shows Zero's groups, nulls in the total, and does not read REST", () => {
-  zeroFacets.mockReturnValue([
-    { count: 4, domain: "billing" },
-    { count: 4, domain: "auth" },
-    { count: 3, domain: null },
-  ]);
+  zeroFacets.mockReturnValue({
+    rows: [
+      { count: 4, domain: "billing" },
+      { count: 4, domain: "auth" },
+      { count: 3, domain: null },
+    ],
+    held: false,
+  });
   const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets");
   const view = renderFacets(DATASET);
   expect(screen.getByTestId("out")).toHaveTextContent(JSON.stringify({
@@ -63,13 +66,13 @@ it("shows Zero's groups, nulls in the total, and does not read REST", () => {
 it("reads REST when Zero is absent or the query was refused", async () => {
   const rest = { items: [{ value: "ops", taskCount: 2 }], total: 2, derived: false, truncated: false };
   const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue(rest);
-  zeroFacets.mockReturnValue(undefined);
+  zeroFacets.mockReturnValue({ rows: undefined, held: false });
   const absent = renderFacets(DATASET);
   await waitFor(() => expect(fetchFacets).toHaveBeenCalledWith(DATASET, "domain", expect.any(AbortSignal)));
   absent.unmount();
 
   fetchFacets.mockClear();
-  zeroFacets.mockReturnValue({ zeroReadRevokedAt: 1 });
+  zeroFacets.mockReturnValue({ rows: { zeroReadRevokedAt: 1 }, held: false });
   const refused = renderFacets(DATASET);
   await waitFor(() => expect(fetchFacets).toHaveBeenCalledTimes(1));
   refused.unmount();
@@ -83,7 +86,7 @@ it("never returns a REST count cached before revocation, then shows the read aft
   let resolveFresh: (value: typeof fresh) => void = () => undefined;
   const pending = new Promise<typeof fresh>((resolve) => { resolveFresh = resolve; });
   const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(() => pending);
-  zeroFacets.mockReturnValue({ zeroReadRevokedAt: 50 });
+  zeroFacets.mockReturnValue({ rows: { zeroReadRevokedAt: 50 }, held: false });
   /** Show the hook's data, or hidden when that data is absent. */
   function Probe() {
     const read = useBenchmarkTaxonomyFacets(DATASET, "domain", "dev-contributor", true);
@@ -116,7 +119,7 @@ it("narrows Zero and REST facet queries by the other filter only", async () => {
   const rest = { items: [{ value: "Analysis & Reasoning", taskCount: 69 }], total: 79, derived: false, truncated: false };
   const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockResolvedValue(rest);
   zeroFacets.mockReset();
-  zeroFacets.mockReturnValue(undefined);
+  zeroFacets.mockReturnValue({ rows: undefined, held: false });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** Probe category facets narrowed by domain. */
   function Probe() {
@@ -138,6 +141,43 @@ it("narrows Zero and REST facet queries by the other filter only", async () => {
       expect.any(AbortSignal),
       { domain: "Law & Public Policy" },
     ));
+  } finally {
+    view.unmount();
+    fetchFacets.mockRestore();
+  }
+});
+
+it("marks held Zero groups as placeholderData and clears placeholderData when fresh Zero groups arrive", async () => {
+  const restNarrowed = { items: [{ value: "Law & Public Policy", taskCount: 69 }], total: 73, derived: false, truncated: false };
+  let resolveUnfiltered: (value: typeof restNarrowed) => void = () => undefined;
+  const fetchFacets = vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation((_id, _field, _signal, filters) =>
+    filters?.category
+      ? Promise.resolve(restNarrowed)
+      : new Promise<typeof restNarrowed>((resolve) => { resolveUnfiltered = resolve; }),
+  );
+  zeroFacets.mockReturnValue({ rows: undefined, held: false });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** Render the domain facets and report placeholder state plus total. */
+  function Probe({ category }: { category?: string }) {
+    const read = useBenchmarkTaxonomyFacets(DATASET, "domain", "dev-contributor", true, category ? { category } : undefined);
+    return <span data-testid="out">{`${read.isPlaceholderData}:${read.data?.total ?? "none"}`}</span>;
+  }
+  const view = render(<QueryClientProvider client={client}><Probe category="Analysis & Reasoning" /></QueryClientProvider>);
+  try {
+    await waitFor(() => expect(screen.getByTestId("out")).toHaveTextContent("false:73"));
+    view.rerender(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId("out")).toHaveTextContent("true:73"));
+
+    // Held Zero groups must still report isPlaceholderData: true so callers do not treat stale counts as current.
+    zeroFacets.mockReturnValue({ rows: [{ count: 69, domain: "Law & Public Policy" }, { count: 4, domain: null }], held: true });
+    view.rerender(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+    expect(screen.getByTestId("out")).toHaveTextContent("true:73");
+
+    // Once fresh unfiltered Zero groups arrive, placeholderData clears even while an earlier REST read was placeholder.
+    zeroFacets.mockReturnValue({ rows: [{ count: 79, domain: "Law & Public Policy" }, { count: 161, domain: null }], held: false });
+    view.rerender(<QueryClientProvider client={client}><Probe /></QueryClientProvider>);
+    expect(screen.getByTestId("out")).toHaveTextContent("false:240");
+    resolveUnfiltered({ items: [], total: 240, derived: false, truncated: false });
   } finally {
     view.unmount();
     fetchFacets.mockRestore();

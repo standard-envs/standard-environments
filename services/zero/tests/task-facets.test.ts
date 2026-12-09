@@ -70,6 +70,8 @@ test('a private member and a member whose key the viewer lacks are both left out
   }
 });
 
+// Review note (PR 3776, Codex/CodeRabbit): CLAUDE.md Tests rule 5 forbids Postgres ge_test_* DBs;
+// Zero tests use @rocicorp/zero/zqlite ':memory:' (like run-paging.test.ts) with no DB server.
 /** In-memory replica of canonical members, keys and task-row relations with the 73-vs-69 shape. */
 function replica(): QueryDelegate {
   const db = new Database(silent, ':memory:');

@@ -1171,17 +1171,17 @@ const sameTaskFacetScope = (from: string, to: string): boolean => {
   const next = JSON.parse(to) as { datasetId: string; field: string };
   return previous.datasetId === next.datasetId && previous.field === next.field;
 };
-/** Domain or category counts for one benchmark from the replica, with REST left to answer when it cannot. */
+/** Domain or category counts for one benchmark from the replica (`held` while waiting after a filter change), else undefined for REST. */
 export function useZeroTaskFacets(
   query: { datasetId: string; field: "domain" | "category"; domain?: string; category?: string } | undefined,
   enabled: boolean,
-): TaskFacetGroup[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+): { rows: TaskFacetGroup[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const key = query === undefined ? undefined : JSON.stringify(query);
   // Review finding (pass fallbackOnDisconnect, as the member page does) stands invalid:
   // Stop 2 dropped it, and the open Tasks tab kept both counts with no facet GET after
   // Zero stopped. The last complete groups stay shown; REST answers only when Zero has
   // not (refused, unknown past the deadline, no client, or revoked).
-  return useZeroRows(key, openTaskFacets, pickTaskFacetGroup, enabled, {
+  return useZeroRowsHeld(key, openTaskFacets, pickTaskFacetGroup, enabled, {
     emptyIsAnswer: true, keepWhilePending: sameTaskFacetScope, heldExpires: true, read: "canonicalBenchmarks.taskFacets",
   });
 }

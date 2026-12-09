@@ -236,8 +236,12 @@ function BenchmarkDetailForDataset({
   const countsTruncated = tasks.truncated;
   const shown = page ? page.items.length : 0;
   const window = page && shown > 0 ? `${page.offset + 1}–${page.offset + shown}` : "0";
+  const unfilteredDomainTotal =
+    !category && !domains.isPlaceholderData ? domains.data?.total : undefined;
+  const unfilteredPageTotal =
+    !search && !domain && !category && !tasks.isPlaceholderData ? page?.total : undefined;
   const totalTaskCount =
-    dataset.data?.taskCount ?? domains.data?.total ?? page?.total ?? 0;
+    dataset.data?.taskCount ?? unfilteredDomainTotal ?? unfilteredPageTotal ?? 0;
   const activeSelection =
     selectionState.userId === identity.userId
       ? selectionState

@@ -995,7 +995,7 @@ export function useBenchmarkTaxonomyFacets(
   const ask = Boolean(datasetId) && enabled && !derived
     ? { datasetId, field, ...(otherFilter ?? {}) }
     : undefined;
-  const zero = useZeroTaskFacets(ask, ask !== undefined);
+  const { rows: zero, held: zeroHeld } = useZeroTaskFacets(ask, ask !== undefined);
   const groups = Array.isArray(zero) ? zero : undefined;
   const facets = useMemo(() => (groups === undefined ? undefined : taskFacetsFromGroups(field, groups)), [field, groups]);
   const revoked = isZeroRevoked(zero);
@@ -1029,9 +1029,15 @@ export function useBenchmarkTaxonomyFacets(
   // Review finding (refetch on a Zero answer still calls GET /tasks/facets) stands invalid:
   // the Tasks tab reads only `.data`, and no caller refetches this result. The spread keeps
   // the query shape the pending and REST branches already return.
-  if (facets !== undefined) return { ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, status: "success" as const };
+  if (facets !== undefined) {
+    return {
+      ...rest, data: facets, error: null, isPending: false, isFetching: false, isError: false, isPlaceholderData: zeroHeld, status: "success" as const,
+    };
+  }
   if (zero === ZERO_PENDING || revocationGate.awaitingFreshRest) {
-    return { ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, status: "pending" as const };
+    return {
+      ...rest, data: undefined, error: null, isPending: true, isFetching: false, isError: false, isPlaceholderData: false, status: "pending" as const,
+    };
   }
   if (revocationGate.maskCachedData) return { ...rest, data: undefined };
   return rest;

@@ -26,7 +26,7 @@ it("keeps an unknown or cached first result pending until a complete group list 
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
   /** Display the facet reader's pending or complete answer. */
   function Probe() {
-    const rows = useZeroTaskFacets({ datasetId: DATASET, field: "domain" }, true);
+    const { rows } = useZeroTaskFacets({ datasetId: DATASET, field: "domain" }, true);
     return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : JSON.stringify(rows)}</span>;
   }
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -50,7 +50,7 @@ it("keeps the counts it showed when the replica disconnects", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
   /** Display the facet groups, or that the hook has given the read back to REST. */
   function Probe() {
-    const rows = useZeroTaskFacets({ datasetId: DATASET, field: "domain" }, true);
+    const { rows } = useZeroTaskFacets({ datasetId: DATASET, field: "domain" }, true);
     return <span data-testid="rows">{Array.isArray(rows) ? JSON.stringify(rows) : "rest"}</span>;
   }
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -68,7 +68,7 @@ it("asks REST once an errored facet query stays unanswered past the deadline", a
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
   /** Display whether Zero is still pending or asks the caller to use REST. */
   function Probe() {
-    const rows = useZeroTaskFacets({ datasetId: DATASET, field: "category" }, true);
+    const { rows } = useZeroTaskFacets({ datasetId: DATASET, field: "category" }, true);
     return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : "rows"}</span>;
   }
   vi.useFakeTimers();
@@ -88,23 +88,26 @@ it("forwards the other filter and holds the previous counts while the narrowed q
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
   /** Render the facet reader with an optional domain filter for category counts. */
   function Probe({ domain }: { domain?: string }) {
-    const rows = useZeroTaskFacets({ datasetId: DATASET, field: "category", ...(domain ? { domain } : {}) }, true);
-    return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : JSON.stringify(rows)}</span>;
+    const { rows, held } = useZeroTaskFacets({ datasetId: DATASET, field: "category", ...(domain ? { domain } : {}) }, true);
+    return <span data-testid="rows">{rows === ZERO_PENDING ? "pending" : rows === undefined ? "rest" : JSON.stringify({ rows, held })}</span>;
   }
   const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   try {
     await waitFor(() => expect(sync.queries).toContainEqual({ taskFacets: { datasetId: DATASET, field: "category" } }));
     act(() => facetListener()([{ count: 73, category: "Analysis & Reasoning" }], "complete"));
     expect(screen.getByTestId("rows")).toHaveTextContent('"count":73');
+    expect(screen.getByTestId("rows")).toHaveTextContent('"held":false');
 
     view.rerender(<ZeroReadProvider><Probe domain="Law & Public Policy" /></ZeroReadProvider>);
     await waitFor(() => expect(sync.queries).toContainEqual({
       taskFacets: { datasetId: DATASET, field: "category", domain: "Law & Public Policy" },
     }));
-    // Keeps the previous counts mounted while the narrowed Zero query is still loading.
+    // Keeps the previous counts mounted as held while the narrowed Zero query is still loading.
     expect(screen.getByTestId("rows")).toHaveTextContent('"count":73');
+    expect(screen.getByTestId("rows")).toHaveTextContent('"held":true');
     const narrowedListener = sync.listeners[sync.queries.length - 1];
     act(() => narrowedListener?.([{ count: 69, category: "Analysis & Reasoning" }], "complete"));
     expect(screen.getByTestId("rows")).toHaveTextContent('"count":69');
+    expect(screen.getByTestId("rows")).toHaveTextContent('"held":false');
   } finally { view.unmount(); }
 });

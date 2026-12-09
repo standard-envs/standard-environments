@@ -2015,6 +2015,66 @@ describe("BenchmarkDetail sectors", () => {
     expect(await screen.findByRole("option", { name: "Investment Banking · 0" })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Domain" })).toHaveValue("Investment Banking");
   });
+
+  it("hides Select entire benchmark while dataset header is pending under a capability filter instead of showing the narrowed total", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      async (_datasetId, field, _signal, filters) =>
+        field === "category"
+          ? { items: [{ value: "Analysis & Reasoning", taskCount: 73 }], total: 240, derived: false, truncated: false }
+          : filters?.category === "Analysis & Reasoning"
+            ? { items: [{ value: "Law & Public Policy", taskCount: 69 }], total: 73, derived: false, truncated: false }
+            : { items: [{ value: "Law & Public Policy", taskCount: 79 }], total: 240, derived: false, truncated: false },
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
+      query?.category ? corpusPage(0, 1, 73) : corpusPage(0, 1, 240),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    expect(await screen.findByRole("button", { name: "Select entire benchmark (240 tasks)" })).toBeVisible();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Capability" }), "Analysis & Reasoning");
+    expect(await screen.findByRole("option", { name: "All domains · 73" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+  });
+
+  it("keeps Select entire benchmark hidden while clearing capability still shows held domain counts", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    let resolveUnfilteredDomains: (value: datasetApi.TaxonomyFacets) => void = () => undefined;
+    let domainCalls = 0;
+    vi.spyOn(datasetApi, "fetchBenchmarkTaxonomyFacets").mockImplementation(
+      async (_datasetId, field, _signal, filters) => {
+        if (field === "category") {
+          return { items: [{ value: "Analysis & Reasoning", taskCount: 73 }], total: 240, derived: false, truncated: false };
+        }
+        if (filters?.category === "Analysis & Reasoning") {
+          return { items: [{ value: "Law & Public Policy", taskCount: 69 }], total: 73, derived: false, truncated: false };
+        }
+        domainCalls += 1;
+        if (domainCalls === 1) {
+          return { items: [{ value: "Law & Public Policy", taskCount: 79 }], total: 240, derived: false, truncated: false };
+        }
+        return new Promise((resolve) => { resolveUnfilteredDomains = resolve; });
+      },
+    );
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (query) =>
+      query?.category ? corpusPage(0, 1, 73) : new Promise(() => undefined),
+    );
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Capability" }), "Analysis & Reasoning");
+    expect(await screen.findByRole("option", { name: "All domains · 73" })).toBeInTheDocument();
+
+    // Clearing Capability leaves 73 in the placeholder domains read until the unfiltered query settles.
+    await user.selectOptions(screen.getByRole("combobox", { name: "Capability" }), "");
+    expect(screen.getByRole("option", { name: "All domains · 73" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Select entire benchmark/ })).toBeNull();
+
+    resolveUnfilteredDomains({ items: [{ value: "Law & Public Policy", taskCount: 79 }], total: 240, derived: false, truncated: false });
+    expect(await screen.findByRole("button", { name: "Select entire benchmark (240 tasks)" })).toBeVisible();
+  });
 });
 
 describe("BenchmarkDetail slug", () => {
