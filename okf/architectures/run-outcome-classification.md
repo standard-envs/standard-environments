@@ -216,6 +216,10 @@ it once it is over 30 seconds old, `staleTime` in `providers.tsx`), never the ot
 search, sort, status or page still holds the page. Since STA-700 the site-wide Runs
 page is removed; retry, replacement and regrade links open the job at
 `/tasks/<task>?job=<job>` when its task is known and show the job id otherwise.
+The agent retry chip links the exact source job for its submitter and admins: retries
+clone the source's submitter, task and private-evidence config. Other readers open the
+task without `?job` and see the full source id as text because public run-list visibility
+does not prove job-detail access (`_readable_job`); the row carries no sharing grant.
 The grading retry control reads the replacement job by id even when terminal to
 link its actual task version; its live subscription stays active-only. A
 benchmark's run groups table is not filtered by it, and

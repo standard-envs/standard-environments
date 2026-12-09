@@ -74,14 +74,14 @@ function archivePage(offset: number): RunPage {
   return { items, total: 100, limit: 50, offset };
 }
 
-function renderRuns() {
+function renderRuns(devUserId = VIEWER) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const Wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
-  return render(<RunsLists devUserId={VIEWER} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper });
+  return render(<RunsLists devUserId={devUserId} scope={{ grouped: false }} title="individual runs" />, { wrapper: Wrapper });
 }
 
 
@@ -300,6 +300,26 @@ describe("RunsLists table", () => {
       expect(screen.getByText(`replacement running · ${replacedByJobId}`)).toBeInTheDocument();
       expect(screen.queryByRole("link", { name: /agent retry|replacement running/ })).not.toBeInTheDocument();
     }
+  });
+
+  it("opens the task without an exact job read for a public-only retry row", async () => {
+    const retryOfJobId = "8990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ submittedBy: "another-account", retryOfJobId })]));
+    renderRuns();
+    await userEvent.click(await screen.findByLabelText("Only mine"));
+    const retry = await screen.findByRole("link", { name: "agent retry" });
+    expect(retry).toHaveAttribute("href", `/tasks/${TASK_ID}`);
+    expect(screen.getByText(retryOfJobId)).toBeInTheDocument();
+    expect(screen.getByText(retryOfJobId).closest("a")).toBeNull();
+  });
+
+  it("opens the exact source retry for an administrator viewing a shared row", async () => {
+    const retryOfJobId = "8990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
+    identityStore.setIdentity(identityStore.PRESETS.admin);
+    vi.mocked(runsApi.fetchRuns).mockResolvedValue(pageOf([run({ submittedBy: "another-account", retryOfJobId })]));
+    renderRuns(identityStore.PRESETS.admin.userId);
+    await userEvent.click(await screen.findByLabelText("Only mine"));
+    expect(await screen.findByRole("link", { name: "agent retry" })).toHaveAttribute("href", `/tasks/${TASK_ID}?job=${retryOfJobId}`);
   });
 
   it("formats run times in the viewer's timezone", () => {

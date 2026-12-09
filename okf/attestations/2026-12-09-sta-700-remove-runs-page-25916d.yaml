@@ -111,3 +111,17 @@
   status: pass
   method: "Read guide registry and fallback passages against DOCS_TARGETS, docs-context tests, docs_seed runs, quickstart, review and retry guides, docs_seed.py and in-app-docs skill; other passages not reread."
   details: "Runs guide remains, no site-wide contextual target, trial reveals navigate to Evaluations; scoped guide directions."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T10:18:03.716391Z"
+  kind: reread
+  status: pass
+  method: "Read the affected run-link and seeded guide passages against runs-table, runs-list test, jobs._readable_job, runs.viewer_owns, run_visibility.job_visible_to, jobs retry constructor and strip_lane_reservation. Other passages not reread."
+  details: "Owners/admins keep the exact retry link; other readers open the task without job and see source id as text. No row-specific grant is carried."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T10:18:03.716391Z"
+  kind: reread
+  status: pass
+  method: "Read the affected run-link and seeded guide passages against runs-table, runs-list test, jobs._readable_job, runs.viewer_owns, run_visibility.job_visible_to, jobs retry constructor and strip_lane_reservation. Other passages not reread."
+  details: "Owners/admins keep the exact retry link; other readers open the task without job and see source id as text. No row-specific grant is carried."

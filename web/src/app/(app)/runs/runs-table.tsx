@@ -407,7 +407,6 @@ function RunRow({
 }) {
   const href = runHref(run, devUserId);
   const logsHref = runLogsHref(run, devUserId);
-  const retryHref = run.retryOfJobId ? taskJobHref(run.retryOfJobId, run.taskId) : null;
   const replacementHref = run.replacedByJobId ? taskJobHref(run.replacedByJobId, run.taskId) : null;
   const [votesShown, setVotesShown] = useState(false);
   // Review note: a run with votes holds one trial; `prepare_run_group` refuses a reviewed
@@ -415,6 +414,11 @@ function RunRow({
   const voteTrialId = soleTrialId(run.trialIds);
   const own = isOwnRun(run, devUserId);
   const { capabilities } = useIdentity();
+  // Agent retries copy the submitter, task and private-evidence config; public list access alone cannot open a job.
+  const exactRetry = own || capabilities.isAdmin;
+  const retryHref = run.retryOfJobId && run.taskId
+    ? exactRetry ? taskJobHref(run.retryOfJobId, run.taskId) : `/tasks/${run.taskId}`
+    : null;
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
     cancelError ||
@@ -446,12 +450,15 @@ function RunRow({
               </Chip>
             )}
             {retryHref ? (
-              <RowLink
-                href={retryHref}
-                onClick={(event) => event.stopPropagation()}
-              >
-                <Chip tone="accent">agent retry</Chip>
-              </RowLink>
+              <>
+                <RowLink
+                  href={retryHref}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <Chip tone="accent">agent retry</Chip>
+                </RowLink>
+                {exactRetry ? null : <span className="font-mono text-[10.5px] text-muted">{run.retryOfJobId}</span>}
+              </>
             ) : run.retryOfJobId ? (
               <Chip tone="accent">agent retry · {run.retryOfJobId}</Chip>
             ) : null}
