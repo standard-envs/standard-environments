@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/sta-490-seed-guide-readers"
+  at: "2026-12-09T05:05:19.497067Z"
+  kind: reread
+  status: pass
+  method: "Read the seed-reader paragraph (the docs_seed folder match through the GUIDE_READERS row) against cli/tests/test_seed_guide_readers.py, GUIDE_READERS and GUIDE_FILES in scripts/run_touched_tests.py, and web_readers. The rest of the note was not re-read."
+  details: "The seed-reader paragraph now describes the mocked selection tests and the loader inventory, and says the old web and API test row is not restored."
