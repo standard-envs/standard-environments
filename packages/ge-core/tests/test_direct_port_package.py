@@ -177,6 +177,122 @@ def test_build_hook_selects_the_catalog(
     assert build_data == {"force_include": {str(source): destination}}
 
 
+@pytest.fixture()
+def probe_functions(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Load the probe while restoring its environment after the test."""
+    for name in (
+        "LITELLM_MODE",
+        "LITELLM_LOCAL_MODEL_COST_MAP",
+        "PYTEST_ADDOPTS",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+    ):
+        monkeypatch.setenv(name, "original")
+    return runpy.run_path(str(TEST_ROOT / PROBE_RELATIVE))
+
+
+def test_probe_checks_installed_module_origins(
+    probe_functions: dict, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A source-tree import fails even when another module is installed."""
+    check = probe_functions["_assert_package_origins"]
+    installed = tmp_path / "installed"
+    modules = {
+        "ge_core": types.SimpleNamespace(
+            __file__=str(installed / "ge_core/__init__.py")
+        ),
+        "ge_core.agent": types.SimpleNamespace(
+            __file__=str(installed / "ge_core/agent.py")
+        ),
+    }
+    monkeypatch.setitem(
+        check.__globals__, "sys", types.SimpleNamespace(modules=modules)
+    )
+    assert check(installed) == {
+        "ge_core": str(installed / "ge_core/__init__.py"),
+        "ge_core.agent": str(installed / "ge_core/agent.py"),
+    }
+    modules["ge_core.agent"].__file__ = str(tmp_path / "checkout/ge_core/agent.py")
+    with pytest.raises(AssertionError, match="imported outside installed root"):
+        check(installed)
+
+
+def test_probe_counts_collection_and_skips(probe_functions: dict) -> None:
+    """The probe counts collected cases and distinct skipped node IDs."""
+    counts = probe_functions["Counts"]()
+    counts.pytest_collection_finish(types.SimpleNamespace(items=[1, 2, 3]))
+    counts.pytest_runtest_logreport(types.SimpleNamespace(skipped=True, nodeid="a"))
+    counts.pytest_runtest_logreport(types.SimpleNamespace(skipped=True, nodeid="a"))
+    counts.pytest_runtest_logreport(types.SimpleNamespace(skipped=False, nodeid="b"))
+    assert counts.collected == 3
+    assert counts.skipped == {"a"}
+
+
+def test_probe_compares_installed_license_content(
+    probe_functions: dict, tmp_path: Path
+) -> None:
+    """A missing or changed notice cannot pass the probe's license check."""
+    installed = tmp_path / "installed"
+    test_root = tmp_path / "tests"
+    for name in LICENSE_FILES:
+        for path in (
+            installed / "ge_core/benchmark_agents" / name,
+            test_root / "fixtures/package_sources" / name,
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"notice")
+    check = probe_functions["_assert_licenses"]
+    check(installed, test_root)
+    (installed / "ge_core/benchmark_agents" / LICENSE_FILES[0]).write_bytes(b"wrong")
+    with pytest.raises(AssertionError):
+        check(installed, test_root)
+
+
+def test_probe_rejects_source_runtime_imports(probe_functions: dict) -> None:
+    """Source-only runtimes cannot be imported during the probe."""
+    finder = probe_functions["RefuseSourceRuntime"]()
+    with pytest.raises(ModuleNotFoundError, match="source runtime import refused"):
+        finder.find_spec("langgraph.runtime")
+    assert finder.find_spec("ge_core.benchmark_agents") is None
+
+
+def test_probe_refuses_network_but_keeps_unix_sockets(
+    probe_functions: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The probe blocks DNS and internet sockets while allowing Unix sockets."""
+
+    class Socket:
+        """Socket stand-in that records connections the guard permits."""
+
+        def __init__(self, family: int) -> None:
+            """Create a socket in the requested family."""
+            self.family = family
+            self.connected = None
+
+        def connect(self, address: object) -> None:
+            """Record the address."""
+            self.connected = address
+
+        def connect_ex(self, address: object) -> int:
+            """Record the address and return success."""
+            self.connected = address
+            return 0
+
+    install = probe_functions["_install_network_guard"]
+    socket_api = types.SimpleNamespace(socket=Socket, AF_INET=2, AF_INET6=10)
+    monkeypatch.setitem(install.__globals__, "socket", socket_api)
+    attempts = install()
+    with pytest.raises(AssertionError, match="DNS lookup refused"):
+        socket_api.getaddrinfo("example.test", 443)
+    with pytest.raises(AssertionError, match="internet connection refused"):
+        Socket(2).connect(("127.0.0.1", 443))
+    with pytest.raises(AssertionError, match="internet connection refused"):
+        Socket(10).connect_ex(("::1", 443))
+    unix = Socket(1)
+    assert unix.connect_ex("/socket") == 0
+    assert unix.connected == "/socket"
+    assert attempts == ["dns", "connect:('127.0.0.1', 443)", "connect_ex:('::1', 443)"]
+
+
 @pytest.mark.parametrize("installation_kind", ["absent", "editable-fallback"])
 def test_probe_refuses_noninstalled_package_before_collection(
     installation_kind: str, copied_test_root: Path, tmp_path: Path
