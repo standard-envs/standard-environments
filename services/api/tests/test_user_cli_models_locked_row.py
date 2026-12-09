@@ -1,5 +1,5 @@
-"""`user_cli_models._locked_row`, through which every writer of a user's CLI row locks
-it, against a fake table that answers each statement as PostgreSQL would."""
+"""`user_cli_models._locked_row`, through which every writer locks a user's CLI row, and
+`read_listing`, its plain read, against a fake table that answers as PostgreSQL does."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql.selectable import ForUpdateArg
 
 from ge_api.db.tables import UserCliModels
-from ge_api.services.user_cli_models import _entry, _locked_row
+from ge_api.services.user_cli_models import _entry, _locked_row, read_listing
 
 NOW = datetime(2026, 12, 8, 12, tzinfo=UTC)
 PRIMARY_KEY = UserCliModels.__table__.primary_key
@@ -215,4 +215,36 @@ async def test_a_row_the_session_already_holds_is_read_again() -> None:
     rows.stored[HERE] = _stored(**LISTED)
     row = await _locked_row(rows.session, user_id=USER, harness=HARNESS, create=False)
     assert row is held is not None
+    assert (row.versions, row.requested) == (LISTED["versions"], LISTED["requested"])
+
+
+async def test_a_plain_read_returns_the_users_row_for_the_harness_unlocked() -> None:
+    """The user's other CLI and another user's same CLI, stored first, stay unread."""
+    rows = CliRows(
+        {
+            (USER, "claude-code"): _stored(harness="claude-code", **LISTED),
+            ("other", HARNESS): _stored(user_id="other", **LISTED),
+            HERE: _stored(),
+        }
+    )
+    row = await read_listing(rows.session, user_id=USER, harness=HARNESS)
+    assert row is not None and (row.user_id, row.harness) == HERE
+    assert (row.versions, row.requested) == ({}, [])
+    assert (rows.locked, rows.inserted) == ([], [])
+
+
+async def test_a_plain_read_of_a_missing_row_is_none_and_writes_nothing() -> None:
+    """A reader finds no row for a CLI never listed, and creates and locks none."""
+    rows = CliRows({("other", HARNESS): _stored(user_id="other")})
+    assert await read_listing(rows.session, user_id=USER, harness=HARNESS) is None
+    assert (rows.inserted, rows.locked) == ([], [])
+
+
+async def test_a_plain_read_of_a_row_the_session_holds_reads_it_again() -> None:
+    """Another transaction's commit since the session last read the row reaches it."""
+    rows = CliRows({HERE: _stored()})
+    held = await read_listing(rows.session, user_id=USER, harness=HARNESS)
+    rows.stored[HERE] = _stored(**LISTED)
+    row = await read_listing(rows.session, user_id=USER, harness=HARNESS)
+    assert row is not None and row is held
     assert (row.versions, row.requested) == (LISTED["versions"], LISTED["requested"])
