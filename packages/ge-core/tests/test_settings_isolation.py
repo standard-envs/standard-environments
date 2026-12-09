@@ -4,9 +4,11 @@ import os
 import runpy
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from pydantic_settings import BaseSettings
 
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.config import Settings
@@ -109,6 +111,11 @@ def operator_dotenv(tmp_path, monkeypatch):
     os.umask(previous_umask)
 
 
+def _from_fixture_env(settings: type[BaseSettings]) -> Any:
+    """Build `settings` from `fixture.env`, the way a test passes an explicit dotenv."""
+    return settings(_env_file="fixture.env")
+
+
 def _configure_collection(request, markexpr):
     """Run the root conftest's `pytest_configure` for a run selecting `markexpr`."""
     # Review note (shown invalid): the old child pytest ran with plugin autoload off,
@@ -144,9 +151,9 @@ def test_collection_ignores_invalid_operator_dotenv(request, operator_dotenv):
     assert get_api_settings().database_pool_size == 10
     assert Settings().data_dir.as_posix() != "/operator-data"
     assert WorkerSettings().max_attempts == 3
-    assert ApiSettings(_env_file="fixture.env").database_pool_size == 17
-    assert WorkerSettings(_env_file="fixture.env").max_attempts == 37
-    assert Settings(_env_file="fixture.env").data_dir.as_posix() == "/fixture-data"
+    assert _from_fixture_env(ApiSettings).database_pool_size == 17
+    assert _from_fixture_env(WorkerSettings).max_attempts == 37
+    assert _from_fixture_env(Settings).data_dir.as_posix() == "/fixture-data"
 
 
 def test_selected_live_mode_reads_dotenv_during_collection(
@@ -186,10 +193,10 @@ def test_selected_live_mode_reads_dotenv_during_collection(
     assert Settings().environment_name == "prod"
     assert Settings().data_dir.as_posix() == "/operator-data"
     assert WorkerSettings().max_attempts == 37
-    assert ApiSettings(_env_file="fixture.env").database_pool_size == 19
-    assert WorkerSettings(_env_file="fixture.env").max_attempts == 39
-    assert Settings(_env_file="fixture.env").environment_name == "staging"
-    assert Settings(_env_file="fixture.env").data_dir.as_posix() == "/fixture-data"
+    assert _from_fixture_env(ApiSettings).database_pool_size == 19
+    assert _from_fixture_env(WorkerSettings).max_attempts == 39
+    assert _from_fixture_env(Settings).environment_name == "staging"
+    assert _from_fixture_env(Settings).data_dir.as_posix() == "/fixture-data"
 
 
 @pytest.mark.parametrize(
