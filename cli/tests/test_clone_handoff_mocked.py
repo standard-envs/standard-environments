@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -40,7 +41,8 @@ def test_clean_matching_checkout_reuses_the_current_tree(
     monkeypatch.setattr(gate, "use_gate_temp_dir", no_temp)
     with gate._pushed_tree(SHA) as tree:
         assert tree == tmp_path
-    assert len(calls) == 2
+        assert len(calls) == 2
+    assert len(calls) == 4
 
 
 @pytest.mark.parametrize("reason", ["dirty", "different-head"])
@@ -227,6 +229,89 @@ def test_clean_checkout_gate_runs_in_the_pushed_checkout(
 
     assert observed == [checkout.resolve()]
     assert Path.cwd().resolve() == checkout.resolve()
+
+
+def _clean_reused_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, str], list[list[str]]]:
+    """Stub Git for a clean checkout at SHA; return the state a gate can change and
+    the Git commands asked."""
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    monkeypatch.chdir(checkout)
+    state = {"head": SHA, "status": ""}
+    asked: list[list[str]] = []
+
+    def git_output(command: list[str]) -> bytes:
+        """Answer HEAD and status from the state the stubbed gate may change."""
+        asked.append(command)
+        if command == ["git", "rev-parse", "HEAD"]:
+            return f"{state['head']}\n".encode()
+        assert command[:3] == ["git", "status", "--porcelain=v1"]
+        return state["status"].encode()
+
+    monkeypatch.setattr(gate, "_git_output", git_output)
+    return state, asked
+
+
+@pytest.mark.parametrize(
+    ("change", "named"),
+    [
+        ({"status": " M probe.py\0"}, " M probe.py"),
+        ({"status": "?? new.py\0"}, "?? new.py"),
+        ({"head": "b" * 40}, "HEAD is " + "b" * 40),
+    ],
+)
+def test_a_checkout_changed_during_the_gate_fails_the_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, str], named: str
+) -> None:
+    """An edit, a new file or a new HEAD made while the gate ran fails the push."""
+    state, _asked = _clean_reused_checkout(tmp_path, monkeypatch)
+
+    def execute(_paths: list[str], **_kwargs: object) -> None:
+        """Change the checkout as a session editing during its push does."""
+        state.update(change)
+
+    monkeypatch.setattr(gate, "execute_gate", execute)
+
+    with pytest.raises(SystemExit) as refused:
+        gate.execute_groups(
+            ["probe.py"], [gate.PushedGroup(SHA, ["probe.py"])], gate=True
+        )
+
+    assert named in str(refused.value)
+    assert str(refused.value).endswith("re-run the push")
+
+
+def test_a_failed_gate_is_not_hidden_by_a_changed_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate's own failure reaches the caller even when the checkout also moved."""
+    state, _asked = _clean_reused_checkout(tmp_path, monkeypatch)
+
+    def execute(_paths: list[str], **_kwargs: object) -> None:
+        """Move the checkout, then fail the way `run` fails a red command."""
+        state["status"] = " M probe.py\0"
+        raise subprocess.CalledProcessError(1, ["make", "lint"])
+
+    monkeypatch.setattr(gate, "execute_gate", execute)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        gate.execute_groups(
+            ["probe.py"], [gate.PushedGroup(SHA, ["probe.py"])], gate=True
+        )
+
+
+def test_an_unchanged_checkout_passes_the_check_after_the_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkout the gate leaves as it found it passes the second HEAD and status."""
+    _state, asked = _clean_reused_checkout(tmp_path, monkeypatch)
+    monkeypatch.setattr(gate, "execute_gate", lambda _paths, **_kwargs: None)
+
+    gate.execute_groups(["probe.py"], [gate.PushedGroup(SHA, ["probe.py"])], gate=True)
+
+    assert [command[1] for command in asked] == ["rev-parse", "status"] * 2
 
 
 @pytest.mark.parametrize("outcome", [0, 1])
