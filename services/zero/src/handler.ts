@@ -2,16 +2,19 @@ import {mustGetQuery} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {z} from 'zod';
 import {publicQueries, publicSchema} from './public-schema.ts';
-import {KEYED_QUERIES, queries} from './queries.ts';
-import {schema} from './schema.ts';
+import {KEYED_QUERIES, queries, runDriverKeys, runListArgs} from './queries.ts';
+import {schema, type RunCounts, type SyncContext} from './schema.ts';
 import {readRequestBody} from './body.ts';
 import {tokenSubject} from './token.ts';
 
 /** One account's stored permission list, role and email (to find the invitations sent to it); empty keys when no row holds the account (`permissions.ts` has the reader). */
 export type ViewerAccess = {keys: string[]; role: string; email?: string | null};
 export type PermissionsReader = (userId: string) => Promise<ViewerAccess>;
-/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline. */
-export type Access = {secret: string; held: PermissionsReader; deadlineMs?: number};
+/** The stored run count of each key named and the run table's size, or none while Postgres has no estimate (`permissions.ts` has the reader). */
+export type RunCountReader = (keys: string[]) => Promise<RunCounts | undefined>;
+/** How the handler knows a viewer: the secret its token is signed with, the reader of its stored list and role, and that read's deadline;
+ *  `counts` reads the key counts a run list starts from, and a handler without it leaves Zero's planner to choose. */
+export type Access = {secret: string; held: PermissionsReader; counts?: RunCountReader; deadlineMs?: number};
 /** How long the list read may take before the request answers 503. */
 export const HELD_DEADLINE_MS = 10000;
 /** The viewer's stored list and role, or null when the read fails or outlasts its deadline; the log names the error and its database code, no token and no row. */
@@ -28,6 +31,21 @@ async function heldAccess(access: Access, userId: string): Promise<ViewerAccess 
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The stored counts of every key this request's run lists could start from, read once, or none when no list names one or the read fails,
+ *  which leaves the planner to choose with no retry; the log names the error and its database code, no key. */
+async function runCounts(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<RunCounts | undefined> {
+  const keys = new Set(asked.filter(({name}) => name === 'runs.list')
+    .flatMap(({args}) => Object.values(runDriverKeys(runListArgs.parse(args[0]), ctx)).filter(key => key !== undefined)));
+  if (!access.counts || keys.size === 0) return undefined;
+  try {
+    return await access.counts([...keys]);
+  } catch (error) {
+    const {name, message, code} = (error ?? {}) as {name?: string; message?: string; code?: string};
+    console.error('run count read failed:', code ?? name ?? 'unknown', code ? name : message);
+    return undefined;
   }
 }
 
@@ -103,8 +121,10 @@ export async function handleRequest(request: Request, access: Access): Promise<R
   // Review finding (`GE_API_ZERO_ENABLED=false` does not stop a read that asks the API nothing) shown invalid: the flag stops
   // minting, so the last token dies within `TOKEN_SECONDS` (300, `sync_reads.py`) and opens only rows the stored list still grants;
   // rollback turns Zero off by stopping `ge-zero.service` (`infra/zero/README.md`), which ends these reads at once.
+  const ctx: SyncContext = {userId, keys: viewer.keys, role: viewer.role, email: viewer.email};
+  ctx.runCounts = await runCounts(access, body.data[1], ctx);
   const response = await handleQueryRequest({schema, userID: userId,
     body: JSON.parse(text), query: new URL(request.url).searchParams,
-    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx: {userId, keys: viewer.keys, role: viewer.role, email: viewer.email}})});
+    handler: (name, args) => mustGetQuery(queries, name).fn({args, ctx})});
   return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
 }

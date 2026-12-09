@@ -2,7 +2,7 @@ import {defineQueries, defineQuery, type Query, type Row} from '@rocicorp/zero';
 import {z} from 'zod';
 import {isAdminRole, MEMBER_KEY} from './benchmark-flags.ts';
 import {PLUGIN_HISTORY_PAGE_SIZE} from './plugin-history-page.ts';
-import {zql, type Schema, type SyncContext} from './schema.ts';
+import {zql, type RunCounts, type Schema, type SyncContext} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 /** One artifact of a trial, the agent's trajectory unless another path is named. */
@@ -367,20 +367,26 @@ function withRunOutcomes(rows: RunRows, ctx: SyncContext) {
     return ctx.keys ? outcomes.where('key', 'IN', ctx.keys) : outcomes;
   });
 }
+/** The run key of a dataset's runs. */
+const datasetKey = (id: string) => `dataset:${id}`;
+/** The keys that put a custom benchmark's runs in front of a viewer holding *keys*, as `benchmarkRuns` describes. */
+function benchmarkKeys(id: string, keys: readonly string[]): string[] {
+  if (keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence')) return [`cb:${id}`];
+  return [`cb:open:${id}`, ...memberKeys(keys).map(key => `cb:${key}:${id}`)];
+}
 /** A custom benchmark's runs: by its `cb:` key for a viewer whose list opens it (owner, sharee) or an operator, else by `cb:open:`, held only
  *  by a published one's runs, or its organization's own key, so a scope tells no one else which runs a private benchmark's tasks have. */
 function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext, join?: KeyJoin): RunRows {
   const own = `cb:${id}`, open = `cb:open:${id}`;
   // A client has no keys and keeps what the server synced under any of these keys.
   if (!ctx.keys) return rows.whereExists('keys', held => held.where(({or, cmp}) => or(cmp('key', 'IN', [own, open]), cmp('key', 'LIKE', `cb:${MEMBER_KEY}%:${id}`))), join);
-  if (ctx.keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence')) return keyed(rows, own, join);
-  const organization = memberKeys(ctx.keys).map(key => `cb:${key}:${id}`);
-  return organization.length === 0 ? keyed(rows, open, join) : rows.whereExists('keys', held => held.where('key', 'IN', [open, ...organization]), join);
+  const keys = benchmarkKeys(id, ctx.keys);
+  return keys.length === 1 ? keyed(rows, keys[0], join) : rows.whereExists('keys', held => held.where('key', 'IN', keys), join);
 }
 /** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext, join?: KeyJoin): RunRows {
   let scoped = rows;
-  if (scope.datasetId) scoped = keyed(scoped, `dataset:${scope.datasetId}`, join);
+  if (scope.datasetId) scoped = keyed(scoped, datasetKey(scope.datasetId), join);
   if (scope.customBenchmarkId) scoped = benchmarkRuns(scoped, scope.customBenchmarkId, ctx, join);
   if (scope.taskId) scoped = scoped.where('taskId', scope.taskId);
   return scope.grouped === undefined ? scoped : scoped.where('grouped', scope.grouped);
@@ -392,6 +398,24 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
     : rows.orderBy(sort === 'status' ? 'statusRank' : 'submittedAt', order);
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
+}
+/** The single keys a runs list checks, any of which could start its read: its scope's (none when a column or several keys hold the scope),
+ *  its submitter's `user:` key, which the API writes exactly when a run's `submitted_by` names them, and its agent's. */
+export function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {scope?: string; user?: string; agent?: string} {
+  const {datasetId, customBenchmarkId} = args.scope;
+  const benchmark = customBenchmarkId && ctx.keys ? benchmarkKeys(customBenchmarkId, ctx.keys) : [];
+  return {scope: datasetId ? datasetKey(datasetId) : benchmark.length === 1 ? benchmark[0] : undefined,
+    user: args.submittedBy && `user:${args.submittedBy}`, agent: args.agent && `agent:${args.agent}`};
+}
+/** How each key check of a runs list joins: the key holding fewest runs starts the read when it holds fewer than the runs read in window order
+ *  (a window over the share of runs every key holds), and the rest follow; with no counts (a client, a failed read) the planner picks. */
+function keyJoins(keys: string[], counts: RunCounts | undefined): (key?: string) => KeyJoin {
+  if (!counts || counts.runs <= 0 || keys.length === 0) return () => undefined;
+  const held = keys.map(key => counts.keys[key] ?? 0);
+  const fewest = Math.min(...held);
+  const share = held.reduce((product, runs) => product * Math.min(runs / counts.runs, 1), 1);
+  const driver = fewest * share < RUN_WINDOW ? keys[held.indexOf(fewest)] : undefined;
+  return key => ({flip: key !== undefined && key === driver});
 }
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names` and `datasetPipelines`, open to any
 // signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
@@ -579,16 +603,20 @@ export const queries = defineQueries({
   runs: {
     // A window of the runs list in REST's order; a client with no keys keeps what the server synced.
     list: defineQuery(runListArgs, ({args, ctx}) => {
-      let rows = scopedRuns(zql.runList, args.scope, ctx);
+      const driving = runDriverKeys(args, ctx);
+      const join = keyJoins(Object.values(driving).filter(key => key !== undefined), ctx.runCounts);
+      let rows = scopedRuns(zql.runList, args.scope, ctx, join(driving.scope));
       if (args.statuses) rows = rows.where('status', 'IN', args.statuses);
       if (args.since !== undefined) rows = rows.where('submittedAt', '>=', args.since);
       if (args.submittedBy) rows = rows.where('submittedBy', args.submittedBy);
-      if (args.agent) rows = keyed(rows, `agent:${args.agent}`);
+      // The submitter's key repeats the filter above, so it is checked only when it starts the read.
+      if (driving.user && join(driving.user)?.flip) rows = keyed(rows, driving.user, {flip: true});
+      if (driving.agent) rows = keyed(rows, driving.agent, join(driving.agent));
       if (args.gradedOnly) rows = rows.where('graded', true);
       // Review finding (a purged rewardless run stays listed until its pass) does not hold as an access leak: the viewer still reads
       // that run (`include_purged` lists it) and its row shows nothing the purge hides, so the lag is that of every stored column.
       if (!args.includePurged) rows = rows.where('purged', false);
-      return withRunPreferences(pagedRuns(visibleRuns(rows, ctx), args), ctx);
+      return withRunPreferences(pagedRuns(visibleRuns(rows, ctx, join()), args), ctx);
     }),
     // Every run in flight, newest first: the in-progress strip's whole content and its count.
     // Review (#2004), shown invalid: a bound here would be a cap, since the strip has no next page, and Code rule 12 admits none

@@ -813,6 +813,40 @@ test('the runs in flight read by their status rank, both ends, and drive every k
   }
 });
 
+/** Each key check of a runs list, as the key or keys it tests and how it joins. */
+const keyJoinsOf = (ast: QueryAST) => [...keyTests(ast, '='), ...keyTests(ast, 'IN')].map(check => [keyTest(check)!.right?.value, check.flip]);
+
+/** On 2026-12-09 the planner started RandomBench's list from its 7,693-run key; stored counts now pick the key, or the runs, that read fewest. */
+test('a runs list starts from the key its stored counts make cheapest, counted once for every list in the request', async () => {
+  const asked: string[][] = [];
+  const counts = /** Record the keys asked: the submitter holds 3 of the benchmark's 9,000 runs among 20,000. */ async (keys: string[]) => {
+    asked.push(keys);
+    return {runs: 20000, keys: {[`cb:open:${benchmarkId}`]: 9000, 'user:someone': 3}};
+  };
+  const scope = {customBenchmarkId: benchmarkId};
+  const {asts: [mine, all, plain]} = await runsAsts([{name: 'runs.list', args: {scope, submittedBy: 'someone'}}, {name: 'runs.list', args: {scope}},
+    {name: 'runs.list', args: {}}], KEYS, {...access(), counts});
+  assert.deepEqual(asked, [[`cb:open:${benchmarkId}`, 'user:someone']]);
+  assert.deepEqual(keyJoinsOf(mine), [[`cb:open:${benchmarkId}`, false], ['user:someone', true], [KEYS, false]]);
+  assert.deepEqual(keyJoinsOf(all), [[`cb:open:${benchmarkId}`, false], [KEYS, false]], 'the runs, read newest first, start the whole benchmark');
+  assert.deepEqual(keyJoinsOf(plain), [[KEYS, undefined]], 'a list naming no key of its own leaves the planner to choose');
+});
+
+/** A count read that fails or finds no estimate costs the list nothing but the choice: the query is the one sent before counts were read. */
+test('a run count read that fails or has no estimate sends the planner\'s query, with no retry and one log line naming only the error', async t => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const args = {scope: {customBenchmarkId: benchmarkId}, submittedBy: 'someone'};
+  const {asts: [uncounted]} = await runsAsts([{name: 'runs.list', args}]);
+  let reads = 0;
+  const timedOut = Object.assign(new Error('canceling statement due to statement timeout'), {name: 'PostgresError', code: '57014'});
+  for (const counts of [/** The read the database ends. */ async () => {reads++; throw timedOut;}, /** A table never estimated. */ async () => {reads++; return undefined;}]) {
+    const {asts: [listed]} = await runsAsts([{name: 'runs.list', args}], KEYS, {...access(), counts});
+    assert.deepEqual(listed, uncounted);
+  }
+  assert.equal(reads, 2);
+  assert.deepEqual(logged.mock.calls.map(call => call.arguments), [['run count read failed:', '57014', 'PostgresError']]);
+});
+
 /** Code rule 12: no cap without a recorded incident, so no id or value a caller names is cut. */
 test('runs queries hold no size bound of their own: every id and every value a caller names is read', async () => {
   const {asts: [byIds, listed]} = await runsAsts([{name: 'runs.byIds', args: {jobIds: Array.from({length: 150}, () => taskId)}},

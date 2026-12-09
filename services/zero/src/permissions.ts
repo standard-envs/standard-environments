@@ -1,5 +1,5 @@
 import postgres from 'postgres';
-import {HELD_DEADLINE_MS, type PermissionsReader} from './handler.ts';
+import {HELD_DEADLINE_MS, type PermissionsReader, type RunCountReader} from './handler.ts';
 
 /** The reader's database client: the server ends a read at the request's own deadline (`statement_timeout`),
  *  so a read the request stopped waiting for gives its connection back. */
@@ -16,5 +16,18 @@ export function permissionsReader(sql: postgres.Sql): PermissionsReader {
   return async (/** Read the account's stored list, role and lower-cased email. */ userId) => {
     const rows = await sql<{permissions: string[]; role: string; email: string | null}[]>`SELECT permissions, role, lower(email) AS email FROM public.users WHERE user_id = ${userId}`;
     return {keys: rows[0]?.permissions ?? [], role: rows[0]?.role ?? '', email: rows[0]?.email ?? null};
+  };
+}
+
+/** Count each key's runs through the key index (`ix_run_list_keys_key`), beside the run table's size as Postgres last estimated it;
+ *  no counts before that first estimate, so the planner picks. */
+export function runCountReader(sql: postgres.Sql): RunCountReader {
+  return async (/** Count the stored runs each key holds. */ keys) => {
+    const [row] = await sql<{runs: string | null; keys: Record<string, number>}[]>`SELECT
+      (SELECT reltuples::bigint FROM pg_class WHERE oid = 'public.run_list_rows'::regclass) AS runs,
+      (SELECT coalesce(json_object_agg(key, held), '{}') FROM (SELECT key, count(*) AS held FROM public.run_list_keys
+        WHERE key IN ${sql(keys)} GROUP BY key) AS counted) AS keys`;
+    const runs = Number(row?.runs ?? 0);
+    return runs > 0 ? {runs, keys: row.keys} : undefined;
   };
 }

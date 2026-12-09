@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type postgres from 'postgres';
 import {HELD_DEADLINE_MS} from '../src/handler.ts';
-import {permissionsReader, readerClient} from '../src/permissions.ts';
+import {permissionsReader, readerClient, runCountReader} from '../src/permissions.ts';
 
 /** Answer from rows while recording the SQL template and bound values. */
 function answering(rows: {permissions: string[]; role: string; email: string | null}[], bound: unknown[][], queries: string[]): postgres.Sql {
@@ -35,4 +35,15 @@ test('the reader returns the stored list, role and email, and empty ones for an 
   assert.deepEqual(bound, [['alice'], ['nobody']]);
   const expectedQuery = 'SELECT permissions, role, lower(email) AS email FROM public.users WHERE user_id = ?';
   assert.deepEqual(queries, [expectedQuery, expectedQuery]);
+});
+
+test('the run count reader binds the keys as one list, and gives no counts until Postgres has estimated the run table', /** Answer
+ *  with each estimate Postgres can hold, recording what the read binds. */ async () => {
+  for (const [estimate, expected] of [['19490', {runs: 19490, keys: {'cb:a': 7693}}], ['-1', undefined], [null, undefined]] as const) {
+    const bound: unknown[][] = [];
+    const sql = (/** A template records its values; `sql(list)` returns the list it would bind. */ (strings: TemplateStringsArray | string[], ...values: unknown[]) =>
+      'raw' in strings ? (bound.push(values), Promise.resolve([{runs: estimate, keys: {'cb:a': 7693}}])) : {listed: strings}) as unknown as postgres.Sql;
+    assert.deepEqual(await runCountReader(sql)(['cb:a', 'user:b']), expected, `estimate ${estimate}`);
+    assert.deepEqual(bound, [[{listed: ['cb:a', 'user:b']}]]);
+  }
 });

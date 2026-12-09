@@ -1,0 +1,19 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:14:15.677597Z"
+  kind: reread
+  status: pass
+  method: "Read the parts of the run-list rows paragraph (line 611) that name runs.list, runs.active, flip or the planner, and the text added there, against queries.ts runs.list, runDriverKeys, keyJoins, benchmarkKeys, benchmarkRuns and scopedRuns, handler.ts runCounts, permissions.ts runCountReader and the ix_run_list_keys_key migration (20261114_run_list_rows.py:522). The rest of the paragraph and of the note was not re-read."
+  details: "runs.list now picks which side starts its read from per-key run counts the query server reads in Postgres once per request; the note says how it chooses, what the planner did before (7,781 ms, 7,936 rows), and when the planner still chooses."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:14:16.703672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for runs.list, flip, run_list_keys, planner and runList; the only hits are their links to zero-display-sync.md and campaigns.md:169 and :252 (campaign_readable and stored run summaries), unrelated to how a run list joins. Neither note was re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/12-08-26-mac-a-t5-runs-list"
+  at: "2026-12-09T07:14:16.703672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because zero-display-sync.md changed. Searched both for runs.list, flip, run_list_keys, planner and runList; the only hits are their links to zero-display-sync.md and campaigns.md:169 and :252 (campaign_readable and stored run summaries), unrelated to how a run list joins. Neither note was re-read."
