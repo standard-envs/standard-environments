@@ -73,13 +73,13 @@ export function useCustomBenchmarkMembers(
     [devUserId, zeroList],
   );
   const zeroIncomplete = zeroList !== undefined && zeroMembers === undefined;
+  // A first page shows read-only and is never retained, so a reconnect's first window cannot replace a whole list.
+  const partialMembers = zeroList?.partial ? zeroMembers : undefined;
+  const wholeMembers = zeroList?.partial ? undefined : zeroMembers;
   const zeroKey = useMemo(
     /** Keep the retained-row identity stable while the same member facts re-render. */
-    () =>
-      zeroMembers === undefined
-        ? undefined
-        : JSON.stringify([devUserId, benchmarkId, zeroList?.total, zeroMembers]),
-    [devUserId, benchmarkId, zeroList?.total, zeroMembers],
+    () => wholeMembers === undefined ? undefined : JSON.stringify([devUserId, benchmarkId, wholeMembers]),
+    [devUserId, benchmarkId, wholeMembers],
   );
   // Retain settled Zero rows across tab hides and non-access REST fallback until fresh REST settles.
   const [retainedZero, setRetainedZero] = useState<{
@@ -135,7 +135,7 @@ export function useCustomBenchmarkMembers(
       ? rest.error !== null
       : rest.error !== null && rest.errorUpdateCount > sameRetainedEntry.restErrorUpdateCount;
   const restAccessRefusedSinceZero = restErroredSinceZero && accessFailure(rest.error);
-  if (zeroMembers !== undefined && zeroKey !== undefined) {
+  if (wholeMembers !== undefined && zeroKey !== undefined) {
     if (
       retainedZero?.key !== zeroKey ||
       retainedZero.restDataUpdateCount !== restDataUpdateCount ||
@@ -145,7 +145,7 @@ export function useCustomBenchmarkMembers(
         key: zeroKey,
         devUserId,
         benchmarkId,
-        members: zeroMembers,
+        members: wholeMembers,
         restDataUpdateCount,
         restErrorUpdateCount: rest.errorUpdateCount,
       });
@@ -161,7 +161,7 @@ export function useCustomBenchmarkMembers(
   }
   const sameRetained = sameRetainedEntry?.members;
   const activeZeroMembers =
-    zeroMembers ?? (!enabled && !revocationActive ? sameRetained : undefined);
+    wholeMembers ?? (!enabled && !revocationActive ? sameRetained : undefined);
   if (activeZeroMembers !== undefined) {
     return {
       ...rest,
@@ -171,6 +171,21 @@ export function useCustomBenchmarkMembers(
       isFetching: false,
       fromZero: true as const,
       restFallbackPending: false as const,
+      partial: false,
+    };
+  }
+  if (partialMembers !== undefined) {
+    // A reconnect keeps the whole list it had; a first open shows its first page, gated until the rest arrive.
+    const kept = revocationActive ? undefined : sameRetained;
+    return {
+      ...rest,
+      data: kept ?? partialMembers,
+      error: null,
+      isPending: false,
+      isFetching: false,
+      fromZero: true as const,
+      restFallbackPending: true as const,
+      partial: kept === undefined,
     };
   }
   // Fail closed on access refusal so stale cached REST rows never stay visible.
@@ -181,6 +196,7 @@ export function useCustomBenchmarkMembers(
       isPending: false,
       fromZero: false as const,
       restFallbackPending: false as const,
+      partial: false,
     };
   }
   // Keep settled Zero rows mounted during a non-access REST fallback (including non-access REST
@@ -193,6 +209,7 @@ export function useCustomBenchmarkMembers(
       isPending: false,
       fromZero: false as const,
       restFallbackPending: true as const,
+      partial: false,
     };
   }
   if (zeroPending || revocationGate.awaitingFreshRest) {
@@ -204,6 +221,7 @@ export function useCustomBenchmarkMembers(
       isFetching: true,
       fromZero: false as const,
       restFallbackPending: false as const,
+      partial: false,
     };
   }
   if (revocationGate.maskCachedData) {
@@ -213,7 +231,8 @@ export function useCustomBenchmarkMembers(
       isPending: false,
       fromZero: false as const,
       restFallbackPending: false as const,
+      partial: false,
     };
   }
-  return { ...rest, fromZero: false as const, restFallbackPending: false as const };
+  return { ...rest, fromZero: false as const, restFallbackPending: false as const, partial: false };
 }

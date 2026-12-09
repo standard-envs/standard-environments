@@ -23,7 +23,7 @@ it("detaches member facts from later replica mutations", /** A retained answer m
     viewerCounts: [{ key: "user:alice", runCount: 3, gradedTrialCount: 2 }],
     forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 2, can_update: true } }] },
   };
-  const snapshot = pickCustomMemberList({ total: 1, items: [row as unknown as ZeroCustomMember] });
+  const snapshot = pickCustomMemberList({ partial: false, items: [row as unknown as ZeroCustomMember] });
   row.runReadiness.runnable = false;
   row.runKeys[0].key = "user:bob";
   row.viewerCounts[0].runCount = 9;
@@ -112,7 +112,7 @@ it("coalesces same-commit count and later-page row updates so removed members ar
   expect(seen).not.toContain("119:20");
 });
 
-it("coalesces same-commit same-size member swaps in openCustomMemberList so removed rows are never republished", /** Count updating before rows in the same commit must not re-emit the removed task. */ async () => {
+it("coalesces same-commit same-size member swaps in openCustomMemberList so removed rows are never republished", /** Two window updates in one commit publish only the settled one. */ async () => {
   type Listener = (value: unknown, resultType: string) => void;
   const listeners: Listener[] = [];
   const fakeZero = {
@@ -132,8 +132,8 @@ it("coalesces same-commit same-size member swaps in openCustomMemberList so remo
       emissions.push(page.items.map(/** Select task id. */ (r) => r.taskId).join(","));
     }
   });
-  listeners[0](2, "complete");
-  listeners[1]([
+  expect(listeners).toHaveLength(1);
+  listeners[0]([
     { ordinal: 0, taskId: "t-a", tags: [], appSlugs: [] },
     { ordinal: 1, taskId: "t-b", tags: [], appSlugs: [] },
   ], "complete");
@@ -141,9 +141,9 @@ it("coalesces same-commit same-size member swaps in openCustomMemberList so remo
   expect(emissions).toEqual(["t-a,t-b"]);
   emissions.length = 0;
 
-  // Same-size swap: count fires first with 2, rows fires second with [t-a, t-c] in the same commit.
-  listeners[0](2, "complete");
-  listeners[1]([
+  // Same-size swap in one commit: the window passes through a state without t-b before t-c lands.
+  listeners[0]([{ ordinal: 0, taskId: "t-a", tags: [], appSlugs: [] }], "complete");
+  listeners[0]([
     { ordinal: 0, taskId: "t-a", tags: [], appSlugs: [] },
     { ordinal: 1, taskId: "t-c", tags: [], appSlugs: [] },
   ], "complete");
@@ -153,105 +153,104 @@ it("coalesces same-commit same-size member swaps in openCustomMemberList so remo
   expect(emissions).toEqual(["t-a,t-c"]);
 });
 
-it("holds multi-window custom member list emission when windows temporarily carry duplicate ids across a reorder", /** Reordering across the 500-row boundary must not publish duplicate ids until chained windows agree. */ async () => {
+it("holds multi-window custom member list emission when windows temporarily carry duplicate ids across a reorder", /** Reordering across a window boundary must not publish duplicate ids until chained windows agree. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
-  const firstWindow = Array.from({ length: 501 }, /** Build first 501-row window. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const firstWindow = Array.from({ length: 101 }, /** Build the 101-row first window. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
   const secondWindow = [
-    { ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] },
-    { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] },
+    { ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] },
+    { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] },
   ];
   const seen: string[] = [];
-  /** Render the chained list total, unique count, and first/last task ids. */
+  /** Render the chained list length, unique count, and first/last task ids. */
   function Probe() {
     const list = useZeroCustomMemberList(BENCH_ID, true);
     if (list === ZERO_PENDING) return <span data-testid="reorder-list">pending</span>;
     if (!list || !("items" in list)) return <span data-testid="reorder-list">other</span>;
-    const summary = `${list.total}:${new Set(list.items.map(/** Extract id. */ (r) => r.taskId)).size}:${list.items[0]?.taskId}:${list.items.at(-1)?.taskId}`;
+    const summary = `${list.items.length}:${new Set(list.items.map(/** Extract id. */ (r) => r.taskId)).size}:${list.items[0]?.taskId}:${list.items.at(-1)?.taskId}`;
     seen.push(summary);
     return <span data-testid="reorder-list">{summary}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(/** Wait for count and window 0 listeners. */ () => expect(sync.listeners).toHaveLength(2));
-  act(/** Deliver initial 502-member benchmark across two windows. */ () => {
-    sync.listeners[0](502, "complete");
-    sync.listeners[1](firstWindow, "complete");
-  });
-  await waitFor(/** Wait for window 1 listener. */ () => expect(sync.listeners).toHaveLength(3));
-  act(/** Deliver window 1. */ () => sync.listeners[2](secondWindow, "complete"));
-  await waitFor(/** Confirm initial 502 unique members. */ () => expect(screen.getByTestId("reorder-list")).toHaveTextContent("502:502:t-0:t-501"));
+  await waitFor(/** Wait for the window 0 listener. */ () => expect(sync.listeners).toHaveLength(1));
+  act(/** Deliver window 0 of a 102-member benchmark. */ () => sync.listeners[0](firstWindow, "complete"));
+  await waitFor(/** Wait for window 1 listener. */ () => expect(sync.listeners).toHaveLength(2));
+  act(/** Deliver window 1. */ () => sync.listeners[1](secondWindow, "complete"));
+  await waitFor(/** Confirm initial 102 unique members. */ () => expect(screen.getByTestId("reorder-list")).toHaveTextContent("102:102:t-0:t-101"));
 
-  // Window 0 moves t-501 into ordinal 0 while window 1 still holds stale t-501 at ordinal 501:
-  // openCustomMemberList must emit unknown (keeping the previous coherent snapshot, never 502:501).
+  // Window 0 moves t-101 into ordinal 0 while window 1 still holds stale t-101 at ordinal 101:
+  // openCustomMemberList must emit unknown (keeping the previous coherent snapshot, never 102:101).
   const mixedFirst = [
-    { ordinal: 0, taskId: "t-501", tags: [], appSlugs: [] },
+    { ordinal: 0, taskId: "t-101", tags: [], appSlugs: [] },
     ...firstWindow.slice(1),
   ];
-  act(/** Deliver updated window 0 before window 1 catches up. */ () => sync.listeners[1](mixedFirst, "complete"));
+  act(/** Deliver updated window 0 before window 1 catches up. */ () => sync.listeners[0](mixedFirst, "complete"));
   await Promise.resolve();
-  expect(screen.getByTestId("reorder-list")).toHaveTextContent("502:502:t-0:t-501");
+  expect(screen.getByTestId("reorder-list")).toHaveTextContent("102:102:t-0:t-101");
 
-  // Window 1 catches up with t-0 moved to ordinal 501 -> 502 unique ids settle cleanly.
-  act(/** Deliver matching window 1. */ () => sync.listeners[2]([
-    { ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] },
-    { ordinal: 501, taskId: "t-0", tags: [], appSlugs: [] },
+  // Window 1 catches up with t-0 moved to ordinal 101 -> 102 unique ids settle cleanly.
+  act(/** Deliver matching window 1. */ () => sync.listeners[1]([
+    { ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] },
+    { ordinal: 101, taskId: "t-0", tags: [], appSlugs: [] },
   ], "complete"));
-  await waitFor(/** Confirm settled reordered 502 unique members. */ () => expect(screen.getByTestId("reorder-list")).toHaveTextContent("502:502:t-501:t-0"));
-  expect(seen.some(/** Ensure no duplicate-id mixed list was ever published. */ (entry) => entry.startsWith("502:501:"))).toBe(false);
+  await waitFor(/** Confirm settled reordered 102 unique members. */ () => expect(screen.getByTestId("reorder-list")).toHaveTextContent("102:102:t-101:t-0"));
+  expect(seen.some(/** Ensure no duplicate-id mixed list was ever published. */ (entry) => entry.startsWith("102:101:"))).toBe(false);
 });
 
-it("chains 500-row custom member keyset windows without capping large benchmarks", /** Chain sequential keyset windows past 500 members until total matches. */ async () => {
+it("chains 500-row custom member keyset windows without capping large benchmarks", /** Chain keyset windows after the first page until one comes back short. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
-  // The server query applies limit + 1 (501 rows) as the lookahead for a next window.
-  const firstWindow = Array.from({ length: 501 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
-  const secondWindow = [{ ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] }, { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] }];
-  /** Render the chained member count and last member id. */
+  // The server query applies limit + 1 as the lookahead for a next window.
+  const row = /** Build one member at *ordinal*. */ (ordinal: number) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] });
+  const firstWindow = Array.from({ length: 101 }, (_, ordinal) => row(ordinal));
+  const secondWindow = Array.from({ length: 501 }, (_, index) => row(100 + index));
+  const thirdWindow = [row(600), row(601)];
+  /** Render whether the list is partial, its length and its last member id. */
   function Probe() {
     const list = useZeroCustomMemberList(BENCH_ID, true);
-    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.total}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.partial ? "partial" : "whole"}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
     return <span data-testid="custom-list">{label}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0](firstWindow, "complete"));
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  act(() => sync.listeners[0](502, "complete"));
-  act(() => sync.listeners[1](firstWindow, "complete"));
-  // Still pending until the chained second window completes.
-  expect(screen.getByTestId("custom-list")).toHaveTextContent("pending");
+  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 99, limit: 500 } });
+  act(() => sync.listeners[1](secondWindow, "complete"));
   await waitFor(() => expect(sync.listeners).toHaveLength(3));
-  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 499, limit: 500 } });
-  act(() => sync.listeners[2](secondWindow, "complete"));
-  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("502:502:t-501"));
+  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 599, limit: 500 } });
+  // The whole list waits for the chained third window; until then the rows so far show as partial.
+  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("partial:600:t-599"));
+  act(() => sync.listeners[2](thirdWindow, "complete"));
+  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("whole:602:t-601"));
 });
 
 it("drops trailing keyset windows when a live membership contraction shrinks below 500 members", /** Destroy and unsubscribe trailing windows when membership shrinks. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
-  const firstWindow = Array.from({ length: 501 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
-  const secondWindow = [{ ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] }, { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] }];
-  /** Render the live member count and joined ids. */
+  const firstWindow = Array.from({ length: 101 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const secondWindow = [{ ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }, { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }];
+  /** Render the live member list's state, length and last id. */
   function Probe() {
     const list = useZeroCustomMemberList(BENCH_ID, true);
-    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.total}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.partial ? "partial" : "whole"}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
     return <span data-testid="custom-list-shrink">{label}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0](firstWindow, "complete"));
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  act(() => sync.listeners[0](502, "complete"));
-  act(() => sync.listeners[1](firstWindow, "complete"));
-  await waitFor(() => expect(sync.listeners).toHaveLength(3));
-  act(() => sync.listeners[2](secondWindow, "complete"));
-  await waitFor(() => expect(screen.getByTestId("custom-list-shrink")).toHaveTextContent("502:502:t-501"));
+  act(() => sync.listeners[1](secondWindow, "complete"));
+  await waitFor(() => expect(screen.getByTestId("custom-list-shrink")).toHaveTextContent("whole:102:t-101"));
 
   // Shrink membership down to 2 rows: window 2 must be unsubscribed and destroyed cleanly.
   act(() => {
-    sync.listeners[0](2, "complete");
-    sync.listeners[1]([
+    sync.listeners[0]([
       { ordinal: 0, taskId: "t-0", tags: [], appSlugs: [] },
       { ordinal: 1, taskId: "t-1", tags: [], appSlugs: [] },
     ], "complete");
   });
-  await waitFor(() => expect(screen.getByTestId("custom-list-shrink")).toHaveTextContent("2:2:t-1"));
+  await waitFor(() => expect(screen.getByTestId("custom-list-shrink")).toHaveTextContent("whole:2:t-1"));
   expect(sync.unsubscribe).toHaveBeenCalledTimes(1);
   expect(sync.destroy).toHaveBeenCalledTimes(1);
 });
@@ -259,27 +258,26 @@ it("drops trailing keyset windows when a live membership contraction shrinks bel
 it("keeps a complete chained custom member list when the next window fires synchronously from cache", /** Synchronous warm-cache window delivery resolves without losing completeness. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
-  const firstWindow = Array.from({ length: 501 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
-  const secondWindow = [{ ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] }, { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] }];
+  const firstWindow = Array.from({ length: 101 }, (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const secondWindow = [{ ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }, { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }];
   const originalPush = sync.listeners.push.bind(sync.listeners);
   const pushSpy = vi.spyOn(sync.listeners, "push").mockImplementation((...items) => {
     const length = originalPush(...items);
     // Deliver window 2 synchronously upon listener registration, matching a warm local replica.
-    if (length === 3) items[0](secondWindow, "complete");
+    if (length === 2) items[0](secondWindow, "complete");
     return length;
   });
-  /** Render the chained member count and last member id. */
+  /** Render the chained list's state, length and last member id. */
   function Probe() {
     const list = useZeroCustomMemberList(BENCH_ID, true);
-    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.total}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.partial ? "partial" : "whole"}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
     return <span data-testid="custom-list-sync">{label}</span>;
   }
   try {
     render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-    await waitFor(() => expect(sync.listeners).toHaveLength(2));
-    act(() => sync.listeners[0](502, "complete"));
-    act(() => sync.listeners[1](firstWindow, "complete"));
-    await waitFor(() => expect(screen.getByTestId("custom-list-sync")).toHaveTextContent("502:502:t-501"));
+    await waitFor(() => expect(sync.listeners).toHaveLength(1));
+    act(() => sync.listeners[0](firstWindow, "complete"));
+    await waitFor(() => expect(screen.getByTestId("custom-list-sync")).toHaveTextContent("whole:102:t-101"));
   } finally {
     pushSpy.mockRestore();
   }
@@ -289,12 +287,12 @@ it("coalesces a same-count two-window swap delivered synchronously in one poke w
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
   const seenSnapshots: string[] = [];
-  const firstWindow = Array.from({ length: 501 }, /** Build initial window 0 rows. */ (_, ordinal) => ({
+  const firstWindow = Array.from({ length: 101 }, /** Build initial window 0 rows. */ (_, ordinal) => ({
     ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [],
   }));
   const secondWindow = [
-    { ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] },
-    { ordinal: 501, taskId: "t-501", tags: [], appSlugs: [] },
+    { ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] },
+    { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] },
   ];
 
   /** Record every settled member list snapshot published by useZeroCustomMemberList. */
@@ -302,42 +300,95 @@ it("coalesces a same-count two-window swap delivered synchronously in one poke w
     const list = useZeroCustomMemberList(BENCH_ID, true);
     const label =
       list && typeof list === "object" && "items" in list
-        ? `${list.total}:${list.items.length}:${list.items[0]?.taskId}:${list.items.at(-1)?.taskId}`
+        ? `${list.partial ? "partial" : "whole"}:${list.items.length}:${list.items[0]?.taskId}:${list.items.at(-1)?.taskId}`
         : "other";
     if (label !== "other" && seenSnapshots.at(-1) !== label) seenSnapshots.push(label);
     return <span data-testid="swap">{label}</span>;
   }
 
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
-  await waitFor(/** Wait for count and first window subscriptions. */ () => expect(sync.listeners).toHaveLength(2));
+  await waitFor(/** Wait for the first window subscription. */ () => expect(sync.listeners).toHaveLength(1));
   act(() => {
-    sync.listeners[0](502, "complete");
-    sync.listeners[1](firstWindow, "complete");
+    sync.listeners[0](firstWindow, "complete");
   });
-  await waitFor(/** Wait for second window subscription. */ () => expect(sync.listeners).toHaveLength(3));
+  await waitFor(/** Wait for second window subscription. */ () => expect(sync.listeners).toHaveLength(2));
   act(() => {
-    sync.listeners[2](secondWindow, "complete");
+    sync.listeners[1](secondWindow, "complete");
   });
-  await waitFor(/** Confirm initial 502-row list settled. */ () =>
-    expect(screen.getByTestId("swap")).toHaveTextContent("502:502:t-0:t-501"),
+  await waitFor(/** Confirm initial 102-row list settled. */ () =>
+    expect(screen.getByTestId("swap")).toHaveTextContent("whole:102:t-0:t-101"),
   );
 
   // Deliver a same-count, same-cursor swap synchronously in one Zero poke: window 0 replaces t-0 with t-0-v2
-  // and window 1 replaces t-501 with t-501-v2 inside the same ZeroContext.#endTransaction() turn.
-  const swappedWindow0 = firstWindow.map(/** Replace ordinal 0 with t-0-v2 while keeping cursor ordinal 499. */ (row) =>
+  // and window 1 replaces t-101 with t-101-v2 inside the same ZeroContext.#endTransaction() turn.
+  const swappedWindow0 = firstWindow.map(/** Replace ordinal 0 with t-0-v2 while keeping cursor ordinal 99. */ (row) =>
     row.ordinal === 0 ? { ...row, taskId: "t-0-v2" } : row,
   );
   const swappedWindow1 = [
-    { ordinal: 500, taskId: "t-500", tags: [], appSlugs: [] },
-    { ordinal: 501, taskId: "t-501-v2", tags: [], appSlugs: [] },
+    { ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] },
+    { ordinal: 101, taskId: "t-101-v2", tags: [], appSlugs: [] },
   ];
   act(() => {
-    sync.listeners[1](swappedWindow0, "complete");
-    sync.listeners[2](swappedWindow1, "complete");
+    sync.listeners[0](swappedWindow0, "complete");
+    sync.listeners[1](swappedWindow1, "complete");
   });
-  await waitFor(/** Confirm final swapped list settled with t-0-v2 first and t-501-v2 last. */ () =>
-    expect(screen.getByTestId("swap")).toHaveTextContent("502:502:t-0-v2:t-501-v2"),
+  await waitFor(/** Confirm final swapped list settled with t-0-v2 first and t-101-v2 last. */ () =>
+    expect(screen.getByTestId("swap")).toHaveTextContent("whole:102:t-0-v2:t-101-v2"),
   );
-  // Only the initial and final coherent lists were ever published — never a mixed snapshot with t-0-v2 and removed t-501.
-  expect(seenSnapshots).toEqual(["502:502:t-0:t-501", "502:502:t-0-v2:t-501-v2"]);
+  // Only the first page, then coherent whole lists were published — never a mixed snapshot with t-0-v2 and removed t-101.
+  expect(seenSnapshots).toEqual(["partial:100:t-0:t-99", "whole:102:t-0:t-101", "whole:102:t-0-v2:t-101-v2"]);
+});
+
+it("reads the member list with no count query and reports its first page before the rest arrive", /** The table's first page shows as soon as its window lands. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  const firstWindow = Array.from({ length: 101 }, /** Build the first window and its lookahead row. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const rest = Array.from({ length: 50 }, /** Build the rest of the list. */ (_, index) => ({ ordinal: 100 + index, taskId: `t-${100 + index}`, tags: [], appSlugs: [] }));
+  /** Render whether the list is partial, its length and its last id. */
+  function Probe() {
+    const list = useZeroCustomMemberList(BENCH_ID, true);
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.partial ? "partial" : "whole"}:${list.items.length}:${list.items.at(-1)?.taskId}` : "revoked";
+    return <span data-testid="first-page">{label}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(/** Wait for the first window's listener. */ () => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries).toEqual([{ customMembers: { benchmarkId: BENCH_ID, limit: 100 } }]);
+  act(/** Deliver the first window. */ () => sync.listeners[0](firstWindow, "complete"));
+  await waitFor(/** The first page shows before the rest. */ () => expect(screen.getByTestId("first-page")).toHaveTextContent("partial:100:t-99"));
+  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 99, limit: 500 } });
+  act(/** Deliver the rest. */ () => sync.listeners[1](rest, "complete"));
+  await waitFor(/** The whole list replaces the first page. */ () => expect(screen.getByTestId("first-page")).toHaveTextContent("whole:150:t-149"));
+  expect(sync.queries.some(/** No count query is ever opened. */ (query) => JSON.stringify(query).includes("customMemberCount"))).toBe(false);
+});
+
+it("keeps the whole member list shown while a reopened window catches up", /** A boundary move after the whole list never shrinks it to the first page. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  const firstWindow = Array.from({ length: 101 }, /** Build the first window and its lookahead row. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  const seen: string[] = [];
+  /** Record every list the hook publishes. */
+  function Probe() {
+    const list = useZeroCustomMemberList(BENCH_ID, true);
+    const label = list && typeof list === "object" && "items" in list ? `${list.partial ? "partial" : "whole"}:${list.items.length}` : "other";
+    if (seen.at(-1) !== label) seen.push(label);
+    return <span data-testid="reopen">{label}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(/** Wait for the first window's listener. */ () => expect(sync.listeners).toHaveLength(1));
+  act(/** Deliver the first window. */ () => sync.listeners[0](firstWindow, "complete"));
+  await waitFor(/** Wait for the second window's listener. */ () => expect(sync.listeners).toHaveLength(2));
+  act(/** Deliver the second window. */ () => sync.listeners[1]([
+    { ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }, { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] },
+  ], "complete"));
+  await waitFor(/** The whole list shows. */ () => expect(screen.getByTestId("reopen")).toHaveTextContent("whole:102"));
+
+  // Removing ordinal 50 leaves a gap, so the first window now ends at ordinal 100 and the second reopens after it.
+  const gapped = [...firstWindow.slice(0, 50), ...firstWindow.slice(51), { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }];
+  act(/** Deliver the gapped first window. */ () => sync.listeners[0](gapped, "complete"));
+  await waitFor(/** Wait for the reopened second window. */ () => expect(sync.listeners).toHaveLength(3));
+  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 100, limit: 500 } });
+  expect(screen.getByTestId("reopen")).toHaveTextContent("whole:102");
+  act(/** Deliver the reopened window. */ () => sync.listeners[2]([{ ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }], "complete"));
+  await waitFor(/** The shrunk list replaces the old one. */ () => expect(screen.getByTestId("reopen")).toHaveTextContent("whole:101"));
+  expect(seen).toEqual(["other", "partial:100", "whole:102", "whole:101"]);
 });

@@ -75,11 +75,9 @@ import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection"
 import { BenchmarkAnalyze } from "@/components/benchmark-analyze";
 import { BenchmarkRuns } from "../../../runs/benchmark-runs";
 import { useMountedRef } from "@/lib/use-mounted";
+import { DEFAULT_MEMBER_PAGE_SIZE } from "@/lib/zero-custom-members";
 
 
-
-/** The initial page size for private benchmark members. */
-const DEFAULT_MEMBER_PAGE_SIZE = 100;
 
 /** An error's message, or the fallback when it is not an Error. */
 function errorText(error: unknown, fallback: string): string {
@@ -158,8 +156,8 @@ function CustomBenchmarkDetailView({
     view === "tasks" || qaOpened,
   );
   // Run counts move only when a run group over this benchmark settles; members are reread
-  // then, never on a timer, since a reread walks every member page.
-  useMembersRefreshOnSettle(identity.userId, source, benchmarkId);
+  // then, never on a timer, since a reread walks every member page. On Tasks, groups wait until rows show.
+  useMembersRefreshOnSettle(identity.userId, source, benchmarkId, view !== "tasks" || !members.isPending);
   const [editing, setEditing] = useState<CustomBenchmarkFields | null>(null);
   const [confirmArchive, setConfirmArchive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -573,8 +571,9 @@ function CustomBenchmarkDetailView({
                 <TaskQa
                   inline
                   benchmarkId={benchmarkId}
-                  availableTasks={(members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
-                  availableTasksPending={!members.data && members.isPending}
+                  // A first page is not the benchmark's task set, so a new chat waits for the whole list.
+                  availableTasks={(members.partial ? [] : members.data ?? []).map(({ task }) => ({ id: task.id, title: task.title }))}
+                  availableTasksPending={(!members.data && members.isPending) || members.partial}
                   availableTasksError={!members.data ? members.error?.message : undefined}
                   onRetryAvailableTasks={() => void members.refetch()}
                   issueId={issue}
@@ -637,8 +636,9 @@ function CustomBenchmarkDetailView({
                     members={members.data}
                     fromZero={members.fromZero}
                     readinessPending={members.restFallbackPending}
+                    partial={members.partial}
                     active={view === "tasks"}
-                    editable={editable}
+                    editable={editable && !members.partial}
                     canLaunch={launchable}
                     devUserId={identity.userId}
                     onSaved={refresh}
@@ -689,6 +689,7 @@ function MemberTable({
   members,
   fromZero = false,
   readinessPending = false,
+  partial = false,
   editable,
   canLaunch,
   devUserId,
@@ -704,6 +705,8 @@ function MemberTable({
   fromZero?: boolean;
   /** True while retained Zero rows wait for REST fallback readiness facts. */
   readinessPending?: boolean;
+  /** True while *members* is only the first page, so the pager names no total. */
+  partial?: boolean;
   editable: boolean;
   /** Whether the reader may select members and launch runs over them. */
   canLaunch: boolean;
@@ -974,7 +977,7 @@ function MemberTable({
           >
             <span>
               {order.length > 0
-                ? `${pageStart + 1}–${Math.min(pageStart + pageSize, order.length)} of ${order.length}`
+                ? `${pageStart + 1}–${Math.min(pageStart + pageSize, order.length)}${partial ? "" : ` of ${order.length}`}`
                 : "0 of 0"}
             </span>
             <PageSizeSelect

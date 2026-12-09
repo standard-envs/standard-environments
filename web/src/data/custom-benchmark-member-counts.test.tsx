@@ -174,7 +174,7 @@ it("uses complete Zero facts without requesting counts", /** Complete facts need
     forkFacts: null,
   };
   const counts = vi.spyOn(globalThis, "fetch");
-  zeroMocks.memberList.mockReturnValue({ items: [row], total: 1 });
+  zeroMocks.memberList.mockReturnValue({ items: [row], partial: false });
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
 
   await waitFor(/** Wait for the member to render. */ () => expect(screen.getByText("Alpha Task")).toBeTruthy());
@@ -189,7 +189,7 @@ it("selects only runnable stored members beyond the visible page", /** An off-pa
   }));
   const counts = vi.spyOn(globalThis, "fetch");
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(benchmarkHeader(105));
-  zeroMocks.memberList.mockReturnValue({ items: members, total: 105 });
+  zeroMocks.memberList.mockReturnValue({ items: members, partial: false });
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
   await waitFor(/** Wait for complete member facts. */ () => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
   fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));
@@ -205,7 +205,7 @@ it("keeps selection gated when a replica member lacks stored readiness", /** Mis
   const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
     /** Hold the authorized fallback open. */ () => new Promise((resolve) => { resolveRest = resolve; }),
   );
-  zeroMocks.memberList.mockReturnValue({ items: [{ ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), runReadiness: null }], total: 1 });
+  zeroMocks.memberList.mockReturnValue({ items: [{ ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), runReadiness: null }], partial: false });
   renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
   await waitFor(/** The incomplete replica starts a member GET. */ () => expect(rest).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole("checkbox", { name: "Select Alpha Task" })).toBeNull();
@@ -216,11 +216,11 @@ it("keeps selection gated when a replica member lacks stored readiness", /** Mis
 it("updates selection when stored readiness changes without a membership change", /** A newly blocked replica member cannot enter the launch. */ async () => {
   const a = zeroMember(0, TASK_A, "alpha", "Alpha Task");
   const b = zeroMember(1, TASK_B, "beta", "Beta Task");
-  zeroMocks.memberList.mockReturnValue({ items: [a, b], total: 2 });
+  zeroMocks.memberList.mockReturnValue({ items: [a, b], partial: false });
   const counts = vi.spyOn(globalThis, "fetch");
   const { client, rerender } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
   await waitFor(/** Wait for initial member rows. */ () => expect(screen.getByRole("checkbox", { name: "Select every task" })).not.toBeDisabled());
-  zeroMocks.memberList.mockReturnValue({ items: [a, { ...b, runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" } }], total: 2 });
+  zeroMocks.memberList.mockReturnValue({ items: [a, { ...b, runReadiness: { runnable: false, admission: "no_bundle", reason: "no bundle" } }], partial: false });
   rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" /></QueryClientProvider>);
   expect(screen.getByRole("checkbox", { name: "Select Beta Task" })).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: "Select every task" }));

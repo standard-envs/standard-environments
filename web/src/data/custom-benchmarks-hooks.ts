@@ -877,10 +877,10 @@ export function useCustomBenchmark(devUserId: string, benchmarkId: string, readE
 export { useBehindForksSummary, useCustomBenchmarkMembers };
 
 /** Refresh members and scores for groups seen settling after the first read, and follow
- * active groups that leave the page until they settle. */
-export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
+ * active groups that leave the page until they settle; groups are read only once `enabled`. */
+export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string, enabled = true) {
   const queryClient = useQueryClient();
-  const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
+  const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 }, enabled);
   const seen = useRef<{ readonly active: ReadonlySet<string>; readonly inactive: ReadonlySet<string> } | null>(null);
   const [offPage, setOffPage] = useState<readonly string[]>([]);
   const followed = useQueries({

@@ -39,6 +39,20 @@ describe("run group reads wait for their run group's changes", () => {
     view.unmount();
   });
 
+  it("reads nothing, over Zero or REST, for a disabled run group page", /** A disabled page opens no Zero view, no REST read and no live subject. */ async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage);
+    // A replica that will not answer is what sends an enabled page to REST.
+    const zero = vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(undefined);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }, false), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(zero).toHaveBeenCalledWith(SOURCE, false);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(streamSubjects()).toEqual([]);
+    expect(view.result.current.data).toBeUndefined();
+    view.unmount();
+  });
+
   it("keeps the page REST filled while a reconnecting replica is pending again", async () => {
     const page = { items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage;
     vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page);
