@@ -471,9 +471,9 @@ Since STA-571 PR 2b (2026-12-09) so does a multi-agent team run whose `sandbox-l
 records a failed pre-verifier checkout (`classify_team_checkout_failure`, right after
 `classify_grader_refusal`): import status is `failed` and grade admission refuses it as
 `verify_checkout_failed` rather than admitting a stale workdir's `0.0`, leaving cancelled trials unjudged.
-If `sandbox-ledger.jsonl` exceeds the 64 MiB read cap (`_MAX_TRAJECTORY_BYTES`) or cannot be read,
-`collect_team_checkout_failure` returns `None` and the trial follows the ordinary path, which can
-leave a stale `0.0` scored.
+`collect_team_checkout_failure` streams `sandbox-ledger.jsonl` line by line without a reader
+byte cap; if the file cannot be read (including a stored tree's own `max_read` `FileTooLarge`
+refusal), it returns `None` and the trial follows the ordinary path, which can leave a stale `0.0` scored.
 Replaying that retained timeout evidence also repairs a formerly failed imported
 job when its completed grade passes these checks, clearing its stored error and
 failure fields. Cancelled imports keep their cancellation status, fields and

@@ -880,52 +880,53 @@ def collect_team_checkout_failure(trial_dir: TaskPath) -> str | None:
     # Upstream `workdir.seed()` always seeds `refs/heads/main`, so an empty agent
     # submission still passes `checkout_main` and scores 0.0; only checkout faults fail.
     path = trial_dir / _TEAM_LEDGER_NAME
+    failure: str | None = None
     try:
         if not path.is_file():
             return None
         with open_confined_bytes(path, root=trial_dir) as handle:
-            raw = handle.read(_MAX_TRAJECTORY_BYTES + 1)
+            for raw_line in handle:
+                text = raw_line.decode("utf-8", errors="replace").strip()
+                if not text:
+                    continue
+                try:
+                    row = json.loads(text)
+                except (json.JSONDecodeError, RecursionError, ValueError):
+                    continue
+                if not isinstance(row, Mapping):
+                    continue
+                event = row.get("event")
+                if event == "verify_checkout_late" or (
+                    event is None and isinstance(row.get("verify_checkout"), Mapping)
+                ):
+                    failure = None
+                elif event == "verify_checkout_failed":
+                    err = row.get("error")
+                    failure = (
+                        " ".join(err.split())
+                        if isinstance(err, str) and err.strip()
+                        else "team repository checkout failed before grading"
+                    )
+                elif event == "verifier_without_checkout" and failure is None:
+                    workdir = row.get("workdir")
+                    where = (
+                        f" into {workdir.strip()}"
+                        if isinstance(workdir, str) and workdir.strip()
+                        else ""
+                    )
+                    failure = f"verifier ran without main checked out{where}"
+                elif (
+                    event == "mark_graded"
+                    and row.get("status") == "failed"
+                    and failure is None
+                ):
+                    err = row.get("error")
+                    if isinstance(err, str) and _MARK_GRADED_NO_CHECKOUT in err:
+                        failure = " ".join(err.split())
     except OSError:
+        # Review (PR 3817): optional companion readers return None on OSError so
+        # a symlink or unreadable file never fails an ordinary non-team trial.
         return None
-    if len(raw) > _MAX_TRAJECTORY_BYTES:
-        return None
-    failure: str | None = None
-    for line in raw.decode("utf-8", errors="replace").splitlines():
-        text = line.strip()
-        if not text:
-            continue
-        try:
-            row = json.loads(text)
-        except (json.JSONDecodeError, RecursionError, ValueError):
-            continue
-        if not isinstance(row, Mapping):
-            continue
-        event = row.get("event")
-        if event == "verify_checkout_late" or (
-            event is None and isinstance(row.get("verify_checkout"), Mapping)
-        ):
-            failure = None
-        elif event == "verify_checkout_failed":
-            err = row.get("error")
-            failure = (
-                " ".join(err.split())
-                if isinstance(err, str) and err.strip()
-                else "team repository checkout failed before grading"
-            )
-        elif event == "verifier_without_checkout" and failure is None:
-            workdir = row.get("workdir")
-            where = (
-                f" into {workdir.strip()}"
-                if isinstance(workdir, str) and workdir.strip()
-                else ""
-            )
-            failure = f"verifier ran without main checked out{where}"
-        elif (
-            event == "mark_graded" and row.get("status") == "failed" and failure is None
-        ):
-            err = row.get("error")
-            if isinstance(err, str) and _MARK_GRADED_NO_CHECKOUT in err:
-                failure = " ".join(err.split())
     return bounded_message(failure) if failure else None
 
 

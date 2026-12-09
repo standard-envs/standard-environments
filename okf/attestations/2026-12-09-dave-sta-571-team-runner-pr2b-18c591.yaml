@@ -47,3 +47,17 @@
   status: pass
   method: "Read the updated sentences against attempt_outcome.py (collect_team_checkout_failure 64 MiB cap and OSError handling; classify_team_checkout_failure operator-only Retry failed) and run_group_retries.py; 658 pytest passed after the final edit. The rest of both notes was not re-read."
   details: "PR 3817 round 1: qualified the 64 MiB/unreadable ledger fallback to ordinary path and noted operator Retry failed (not automatic) for verify_checkout_failed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T18:21:04.040151Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentences against attempt_outcome.py (streaming line-by-line collect_team_checkout_failure with OSError->None) and task_tree.py (LazyFiles.stream FileTooLarge); 582 pytest passed after the final edit, including red-then-green over-64-MiB streaming test. The rest of both notes was not re-read."
+  details: "PR 3817 round 2: collect_team_checkout_failure streams sandbox-ledger.jsonl line by line with no reader byte cap; unreadable ledgers (including stored-tree FileTooLarge) still return None."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agy/sta-571-team-runner-pr2b"
+  at: "2026-12-09T18:21:04.040151Z"
+  kind: reread
+  status: pass
+  method: "Read the updated sentences against attempt_outcome.py (streaming line-by-line collect_team_checkout_failure with OSError->None) and task_tree.py (LazyFiles.stream FileTooLarge); 582 pytest passed after the final edit, including red-then-green over-64-MiB streaming test. The rest of both notes was not re-read."
+  details: "PR 3817 round 2: collect_team_checkout_failure streams sandbox-ledger.jsonl line by line with no reader byte cap; unreadable ledgers (including stored-tree FileTooLarge) still return None."

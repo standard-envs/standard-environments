@@ -2952,3 +2952,35 @@ def test_team_checkout_failure_returns_none_when_ledger_stat_raises_oserror(
 
     monkeypatch.setattr(Path, "is_file", _raise_permission_error)
     assert collect_team_checkout_failure(trial_dir) is None
+
+
+def test_team_checkout_failure_streams_ledger_past_64_mib(tmp_path: Path) -> None:
+    """An over-64-MiB ledger still detects a trailing verify_checkout_failed row."""
+    from ge_core.harbor.attempt_outcome import (
+        _MAX_TRAJECTORY_BYTES,
+        collect_team_checkout_failure,
+    )
+
+    ledger = tmp_path / "sandbox-ledger.jsonl"
+    padding = json.dumps({"event": "heartbeat", "pad": "x" * (1024 * 1024)}) + "\n"
+    expected_error = "checkout of main into /app failed after large ledger"
+    failure_row = (
+        json.dumps(
+            {
+                "ts": "2026-12-09T18:00:00+00:00",
+                "event": "verify_checkout_failed",
+                "when": "before_verifier",
+                "error": expected_error,
+            }
+        )
+        + "\n"
+    )
+    try:
+        with ledger.open("w", encoding="utf-8") as handle:
+            for _ in range((_MAX_TRAJECTORY_BYTES // len(padding)) + 1):
+                handle.write(padding)
+            handle.write(failure_row)
+        assert ledger.stat().st_size > _MAX_TRAJECTORY_BYTES
+        assert collect_team_checkout_failure(tmp_path) == expected_error
+    finally:
+        ledger.unlink(missing_ok=True)
