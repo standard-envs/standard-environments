@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {rm} from 'node:fs/promises';
 import {createServer} from 'node:net';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {LogContext} from '@rocicorp/logger';
 import postgres from 'postgres';
 import {pgClient} from '../node_modules/@rocicorp/zero/out/zero-cache/src/types/pg.js';
 import {cloudSqlEnvironment, cloudSqlIpType} from '../src/config.ts';
+import {socketDirectory} from './socket-directory.ts';
 
 test('the pinned driver selects the connector Unix socket for every Zero database', async t => {
   const environment = cloudSqlEnvironment('/run/ge-zero', 'zero@example.iam', 'ge');
@@ -35,7 +35,7 @@ test('the pinned driver selects the connector Unix socket for every Zero databas
 });
 
 test('the actual Zero socket factory reaches the private connector socket', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'ge-zero-socket-'));
+  const directory = await socketDirectory();
   const path = join(directory, '.s.PGSQL.5432');
   const server = createServer(socket => socket.destroy());
   t.after(async () => {

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {readFileSync} from 'node:fs';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {rm} from 'node:fs/promises';
 import {connect, type Socket} from 'node:net';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Duplex} from 'node:stream';
 import test from 'node:test';
@@ -11,6 +10,7 @@ import ts from 'typescript';
 import {AuthTypes, IpAddressTypes} from '@google-cloud/cloud-sql-connector';
 import {serveCloudSql, serveConnector} from '../src/cloud-sql-proxy.ts';
 import {cloudSqlEnvironment} from '../src/config.ts';
+import {socketDirectory} from './socket-directory.ts';
 
 /** A stand-in for one Cloud SQL socket that announces each chunk Zero sent through the proxy. */
 function fakeUpstream(): Duplex {
@@ -33,16 +33,17 @@ function reset(): NodeJS.ErrnoException {
 
 /** Start the proxy on a private socket with fake upstreams, failing the first open when asked. */
 async function proxy(t: import('node:test').TestContext, failFirstOpen = false) {
-  const directory = await mkdtemp(join(tmpdir(), 'ge-zero-proxy-'));
+  const directory = await socketDirectory();
   const path = join(directory, '.s.PGSQL.5432');
   const upstreams: Duplex[] = [];
-  const served = await serveCloudSql(path, /** Hand each connection its own fake, as the connector would. */ () => {
+  let served: Awaited<ReturnType<typeof serveCloudSql>> | undefined;
+  t.after(/** Close the proxy and remove its socket folder. */ async () => {
+    served?.close();
+    await rm(directory, {recursive: true, force: true});
+  });
+  served = await serveCloudSql(path, /** Hand each connection its own fake, as the connector would. */ () => {
     if (upstreams.push(fakeUpstream()) === 1 && failFirstOpen) throw new Error('Invalid Cloud SQL Instance info');
     return upstreams.at(-1)!;
-  });
-  t.after(/** Close the proxy and remove its socket folder. */ async () => {
-    served.close();
-    await rm(directory, {recursive: true, force: true});
   });
   return {path, served, upstreams};
 }
@@ -221,18 +222,19 @@ test('the launcher quiets the proxy before it stops the Zero children and closes
 
 test('the connector wiring serves IAM streams on the socket the Zero children dial',
   /** Serve through a fake connector and relay one connection on the children's PGHOST/PGPORT socket. */ async t => {
-    const directory = await mkdtemp(join(tmpdir(), 'ge-zero-connector-'));
+    const directory = await socketDirectory();
     const asked: unknown[] = [];
     const upstreams: Duplex[] = [];
     const connector = {/** Record the options and hand out one fake stream per connection. */ async getOptions(options: unknown) {
       asked.push(options);
       return {stream: /** A new fake for each Zero connection. */ () => upstreams[upstreams.push(fakeUpstream()) - 1]!};
     }};
-    const served = await serveConnector(connector, 'project:region:instance', 'PRIVATE', directory);
+    let served: Awaited<ReturnType<typeof serveConnector>> | undefined;
     t.after(/** Close the proxy and remove its socket folder. */ async () => {
-      served.proxy.close();
+      served?.proxy.close();
       await rm(directory, {recursive: true, force: true});
     });
+    served = await serveConnector(connector, 'project:region:instance', 'PRIVATE', directory);
     assert.deepEqual(asked, [{instanceConnectionName: 'project:region:instance', authType: AuthTypes.IAM, ipType: IpAddressTypes.PRIVATE}]);
     const children = cloudSqlEnvironment(directory, 'zero', 'ge');
     assert.equal(served.path, join(children.PGHOST!, `.s.PGSQL.${children.PGPORT}`));
