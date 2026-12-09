@@ -1,0 +1,12 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/12-08-26-mac-a-t3a-gc-census"
+  at: "2026-12-09T16:54:17.962572Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both for gc, garbage, heap, getrusage, loop_slow_step, api_request, performance.py and log line: no match on the API request-timing or GC logging this PR adds. Neither note was re-read in full."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/12-08-26-mac-a-t3a-gc-census"
+  at: "2026-12-09T16:54:17.962572Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md changed. Searched both for gc, garbage, heap, getrusage, loop_slow_step, api_request, performance.py and log line: no match on the API request-timing or GC logging this PR adds. Neither note was re-read in full."
