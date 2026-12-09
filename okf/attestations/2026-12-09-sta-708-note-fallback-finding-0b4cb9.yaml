@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-708-note-fallback-finding"
+  at: "2026-12-09T13:45:54.017344Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph starting 'A guard that lists repository files declares which' against scripts/run_touched_tests.py _shared_guard_readers and scripts/repo_scans.py scans_undeclared at af5161ab2: an undeclared scanner runs only for paths in its own package, and a guard with a row keeps only its row, as the note says. The rest of the note was not re-read."
+  details: "Adds a review-finding-invalid comment at the own-package fallback and four detector cases (keyword-only default, call keyword, one-branch binding, run-time ls-files pathspec); behaviour is unchanged."

@@ -127,6 +127,18 @@ def test_declared_scans_reads_only_a_top_level_literal(source, groups) -> None:
         "ROOT = Path(__file__).parents[1]\n"
         "def names(root):\n    return list(root.rglob('*'))\n"
         "def test():\n    names(ROOT)\n",
+        # A keyword-only default, and a keyword-only argument at the call.
+        "ROOT = Path(__file__).parents[2]\n"
+        "def scan(*, root=ROOT / 'docs'):\n    return list(root.rglob('*.md'))\n",
+        "ROOT = Path(__file__).parents[2]\n"
+        "def scan(*, root):\n    return list(root.rglob('*.md'))\n"
+        "def test():\n    scan(root=ROOT / 'okf')\n",
+        # A root bound only in one branch still counts.
+        "ROOT = Path(__file__).parents[2]\nbase = Path('x')\n"
+        "if FLAG:\n    base = ROOT / 'packages'\nfiles = base.rglob('*.py')\n",
+        # A Git listing whose pathspec is only known at run time.
+        "def test(directory):\n"
+        "    subprocess.run(['git', 'ls-files', '--', directory], cwd=ROOT)\n",
         # An empty `SCANS` declares nothing, so its listing is still flagged.
         "SCANS = ()\nREPO = Path(__file__).parents[2]\n"
         "files = scanned_blobs(REPO, SCANS)\n",
