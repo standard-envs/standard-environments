@@ -1294,8 +1294,8 @@ def _release_zero_first(
     poll_seconds: str | None = "0.1",
     timeout_seconds: str = "1",
 ) -> tuple[int, str, str, str]:
-    """Run deploy.yml's forward Zero step on a stub reading *reported*, then *later*
-    plus the attempt; returns status, output, gcloud args and `storage cp -` bytes."""
+    """Run deploy.yml's forward Zero step (stubbing sleep via BASH_ENV if *poll_seconds*
+    is set); return status, output, gcloud args and `storage cp -` bytes."""
     (step,) = [
         s
         for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]
@@ -1330,9 +1330,14 @@ def _release_zero_first(
             f'#!/bin/bash\necho "$1" > {tmp_path}/slept\nexit 1\n'
         )
         (bin_dir / "sleep").chmod(0o755)
-    poll = (
-        {} if poll_seconds is None else {"GE_ZERO_RELEASE_POLL_SECONDS": poll_seconds}
-    )
+        sleep_env_vars: dict[str, str] = {}
+    else:
+        sleep_env = tmp_path / "sleep-env.sh"
+        sleep_env.write_text("sleep() { SECONDS=$((SECONDS + 1)); }\n")
+        sleep_env_vars = {
+            "BASH_ENV": str(sleep_env),
+            "GE_ZERO_RELEASE_POLL_SECONDS": poll_seconds,
+        }
     done = subprocess.run(
         ["bash", "-c", step["run"]],
         env={
@@ -1344,7 +1349,7 @@ def _release_zero_first(
             "MAIN_VM_ZONE": "us-east1-b",
             "MAIN_VM_RELEASE_BUCKET": "ge-main-vm-release",
             "GE_ZERO_RELEASE_TIMEOUT_SECONDS": timeout_seconds,
-            **poll,
+            **sleep_env_vars,
         },
         capture_output=True,
         cwd=ROOT,
