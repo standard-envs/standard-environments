@@ -31,6 +31,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -248,6 +249,17 @@ def _poll_process(process: subprocess.Popen[bytes]) -> tuple[int | None, bool]:
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
 
 
+@contextlib.contextmanager
+def hold_forwarded_signals() -> Iterator[None]:
+    """Block the forwarded signals on this thread while it starts a supervisor, which
+    inherits them blocked until `main` has installed its handlers."""
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, _FORWARDED_SIGNALS)
+    try:
+        yield
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
 def _signal_process_group(process: subprocess.Popen[bytes], signum: int) -> None:
     """Signal Harbor and every child it started, never the supervisor itself."""
     with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -371,6 +383,8 @@ def main() -> int:
 
     for forwarded in _FORWARDED_SIGNALS:
         signal.signal(forwarded, forward_signal)
+    # Deliver a cancel the launcher held (`hold_forwarded_signals`) to the handler.
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, _FORWARDED_SIGNALS)
 
     try:
         config = yaml.safe_load(args.config.read_text())

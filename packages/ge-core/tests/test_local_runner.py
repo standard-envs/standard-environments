@@ -2117,6 +2117,79 @@ time.sleep(30)
             os.kill(child_pid, signal.SIGKILL)
 
 
+async def test_cancel_right_after_submit_writes_the_cancel_receipt(
+    tmp_path: Path,
+) -> None:
+    """A cancel that reaches the real supervisor before its handlers exist waits for
+    them, so the supervisor writes the TERM receipt and cancel returns CANCELLED."""
+    harbor = tmp_path / "harbor"
+    harbor.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(30)\n")
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    spec = _spec(
+        judge_credential=env_for(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            "sk-ant-oat01-" + "early-cancel-B7q_Lw2" * 4,
+        )
+    )
+    job_dir = runner.job_dir(spec.job_id)
+
+    cancelled = await runner.cancel(await runner.submit(spec))
+
+    assert (job_dir / "exit_code").read_text() == str(128 + signal.SIGTERM)
+    assert cancelled.status is RunStatus.CANCELLED
+    assert runner.read_handle(spec.job_id).status is RunStatus.CANCELLED
+    assert not (job_dir / ".runtime-job.yaml").exists()
+    assert not (job_dir / "secrets" / "verifier-channel.json").exists()
+
+
+async def test_harbor_starts_with_no_signal_blocked(tmp_path: Path) -> None:
+    """The supervisor drops the launcher's held signals before it starts Harbor, so a
+    forwarded TERM still reaches Harbor's own group."""
+    blocked = tmp_path / "harbor-blocked-signals"
+    harbor = tmp_path / "harbor"
+    harbor.write_text(
+        f"#!{sys.executable}\n"
+        "import pathlib, signal, sys\n"
+        "args = sys.argv[1:]\n"
+        "pathlib.Path(args[args.index('-c') + 1]).read_bytes()\n"
+        "held = sorted(signal.pthread_sigmask(signal.SIG_BLOCK, []))\n"
+        f"pathlib.Path({str(blocked)!r}).write_text(repr(held))\n"
+    )
+    harbor.chmod(0o755)
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+
+    await _await_terminal(runner, await runner.submit(_spec()))
+
+    assert blocked.read_text() == "[]"
+
+
+def test_hold_forwarded_signals_restores_the_thread_mask() -> None:
+    """The launcher's hold blocks the forwarded signals only inside it, then restores
+    the thread's exact earlier mask, leaving other threads untouched."""
+    from ge_core.harbor_process import _FORWARDED_SIGNALS, hold_forwarded_signals
+
+    masks: dict[str, set[signal.Signals]] = {}
+
+    def on_launcher_thread() -> None:
+        """Record this thread's mask before, inside and after the hold."""
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+        masks["before"] = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        with hold_forwarded_signals():
+            masks["inside"] = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        masks["after"] = signal.pthread_sigmask(signal.SIG_BLOCK, [])
+
+    launcher = threading.Thread(target=on_launcher_thread)
+    launcher.start()
+    launcher.join()
+
+    assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+    assert signal.SIGUSR1 in masks["before"]
+    assert masks["inside"] == masks["before"] | set(_FORWARDED_SIGNALS)
+    assert masks["after"] == masks["before"]
+
+
 async def _await_pid_written(
     pid_written: asyncio.Future[int], pid_file: Path, timeout: float
 ) -> int:

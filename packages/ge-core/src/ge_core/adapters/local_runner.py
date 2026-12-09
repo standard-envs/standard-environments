@@ -107,6 +107,7 @@ from ge_core.harbor.team_environment import (
     team_inner_harness,
 )
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
+from ge_core.harbor_process import hold_forwarded_signals
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
@@ -1726,16 +1727,18 @@ class LocalHarborRunner:
             with self._submission_gate:
                 if spec.job_id in self._rolled_back_submissions:
                     raise RuntimeError("submission was rolled back before launch")
-                process = subprocess.Popen(
-                    command,
-                    cwd=job_dir,
-                    env=child_env,
-                    # Own session: the job outlives the API process that started it.
-                    start_new_session=True,
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                # A cancel that lands before the supervisor's handlers waits for them.
+                with hold_forwarded_signals():
+                    process = subprocess.Popen(
+                        command,
+                        cwd=job_dir,
+                        env=child_env,
+                        # Own session: the job outlives the API process that started it.
+                        start_new_session=True,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
 
                 handle = RunHandle(
                     job_id=spec.job_id,
