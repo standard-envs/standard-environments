@@ -240,7 +240,7 @@ async function runTablePlans(args: object, context: object): Promise<string[]> {
 }
 
 /** A run table shaped as production's was on 2026-12-09 at a tenth of its size: half the runs in one big benchmark, as RandomBench held
- *  7,693 of 19,490, five in a small dataset; `u1` submitted most, `u2` some and `u3` five, each with the `user:` key the API writes. */
+ *  7,693 of 19,490, five in a small dataset and five running; `u1` submitted most, `u2` some and `u3` five, each with the `user:` key. */
 const PLANNED_RUNS = 2000, BIG = 'fedcba00-0000-4000-8000-000000000010', SMALL = 'fedcba00-0000-4000-8000-000000000011';
 /** The planned replica's database, its runs as stored (newest last) and each key's stored count, as the handler reads them. */
 function plannedReplica() {
@@ -257,7 +257,8 @@ function plannedReplica() {
     const submitter = big ? (n % 400 === 0 ? 'u3' : n % 50 === 0 ? 'u2' : 'u1') : n % 5 === 0 ? 'u2' : 'u1';
     const scope = big ? [`cb:${BIG}`] : [`dataset:${small ? SMALL : `fedcba00-0000-4000-8000-0000000001${String(n % 60).padStart(2, '0')}`}`];
     const keys = [...scope, `user:${submitter}`, `family:acme/task${n % 300}`, `agent:agent${n % 8}`, 'audience:public'];
-    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', ?, ?, 'succeeded', 3, 0, NULL, NULL, 0, 0, 0, 0)`).run(job(n), submitter, 1000 + n);
+    const running = n % 400 === 200;
+    db.prepare(`INSERT INTO "runList" VALUES (?, '{}', ?, ?, ?, ?, 0, NULL, NULL, 0, 0, 0, 0)`).run(job(n), submitter, 1000 + n, running ? 'running' : 'succeeded', running ? 2 : 3);
     for (const key of keys) db.prepare('INSERT INTO "runListKeys" VALUES (?, ?)').run(job(n), key);
     runs.push({id: job(n), submitter, keys});
   }
@@ -320,6 +321,8 @@ test('runs.list visits run rows in proportion to its window, or to the fewest ru
     [{scope, submittedBy: 'u2'}, reader('u2'), planned.counts.keys['user:u2']],
     [{scope, submittedBy: 'u3'}, reader('u3'), planned.counts.keys['user:u3']],
     [{scope: {datasetId: SMALL}}, reader('u1'), planned.counts.keys[`dataset:${SMALL}`]],
+    // No count or index sizes a status filter, so the planner chooses, since reading in window order could visit every run.
+    [{scope, statuses: ['running']}, reader('u1'), planned.counts.keys[`cb:${BIG}`]],
   ] as const) {
     const {ids, visited} = await plannedList(args, context);
     assert.ok(ids.length > 0 && visited > 0, `${JSON.stringify(args)} read no run`);

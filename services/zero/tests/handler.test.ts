@@ -824,12 +824,18 @@ test('a runs list starts from the key its stored counts make cheapest, counted o
     return {runs: 20000, keys: {[`cb:open:${benchmarkId}`]: 9000, 'user:someone': 3}};
   };
   const scope = {customBenchmarkId: benchmarkId};
-  const {asts: [mine, all, plain]} = await runsAsts([{name: 'runs.list', args: {scope, submittedBy: 'someone'}}, {name: 'runs.list', args: {scope}},
-    {name: 'runs.list', args: {}}], KEYS, {...access(), counts});
+  const unsized = [{statuses: ['failed']}, {gradedOnly: true}, {scope: {...scope, taskId: benchmarkId}}, {since: 1, sort: 'status'}];
+  const {asts: [mine, all, recent, plain, ...filtered]} = await runsAsts([{name: 'runs.list', args: {scope, submittedBy: 'someone'}},
+    {name: 'runs.list', args: {scope}}, {name: 'runs.list', args: {scope, since: 1}}, {name: 'runs.list', args: {}},
+    ...unsized.map(args => ({name: 'runs.list', args: {scope, ...args}}))], KEYS, {...access(), counts});
   assert.deepEqual(asked, [[`cb:open:${benchmarkId}`, 'user:someone']]);
   assert.deepEqual(keyJoinsOf(mine), [[`cb:open:${benchmarkId}`, false], ['user:someone', true], [KEYS, false]]);
   assert.deepEqual(keyJoinsOf(all), [[`cb:open:${benchmarkId}`, false], [KEYS, false]], 'the runs, read newest first, start the whole benchmark');
+  assert.deepEqual(keyJoinsOf(recent), keyJoinsOf(all), 'a `since` bound on the submitted order the window reads changes nothing');
   assert.deepEqual(keyJoinsOf(plain), [[KEYS, undefined]], 'a list naming no key of its own leaves the planner to choose');
+  for (const [n, ast] of filtered.entries()) {
+    assert.deepEqual(keyJoinsOf(ast), [[`cb:open:${benchmarkId}`, undefined], [KEYS, undefined]], `${JSON.stringify(unsized[n])} is no count's to size`);
+  }
 });
 
 /** A count read that fails or finds no estimate costs the list nothing but the choice: the query is the one sent before counts were read. */

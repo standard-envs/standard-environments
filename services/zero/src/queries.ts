@@ -369,7 +369,7 @@ function withRunOutcomes(rows: RunRows, ctx: SyncContext) {
 }
 /** The run key of a dataset's runs. */
 const datasetKey = (id: string) => `dataset:${id}`;
-/** The keys that put a custom benchmark's runs in front of a viewer holding *keys*, as `benchmarkRuns` describes. */
+/** The keys, any one of which puts a run in a custom benchmark's scope for a viewer holding *keys*, as `benchmarkRuns` describes. */
 function benchmarkKeys(id: string, keys: readonly string[]): string[] {
   if (keys.some(key => key === `bench:${id}` || key === `bench_owner:${id}` || key === 'audience:evidence')) return [`cb:${id}`];
   return [`cb:open:${id}`, ...memberKeys(keys).map(key => `cb:${key}:${id}`)];
@@ -383,6 +383,7 @@ function benchmarkRuns(rows: RunRows, id: string, ctx: SyncContext, join?: KeyJo
   const keys = benchmarkKeys(id, ctx.keys);
   return keys.length === 1 ? keyed(rows, keys[0], join) : rows.whereExists('keys', held => held.where('key', 'IN', keys), join);
 }
+// Review finding (one *join* would flip both a dataset's and a benchmark's check) does not hold: `runScope` refuses the two together.
 /** The rows within a scope; a scope narrows the runs the viewer already reads and widens nothing. */
 function scopedRuns(rows: RunRows, scope: z.output<typeof runScope>, ctx: SyncContext, join?: KeyJoin): RunRows {
   let scoped = rows;
@@ -399,7 +400,7 @@ function pagedRuns(rows: RunRows, {sort, order, start}: z.output<typeof runListA
   const page = sorted.orderBy('jobId', 'desc').limit(RUN_WINDOW);
   return start ? page.start(start) : page;
 }
-/** The single keys a runs list checks, any of which could start its read: its scope's (none when a column or several keys hold the scope),
+/** The keys a runs list checks one at a time (not in an `IN` list), any of which could start its read: its scope's (none when a column or several keys hold the scope),
  *  its submitter's `user:` key, which the API writes exactly when a run's `submitted_by` names them, and its agent's. */
 export function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncContext): {scope?: string; user?: string; agent?: string} {
   const {datasetId, customBenchmarkId} = args.scope;
@@ -407,8 +408,8 @@ export function runDriverKeys(args: z.output<typeof runListArgs>, ctx: SyncConte
   return {scope: datasetId ? datasetKey(datasetId) : benchmark.length === 1 ? benchmark[0] : undefined,
     user: args.submittedBy && `user:${args.submittedBy}`, agent: args.agent && `agent:${args.agent}`};
 }
-/** How each key check of a runs list joins: the key holding fewest runs starts the read when it holds fewer than the runs read in window order
- *  (a window over the share of runs every key holds), and the rest follow; with no counts (a client, a failed read) the planner picks. */
+/** How each key check of a runs list joins: the key holding fewest runs starts the read when it holds fewer runs than reading in window order would
+ *  visit (`RUN_WINDOW` over the share of runs every key holds), every other check gets `flip: false`, and with no counts the planner picks. */
 function keyJoins(keys: string[], counts: RunCounts | undefined): (key?: string) => KeyJoin {
   if (!counts || counts.runs <= 0 || keys.length === 0) return () => undefined;
   const held = keys.map(key => counts.keys[key] ?? 0);
@@ -604,7 +605,9 @@ export const queries = defineQueries({
     // A window of the runs list in REST's order; a client with no keys keeps what the server synced.
     list: defineQuery(runListArgs, ({args, ctx}) => {
       const driving = runDriverKeys(args, ctx);
-      const join = keyJoins(Object.values(driving).filter(key => key !== undefined), ctx.runCounts);
+      // Counts size only key filters, so a filter on status, graded, task, or `since` under a status or reward sort leaves the planner to choose.
+      const sized = !args.statuses && !args.gradedOnly && !args.scope.taskId && (args.since === undefined || args.sort === 'submittedAt');
+      const join = keyJoins(Object.values(driving).filter(key => key !== undefined), sized ? ctx.runCounts : undefined);
       let rows = scopedRuns(zql.runList, args.scope, ctx, join(driving.scope));
       if (args.statuses) rows = rows.where('status', 'IN', args.statuses);
       if (args.since !== undefined) rows = rows.where('submittedAt', '>=', args.since);

@@ -19,8 +19,10 @@ export function permissionsReader(sql: postgres.Sql): PermissionsReader {
   };
 }
 
-/** Count each key's runs through the key index (`ix_run_list_keys_key`), beside the run table's size as Postgres last estimated it;
- *  no counts before that first estimate, so the planner picks. */
+// Review finding (counts share the permission reads' connections) left as is: each count is one range of `ix_run_list_keys_key`,
+// and no measured incident shows the shared pool running short.
+/** Count each key's runs through the key index (`ix_run_list_keys_key`) and read the run table's size as Postgres last estimated it;
+ *  until Postgres has made that estimate the reader returns no counts, so the planner picks. */
 export function runCountReader(sql: postgres.Sql): RunCountReader {
   return async (/** Count the stored runs each key holds. */ keys) => {
     const [row] = await sql<{runs: string | null; keys: Record<string, number>}[]>`SELECT

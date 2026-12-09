@@ -34,6 +34,8 @@ async function heldAccess(access: Access, userId: string): Promise<ViewerAccess 
   }
 }
 
+// Review finding (the count read races no deadline) left as is: the count adds no timer of its own, and the reader's `statement_timeout`
+// (`readerClient`, `HELD_DEADLINE_MS`) ends a count that runs past it, after which the planner chooses.
 /** The stored counts of every key this request's run lists could start from, read once, or none when no list names one or the read fails,
  *  which leaves the planner to choose with no retry; the log names the error and its database code, no key. */
 async function runCounts(access: Access, asked: {name: string; args: unknown[]}[], ctx: SyncContext): Promise<RunCounts | undefined> {

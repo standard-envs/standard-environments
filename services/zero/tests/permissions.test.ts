@@ -40,10 +40,13 @@ test('the reader returns the stored list, role and email, and empty ones for an 
 test('the run count reader binds the keys as one list, and gives no counts until Postgres has estimated the run table', /** Answer
  *  with each estimate Postgres can hold, recording what the read binds. */ async () => {
   for (const [estimate, expected] of [['19490', {runs: 19490, keys: {'cb:a': 7693}}], ['-1', undefined], [null, undefined]] as const) {
-    const bound: unknown[][] = [];
-    const sql = (/** A template records its values; `sql(list)` returns the list it would bind. */ (strings: TemplateStringsArray | string[], ...values: unknown[]) =>
-      'raw' in strings ? (bound.push(values), Promise.resolve([{runs: estimate, keys: {'cb:a': 7693}}])) : {listed: strings}) as unknown as postgres.Sql;
+    const bound: unknown[][] = [], queries: string[] = [];
+    const sql = (/** A template records its text and values; `sql(list)` returns the list it would bind. */ (strings: TemplateStringsArray | string[], ...values: unknown[]) =>
+      'raw' in strings ? (queries.push(strings.join('?').replace(/\s+/g, ' ')), bound.push(values), Promise.resolve([{runs: estimate, keys: {'cb:a': 7693}}]))
+        : {listed: strings}) as unknown as postgres.Sql;
     assert.deepEqual(await runCountReader(sql)(['cb:a', 'user:b']), expected, `estimate ${estimate}`);
     assert.deepEqual(bound, [[{listed: ['cb:a', 'user:b']}]]);
+    assert.deepEqual(queries, ["SELECT (SELECT reltuples::bigint FROM pg_class WHERE oid = 'public.run_list_rows'::regclass) AS runs, (SELECT coalesce(json_object_agg(key, held), '{}') "
+      + 'FROM (SELECT key, count(*) AS held FROM public.run_list_keys WHERE key IN ? GROUP BY key) AS counted) AS keys']);
   }
 });
