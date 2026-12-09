@@ -53,13 +53,19 @@
     {"id": "settings-billing-organizations-rules-noaccount", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "An invitation to an email with no account, unless the platform owner sends it.", "styles": {}}], "children": []},
     {"id": "settings-billing-organizations-rules-owner", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Removing, demoting or leaving as the last owner who can still sign in. Make someone else an owner first. An only member may leave, but not become a plain member; if the others can no longer sign in, remove them first.", "styles": {}}], "children": []},
     {"id": "settings-billing-organizations-rules-key", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Any of these changes from an API key. They need a signed-in browser session.", "styles": {}}], "children": []},
-    {"id": "settings-billing-organizations-rules-outside", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "An organization you do not belong to answers as if it did not exist.", "styles": {}}], "children": []}
+    {"id": "settings-billing-organizations-rules-outside", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "An organization you do not belong to answers as if it did not exist.", "styles": {}}], "children": []},
+    {"id": "settings-charges", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Charges", "styles": {}}], "children": []},
+    {"id": "settings-charges-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Open Settings → Charges to see what your account is charged. My charges includes your runs across organizations. If you own a shared organization, choose it under Scope to see its charges by person. Members see their own charges only. If you lose ownership, the organization scope goes away.", "styles": {}}], "children": []},
+    {"id": "settings-charges-month", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Pick Month to see the total charged, run count and running count, and the same figures by kind of work. An organization scope also lists the people charged. The newest month with recorded runs opens first.", "styles": {}}], "children": []},
+    {"id": "settings-charges-runs", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Runs lists each run by identifier, launch date, kind of work, status and charge, newest first. Organization runs also show the person. Choose a Kind of work or, in an organization, a Person to filter the runs. Use Newer and Older to move between pages of 50 runs.", "styles": {}}], "children": []},
+    {"id": "settings-charges-states", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "A Running run shows the charges for its finished attempts so far. Charged includes runs charged zero cents, and Not charged identifies a run with no charge. Retries are included in their run. The list includes launches from December 8, 2026 onward. Amounts update as the run records change.", "styles": {}}], "children": []}
   ],
   "targets": [
     {"key": "settings-organizations", "block_id": null},
     {"key": "settings-organizations-create", "block_id": "settings-billing-organizations-create"},
     {"key": "settings-organizations-invitations", "block_id": "settings-billing-organizations-invitations"},
-    {"key": "settings-organizations-members", "block_id": "settings-billing-organizations-members"}
+    {"key": "settings-organizations-members", "block_id": "settings-billing-organizations-members"},
+    {"key": "settings-charges", "block_id": "settings-charges"}
   ],
-  "source_refs": ["okf/architectures/organizations.md"]
+  "source_refs": ["okf/architectures/organizations.md", "okf/architectures/compute-usage-metering.md"]
 }

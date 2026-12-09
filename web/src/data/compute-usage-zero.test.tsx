@@ -169,7 +169,7 @@ it("waits, with no GET, for a month whose first view is still owed, then shows a
   expect(hook.result.current.month.isLoading).toBe(true);
   replica.pendingMonths = [];
   hook.rerender();
-  expect(hook.result.current.month.data).toMatchObject({ month: "2026-12", totals: { attempts: 0 }, close: null });
+  expect(hook.result.current.month.data).toMatchObject({ month: "2026-12", totals: { attempts: 0, chargedCents: 0 }, close: null });
   expect(hook.result.current.users.data).toEqual([]);
   for (const read of reads) expect(read).not.toHaveBeenCalled();
 });

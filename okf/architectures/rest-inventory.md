@@ -56,7 +56,7 @@ STA-473 (2026-12-05) adds seven operations tagged `mcp-catalog`; since STA-475 (
 
 STA-65 (2026-12-07) adds eight operations tagged `organizations`: two reads and six `write`. Since STA-65-F (2026-12-07) `web/src/data/organizations-client.ts` calls all eight for Settings › Organizations, so the two reads (`GET /organizations` and `GET /organizations/{organization_id}/members`) are `page-read` and the six writes stay `write` with that file listed. The page reads Zero first and sends those two reads only when no replica answers (an identity without an email, or Zero unavailable) or a write outlives its one 10 s shot. [Billing organizations](organizations.md) STA-65 also adds `GET /admin/compute-usage/months/{month}/organizations`, tagged `admin`, which is `page-read`. [Compute usage](compute-usage-metering.md)
 
-STA-65 (2026-12-08) adds three reads tagged `charges`. `GET /charges` and `GET /charges/runs` are `api-read`. `GET /organizations/{organization_id}/charges` is listed as `page-read` with `web/src/data/organizations-client.ts`, because a path template there matches it. No page calls any of the three yet. [Compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65)
+STA-65 (2026-12-08) adds three reads tagged `charges`. STA-701 calls all three from `web/src/data/charges-client.ts` for Settings → Charges, so they are `page-read`. Zero answers first; REST answers when a replica cannot. The scan also lists `web/src/data/organizations-client.ts` on the organization charges read because its path template matches it. [Compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65)
 
 ## Drift
 

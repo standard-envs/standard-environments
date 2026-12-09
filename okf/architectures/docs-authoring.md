@@ -161,12 +161,7 @@ running) and a cancel stops it even before it starts, that a refused start shows
 a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
-`publication_run_finished`. Its Compute usage "The three amounts" paragraph (`settings-admin-compute-usage-amounts-p`,
-2026-12-01, STA-66 PR 1 & PR 2) states that estimates fix a per-second rate at launch (since 2026-12-04, GCP's public Cloud Billing Catalog list
-price for every part the list prices, and the bill-export price for a SKU the list lacks), write at close,
-bill every positive Compute Engine runtime for at least 60 seconds (never-started stays $0.00), and bill Cloud Run by
-exact seconds, and that bill lines imported under the 2026-12-04 cost-class rules or later leave the review runners'
-Batch VMs (platform cost) out of allocated shares, while earlier lines keep the class they were imported with.
+`publication_run_finished`. Its Compute usage amounts paragraph (`settings-admin-compute-usage-amounts-p`) describes the displayed cost and actual charge fields and missing values. STA-701 removes the pricing derivation from the guide. The Organizations guide’s Charges section describes My charges, the shared owner scope, month, person and feature filters, 50-run pages, and the three run states.
 `test_docs_seed_guides.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of

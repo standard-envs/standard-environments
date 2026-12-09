@@ -75,7 +75,7 @@ export interface StoredMarkup {
 const MICROS_PER_CENT = 10_000;
 
 const NO_TOTALS: StoredTotals = {
-  attempts: 0, estimate_cents: 0, billed_cents: 0, allocated_cents: 0, running: 0, unpriced: 0,
+  attempts: 0, charged_cents: 0, estimate_cents: 0, billed_cents: 0, allocated_cents: 0, running: 0, unpriced: 0,
   pending_export: 0, unmatched: 0, gpu_billed_cents: 0, gpu_allocated_cents: 0,
 };
 

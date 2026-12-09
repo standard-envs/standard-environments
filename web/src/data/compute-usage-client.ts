@@ -28,6 +28,7 @@ const markupWireSchema = z.object({
 });
 
 const totalsWireShape = {
+  charged_cents: z.number().int().optional(),
   attempts: z.number().int(),
   estimate_cents: z.number().int(),
   billed_cents: z.number().int(),
@@ -146,6 +147,7 @@ const attemptWireSchema = z.object({
   payer: z.string().nullable(),
   payer_rule_version: z.string().nullable(),
   approximations: z.array(z.string()),
+  charge_cents: z.number().int().nullable().optional(),
   estimate: numberWireSchema,
   billed: numberWireSchema,
   allocated: numberWireSchema,
@@ -197,6 +199,8 @@ export interface Markup {
 
 /** A group's three numbers, each beside its price at the markup, and what is missing. */
 export interface UsageTotals {
+  /** Absent in stored books before version 4. */
+  readonly chargedCents?: number;
   readonly attempts: number;
   readonly estimate: UsageNumber;
   readonly billed: UsageNumber;
@@ -300,6 +304,8 @@ export interface CloudRunDay {
 }
 
 export interface UsageAttempt {
+  /** Null for no charge, absent in a pre-v4 stored attempt. */
+  readonly chargeCents?: number | null;
   readonly attemptId: string;
   readonly attemptKey: string;
   readonly feature: string;
@@ -382,6 +388,7 @@ function summed(cents: number, atMarkup: number | null): UsageNumber {
 /** A wire totals row as the page reads it. */
 function totals(wire: z.infer<typeof totalsWireSchema>): UsageTotals {
   return {
+    chargedCents: wire.charged_cents,
     attempts: wire.attempts,
     estimate: summed(wire.estimate_cents, wire.estimate_at_markup_cents),
     billed: summed(wire.billed_cents, wire.billed_at_markup_cents),
@@ -571,6 +578,7 @@ export function usageAttempts(wire: AttemptsWire): UsageAttempts {
     total: wire.total,
     attempts: wire.attempts.map((row) => ({
       attemptId: row.attempt_id,
+      chargeCents: row.charge_cents,
       attemptKey: row.attempt_key,
       feature: row.feature,
       lane: row.lane,

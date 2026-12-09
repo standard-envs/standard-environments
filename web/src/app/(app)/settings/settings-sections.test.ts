@@ -70,3 +70,10 @@ it("links the Plugins tiles, or one plugin's own settings page", () => {
   expect(pluginSettingsHref()).toBe("/settings?section=plugins");
   expect(pluginSettingsHref("alert-triage")).toBe("/settings?section=plugins&plugin=alert-triage");
 });
+
+it("makes Charges accessible from Settings to read-only accounts", () => {
+  expect(settingsSectionFrom("charges")).toBe("charges");
+  const section = SETTINGS_SECTIONS.find((each) => String(each.id) === "charges");
+  expect(section).toBeDefined();
+  expect(sectionVisibleTo(section!.audience, { isAdmin: false, isOwner: false, canWrite: false })).toBe(true);
+});

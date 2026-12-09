@@ -498,5 +498,4 @@ and benchmarks and see each other's runs
 Settings → Compute usage groups attempts by the organization stored on them, for the platform owner only
 ([compute usage](compute-usage-metering.md)). An organization's owners can read what it is charged
 through the API and Zero, and plain members cannot
-([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). Also still to come: a page
-that shows charges, and per-user invoice line items.
+([charges](compute-usage-metering.md#what-accounts-are-charged-sta-65)). Settings → Charges shows each account its own charges across organizations, plus a shared organization scope for each of its current owners. The organization scope shows people and allows filtering their runs; on loss of ownership it returns to My charges. Per-user invoice line items are still to come.

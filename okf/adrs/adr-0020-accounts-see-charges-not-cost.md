@@ -29,8 +29,7 @@ depends_on:
 
 ## Status
 
-Accepted. It is built in two PRs (STA-65). The first is in the code: the tables, the API and
-live sync. The second adds the page.
+Accepted. PR #3771 implements the tables, API and live sync. STA-701 adds Settings → Charges and the actual charge column on the owner’s Compute usage page.
 
 ## Date
 

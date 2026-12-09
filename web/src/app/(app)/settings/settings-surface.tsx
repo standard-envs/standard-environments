@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
 import { ComputeUsage } from "./compute-usage";
+import { Charges } from "./charges";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
@@ -59,6 +60,7 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   ),
   repositories: () => <Repositories />,
   organizations: () => <Organizations />,
+  charges: () => <Charges />,
   "task-orgs": () => <TaskOrgs />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,

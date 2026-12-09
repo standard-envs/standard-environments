@@ -58,6 +58,7 @@ export const DOCS_TARGETS = [
   { key: "settings-organizations-create", label: "Settings: Create an organization", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
   { key: "settings-organizations-invitations", label: "Settings: Invitations to you", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
   { key: "settings-organizations-members", label: "Settings: Organization members", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
+  { key: "settings-charges", label: "Settings: Charges", href: "/settings?section=charges", hostPaths: ["/settings"], slug: "settings-billing-organizations", audience: "all" },
   { key: "settings-task-orgs", label: "Settings: Task orgs", href: "/settings?section=task-orgs", hostPaths: ["/settings"], slug: "settings-organizations", audience: "write" },
   { key: "settings-task-orgs-create", label: "Settings: Create an org", href: "/settings?section=task-orgs", hostPaths: ["/settings"], slug: "settings-organizations", audience: "write" },
   { key: "settings-task-orgs-members", label: "Settings: Task org members", href: "/settings?section=task-orgs", hostPaths: ["/settings"], slug: "settings-organizations", audience: "write" },
