@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-623-docs-seed-guides"
+  at: "2026-12-08T10:53:05.084986Z"
+  kind: reread
+  status: pass
+  method: "Read the import, update and media paragraphs against docs_seed.py and the new guide tests. The rest of the note was not reread."
+  details: "Replaced the deleted test_docs_seed.py with test_docs_seed_guides.py for import, update and publish, and named test_docs_seed_content.py for the guide-file checks. Those tests do not serve media routes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-623-docs-seed-guides"
+  at: "2026-12-09T03:09:07.832458Z"
+  kind: reread
+  status: pass
+  method: "Read the import, update, publish and media paragraphs against docs_seed.py, docs_pages.py and test_docs_seed_guides.py. The rest of the note was not reread."
+  details: "The guide tests now run the real import and update over rows a fake session stores, so the sentence saying what they cover was corrected. The rules those paragraphs state match the code."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-623-docs-seed-guides"
+  at: "2026-12-09T03:09:50.790517Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the mocked page tests against docs_unit_support.py. The rest of the note was not reread."
+  details: "DocsSession gained get_one, which reads a stored row by its key like get. The paragraph still describes the session, so its text did not change."

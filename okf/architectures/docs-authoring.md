@@ -19,6 +19,7 @@ covers:
   - "services/api/src/ge_api/docs_seed/media/*"
   - "services/api/src/ge_api/services/docs_seed.py"
   - "services/api/tests/test_docs_seed_content.py"
+  - "services/api/tests/test_docs_seed_guides.py"
 ---
 
 # Documentation authoring
@@ -160,7 +161,7 @@ price for every part the list prices, and the bill-export price for a SKU the li
 bill every positive Compute Engine runtime for at least 60 seconds (never-started stays $0.00), and bill Cloud Run by
 exact seconds, and that bill lines imported under the 2026-12-04 cost-class rules or later leave the review runners'
 Batch VMs (platform cost) out of allocated shares, while earlier lines keep the class they were imported with.
-`test_docs_seed.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
+`test_docs_seed_guides.py` holds the import and update tests. `test_docs_seed_content.py` holds the checks of what
 the guides say and runs without the database. It checks the Round row, that the roles table has one row for each
 `Role`, every row of the readers table and the words of its rule (the audience rows widest first, the reverse of
 the order `AUDIENCES` lists them in, and the admin row naming each role in `ADMIN_ROLES`), that the Run on row names
@@ -326,11 +327,9 @@ A guide's image or video block may name a file checked in as `docs_seed/media/<s
 Import and update store that file in the CAS and record its `DocImage` row before validating, so
 the guide validates on any installation; media with neither a row nor a checked-in file is
 refused with its digest. The Benchmarks guide's Start a campaign section carries the How It Starts
-video this way, right after its first paragraph. `test_docs_seed.py` publishes the guides and
-fetches every checked-in media file, each video from the video route and each image from the
-image route, so an edit to any of them runs a test that serves it. It expects the content type
-Python's built-in MIME table gives the file's suffix, not the importer's `SEED_MEDIA_TYPES`, so a
-mislabeled type fails.
+video this way, right after its first paragraph. `test_docs_seed_guides.py` imports, updates and
+publishes stand-in guides over rows a fake session stores, and `test_docs_seed_content.py` checks the
+checked-in guide files. Neither test fetches a media file from the image or video route.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that
 guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is

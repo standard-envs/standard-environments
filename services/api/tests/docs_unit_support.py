@@ -97,6 +97,12 @@ class DocsSession(Session):
         rows = (row for row in self.stored if type(row) is model)
         return next((row for row in rows if identity(row) == (key,)), None)
 
+    async def get_one(self, model: type, key: object) -> Any:
+        """The stored row of *model* under *key*, which must be there."""
+        found = await self.get(model, key)
+        assert found is not None
+        return found
+
     def add(self, row: Any) -> None:
         """Keep a row the code made, unread until it is flushed."""
         self.events.append(f"add:{type(row).__name__}")
