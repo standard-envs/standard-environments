@@ -626,9 +626,9 @@ def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
     assert (ROOT / "infra/litellm/gcp/tests").is_dir()
 
 
-def test_tested_terraform_roots_lock_all_four_platforms() -> None:
+def test_tested_terraform_roots_lock_at_least_four_h1_hashes() -> None:
     """Every provider in every tested root's lockfile holds at least four h1
-    platform hashes so readonly init and terraform test pass on macOS and Linux."""
+    hashes (a count check only; h1 entries carry no platform labels)."""
     roots = terraform_roots.tested(ROOT)
     assert roots
     for root in roots:

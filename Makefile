@@ -49,6 +49,9 @@ contracts-okf:
 # Review (pre-push), shown invalid: "--no-project drops requires-python, so tomllib may be
 # missing". `uv run --no-project` still picks the tree's .python-version, 3.13 in every tree
 # since 0a46d5360a (2026-08-18).
+# Review (#3803), shown invalid: "add a custom gate/message when a lockfile lacks the host
+# hash". Code rule 14 forbids unrequested gates; failing on a missing hash is intentional so
+# locks are never rewritten, and pre-push-reviews.md documents `terraform providers lock`.
 contracts-terraform:
 	test -f infra/terraform-roots.toml || exit 0; \
 	uv run --no-project --quiet python scripts/terraform_roots.py check --repo . || exit 1; \
