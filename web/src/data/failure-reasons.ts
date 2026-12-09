@@ -1,5 +1,5 @@
 /**
- * What a failed run's reason means, in one registry: the runs page and a run
+ * What a failed run's reason means, in one registry: the benchmark Runs list and a run
  * group's failure trace read the same sentence for the same code.
  */
 

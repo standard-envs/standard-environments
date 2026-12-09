@@ -481,7 +481,7 @@ describe("TaskRunsSection", () => {
 
     expect(await screen.findByText("No visible runs")).toBeInTheDocument();
     expect(screen.getByText(/everyone’s runs for a public task/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Browse all runs/ })).toHaveAttribute("href", "/runs");
+    expect(screen.queryByRole("link", { name: /Browse all runs/ })).not.toBeInTheDocument();
   });
 
   it("reloads the run history when the reader tries again after a failed load", async () => {

@@ -1442,11 +1442,16 @@ it.each(["938920ac-ccea-4887-b7f7-d8e53cd0d2f3", null])("links a slot's regrade 
   renderTable(undefined, GROUP_ID);
 
   await screen.findByText("execution lineage");
+  if (jobTask === null) {
+    await waitFor(() => expect(screen.getAllByText(`job ${regrade}`)).toHaveLength(2));
+    expect(screen.queryByRole("link", { name: /job 7990fc52/ })).not.toBeInTheDocument();
+    return;
+  }
   await waitFor(() =>
     expect(screen.getAllByRole("link", { name: "job 7990fc52" })).toHaveLength(2),
   );
   for (const link of screen.getAllByRole("link", { name: "job 7990fc52" })) {
-    expect(link).toHaveAttribute("href", jobTask === null ? `/runs?q=${regrade}` : `/tasks/${jobTask}?job=${regrade}`);
+    expect(link).toHaveAttribute("href", `/tasks/${jobTask}?job=${regrade}`);
   }
 });
 

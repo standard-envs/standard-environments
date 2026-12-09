@@ -84,8 +84,11 @@ it("keeps the retry action beside a finished replacement", async () => {
   // again once a replacement finishes; the history chip must not hide that.
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      Response.json({
+    vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/jobs/") ? Response.json({
+        job_id: REPLACEMENT, task_id: TRIAL_DETAIL.task_id,
+        submitted_at: "2026-08-27T10:00:00Z", kind: "grading-retry", status: "failed",
+      }) : Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,

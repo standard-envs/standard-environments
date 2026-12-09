@@ -848,7 +848,7 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   for (const target of DOCS_TARGETS) {
     expect(seededSlugs.has(target.slug)).toBe(true);
   }
-  expect(docsRouteTarget("/runs")?.slug).toBe("runs");
+  expect(docsRouteTarget("/runs")).toBeUndefined();
   expect(docsRouteTarget("/campaigns")?.slug).toBe("campaigns");
   expect(docsRouteTarget("/review")?.slug).toBe("review");
   for (const guide of seed) {
@@ -957,7 +957,7 @@ it("registers the trial page, the custom benchmark tabs and each Analyze section
   };
   for (const [key, slug] of Object.entries(slugs)) expect(DOCS_TARGETS.find(/** Match the registered key. */ (row) => row.key === key)?.slug, key).toBe(slug);
   expect(docsTargetHostsPath("trial-grades", "/trials/t1")).toBe(true);
-  expect(docsTargetHostsPath("trial-grades", "/runs")).toBe(false);
+  expect(docsTargetHostsPath("trial-grades", "/tasks")).toBe(false);
   expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom/b1")).toBe(true);
   expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/custom")).toBe(false);
   expect(docsTargetHostsPath("custom-benchmark-tabs", "/benchmarks/b1")).toBe(false);
@@ -972,7 +972,7 @@ function RevealTarget({ target }: { target: DocsTargetKey }) {
 }
 
 for (const [key, fallback, detail, anchor, notice] of [
-  ["trial-grades", "/runs", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
+  ["trial-grades", "/tasks", "/trials/t1", "Grades pane", "Open a trial from a run to see this section."],
   ["custom-benchmark-tabs", "/tasks", "/benchmarks/custom/b1", "Benchmark tabs", "Open one of your benchmarks under Evaluations to see its tabs."],
 ] as const) {
   it(`keeps the ${key} reveal pending through its fallback route until the page mounts the anchor`, /** A target whose fallback is not a host route must survive arriving at the fallback. */ async () => {

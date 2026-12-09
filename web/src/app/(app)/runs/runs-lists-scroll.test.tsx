@@ -75,7 +75,7 @@ beforeEach(() => {
 });
 
 /** Diagnostic table rows belong to their run, and controls stay outside the scrolling archive. */
-it.each([undefined, { dataset: "example/bench-1" }])("shows four complete archived runs for scope %j and retains the fifth", (scope) => {
+it.each([{ grouped: false }, { dataset: "example/bench-1" }])("shows four complete archived runs for scope %j and retains the fifth", (scope) => {
   const items = Array.from({ length: 50 }, (_, index) => run(index + 1, {
     lastError: index === 0 || index === 3 ? `diagnostic ${index + 1}` : null,
   }));
@@ -119,7 +119,7 @@ function answerWindowOfFifty(withNext = true, total = 500) {
 /** Each Next pushes a page start and each Previous gives one back, so the page asked for follows the stack. */
 it("asks for one page further per Next and one page back per Previous", () => {
   answerWindowOfFifty();
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   const previous = screen.getByRole("button", { name: "Previous page" });
   const next = screen.getByRole("button", { name: "Next page" });
   expect(screen.getByText("1–50")).toBeInTheDocument();
@@ -139,7 +139,7 @@ it("asks for one page further per Next and one page back per Previous", () => {
 /** A page that carries its next cursor has a next page; one without a cursor is a REST page, whose own total decides. */
 it.each([[true, 50, true], [false, 50, false], [false, 120, true]])("with a next cursor %s and total %d, Next is enabled: %s", (withNext, total, enabled) => {
   answerWindowOfFifty(withNext, total);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   const button = screen.getByRole("button", { name: "Next page" });
   if (enabled) expect(button).toBeEnabled();
   else expect(button).toBeDisabled();
@@ -149,7 +149,7 @@ it.each([[true, 50, true], [false, 50, false], [false, 120, true]])("with a next
 it("shows only the range of the rows on screen", () => {
   const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
   vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 500, next: NEXT_CURSOR }, error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   expect(screen.getByText("1–50")).toBeInTheDocument();
   expect(screen.queryByText(/ of 500/)).not.toBeInTheDocument();
 });
@@ -158,7 +158,7 @@ it("shows only the range of the rows on screen", () => {
 it("ignores Next while the window held is not the page asked for", () => {
   const items = Array.from({ length: 50 }, (_, index) => run(index + 1));
   vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page(items), total: 500, next: NEXT_CURSOR }, error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   const next = screen.getByRole("button", { name: "Next page" });
   fireEvent.click(next);
   expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: NEXT_CURSOR });
@@ -171,12 +171,12 @@ it("ignores Next while the window held is not the page asked for", () => {
 it("returns to the first page when a replica mounts after a page REST gave", () => {
   replica.mounted = false;
   answerWindowOfFifty(false, 120);
-  const view = render(<RunsTable devUserId="viewer" {...MINE} />);
+  const view = render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.getByText("51–100")).toBeInTheDocument();
   expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: null });
   replica.mounted = true;
-  view.rerender(<RunsTable devUserId="viewer" {...MINE} />);
+  view.rerender(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   expect(screen.getByText("1–50")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
   expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 0 }), { start: undefined });
@@ -187,7 +187,7 @@ it("returns to the first page when a replica mounts after a page REST gave", () 
 it("pages a REST fallback past its first page while a replica stays mounted", () => {
   replica.mounted = true;
   answerWindowOfFifty(false, 120);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.getByText("51–100")).toBeInTheDocument();
   expect(hooks.useRuns).toHaveBeenLastCalledWith("viewer", expect.objectContaining({ offset: 50 }), { start: null });
@@ -197,7 +197,7 @@ it("pages a REST fallback past its first page while a replica stays mounted", ()
 /** Runs can leave a page a cursor keeps live, so an empty later page still offers the way back. */
 it("keeps Previous on a later page that runs have left", () => {
   answerWindowOfFifty(true, 120);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   vi.mocked(hooks.useRuns).mockReturnValue({ data: { ...page([], 50), total: 50 }, error: null } as ReturnType<typeof hooks.useRuns>);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -210,7 +210,7 @@ it("keeps Previous on a later page that runs have left", () => {
 it("pages a search past its first page while a replica is mounted", () => {
   replica.mounted = true;
   answerWindowOfFifty(false, 120);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   fireEvent.change(screen.getByLabelText("Search"), { target: { value: "gpt" } });
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.getByText("51–100")).toBeInTheDocument();
@@ -227,7 +227,7 @@ it.each([
   ["a sort", () => fireEvent.click(screen.getByRole("button", { name: "Reward" }))],
 ])("returns to the first page and an empty stack on %s", (_name, narrow) => {
   answerWindowOfFifty();
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   fireEvent.click(screen.getByRole("button", { name: "Next page" }));
   expect(screen.getByText("101–150")).toBeInTheDocument();
@@ -244,7 +244,7 @@ it("reads a personal org in the Runs table and the activity list as the person",
   vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page([mine]), error: null } as ReturnType<typeof hooks.useActiveRuns>);
   nameDevContributor();
 
-  render(<><RunsTable devUserId="viewer" {...MINE} /><RunsActivity devUserId="viewer" /></>);
+  render(<><RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} /><RunsActivity devUserId="viewer" scope={{ grouped: false }} /></>);
 
   const link = screen.getByRole("link", { name: "Dev Contributor/q3-ledger-reconcile-1-fork" });
   expect(link).toHaveAttribute("title", "dev-contributor/q3-ledger-reconcile-1-fork");
@@ -263,7 +263,7 @@ it("keeps the raw org/name on hover for a person's run that links nowhere", () =
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([theirs]), error: null } as ReturnType<typeof hooks.useRuns>);
   nameDevContributor();
 
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
 
   const person = screen.getByText("Dev Contributor");
   expect(person.closest("a")).toBeNull();
@@ -276,7 +276,7 @@ it("names a multi-trial run's preference without linking it to one of its trials
     trialIds: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"] });
   const one = run(2, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([both, one]), error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   const [shared, own] = screen.getAllByText("Preferred 1 of 1 · Leading");
   expect(shared!.closest("a")).toBeNull();
   // A one-trial run opens its votes under the row instead of linking away.
@@ -287,12 +287,12 @@ it("names a multi-trial run's preference without linking it to one of its trials
 it("reads a reviewed run's preference when its grader wrote no reward", () => {
   const reviewed = run(1, { reward: null, humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([reviewed]), error: null } as ReturnType<typeof hooks.useRuns>);
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   expect(screen.getByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" })).toBeInTheDocument();
   expect(screen.queryByText("not graded")).toBeNull();
 });
 
-/** The Runs page and a benchmark's Runs tab open a reviewed run's votes under its row. */
+/** A benchmark's Runs tab opens a reviewed run's votes under its row. */
 it("opens a reviewed run's votes in a row under it without opening the run", async () => {
   const reviewed = run(1, { humanPreference: { role: "execution_integrity", reviewEnabled: true, preferred: 1, decided: 1, leading: true } });
   vi.mocked(hooks.useRuns).mockReturnValue({ data: page([reviewed]), error: null } as ReturnType<typeof hooks.useRuns>);
@@ -304,7 +304,7 @@ it("opens a reviewed run's votes in a row under it without opening the run", asy
     leaders: [{ ...picked, preferred_count: 1, decided_count: 1 }],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><RunsTable devUserId="viewer" {...MINE} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} /></QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Preferred 1 of 1 · Leading: show votes" }));
   const votes = await screen.findByRole("table", { name: "Votes" });
   expect(within(votes).getByText("Favorite")).toBeInTheDocument();
@@ -319,7 +319,7 @@ it("bounds benchmark cards, their tasks, and each task's active runs independent
     ...Array.from({ length: 4 }, (_, index) => run(index + 10, { dataset: `example/bench-${index + 2}`, status: "running" })),
   ];
   vi.mocked(hooks.useActiveRuns).mockReturnValue({ data: page(items), error: null } as ReturnType<typeof hooks.useActiveRuns>);
-  render(<RunsActivity devUserId="viewer" />);
+  render(<RunsActivity devUserId="viewer" scope={{ grouped: false }} />);
 
   const benchmarks = screen.getByRole("region", { name: "In-progress benchmarks" });
   const tasks = within(benchmarks).getByRole("region", { name: "example/bench-1 tasks" });
@@ -380,7 +380,7 @@ it("has an arrangement for every runs-table row of the mark table", () => {
 it.each(markCases("runs-table"))("sends $marks page_load with $state", async ({ state, marks }) => {
   visitFresh("/runs");
   MARK_STATES[state]!();
-  render(<RunsTable devUserId="viewer" {...MINE} />);
+  render(<RunsTable devUserId="viewer" {...MINE} scope={{ grouped: false }} />);
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
 });

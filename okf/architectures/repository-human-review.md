@@ -240,7 +240,7 @@ Unlinking a source leaves copied history intact.
 ## Opening a review
 
 A review opens from **Review task outputs** in a run's ⋯ menu (`RunDeleteMenu`), which
-the benchmark's Runs list and the Runs page both mount. Any finished run with a task
+the benchmark's Runs list mounts. Any finished run with a task
 offers it, whoever launched it; a pending or running run does not.
 `GET /runs/{job_id}/human-review` finds the run's group through
 `group_job_membership`: its `run_group_jobs` row, or for a slot replacement (which has
@@ -329,7 +329,7 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
 - The trial page adds a Human preference section listing those decisions, with Review
   task outputs opening the task's newest round as the run menu does. It takes the role
   from the page's trial detail read, so a missing or unreadable verdict hides none of it.
-- The reward cell on the Runs page, the benchmark's Runs list and the task page's Runs
+- The reward cell on the benchmark's Runs list and the task page's Runs
   and Graded runs tables reads "Preferred n of m", with "· Leading" on the winner so far,
   or "Awaiting review" before any decision, linked to that section. Once a decision is
   saved, the cell instead opens the run's votes in a row under it, read from the trial's
@@ -344,7 +344,7 @@ For an `execution_integrity` launch the web relabels what a user expects to be a
   runs configuration row that sums several runs adds up their votes and leads when one of them
   does, once every run of the configuration is loaded (a partly loaded one shows no sum); each
   run's votes open on its own row. A trial row whose run holds more than one trial keeps its number. The
-  task page names no grader dimension beside a preference. The Runs page's Reward sort
+  task page names no grader dimension beside a preference. The benchmark Runs list's Reward sort
   still orders by the grader's reward, and its header says so.
 - A launch that opted out of review, and a run no round can take that has no decision (it
   failed, was cancelled, was purged, or preparation ruled its output out; purged runs are

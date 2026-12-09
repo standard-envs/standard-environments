@@ -77,6 +77,7 @@ import { FourRowScroll, heightWithDetailRows } from "@/components/four-row-scrol
 import { LeaderboardUnrecordedNotice } from "@/components/leaderboard-unrecorded-notice";
 import { outcomeSummary, VoidTrialLinks } from "./trial-outcomes";
 import { RunGroupBuildLogs } from "./run-group-build-logs";
+import { taskJobHref } from "./run-link";
 
 /** The labelled columns after the select checkbox, which GroupRow's panel row spans with it. */
 const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner", "Environment", "Submitted"] as const;
@@ -84,12 +85,14 @@ const GROUP_COLUMNS = ["Status", "Tasks", "Target", "Rounds", "Progress", "Owner
 /** A trial count with its noun, e.g. "1 trial" or "2 trials". */
 const trialCount = (n: number): string => `${n} ${n === 1 ? "trial" : "trials"}`;
 
-/** A job's page under the task it ran (the slot's where none is sent); a job naming no
- * task (deleted, or hidden from this reader) is found by id on the Runs list. */
-function jobHref(jobId: string, jobTaskId: string | null | undefined, slotTaskId: string): string {
-  return jobTaskId === null
-    ? `/runs?q=${encodeURIComponent(jobId)}`
-    : `/tasks/${jobTaskId ?? slotTaskId}?job=${encodeURIComponent(jobId)}`;
+/** Link a job to its actual task, using the slot task only for older responses. */
+function GroupJobLink({ jobId, jobTaskId, slotTaskId }: {
+  jobId: string;
+  jobTaskId: string | null | undefined;
+  slotTaskId: string;
+}) {
+  const href = taskJobHref(jobId, jobTaskId === undefined ? slotTaskId : jobTaskId);
+  return href ? <RowLink href={href} className="hover:underline">job {jobId.slice(0, 8)}</RowLink> : <span>job {jobId}</span>;
 }
 
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
@@ -1109,12 +1112,7 @@ function GroupRow({
                       executions of {child.jobId.slice(0, 8)}
                     </RowLink>
                   ) : (
-                    <RowLink
-                      href={jobHref(child.currentJobId, child.currentJobTaskId, child.taskId)}
-                      className="hover:underline"
-                    >
-                      job {child.currentJobId.slice(0, 8)}
-                    </RowLink>
+                    <GroupJobLink jobId={child.currentJobId} jobTaskId={child.currentJobTaskId} slotTaskId={child.taskId} />
                   )}
                   <Chip tone={child.status === null ? "neutral" : stageTone(child.stage, CHILD_STATUS_TONE[child.status])}>
                     {child.stage ?? child.status ?? "—"}
@@ -1179,12 +1177,7 @@ function GroupRow({
                             </RowLink>{" "}
                             · target {execution.targetOrdinal + 1} · round {execution.sampleOrdinal + 1}
                           </span>
-                          <RowLink
-                            href={jobHref(execution.jobId, execution.jobTaskId, execution.taskId)}
-                            className="hover:underline"
-                          >
-                            job {execution.jobId.slice(0, 8)}
-                          </RowLink>
+                          <GroupJobLink jobId={execution.jobId} jobTaskId={execution.jobTaskId} slotTaskId={execution.taskId} />
                           {outcomeSummary(execution.jobOutcomes) === "" ? null : (
                             <Chip tone={execution.jobOutcomes.void > 0 ? "warn" : undefined}>
                               {outcomeSummary(execution.jobOutcomes)}

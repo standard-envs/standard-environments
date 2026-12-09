@@ -1,0 +1,113 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:31:00.620291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Runs page, site-wide/global Runs, /runs?q=, RunsSurface and initialSearch; no matches in these dependent notes; their full content was not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:31:00.620291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Runs page, site-wide/global Runs, /runs?q=, RunsSurface and initialSearch; no matches in these dependent notes; their full content was not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:31:00.620291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Runs page, site-wide/global Runs, /runs?q=, RunsSurface and initialSearch; no matches in these dependent notes; their full content was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:31:00.620291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Runs page, site-wide/global Runs, /runs?q=, RunsSurface and initialSearch; no matches in these dependent notes; their full content was not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:31:00.620291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Runs page, site-wide/global Runs, /runs?q=, RunsSurface and initialSearch; no matches in these dependent notes; their full content was not reread."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:31:00.620291Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Runs page, site-wide/global Runs, /runs?q=, RunsSurface and initialSearch; no matches in these dependent notes; their full content was not reread."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/repository-human-review.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/runbooks/repository-human-review.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:41.345875Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Runs-list passages against BenchmarkRuns, RunsLists, RunsActivity, RunsTable, RunGroupsTable, RunDeleteMenu, run-link and TrialGradingRetryControl, run hooks and client; only the affected passages were reread. 15 affected Vitest files and Next build passed before final docs-only wording and assertions."
+  details: "References now name benchmark or task runs; removed site-wide route/search, kept REST and Zero compatibility, documented actual replacement job task links."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:42.327949Z"
+  kind: reread
+  status: pass
+  method: "Read guide registry and fallback passages against DOCS_TARGETS, docs-context tests, docs_seed runs, quickstart, review and retry guides, docs_seed.py and in-app-docs skill; other passages not reread."
+  details: "Runs guide remains, no site-wide contextual target, trial reveals navigate to Evaluations; scoped guide directions."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/sta-700-remove-runs-page"
+  at: "2026-12-09T03:32:42.327949Z"
+  kind: reread
+  status: pass
+  method: "Read guide registry and fallback passages against DOCS_TARGETS, docs-context tests, docs_seed runs, quickstart, review and retry guides, docs_seed.py and in-app-docs skill; other passages not reread."
+  details: "Runs guide remains, no site-wide contextual target, trial reveals navigate to Evaluations; scoped guide directions."

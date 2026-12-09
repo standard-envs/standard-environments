@@ -456,11 +456,12 @@ it("keeps the self-hosted remediation to one header line", async () => {
 });
 
 const REPLACEMENT_JOB = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
+const REPLACEMENT_TASK = "c61c94ce-d236-4d78-a6a0-5c9d6ecb474c";
 
 function jobRow(jobId: string, status: string) {
   return {
     job_id: jobId,
-    task_id: null,
+    task_id: REPLACEMENT_TASK,
     submitted_at: "2026-09-15T16:00:00+00:00",
     kind: "grading-retry",
     status,
@@ -669,7 +670,7 @@ it("refreshes the trial when the first state seen after a retry is already termi
   let posted = false;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "POST") {
         posted = true;
         return Response.json({
@@ -678,6 +679,7 @@ it("refreshes the trial when the first state seen after a retry is already termi
           retry_of_trial_id: TRIAL,
         });
       }
+      if (String(input).includes("/jobs/")) return Response.json(jobRow(REPLACEMENT_JOB, "succeeded"));
       return Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: true,
@@ -747,8 +749,8 @@ it("says when the source ran without a judge and keeps both actions", async () =
 it("offers another regrade beside a finished replacement", async () => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      Response.json({
+    vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/jobs/") ? Response.json(jobRow(REPLACEMENT_JOB, "failed")) : Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: true,
         grading_retry_reason: null,
@@ -794,11 +796,11 @@ it("reports a failed retry-state request instead of hiding the control", async (
   expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
 });
 
-it("links to a terminal grading replacement with its real status", async () => {
+it.each([REPLACEMENT_TASK, null])("shows a terminal replacement with its actual task %s", async (taskId) => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () =>
-      Response.json({
+    vi.fn(async (input: RequestInfo | URL) =>
+      String(input).includes("/jobs/") ? Response.json({ ...jobRow(REPLACEMENT_JOB, "failed"), task_id: taskId }) : Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: false,
         grading_retry_reason: "grading replacement failed",
@@ -817,11 +819,13 @@ it("links to a terminal grading replacement with its real status", async () => {
     </QueryClientProvider>,
   );
 
-  const link = await screen.findByRole("link", { name: "grading retry failed" });
-  expect(link).toHaveAttribute(
-    "href",
-    "/runs?q=26af7554-ad7d-4141-b9bb-d31b12933aa0",
-  );
+  if (taskId) {
+    expect(await screen.findByRole("link", { name: "grading retry failed" })).toHaveAttribute("href", `/tasks/${taskId}?job=${REPLACEMENT_JOB}`);
+  } else {
+    await waitFor(() => expect(queryClient.getQueryState(["job", REPLACEMENT_JOB, "dev-contributor"])?.status).toBe("success"));
+    expect(await screen.findByText(`grading retry failed · ${REPLACEMENT_JOB}`)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /grading retry failed/ })).not.toBeInTheDocument();
+  }
 });
 
 it("normalizes a non-JSON accepted retry response", async () => {

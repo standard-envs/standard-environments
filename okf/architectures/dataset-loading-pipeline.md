@@ -1005,12 +1005,12 @@ execution's `last_error`, and `root_error_task_id` the task that execution ran.
 message or exception detail to `last_error`, from one read of the attempts' text: the only
 trial when a job has one, none when several attempts disagree (never another attempt's log).
 The child read carries the stage and reason stored on the same job row as `last_error`
-(`failure_stage`, `failure_reason`), so the Runs page renders a trace rather than a bare line:
+(`failure_stage`, `failure_reason`), so benchmark Runs tabs render a trace rather than a bare line:
 the failed task, its stage and reason, the reason's sentence, and the stored failure text. The
 group's submitter and admins get **Download verifier log** for a grader failure, which fetches
 the failed trial's `verifier/test-stdout.txt` from its run folder; an agent failure offers
 none. A role that withholds trial data blanks these fields with the rest of the child's
-trial-derived values. The Runs page shows a
+trial-derived values. Benchmark Runs tabs show a
 **Build log** button under the red failure to the group's submitter and admins, and the button
 lists those logs with View and Download. A regrade of a trial from another job is not covered,
 because its source tree belongs to that other job.

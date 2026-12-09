@@ -30,18 +30,6 @@ export const NAV: readonly NavItem[] = [
     label: "Benchmarks",
     visible: always,
   },
-  {
-    // "Get rid of results and put runs" (principal item 4, ticket 139). Runs
-    // are their own destination because a run outlives the workbench that
-    // launched it: leaving that page used to lose it, and an errored run
-    // vanished entirely. Visible to everyone — the page shows the caller's
-    // own runs plus everyone's runs on public tasks, and the server decides
-    // which rows those are (`job_visible_to`), so gating the entrance would
-    // hide the surface without hiding the data.
-    href: "/runs",
-    label: "Runs",
-    visible: always,
-  },
   { href: "/campaigns", label: "Campaigns", visible: always },
   {
     // Kept, and never shown (#2475). RouteStub reads this row, and a missing
