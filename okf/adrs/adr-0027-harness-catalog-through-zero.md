@@ -24,7 +24,8 @@ links:
 
 ## Status
 
-Accepted on 2026-12-09 by the team orchestrator's approval of the STA-470 plan.
+Accepted on 2026-12-09: the team orchestrator approved the STA-470 plan, in the run the principal started to
+build the Performance project's tickets (STA-470).
 
 ## Date
 
