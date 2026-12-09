@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0335: Leaderboard Column Visibility"
+title: "ADR-0026: Leaderboard Column Visibility"
 description: "Leaderboard viewers choose visible columns for the current mounted table, with compact judge and contributor cells."
 resource: "web/src/components/leaderboard-columns.tsx"
 tags:
@@ -21,7 +21,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-335"
 ---
 
-# ADR-0335: Leaderboard Column Visibility
+# ADR-0026: Leaderboard Column Visibility
 
 ## Status
 
