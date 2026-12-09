@@ -4,6 +4,7 @@ mark decision and the skipped families' marks, with the session and readers mock
 from __future__ import annotations
 
 import logging
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 from score_drain_support import _queued, _session
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.sql.dml import Delete
 
@@ -448,3 +450,185 @@ async def test_a_failed_mark_keeps_the_skipped_rows_and_counts_their_families(
     assert session.info[sp.FAILED_KEY] == {1, 2, 3}
     assert "RuntimeError: registry down" in _params(session)
     patched.request_rebuilds.assert_not_called()
+
+
+async def test_still_queued_and_dequeue_lock_with_skip_locked() -> None:
+    """`_still_queued` and `_dequeue` lock rows in `queue_id` order with
+    `FOR UPDATE SKIP LOCKED`, so drains never deadlock with writers bumping a row."""
+    rows = [_queued(3), _queued(1)]
+    session = _session(scalars={"score_refresh_queue.queue_id": [1, 3]})
+
+    assert await sp._still_queued(session, rows) == rows
+
+    select_stmt = session.scalars.await_args.args[0]
+    select_sql = str(select_stmt.compile(dialect=postgresql.dialect()))
+    assert "ORDER BY score_refresh_queue.queue_id" in select_sql
+    assert "FOR UPDATE SKIP LOCKED" in select_sql
+
+    await sp._dequeue(session, [3, 1])
+    delete_stmt = session.execute.await_args.args[0]
+    delete_sql = str(delete_stmt.compile(dialect=postgresql.dialect()))
+    assert "ORDER BY score_refresh_queue.queue_id" in delete_sql
+    assert "FOR UPDATE SKIP LOCKED" in delete_sql
+
+    await sp._fail(session, [3, 1], "acme/task", RuntimeError("boom"))
+    fail_stmt = session.execute.await_args.args[0]
+    fail_sql = str(fail_stmt.compile(dialect=postgresql.dialect()))
+    assert "ORDER BY score_refresh_queue.queue_id" in fail_sql
+    assert "FOR UPDATE SKIP LOCKED" in fail_sql
+
+
+async def test_project_families_pages_by_keyset_over_sweep_families(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_project_families` pages queued families by `(task_org, task_name)` in slices of
+    `SWEEP_FAMILIES`, restarting the cursor between the sweep and drain passes."""
+    monkeypatch.setattr(sp, "SWEEP_FAMILIES", 2)
+    fams = [("acme", "a"), ("acme", "b"), ("beta", "c")]
+    rows_by_fam = {
+        ("acme", "a"): [_queued(1, task_org="acme", task_name="a")],
+        ("acme", "b"): [_queued(2, task_org="acme", task_name="b")],
+        ("beta", "c"): [_queued(3, task_org="beta", task_name="c")],
+    }
+    page_sqls: list[str] = []
+    observed_cursors: list[tuple[str, str] | None] = []
+    skipped_batches: list[list[tuple[str, str]]] = []
+    drained_families: list[tuple[str, str]] = []
+
+    class _FakeSession:
+        """Minimal async session evaluating keyset cursors and high-water marks."""
+
+        def __init__(self) -> None:
+            """Initialize commit counter."""
+            self.commits = 0
+
+        async def scalar(self, stmt: Any) -> Any:
+            """Serve the starting `max(queue_id)` high-water mark."""
+            sql = str(stmt.compile(dialect=postgresql.dialect()))
+            assert "max(score_refresh_queue.queue_id)" in sql
+            return 42
+
+        async def execute(self, stmt: Any) -> Any:
+            """Evaluate keyset cursor predicates and serve matching rows."""
+            compiled = stmt.compile(dialect=postgresql.dialect())
+            sql = str(compiled)
+            params = compiled.params
+            if "SELECT DISTINCT" in sql:
+                page_sqls.append(sql)
+                str_binds = [v for v in params.values() if isinstance(v, str)]
+                cursor = (str_binds[0], str_binds[1]) if len(str_binds) == 2 else None
+                observed_cursors.append(cursor)
+                limit = next(
+                    v
+                    for k, v in params.items()
+                    if isinstance(v, int) and "queue_id" not in k
+                )
+                matched = [f for f in fams if cursor is None or f > cursor][:limit]
+                return SimpleNamespace(all=lambda matched=matched: matched)
+            if "unnest" in sql.lower() or "ANY" in sql:
+                arrays = [v for v in params.values() if isinstance(v, list)]
+                page_fams = list(zip(arrays[0], arrays[1], strict=True))
+                out = [r for f in page_fams for r in rows_by_fam[f]]
+                return SimpleNamespace(all=lambda out=out: out)
+            org = next(v for k, v in params.items() if "org" in k)
+            name = next(v for k, v in params.items() if "name" in k)
+            return SimpleNamespace(all=lambda k=(org, name): list(rows_by_fam[k]))
+
+        async def commit(self) -> None:
+            """Record one session commit."""
+            self.commits += 1
+
+        @asynccontextmanager
+        async def begin(self):
+            """Yield this session inside a mocked transaction."""
+            yield self
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield a fresh mocked session."""
+        yield _FakeSession()
+
+    async def fake_skip(_s: Any, held: Any) -> list[Any]:
+        """Record each skipped batch without dropping rows."""
+        skipped_batches.append([(r.task_org, r.task_name) for r in held])
+        return list(held)
+
+    async def fake_drain(_s: Any, queued: Any) -> int:
+        """Record each drained family as succeeded."""
+        drained_families.append((queued[0].task_org, queued[0].task_name))
+        return 0
+
+    monkeypatch.setattr(sp, "skip_unscored", fake_skip)
+    monkeypatch.setattr(sp, "drain", fake_drain)
+
+    done = await sp._project_families(sessions, retry_failed=False)  # type: ignore[arg-type]
+
+    assert done == 3
+    assert len(page_sqls) == 4
+    for sql in page_sqls:
+        assert "LIMIT" in sql
+        assert "score_refresh_queue.queue_id <=" in sql
+        assert (
+            "ORDER BY score_refresh_queue.task_org, score_refresh_queue.task_name"
+            in sql
+        )
+    # Second page of each pass uses a keyset predicate `(task_org, task_name) > (...)`.
+    for sql in (page_sqls[1], page_sqls[3]):
+        assert "(score_refresh_queue.task_org, score_refresh_queue.task_name) >" in sql
+    assert observed_cursors == [None, ("acme", "b"), None, ("acme", "b")]
+    assert skipped_batches == [[("acme", "a"), ("acme", "b")], [("beta", "c")]]
+    assert drained_families == fams
+
+
+async def test_project_families_returns_zero_when_queue_is_empty() -> None:
+    """When `max(queue_id)` is NULL, `_project_families` exits without paging."""
+    executed: list[Any] = []
+
+    class _EmptySession:
+        """Minimal session returning NULL for `max(queue_id)`."""
+
+        async def scalar(self, _stmt: Any) -> None:
+            """Return no high-water mark for an empty queue."""
+            return None
+
+        async def execute(self, stmt: Any) -> Any:
+            """Record any unexpected page read."""
+            executed.append(stmt)
+            return SimpleNamespace(all=list)
+
+    @asynccontextmanager
+    async def sessions():
+        """Yield the empty session."""
+        yield _EmptySession()
+
+    assert await sp._project_families(sessions, retry_failed=False) == 0  # type: ignore[arg-type]
+    assert executed == []
+
+
+async def test_waiting_families_page_includes_failed_rows_only_on_retry() -> None:
+    """Startup retry (`retry_failed=True`) omits `failed_at IS NULL` so failed families
+    are included, while normal drains (`retry_failed=False`) exclude them."""
+    seen: list[str] = []
+
+    async def fake_execute(stmt: Any) -> Any:
+        """Compile and record the page query, returning one family."""
+        seen.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return SimpleNamespace(all=lambda: [("acme", "a")])
+
+    session = SimpleNamespace(execute=fake_execute)
+    assert await sp._waiting_families_page(
+        session,  # type: ignore[arg-type]
+        retry_failed=False,
+        after=None,
+        up_to=42,
+    ) == [("acme", "a")]
+    assert await sp._waiting_families_page(
+        session,  # type: ignore[arg-type]
+        retry_failed=True,
+        after=None,
+        up_to=42,
+    ) == [("acme", "a")]
+
+    assert "score_refresh_queue.failed_at IS NULL" in seen[0]
+    assert "failed_at" not in seen[1]
+    assert all("score_refresh_queue.queue_id <=" in sql for sql in seen)

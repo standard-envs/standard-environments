@@ -681,6 +681,37 @@ async def _reconcile_viewer_overrides(
     return changed
 
 
+async def _delete_orphan_viewer_counts(
+    session: AsyncSession, families: Sequence[Family]
+) -> int:
+    """Delete viewer counts for *families* absent from both member tables at snapshot;
+    a concurrent member insert queues its own refresh."""
+    # Review (PR 3589 Gitar, check source tables): invalid under MVCC — another tx's
+    # mid-repin DELETE is uncommitted and invisible; only the in-tx trigger needs it.
+    if not families:
+        return 0
+    deleted = await session.execute(
+        sa.delete(CanonicalTaskViewerCount).where(
+            in_arrays(
+                (
+                    CanonicalTaskViewerCount.task_org,
+                    CanonicalTaskViewerCount.task_name,
+                ),
+                text_array(org for org, _ in families),
+                text_array(name for _, name in families),
+            ),
+            *(
+                ~sa.exists().where(
+                    table.model.org == CanonicalTaskViewerCount.task_org,
+                    table.model.name == CanonicalTaskViewerCount.task_name,
+                )
+                for table in MEMBER_TABLES
+            ),
+        )
+    )
+    return int(getattr(deleted, "rowcount", 0) or 0)
+
+
 async def refresh_canonical_task_counts(
     session: AsyncSession,
     *,
@@ -691,26 +722,36 @@ async def refresh_canonical_task_counts(
     user_ids: Iterable[str] | None = None,
 ) -> int:
     """Recompute and store shared counts, readiness, and viewer overrides."""
+    requested_families = sorted(set(families))
     target_families = await _resolve_target_families(
-        session, families=families, task_ids=task_ids, dataset_ids=dataset_ids
+        session, families=requested_families, task_ids=task_ids, dataset_ids=dataset_ids
     )
     if user_ids is not None:
         target_families = await _defer_custom_only(session, target_families)
     if not target_families:
+        if requested_families and user_ids is None:
+            return await _delete_orphan_viewer_counts(session, requested_families)
         return 0
 
     _reach_members(session, target_families, ())
     locked_members = await _lock_member_rows(session, _family_rows(target_families))
+    present_set = {(member.org, member.name) for member in locked_members}
+    orphan_families = sorted(
+        (set(requested_families) | set(target_families)) - present_set
+    )
+    changed = 0
+    if orphan_families and user_ids is None:
+        changed += await _delete_orphan_viewer_counts(session, orphan_families)
     if not locked_members:
-        return 0
+        return changed
+    active_families = [fam for fam in target_families if fam in present_set]
 
     signed_in_counts = await audience_graded_counts(
-        session, "signed_in", target_families
+        session, "signed_in", active_families
     )
-    evidence_counts = await audience_graded_counts(session, "evidence", target_families)
-    changed = 0
+    evidence_counts = await audience_graded_counts(session, "evidence", active_families)
     if user_ids is None:
-        public_counts = await audience_graded_counts(session, "public", target_families)
+        public_counts = await audience_graded_counts(session, "public", active_families)
         readiness_by_task: dict[UUID, dict[str, Any]] | None = None
         if include_readiness:
             member_task_ids = sorted({m.task_id for m in locked_members})
@@ -733,7 +774,7 @@ async def refresh_canonical_task_counts(
 
     changed += await _reconcile_viewer_overrides(
         session,
-        target_families,
+        active_families,
         signed_in_counts,
         evidence_counts,
         user_ids=user_ids,

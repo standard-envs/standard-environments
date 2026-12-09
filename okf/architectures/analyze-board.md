@@ -334,11 +334,12 @@ the commit (see "Marks and the rebuild"). The writers:
   that task's id; re-adding a version of the family brings it back to a group or setup that
   still names it, while one saved in between stored what its editor showed and no longer does.
   Only a group left with no task keeps no board, and its row stays, blank (`_blank_board`).
-  An add, drop or repoint on a benchmark that is published or has a share also queues the
-  member's family as a drain-only row, so the drain marks the boards of every account
-  whose access to that member changes; a private benchmark with no share queues
-  none. Since STA-316 a trigger does this for every writer ("A member of a published or
-  shared benchmark is added, dropped or repointed" below).
+  An add, drop or repoint on any custom benchmark (private benchmarks included since
+  STA-441 PR 2, revision `d9a5b3f82c14`) queues the member's family as a drain-only row,
+  so the drain marks affected boards and refreshes per-viewer task counts; previously
+  STA-316 filtered out private benchmarks with no share. Since STA-316 a trigger does
+  this for every writer ("A member of a custom benchmark is added, dropped or repointed"
+  below).
 - **A trace is read; a case key is filled.** Both fire the same queue trigger, so they mark
   like a score change when the projection finds a changed input.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
@@ -367,12 +368,32 @@ the commit (see "Marks and the rebuild"). The writers:
   the grantee's own benchmark scope and so out of its stored totals. A hard delete
   (`benchmark_deletion.delete_benchmark`) takes the shares and members by FK cascade, which
   no statement trigger can join, so a `BEFORE DELETE` row trigger on `custom_benchmarks`
-  (`queue_deleted_benchmark()`) queues the member families of a shared or public and live
-  benchmark before the row goes. Archive and deletion start leave a grant readable
+  (`queue_deleted_benchmark()`) queues the member and run-group families of any deleted
+  custom benchmark (private, shared, or public since STA-441 PR 2, revision `d9a5b3f82c14`)
+  before the row goes, and `custom_benchmarks` updates queue on any live-ness or `owner_id`
+  change across member and run-group families. Archive and deletion start leave a grant readable
   (`shared_task` reads ignore them), so only the hard delete closes it.
 
   Every row these access triggers queue, the grant's included since STA-316, is flagged as
-  added (`queued_by_insert`, so it counts as no removal) and as `drain_only`. Since revokes,
+  added (`queued_by_insert`, so it counts as no removal) and as `drain_only`. Since STA-441
+  PR 2 (revision `d9a5b3f82c14`), `queue_score_refresh()` (when `drain_only` is true and
+  `job_id IS NULL`) and `queue_deleted_benchmark()` coalesce outstanding unlocked
+  `drain_only` asks per family via `SELECT ... FOR UPDATE OF q SKIP LOCKED`, updating
+  `xact_id = txid_current()` (and ANDing `queued_by_insert`) and inserting only when no
+  unlocked row was bumped (`NOT EXISTS`), while `_project_families` bounds each pass to
+  its starting `max(queue_id)` high-water mark (so concurrent inserts into earlier
+  keyspace cannot starve later tenants) and keyset-pages distinct families in
+  `SWEEP_FAMILIES` slices rather than loading the whole queue at once. Lock
+  order and no-lost-event invariant: both triggers (`queue_score_refresh`,
+  `queue_deleted_benchmark`) and drains (`_still_queued`, `_dequeue`, `_fail`) acquire
+  `score_refresh_queue` row locks in `queue_id` order with `FOR UPDATE SKIP LOCKED`, so no
+  transaction ever waits on a queue row lock and `score_refresh_queue` cannot participate
+  in a deadlock cycle (including with writers such as `set_role` or share revokes that
+  bump a queue row before locking member rows). If a drain locks the row first, a
+  concurrent writer skips it and inserts a fresh row for the next drain; if a writer locks
+  and bumps the row first, the drain skips it without deleting it and requests a follow-up
+  drain (while worker passes also re-check `queue_waits()`), so the next drain projects
+  the writer's committed changes — or still drains the row if the writer rolls back. Since revokes,
   unpublishes, member drops and role changes before STA-316 queued nothing, its migration
   queues once each distinct family a custom benchmark holds or one of its groups' slots
   names (a slot keeps a family that left), flagged the same way, a one-time pass the
@@ -385,14 +406,14 @@ the commit (see "Marks and the rebuild"). The writers:
   starter that starts nothing for its role change, so its rows stay queued through its
   commit, then runs `drain_queued` itself once that commit has released the lock. A viewer who lost a covered task already reads a stored leaderboard
   page live (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
-- **A member of a published or shared benchmark is added, dropped or repointed.** Since
-  STA-316 an insert, delete or `task_id` update on `custom_benchmark_tasks` queues that
-  member's family when its benchmark is public or has a share. That is the check
-  `custom_benchmarks._append_members` made in code before, and the trigger now replaces it
-  for every writer: `_rewrite_members`' drop and `repoint_members`. A repoint runs its
-  member update before `project_before_locks`, so its row projects before the marks and
-  campaigns locks rather than in a commit after them. An ordinal-only update queues
-  nothing. The rows are drain-only, as above.
+- **A member of a custom benchmark is added, dropped or repointed.** Since STA-316 an
+  insert, delete or `task_id` update on `custom_benchmark_tasks` queues that member's
+  family; since STA-441 PR 2 (revision `d9a5b3f82c14`), this applies to every custom
+  benchmark (private benchmarks included, dropping STA-316's public/shared filter). That
+  replaces `custom_benchmarks._append_members` for every writer: `_rewrite_members`' drop
+  and `repoint_members`. A repoint runs its member update before `project_before_locks`, so
+  its row projects before the marks and campaigns locks rather than in a commit after them.
+  An ordinal-only update queues nothing. The rows are drain-only, as above.
 - **An account enters or leaves the admin roles.** Since STA-316 an update of
   `users.role` into or out of `ADMIN_ROLES` (`admin`, `dev`) queues the slot family of every
   run group of each benchmark that account owns, as drain-only rows. An admin reads every task
@@ -411,20 +432,23 @@ the commit (see "Marks and the rebuild"). The writers:
   slot of its run groups, because the account's counts gain or lose those runs
   (`20261208_organization_runs.py`). Other families queue nothing, and neither does a
   member's change of role (`20261208_member_access_keys.py`).
-- **A benchmark is published, unpublished, archived or deleted.** An update that changes
-  whether a `custom_benchmarks` row is public and live queues the family of every member
-  (all jobs). Public and live is `public_benchmark()`: `visibility` is `public`, with no
-  `archived_at` and no `deletion_started_at`. Until STA-316 (2026-12-02) only the turn to
-  public did. `public_member()` lets every signed-in account read a live published
-  benchmark's members. So a publish adds to what another owner's or creator's stored board
-  may count, such as a regrade on a version only the publish makes readable, and an
-  unpublish, an archive or a deletion start takes that away. The trigger passes a third
-  argument to `queue_score_refresh()` that sets `queued_by_insert` and, since STA-316, a
-  fourth that sets `drain_only`, so its rows wait for the drain even for one family, the
-  closing ones too. A stored page covering a trial its reader can no longer open fails
-  `viewer_may_read_stored_page` (`stored_leaderboard.py`), and the read answers live until
-  the drain's mark rebuilds the board. The 20261126 migration queued every member family of
-  each benchmark public at the time, as added rows, a one-time repair for boards a past
+- **A benchmark is published, unpublished, archived, owner-changed or deleted.** Since
+  STA-441 PR 2 (revision `d9a5b3f82c14`), any `custom_benchmarks` update changing
+  `(visibility, archived_at IS NULL, deletion_started_at IS NULL, owner_id)` queues the
+  families of both its members (`custom_benchmark_tasks`) and its run-group tasks
+  (`run_groups -> run_group_tasks`) across private, shared, and public benchmarks (all jobs).
+  Previously only a public-and-live flip (`public_benchmark()`: `visibility = 'public'`,
+  `archived_at IS NULL`, `deletion_started_at IS NULL`) queued member families. Until STA-316
+  (2026-12-02) only the turn to public did. `public_member()` lets every signed-in account
+  read a live published benchmark's members. So a publish adds to what another owner's or
+  creator's stored board may count, such as a regrade on a version only the publish makes
+  readable, and an unpublish, an archive or a deletion start takes that away. The trigger
+  passes a third argument to `queue_score_refresh()` that sets `queued_by_insert` and, since
+  STA-316, a fourth that sets `drain_only`, so its rows wait for the drain even for one
+  family, the closing ones too. A stored page covering a trial its reader can no longer open
+  fails `viewer_may_read_stored_page` (`stored_leaderboard.py`), and the read answers live
+  until the drain's mark rebuilds the board. The 20261126 migration queued every member family
+  of each benchmark public at the time, as added rows, a one-time repair for boards a past
   publish left stale.
 - **A rebuild fails.** `rebuild_benchmark` and `rebuild_dataset` commit each board apart;
   a board that fails keeps its mark (and the other boards clear theirs), and the pass

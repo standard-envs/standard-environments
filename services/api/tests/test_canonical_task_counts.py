@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import uuid4
 
@@ -627,6 +628,113 @@ def test_pending_readiness_migration_uses_concurrent_indexes_without_dml() -> No
     assert [e[0] for e in events] == ["drop", "drop"]
     assert events[0][1][0] == "ix_custom_benchmark_task_members_pending_readiness"
     assert events[1][1][0] == "ix_canonical_task_members_pending_readiness"
+
+
+def _assert_orphan_anti_joins(stmt: Any) -> None:
+    """Assert *stmt* deletes viewer counts only when NOT EXISTS in both member tables
+    correlated on `(org, name)` — semantic AST check, immune to SQL formatting."""
+    from sqlalchemy.sql import operators
+    from sqlalchemy.sql.elements import BinaryExpression, Grouping, UnaryExpression
+    from sqlalchemy.sql.selectable import Exists
+
+    clauses = getattr(stmt.whereclause, "clauses", (stmt.whereclause,))
+    anti_joins: dict[str, set[tuple[str, str]]] = {}
+    for clause in clauses:
+        if not (
+            isinstance(clause, UnaryExpression) and clause.operator is operators.inv
+        ):
+            continue
+        inner = clause.element
+        if isinstance(inner, Grouping):
+            inner = inner.element
+        if not isinstance(inner, Exists):
+            continue
+        sub = inner.element
+        tables = {t.name for t in sub.get_final_froms()} - {
+            "canonical_task_viewer_counts"
+        }
+        assert len(tables) == 1
+        table_name = next(iter(tables))
+        sub_clauses = getattr(sub.whereclause, "clauses", (sub.whereclause,))
+        eq_pairs: set[tuple[str, str]] = set()
+        for pred in sub_clauses:
+            if isinstance(pred, BinaryExpression) and pred.operator is operators.eq:
+                left = f"{pred.left.table.name}.{pred.left.name}"
+                right = f"{pred.right.table.name}.{pred.right.name}"
+                eq_pairs.add((left, right))
+        anti_joins[table_name] = eq_pairs
+
+    for member_table in (
+        "canonical_dataset_task_members",
+        "custom_benchmark_task_members",
+    ):
+        assert member_table in anti_joins, (
+            f"Missing negated NOT EXISTS anti-join against {member_table}"
+        )
+        assert anti_joins[member_table] == {
+            (f"{member_table}.org", "canonical_task_viewer_counts.task_org"),
+            (f"{member_table}.name", "canonical_task_viewer_counts.task_name"),
+        }
+
+
+@pytest.mark.asyncio
+async def test_refresh_canonical_task_counts_deletes_orphans_in_mixed_batches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Requested families filtered out by `_resolve_target_families` (no remaining
+    members) delete viewer counts with a NOT EXISTS guard, both alone and mixed."""
+    sync = SimpleNamespace(
+        get_nested_transaction=lambda: None,
+        get_transaction=lambda: None,
+        info={},
+    )
+    session = AsyncMock()
+    session.sync_session = sync
+    session.info = sync.info
+    session.execute.return_value = SimpleNamespace(rowcount=2)
+    member = SimpleNamespace(org="org-keep", name="task-keep", task_id=uuid4())
+    # `_resolve_target_families` returns only families that still hold member rows.
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_resolve_target_families",
+        AsyncMock(return_value=[("org-keep", "task-keep")]),
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "_lock_member_rows", AsyncMock(return_value=[member])
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "audience_graded_counts", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "_update_member_rows", AsyncMock(return_value=0)
+    )
+    reconcile = AsyncMock(return_value=0)
+    monkeypatch.setattr(canonical_task_counts, "_reconcile_viewer_overrides", reconcile)
+    deleted = await canonical_task_counts.refresh_canonical_task_counts(
+        session,
+        families=[("org-gone", "task-gone"), ("org-keep", "task-keep")],
+        include_readiness=False,
+    )
+    assert deleted == 2
+    stmt = session.execute.await_args.args[0]
+    assert "DELETE FROM canonical_task_viewer_counts" in str(stmt)
+    _assert_orphan_anti_joins(stmt)
+    assert reconcile.await_args.args[1] == [("org-keep", "task-keep")]
+
+    # All-orphan batch: resolver returns [] and refresh still deletes orphan counts.
+    session.execute.reset_mock()
+    monkeypatch.setattr(
+        canonical_task_counts,
+        "_resolve_target_families",
+        AsyncMock(return_value=[]),
+    )
+    deleted_only = await canonical_task_counts.refresh_canonical_task_counts(
+        session, families=[("org-gone", "task-gone")]
+    )
+    assert deleted_only == 2
+    stmt_only = session.execute.await_args.args[0]
+    assert "DELETE FROM canonical_task_viewer_counts" in str(stmt_only)
+    _assert_orphan_anti_joins(stmt_only)
 
 
 @pytest.mark.asyncio
