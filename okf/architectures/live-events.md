@@ -1000,7 +1000,10 @@ the subjects its frames name (a `ready` after a drop, or `resync`, holds all of 
 subscriber added while hidden holds the change it missed. Showing the tab re-reads those
 subscriptions once and retries every other failed query on its own; a hidden tab's
 heartbeats retry nothing.
-Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so the tab keeps its replica too.
+Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so a tab hidden after
+Zero connects keeps its replica too. A tab opened hidden reads REST until it is shown, because
+Zero 1.12 connects only to a visible tab. It connects once shown (timings in
+`zero-display-sync.md`).
 
 A page reads a row and then subscribes, so a change can land in between. Two rules close
 that gap. When a stream sends `ready`, every subscription whose subject that stream newly
