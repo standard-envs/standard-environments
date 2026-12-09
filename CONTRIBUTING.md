@@ -48,7 +48,7 @@ Authenticate Git so it can read the private Harbor fork, then run:
 mise trust
 mise install
 uv sync --all-packages
-pnpm --dir web install --frozen-lockfile
+(cd web && pnpm install --frozen-lockfile)
 make install-hooks
 ```
 

@@ -2013,7 +2013,7 @@ def test_selected_python_tests_run_through_the_bounded_runner(
     assert calls[0] == ("install", ["services/worker/tests"])
 
 
-VITEST = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
+VITEST = ["pnpm", "exec", "vitest", "run"]
 ZERO_IMPORT = 'import { q } from "../../../services/zero/src/queries";\n'
 ZERO_EXTRA = 'import { q } from "../../../services/zero/src/queries-extra";\n'
 VIEWER_READ = 'read("../packages/ge-okf/src/graph_viewer.html")\n'
@@ -2031,7 +2031,9 @@ def web_tree(
     (tmp_path / "web/node_modules").mkdir()
     monkeypatch.setattr(gate, "link_zero_packages", lambda: None)
     commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(
+        gate, "run", lambda command, **_kwargs: commands.append(command)
+    )
     return commands
 
 
@@ -3107,14 +3109,16 @@ def test_execute_gate_runs_the_landing_check_and_tests(
     (tmp_path / "landing/worker/contact.ts").write_text("export {};\n")
     monkeypatch.chdir(tmp_path)
     commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(
+        gate, "run", lambda command, **_kwargs: commands.append(command)
+    )
     monkeypatch.setattr(gate, "_run_shared_contracts", lambda completion: None)
     monkeypatch.setattr(gate, "execute", lambda *args, **kwargs: None)
     gate.execute_gate(["landing/worker/contact.ts"])
     assert commands[-3:] == [
-        ["pnpm", "--dir", "landing", "install", "--frozen-lockfile"],
-        ["pnpm", "--dir", "landing", "run", "check"],
-        ["pnpm", "--dir", "landing", "test"],
+        ["pnpm", "install", "--frozen-lockfile"],
+        ["pnpm", "run", "check"],
+        ["pnpm", "test"],
     ]
 
 
@@ -3125,9 +3129,11 @@ def test_landing_installs_even_when_node_modules_already_exists(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "landing" / "node_modules").mkdir(parents=True)
     commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(
+        gate, "run", lambda command, **_kwargs: commands.append(command)
+    )
     gate.run_node_packages(["landing/worker/contact.ts"])
-    assert commands[0] == ["pnpm", "--dir", "landing", "install", "--frozen-lockfile"]
+    assert commands[0] == ["pnpm", "install", "--frozen-lockfile"]
 
 
 def test_a_test_helper_selects_the_tests_that_reach_it_not_its_root(
@@ -3459,13 +3465,15 @@ def test_motion_installs_web_and_its_lockfile_then_type_checks(
 ) -> None:
     """Motion's imports resolve from web, so web installs before motion's check."""
     commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
+    monkeypatch.setattr(
+        gate, "run", lambda command, **_kwargs: commands.append(command)
+    )
     gate.run_node_packages(["motion/src/fixture.ts"])
     assert commands == [
         ["make", "web/node_modules"],
-        ["pnpm", "--dir", "motion", "install", "--frozen-lockfile"],
-        ["pnpm", "--dir", "motion", "run", "typecheck"],
-        ["pnpm", "--dir", "motion", "test"],
+        ["pnpm", "install", "--frozen-lockfile"],
+        ["pnpm", "run", "typecheck"],
+        ["pnpm", "test"],
     ]
 
 

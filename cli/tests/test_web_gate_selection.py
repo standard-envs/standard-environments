@@ -7,7 +7,7 @@ import pytest
 
 from scripts import run_touched_tests as gate
 
-VITEST = ["pnpm", "--dir", "web", "exec", "vitest"]
+VITEST = ["pnpm", "exec", "vitest"]
 FULL = [*VITEST, "run"]
 RELATED = [*VITEST, "related", "--run"]
 # Every way a web test opens files itself, and two tests that open none.
@@ -66,7 +66,7 @@ def _vitest_runs(monkeypatch: pytest.MonkeyPatch, paths: list[str]) -> list[list
     monkeypatch.setattr(gate, "run", lambda command, **_: commands.append(command))
     monkeypatch.setattr(gate, "_run_shared_contracts", lambda _completion: None)
     gate.execute_gate(paths)
-    return [command for command in commands if command[:5] == VITEST]
+    return [command for command in commands if command[: len(VITEST)] == VITEST]
 
 
 def test_a_web_source_change_runs_related_tests_and_tests_that_open_files(
@@ -251,7 +251,7 @@ def test_a_renamed_web_test_is_still_linted_beside_the_full_suite(
     monkeypatch.setattr(gate, "run", lambda command, **_: commands.append(command))
     monkeypatch.setattr(gate, "_run_shared_contracts", lambda _completion: None)
     gate.execute_gate(paths)
-    lint = ["pnpm", "--dir", "web", "exec", "eslint", "--", "src/new.test.ts"]
+    lint = ["pnpm", "exec", "eslint", "--", "src/new.test.ts"]
     assert lint in commands
     assert FULL in commands
 

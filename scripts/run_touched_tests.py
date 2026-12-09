@@ -1595,15 +1595,15 @@ def _shared_guard_readers(path: str) -> list[str]:
 
 
 # Motion's install from its own lockfile, which its check and its compile graph run.
-MOTION_INSTALL = ("pnpm", "--dir", "motion", "install", "--frozen-lockfile")
+MOTION_INSTALL = ("pnpm", "install", "--frozen-lockfile")
 
 # Self-contained JavaScript packages outside web/: a path prefix and the commands, run
-# from the repository root, that check everything under it. The next one is a row.
+# from their package for pnpm and the repository root otherwise. The next one is a row.
 NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     "landing/": (
-        ("pnpm", "--dir", "landing", "install", "--frozen-lockfile"),
-        ("pnpm", "--dir", "landing", "run", "check"),
-        ("pnpm", "--dir", "landing", "test"),
+        ("pnpm", "install", "--frozen-lockfile"),
+        ("pnpm", "run", "check"),
+        ("pnpm", "test"),
     ),
     "services/zero/": (
         ("npm", "--prefix", "services/zero", "ci", "--ignore-scripts"),
@@ -1627,8 +1627,8 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     "motion/": (
         ("make", "web/node_modules"),
         MOTION_INSTALL,
-        ("pnpm", "--dir", "motion", "run", "typecheck"),
-        ("pnpm", "--dir", "motion", "test"),
+        ("pnpm", "run", "typecheck"),
+        ("pnpm", "test"),
     ),
 }
 
@@ -1681,7 +1681,10 @@ def run_node_packages(paths: list[str]) -> None:
     Always installs: an existing node_modules may predate the lockfile being checked."""
     for prefix in node_packages(paths):
         for command in NODE_PACKAGES[prefix]:
-            run(list(command))
+            if command[0] == "pnpm":
+                run(list(command), cwd=prefix)
+            else:
+                run(list(command))
 
 
 def _import_cache() -> ImportCache:
@@ -1925,7 +1928,7 @@ def link_zero_packages() -> None:
 def ensure_web_dependencies() -> None:
     """Install web's packages when missing, and link Zero's to them."""
     if not Path("web/node_modules").is_dir():
-        run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
+        run(["pnpm", "install", "--frozen-lockfile"], cwd="web")
     link_zero_packages()
 
 
@@ -2111,9 +2114,9 @@ def execute(
         run_bounded_suite(pytest_targets)
     relative_web_paths = [path.removeprefix("web/") for path in web_paths]
     if lint_web and relative_web_paths:
-        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
+        run(["pnpm", "exec", "eslint", "--", *relative_web_paths], cwd="web")
     if full_web:
-        run(["pnpm", "--dir", "web", "exec", "vitest", "run"])
+        run(["pnpm", "exec", "vitest", "run"], cwd="web")
     elif web_paths or readers or web_sources:
         if readers:
             print(
@@ -2139,12 +2142,13 @@ def execute(
         # test paths need no second `vitest run`.
         run(
             [
-                *("pnpm", "--dir", "web", "exec", "vitest"),
+                *("pnpm", "exec", "vitest"),
                 *command,
                 *relative_web_paths,
                 *reader_paths,
                 *opener_paths,
-            ]
+            ],
+            cwd="web",
         )
 
 

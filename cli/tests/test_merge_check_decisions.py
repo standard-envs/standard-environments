@@ -788,7 +788,7 @@ def test_gate_selects_cross_suite_checks_for_changed_inputs(
     """Merged changes select Zero and landing checks through the real gate."""
     paths = ["services/zero/src/permissions.ts", "web/src/components/brand-mark.tsx"]
     merge.gate.execute_gate(paths, base=TIP)
-    assert ["pnpm", "--dir", "landing", "test"] in merged_gate.commands
+    assert ["pnpm", "test"] in merged_gate.commands
     assert [
         "uv",
         "run",

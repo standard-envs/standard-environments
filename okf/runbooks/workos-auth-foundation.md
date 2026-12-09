@@ -326,11 +326,11 @@ them needs a database: STA-107 removed the test-database fixtures.
 Run the retained frontend authentication checks from the repository root:
 
 ```sh
-pnpm --dir web exec vitest run \
+(cd web && pnpm exec vitest run \
   src/lib/auth-config.test.ts src/lib/auth-session.test.ts \
   src/lib/api-transport.test.ts src/lib/verified-identity.test.tsx \
   src/proxy.test.ts 'src/app/api/ge/[...path]/route.test.ts' \
-  src/app/auth/routes.test.ts src/app/auth/signed-out/page.test.tsx
+  src/app/auth/routes.test.ts src/app/auth/signed-out/page.test.tsx)
 ```
 
 These tests cover configured redirects, request-derived return paths, header stripping,

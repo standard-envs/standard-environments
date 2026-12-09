@@ -83,7 +83,7 @@ def compile_graph(
     installs from, running *install* when that tsc is absent; None if either fails."""
     tsc = Path(root, tsconfig).parent / "node_modules" / ".bin" / "tsc"
     if not tsc.is_file():
-        if _finished(list(install), root, tsconfig) is None:
+        if _finished(list(install), str(Path(root, tsconfig).parent), tsconfig) is None:
             return None
         if not tsc.is_file():
             _unavailable(tsconfig, f"`{' '.join(install)}` left no {tsc}")

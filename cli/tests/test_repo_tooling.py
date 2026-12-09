@@ -1231,11 +1231,11 @@ def test_pre_push_runs_exact_web_test_files(tmp_path: Path):
     )
 
     assert calls == [
-        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <install> <--frozen-lockfile>",
         _zero_link(tmp_path),
-        "pnpm <--dir> <web> <exec> <eslint> <--> "
+        "pnpm <exec> <eslint> <--> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
-        "pnpm <--dir> <web> <exec> <vitest> <run> "
+        "pnpm <exec> <vitest> <run> "
         "<scripts/extract-gates.test.mjs> <src/app/tasks/task card.test.tsx>",
     ]
     assert "running 2 touched web test files" in output
@@ -1561,9 +1561,9 @@ def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
     )
     assert calls == [
         "make <contracts-okf> <contracts-temp> <lint-web>",
-        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <install> <--frozen-lockfile>",
         _zero_link(tmp_path),
-        "pnpm <--dir> <web> <exec> <vitest> <related> <--run> <src/screen.tsx>",
+        "pnpm <exec> <vitest> <related> <--run> <src/screen.tsx>",
     ]
 
 
@@ -1672,7 +1672,7 @@ def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
         (
             "services/api/src/ge_api/main.py",
             "web/src/component.test.tsx",
-            "pnpm <--dir> <web> <exec> <eslint> <--> <src/component.test.tsx>",
+            "pnpm <exec> <eslint> <--> <src/component.test.tsx>",
         ),
         (
             "web/src/component.tsx",

@@ -197,20 +197,19 @@ def test_real_selector_and_runner_keep_python_and_web_surfaces(
 
     bounded.assert_called_once_with([reader])
     assert run.call_args_list == [
-        call(["pnpm", "--dir", "web", "install", "--frozen-lockfile"]),
+        call(["pnpm", "install", "--frozen-lockfile"], cwd="web"),
         call(["make", "-f", str(gate.SHARED_MAKEFILE), "services/zero/node_modules"]),
         call(
             [
                 "pnpm",
-                "--dir",
-                "web",
                 "exec",
                 "vitest",
                 "related",
                 "--run",
                 "src/screen.tsx",
                 "src/screen.test.tsx",
-            ]
+            ],
+            cwd="web",
         ),
     ]
 
