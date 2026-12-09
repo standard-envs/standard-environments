@@ -14,6 +14,7 @@ vi.mock("@/lib/zero-reads", () => ({
   useZeroReadRevokedAt: () => undefined,
   useZeroAgentVerdicts: () => undefined,
   useZeroDataset: () => undefined,
+  useZeroDatasetFacetCounts: () => undefined,
   useZeroDatasetFacets: () => undefined,
   useZeroDatasets: () => undefined,
   useZeroTaskDisplay: () => undefined,

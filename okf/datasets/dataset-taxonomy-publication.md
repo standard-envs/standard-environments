@@ -1101,12 +1101,16 @@ using the `created_at DESC, dataset_id DESC` rule, and reconciled once at proces
 startup by `reconcile_publication_current_flags`). Signed-in unfiltered and metadata-search (`q` with `search_tasks=false`) Benchmark Library
 cards (`useDatasets`), single-select taxonomy Library cards (at most one domain and/or one
 capability, with optional metadata `q`, backed by `benchmark_facet_counts`,
-`benchmark_facet_count_stale`, and `site_counts.facet_counts_taxonomy_version`), non-task-search Library facets
-(`useDatasetFacets`, reusing stored `benchmark_facet_pairs`, `benchmark_facet_stale`,
-and `site_counts.facets_taxonomy_version` alongside stored `benchmark_facet_viewer_only_counts`,
+`benchmark_facet_count_stale`, and `site_counts.facet_counts_taxonomy_version` via
+parameterized `datasets.facetCounts`), non-task-search Library facets
+(`useDatasetFacets`, reading one compact JSONB row per publication from
+`benchmark_facet_summaries`, `benchmark_facet_summary_stale`, and
+`site_counts.facet_summaries_taxonomy_version` alongside `benchmark_facet_stale`,
+`site_counts.facets_taxonomy_version`, `benchmark_facet_viewer_only_counts`,
 `benchmark_facet_viewer_only_stale`, and `site_counts.viewer_only_facet_counts_ready` via
-`viewerOnlyFacetMemberCount`), and canonical detail headers (`useDataset`) read `datasets.list`
-(`is_current = true`), `datasets.facets`/`facetState`/`viewerOnlyFacetMemberCount`,
+`datasets.facetSummaries` and `viewerOnlyFacetMemberCount`), and canonical detail headers
+(`useDataset`) read `datasets.list` (`is_current = true`),
+`datasets.facetSummaries`/`facetCounts`/`facetState`/`viewerOnlyFacetMemberCount`,
 and `datasets.get` over Zero with REST fallback. Multi-select taxonomy card filters
 (`domains.length > 1 || capabilities.length > 1`), non-benchmark viewer-visible canonical
 members (`viewerOnlyMemberCount > 0`), task-text searches (`q` with `search_tasks=true`,

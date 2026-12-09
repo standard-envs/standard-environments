@@ -5,28 +5,38 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
+import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import * as datasetApi from "./dataset-client";
 import { splitSearchWords } from "./dataset-facets-zero";
 import { queryKeys, useDatasetFacets, useDatasets } from "./hooks";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
-const replica = vi.hoisted(/** Hold mutable mocked Zero answers for Library list and facet hooks. */ () => ({
+const replica = vi.hoisted(/** Hold mutable mocked Zero answers for Library list, facet summary, and facet count hooks. */ () => ({
   list: undefined as unknown,
   facets: undefined as unknown,
+  facetCounts: undefined as unknown,
   listEnabled: [] as boolean[],
   facetsEnabled: [] as boolean[],
+  facetCountsCalls: [] as Array<{ domainKey: string | null; capabilityKey: string | null; enabled: boolean }>,
 }));
 
-vi.mock("@/lib/zero-reads", /** Replace only the dataset list and facets replica hooks. */ async (importOriginal) => ({
+vi.mock("@/lib/zero-reads", /** Replace only the dataset list, facets, and facet counts replica hooks. */ async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
   useZeroDatasets: /** Return the controlled replica list answer. */ (enabled: boolean) => {
     replica.listEnabled.push(enabled);
     return enabled ? replica.list : undefined;
   },
-  useZeroDatasetFacets: /** Return the controlled replica facets snapshot. */ (enabled: boolean) => {
+  useZeroDatasetFacets: /** Return the controlled replica facets summary snapshot. */ (enabled: boolean) => {
     replica.facetsEnabled.push(enabled);
     return enabled ? replica.facets : undefined;
+  },
+  useZeroDatasetFacetCounts: /** Return the controlled replica single-select counts snapshot. */ (
+    domainKey: string | null,
+    capabilityKey: string | null,
+    enabled: boolean,
+  ) => {
+    replica.facetCountsCalls.push({ domainKey, capabilityKey, enabled });
+    return enabled ? replica.facetCounts : undefined;
   },
 }));
 
@@ -66,7 +76,7 @@ function zeroPublication(overrides: Partial<ZeroDatasetPublication> = {}): ZeroD
   };
 }
 
-/** Build a healthy stored-facet Zero snapshot covering two current publications. */
+/** Build a healthy stored-facet summary Zero snapshot covering two current publications. */
 function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}): ZeroDatasetFacetsSnapshot {
   const apex = zeroPublication({
     datasetId: APEX_ID,
@@ -86,6 +96,32 @@ function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}):
       { pairId: 3, datasetId: AGENCY_ID, domainKey: "health_medicine", domainLabel: "Health & Medicine", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
       { pairId: 4, datasetId: AGENCY_ID, domainKey: "software_computing", domainLabel: "Software & Computing", capabilityKey: "coding_software_maintenance", capabilityLabel: "Coding & Software Maintenance" },
     ],
+    taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+    summariesTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+    hasStaleMarks: false,
+    hasSummaryStaleMarks: false,
+    hasViewerOnlyStaleMarks: false,
+    hasMalformedSummaries: false,
+    viewerOnlyReady: true,
+    viewerOnlyMemberCount: 0,
+    ...overrides,
+  };
+}
+
+/** Build a healthy narrowed single-select counts Zero snapshot covering two current publications. */
+function zeroFacetCountsSnapshot(overrides: Partial<ZeroDatasetFacetCountsSnapshot> = {}): ZeroDatasetFacetCountsSnapshot {
+  const apex = zeroPublication({
+    datasetId: APEX_ID,
+    name: "mercor/apex-agents",
+    dataset: { datasetId: APEX_ID, name: "mercor/apex-agents", org: "mercor", taskCount: 48, description: "Financial analysis tasks." },
+  });
+  const agency = zeroPublication({
+    datasetId: AGENCY_ID,
+    name: "gair/agency-bench",
+    dataset: { datasetId: AGENCY_ID, name: "gair/agency-bench", org: "gair", taskCount: 24, description: "Clinical health workflows." },
+  });
+  return {
+    publications: [apex, agency],
     counts: [
       { countId: 1, datasetId: APEX_ID, domainKey: "finance_accounting", capabilityKey: null, taskCount: 30 },
       { countId: 2, datasetId: APEX_ID, domainKey: null, capabilityKey: "tool_api_use", taskCount: 18 },
@@ -94,7 +130,6 @@ function zeroFacetsSnapshot(overrides: Partial<ZeroDatasetFacetsSnapshot> = {}):
       { countId: 5, datasetId: AGENCY_ID, domainKey: null, capabilityKey: "tool_api_use", taskCount: 9 },
       { countId: 6, datasetId: AGENCY_ID, domainKey: "health_medicine", capabilityKey: "tool_api_use", taskCount: 7 },
     ],
-    taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
     countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
     hasStaleMarks: false,
     hasCountStaleMarks: false,
@@ -118,8 +153,10 @@ function makeWrapper() {
 beforeEach(/** Reset controlled replica state before each test. */ () => {
   replica.list = undefined;
   replica.facets = undefined;
+  replica.facetCounts = undefined;
   replica.listEnabled = [];
   replica.facetsEnabled = [];
+  replica.facetCountsCalls = [];
 });
 
 afterEach(/** Restore spies after each test. */ () => {
@@ -129,7 +166,7 @@ afterEach(/** Restore spies after each test. */ () => {
 describe("useDatasets Library search and taxonomy filters over Zero", /** Cover metadata search, single-select taxonomy counts, pending masking, and REST fallbacks. */ () => {
   it("uses REST for task-text search, multi-select taxonomy filters, and when Zero cannot answer", /** Verify REST fallback for searchTasks, multi-select taxonomy, and unavailable replica. */ async () => {
     replica.list = [zeroPublication()];
-    replica.facets = zeroFacetsSnapshot();
+    replica.facetCounts = zeroFacetCountsSnapshot();
     const restCollection: datasetApi.DatasetCollection = {
       items: [{
         id: AGENCY_ID,
@@ -157,7 +194,7 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     await waitFor(/** Wait for task-text search REST answer. */ () => expect(taskSearch.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(replica.listEnabled.at(-1)).toBe(false);
-    expect(replica.facetsEnabled.at(-1)).toBe(false);
+    expect(replica.facetCountsCalls.at(-1)).toEqual({ domainKey: null, capabilityKey: null, enabled: false });
 
     const multiDomain = renderHook(
       /** Multi-select taxonomy falls back to REST. */ () => useDatasets("dev-contributor", { domain: ["Finance & Accounting", "Health & Medicine"] }),
@@ -166,7 +203,7 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     await waitFor(/** Wait for multi-select REST answer. */ () => expect(multiDomain.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(replica.listEnabled.at(-1)).toBe(false);
-    expect(replica.facetsEnabled.at(-1)).toBe(false);
+    expect(replica.facetCountsCalls.at(-1)).toEqual({ domainKey: null, capabilityKey: null, enabled: false });
 
     const multiCap = renderHook(
       /** Two distinct capabilities across capability+category fall back to REST. */ () =>
@@ -226,7 +263,7 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
   });
 
   it("masks cached REST cards and stays pending while single-select taxonomy Zero snapshot is ZERO_PENDING", /** Verify taxonomy-card ZERO_PENDING guard suppresses REST and cached data until Zero settles. */ () => {
-    replica.facets = ZERO_PENDING;
+    replica.facetCounts = ZERO_PENDING;
     const fetch = vi.spyOn(datasetApi, "fetchDatasets");
     const { client, Wrapper } = makeWrapper();
     const filters: datasetApi.DatasetFilters = { domain: "Finance & Accounting" };
@@ -254,18 +291,19 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     expect(hook.result.current.fromZero).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
 
-    replica.facets = zeroFacetsSnapshot();
+    replica.facetCounts = zeroFacetCountsSnapshot();
     hook.rerender();
     expect(hook.result.current.isPending).toBe(false);
     expect(hook.result.current.fromZero).toBe(true);
     expect(hook.result.current.data?.items.map(/** Extract id and matching count. */ (item) => [item.id, item.matchingTaskCount])).toEqual([
       [APEX_ID, 30],
     ]);
+    expect(replica.facetCountsCalls.at(-1)).toEqual({ domainKey: "finance_accounting", capabilityKey: null, enabled: true });
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("answers single-select taxonomy filters from Zero stored facet counts with exact matchingTaskCount and 0 REST calls", /** Verify single domain, single capability/category, pair, metadata+taxonomy, zero-hit, and guard fallbacks. */ async () => {
-    replica.facets = zeroFacetsSnapshot();
+    replica.facetCounts = zeroFacetCountsSnapshot();
     const fetch = vi.spyOn(datasetApi, "fetchDatasets");
     const { Wrapper } = makeWrapper();
 
@@ -315,32 +353,32 @@ describe("useDatasets Library search and taxonomy filters over Zero", /** Cover 
     const restFallback: datasetApi.DatasetCollection = { items: [], total: 0 };
     fetch.mockResolvedValue(restFallback);
 
-    replica.facets = zeroFacetsSnapshot({ countsTaxonomyVersion: null });
+    replica.facetCounts = zeroFacetCountsSnapshot({ countsTaxonomyVersion: null });
     const unbuilt = renderHook(/** Unbuilt counts stamp falls back to REST. */ () => useDatasets("dev-contributor", { domain: "Health & Medicine" }), { wrapper: Wrapper });
     await waitFor(/** Unbuilt counts triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(1));
     expect(unbuilt.result.current.fromZero).toBe(false);
 
-    replica.facets = zeroFacetsSnapshot({ hasStaleMarks: true });
+    replica.facetCounts = zeroFacetCountsSnapshot({ hasStaleMarks: true });
     const stale = renderHook(/** Stale marks fall back to REST. */ () => useDatasets("dev-contributor", { domain: "Finance & Accounting" }), { wrapper: Wrapper });
     await waitFor(/** Stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     expect(stale.result.current.fromZero).toBe(false);
 
-    replica.facets = zeroFacetsSnapshot({ hasCountStaleMarks: true });
+    replica.facetCounts = zeroFacetCountsSnapshot({ hasCountStaleMarks: true });
     const countStale = renderHook(/** Count-only stale marks fall back to REST for cards even if pair marks were drained. */ () => useDatasets("dev-contributor", { domain: "Finance & Accounting" }), { wrapper: Wrapper });
     await waitFor(/** Count-only stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
     expect(countStale.result.current.fromZero).toBe(false);
 
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    replica.facetCounts = zeroFacetCountsSnapshot({ viewerOnlyMemberCount: 1 });
     const privateMember = renderHook(/** Viewer-only member count > 0 falls back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
     await waitFor(/** Non-benchmark member triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(4));
     expect(privateMember.result.current.fromZero).toBe(false);
 
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyReady: false });
+    replica.facetCounts = zeroFacetCountsSnapshot({ viewerOnlyReady: false });
     const unreadyViewerOnly = renderHook(/** Unbuilt viewer-only counts fall back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
     await waitFor(/** Unready viewer-only stamp triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(5));
     expect(unreadyViewerOnly.result.current.fromZero).toBe(false);
 
-    replica.facets = zeroFacetsSnapshot({ hasViewerOnlyStaleMarks: true });
+    replica.facetCounts = zeroFacetCountsSnapshot({ hasViewerOnlyStaleMarks: true });
     const staleViewerOnly = renderHook(/** Stale viewer-only marks fall back to REST. */ () => useDatasets("dev-contributor", { capability: "Tool & API Use" }), { wrapper: Wrapper });
     await waitFor(/** Viewer-only stale mark triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(6));
     expect(staleViewerOnly.result.current.fromZero).toBe(false);
@@ -408,13 +446,6 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(pending.result.current.data).toBeUndefined();
     expect(fetch).not.toHaveBeenCalled();
 
-    // Count-only stale marks leave pair-based Library facets on Zero (only count-backed card filters fall back).
-    replica.facets = zeroFacetsSnapshot({ hasCountStaleMarks: true });
-    const countStaleFacets = renderHook(/** Facets stay on Zero when only count stale marks remain. */ () => useDatasetFacets("dev-contributor"), { wrapper: Wrapper });
-    expect(countStaleFacets.result.current.data?.domains).toHaveLength(3);
-    expect(fetch).not.toHaveBeenCalled();
-    countStaleFacets.unmount();
-
     // Stale marks fall back to REST.
     replica.facets = zeroFacetsSnapshot({ hasStaleMarks: true });
     pending.rerender();
@@ -422,39 +453,55 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(pending.result.current.data).toEqual(restFacets);
     pending.unmount();
 
+    // Summary-only stale marks, unbuilt summary stamp, and malformed summaries fall back to REST.
+    replica.facets = zeroFacetsSnapshot({ hasSummaryStaleMarks: true });
+    const summaryStale = renderHook(/** Summary-only stale marks fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "sumstale" }), { wrapper: Wrapper });
+    await waitFor(/** Summary stale marks trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    summaryStale.unmount();
+
+    replica.facets = zeroFacetsSnapshot({ summariesTaxonomyVersion: null });
+    const unbuiltSummary = renderHook(/** Missing summary taxonomy stamp falls back to REST. */ () => useDatasetFacets("dev-contributor", { q: "unbuiltsum" }), { wrapper: Wrapper });
+    await waitFor(/** Missing summary stamp triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    unbuiltSummary.unmount();
+
+    replica.facets = zeroFacetsSnapshot({ hasMalformedSummaries: true });
+    const malformedSummary = renderHook(/** Malformed summary JSONB falls back to REST. */ () => useDatasetFacets("dev-contributor", { q: "malformed" }), { wrapper: Wrapper });
+    await waitFor(/** Malformed summary triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    malformedSummary.unmount();
+
     // Taxonomy version skew falls back to REST.
     replica.facets = zeroFacetsSnapshot({ taxonomyVersion: "v999" });
     const skewed = renderHook(/** Version skew falls back to REST. */ () => useDatasetFacets("dev-contributor", { q: "skew" }), { wrapper: Wrapper });
-    await waitFor(/** Version skew triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(/** Version skew triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(5));
     skewed.unmount();
 
     // Viewer-only non-benchmark canonical members fall back to REST.
     replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
     const privateMembers = renderHook(/** Private canonical members fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "priv" }), { wrapper: Wrapper });
-    await waitFor(/** Private canonical members trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(3));
+    await waitFor(/** Private canonical members trigger REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(6));
     privateMembers.unmount();
 
     // Unready viewer-only counts or viewer-only stale marks fall back to REST.
     replica.facets = zeroFacetsSnapshot({ viewerOnlyReady: false });
     const unreadyViewerOnly = renderHook(/** Unready viewer-only counts fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "unready" }), { wrapper: Wrapper });
-    await waitFor(/** Unready viewer-only stamp triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(4));
+    await waitFor(/** Unready viewer-only stamp triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(7));
     unreadyViewerOnly.unmount();
 
     replica.facets = zeroFacetsSnapshot({ hasViewerOnlyStaleMarks: true });
     const staleViewerOnly = renderHook(/** Viewer-only stale marks fall back to REST. */ () => useDatasetFacets("dev-contributor", { q: "vostale" }), { wrapper: Wrapper });
-    await waitFor(/** Viewer-only stale mark triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(5));
+    await waitFor(/** Viewer-only stale mark triggers REST fallback. */ () => expect(fetch).toHaveBeenCalledTimes(8));
     staleViewerOnly.unmount();
 
     // Task-text search (`q && searchTasks`) stays on Tantivy REST.
     replica.facets = zeroFacetsSnapshot();
     const taskSearch = renderHook(/** Task-text search stays on Tantivy REST. */ () => useDatasetFacets("dev-contributor", { q: "health", searchTasks: true }), { wrapper: Wrapper });
-    await waitFor(/** Task-text search reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(6));
+    await waitFor(/** Task-text search reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(9));
     expect(replica.facetsEnabled.at(-1)).toBe(false);
     taskSearch.unmount();
 
     // Signed-out visitors stay on REST.
     const visitor = renderHook(/** Visitor reads REST facets directly. */ () => useDatasetFacets(""), { wrapper: Wrapper });
-    await waitFor(/** Signed-out visitor reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(7));
+    await waitFor(/** Signed-out visitor reads REST directly. */ () => expect(fetch).toHaveBeenCalledTimes(10));
     expect(replica.facetsEnabled.at(-1)).toBe(false);
     visitor.unmount();
   });
@@ -540,26 +587,26 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
       return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     }
 
-    replica.facets = undefined;
+    replica.facetCounts = undefined;
     const view = renderHook(/** Read taxonomy cards from REST while Zero is off. */ () => useDatasets("dev-contributor", filters), { wrapper: ProdWrapper });
     await waitFor(/** Wait for initial cached REST cards. */ () => expect(view.result.current.data?.items[0]?.id).toBe(AGENCY_ID));
     expect(fetch).toHaveBeenCalledTimes(1);
 
-    replica.facets = zeroFacetsSnapshot();
+    replica.facetCounts = zeroFacetCountsSnapshot();
     view.rerender();
     expect(view.result.current.fromZero).toBe(true);
     expect(view.result.current.data?.items[0]?.id).toBe(APEX_ID);
 
-    replica.facets = zeroFacetsSnapshot({ hasCountStaleMarks: true });
+    replica.facetCounts = zeroFacetCountsSnapshot({ hasCountStaleMarks: true });
     view.rerender();
     await waitFor(/** Guard rejection after live Zero refetches REST once instead of serving stale cached REST. */ () => expect(fetch).toHaveBeenCalledTimes(2));
     await waitFor(/** Fresh REST cards replace the pre-Zero cache. */ () => expect(view.result.current.data?.items[0]?.description).toBe("Fresh REST."));
 
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    replica.facetCounts = zeroFacetCountsSnapshot({ viewerOnlyMemberCount: 1 });
     view.rerender();
     await Promise.resolve();
     expect(fetch).toHaveBeenCalledTimes(2);
-    replica.facets = zeroFacetsSnapshot({ viewerOnlyMemberCount: 1 });
+    replica.facetCounts = zeroFacetCountsSnapshot({ viewerOnlyMemberCount: 1 });
     view.rerender();
     await Promise.resolve();
     expect(fetch).toHaveBeenCalledTimes(2);

@@ -131,3 +131,53 @@ test('datasets.facets, facetState, and viewerOnlyFacetMemberCount constrain curr
   assert.equal((await handleRequest(request('datasets.viewerOnlyFacetMemberCount', {extra: true}))).status, 400);
   assert.equal((await handleRequest(request('datasets.viewerOnlyFacetMemberCount', {}, TOKEN), access([]))).status, 401);
 });
+
+test('datasets.facetSummaries reads one summary row per current publication without pairs or counts', /** Assert `datasets.facetSummaries` attaches `benchmark_facet_summaries` and omits raw pairs and counts. */ async () => {
+  const res = await handleRequest(request('datasets.facetSummaries', {}));
+  assert.equal(res.status, 200);
+  const ast: QueryAST = (await res.json()).queries[0].ast;
+  assert.equal(ast.table, 'canonical_dataset_publications');
+  requireScalar(ast, 'is_current', '=', true);
+  const relatedTables = (ast.related ?? []).map(/** Extract related table names from the summary query. */ rel => rel.subquery.table).sort();
+  assert.deepEqual(relatedTables, [
+    'benchmark_facet_stale',
+    'benchmark_facet_summaries',
+    'benchmark_facet_summary_stale',
+    'benchmark_facet_viewer_only_stale',
+    'datasets',
+  ]);
+  assert.equal((await handleRequest(request('datasets.facetSummaries', {extra: true}))).status, 400);
+  assert.equal((await handleRequest(request('datasets.facetSummaries', {}, ''))).status, 401);
+  assert.equal((await handleRequest(request('datasets.facetSummaries', {}, TOKEN), access([]))).status, 401);
+});
+
+test('datasets.facetCounts narrows benchmark_facet_counts to the selected single-taxonomy filter', /** Assert `datasets.facetCounts` filters domain/capability keys and rejects empty filters. */ async () => {
+  for (const [args, domainOp, domainVal, capOp, capVal] of [
+    [{domainKey: 'finance_accounting', capabilityKey: null}, '=', 'finance_accounting', 'IS', null],
+    [{domainKey: null, capabilityKey: 'tool_api_use'}, 'IS', null, '=', 'tool_api_use'],
+    [{domainKey: 'finance_accounting', capabilityKey: 'tool_api_use'}, '=', 'finance_accounting', '=', 'tool_api_use'],
+  ] as const) {
+    const res = await handleRequest(request('datasets.facetCounts', args));
+    assert.equal(res.status, 200);
+    const ast: QueryAST = (await res.json()).queries[0].ast;
+    assert.equal(ast.table, 'canonical_dataset_publications');
+    requireScalar(ast, 'is_current', '=', true);
+    const relatedTables = (ast.related ?? []).map(/** Extract related table names from the counts query. */ rel => rel.subquery.table).sort();
+    assert.deepEqual(relatedTables, [
+      'benchmark_facet_count_stale',
+      'benchmark_facet_counts',
+      'benchmark_facet_stale',
+      'benchmark_facet_viewer_only_stale',
+      'datasets',
+    ]);
+    const countsJoin = (ast.related ?? []).find(/** Locate the narrowed facet counts relation. */ rel => rel.subquery.table === 'benchmark_facet_counts');
+    assert.ok(countsJoin, 'datasets.facetCounts must attach benchmark_facet_counts');
+    requireScalar(countsJoin.subquery, 'domain_key', domainOp, domainVal);
+    requireScalar(countsJoin.subquery, 'capability_key', capOp, capVal);
+  }
+  assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: null, capabilityKey: null}))).status, 400);
+  assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: '', capabilityKey: null}))).status, 400);
+  assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null, extra: 1}))).status, 400);
+  assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, ''))).status, 401);
+  assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, TOKEN), access([]))).status, 401);
+});

@@ -214,6 +214,15 @@ const customMemberDocumentsArgs = z.object({
   benchmarkId: lowerUuid,
   taskIds: z.array(lowerUuid).min(1),
 }).strict();
+/** Single-select Library taxonomy count arguments: at least one axis key must be named. */
+const datasetFacetCountsArgs = z.object({
+  domainKey: z.string().min(1).nullable(),
+  capabilityKey: z.string().min(1).nullable(),
+}).strict().refine(
+  /** Enforce the `benchmark_facet_counts.axis_present` invariant. */
+  value => value.domainKey !== null || value.capabilityKey !== null,
+  {message: 'domainKey or capabilityKey is required'},
+);
 /** One custom benchmark's member rows gated by both benchmark read keys and task visibility keys. */
 const accessibleCustomMemberRows = (benchmarkId: string, keys: string[] | undefined) => {
   const rows = zql.customBenchmarkTaskMembers.where('benchmarkId', benchmarkId);
@@ -270,7 +279,8 @@ export const KEYED_QUERIES: Record<string, z.ZodType> = {
   'customBenchmarks.members': customMemberArgs, 'customBenchmarks.memberCount': customMemberArgs,
   'customBenchmarks.memberDocuments': customMemberDocumentsArgs,
   'datasets.list': viewerArgs, 'datasets.get': datasetArgs,
-  'datasets.facets': viewerArgs, 'datasets.facetState': viewerArgs,
+  'datasets.facets': viewerArgs, 'datasets.facetSummaries': viewerArgs,
+  'datasets.facetCounts': datasetFacetCountsArgs, 'datasets.facetState': viewerArgs,
   'datasets.viewerOnlyFacetMemberCount': viewerArgs,
   'canonicalBenchmarks.tasks': canonicalTaskArgs, 'canonicalBenchmarks.taskCount': canonicalTaskArgs,
   'canonicalBenchmarks.taskFacets': taskFacetArgs,
@@ -588,12 +598,31 @@ export const queries = defineQueries({
       zql.canonicalDatasetPublications.where('datasetId', args.datasetId)
         .related('dataset', /** Legacy org, task_count, and description for the header. */ dataset => dataset)
         .one()),
-    // Atomic per-publication snapshot of current datasets, stored facet pairs, single-select counts, and stale marks.
+    // Atomic per-publication snapshot of current datasets, stored facet pairs, single-select counts, and stale marks (retained for older open bundles).
     facets: defineQuery(viewerArgs, /** Current publications with their legacy metadata, stored facet pairs, counts, and stale marks. */ () =>
       zql.canonicalDatasetPublications.where('isCurrent', true)
         .related('dataset', /** Legacy org, task_count, and description for metadata narrowing. */ dataset => dataset)
         .related('facetPairs', /** Stored domain and capability facet pairs for each publication. */ pairs => pairs)
         .related('facetCounts', /** Stored single-domain, single-capability, and pair task counts for each publication. */ counts => counts)
+        .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
+        .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)
+        .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),
+    // Compact one-row-per-publication facet pairs summary for Library filter dropdowns (no raw pairs or single-select counts).
+    facetSummaries: defineQuery(viewerArgs, /** Current publications with legacy metadata, one compact facet summary row, and stale marks. */ () =>
+      zql.canonicalDatasetPublications.where('isCurrent', true)
+        .related('dataset', /** Legacy org, task_count, and description for metadata narrowing. */ dataset => dataset)
+        .related('facetSummary', /** Compact per-publication JSONB array of distinct facet pairs. */ summary => summary)
+        .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
+        .related('summaryStaleMarks', /** Pending stale marks awaiting facet summary rebuild for each publication. */ marks => marks)
+        .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),
+    // Narrowed single-select task counts for one active (domain, capability) filter (at most one row per matching publication).
+    facetCounts: defineQuery(datasetFacetCountsArgs, /** Current publications with stored task counts narrowed to one single-select taxonomy filter. */ ({args}) =>
+      zql.canonicalDatasetPublications.where('isCurrent', true)
+        .related('dataset', /** Legacy org, task_count, and description for metadata narrowing. */ dataset => dataset)
+        .related('facetCounts', /** Only stored task counts matching the selected domain and capability keys. */ counts => {
+          const byDomain = args.domainKey === null ? counts.where('domainKey', 'IS', null) : counts.where('domainKey', args.domainKey);
+          return args.capabilityKey === null ? byDomain.where('capabilityKey', 'IS', null) : byDomain.where('capabilityKey', args.capabilityKey);
+        })
         .related('staleMarks', /** Pending stale marks awaiting facet pair rebuild for each publication. */ marks => marks)
         .related('countStaleMarks', /** Pending stale marks awaiting facet count rebuild for each publication. */ marks => marks)
         .related('viewerOnlyStaleMarks', /** Pending stale marks awaiting viewer-only facet count rebuild for each publication. */ marks => marks)),

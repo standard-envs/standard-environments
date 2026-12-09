@@ -6,10 +6,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -17,6 +18,8 @@ from ge_api.db.tables import BenchmarkFacetCount as Count
 from ge_api.db.tables import BenchmarkFacetCountStale as CountStale
 from ge_api.db.tables import BenchmarkFacetPair as Pair
 from ge_api.db.tables import BenchmarkFacetStale as Stale
+from ge_api.db.tables import BenchmarkFacetSummary as Summary
+from ge_api.db.tables import BenchmarkFacetSummaryStale as SummaryStale
 from ge_api.db.tables import BenchmarkFacetViewerOnlyCount as ViewerOnlyCount
 from ge_api.db.tables import BenchmarkFacetViewerOnlyStale as ViewerOnlyStale
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
@@ -208,6 +211,36 @@ _STORED_VIEWER_ONLY = (
     ViewerOnlyCount.dataset_id,
     ViewerOnlyCount.member_count,
 )
+_STORED_SUMMARIES = (
+    Summary.dataset_id,
+    Summary.pairs,
+)
+
+
+def facet_summaries(
+    dataset_ids: Sequence[UUID] | set[UUID] | None = None,
+) -> sa.Select[tuple[UUID, Any]]:
+    """Aggregate each publication's stored pairs into one deterministic JSONB array."""
+    pair_tuple = sa.func.jsonb_build_array(
+        Pair.domain_key,
+        Pair.domain_label,
+        Pair.capability_key,
+        Pair.capability_label,
+    )
+    ordered = aggregate_order_by(
+        pair_tuple,
+        Pair.domain_key.asc().nulls_last(),
+        Pair.domain_label.asc().nulls_last(),
+        Pair.capability_key.asc().nulls_last(),
+        Pair.capability_label.asc().nulls_last(),
+    )
+    query = sa.select(
+        Pair.dataset_id, sa.func.jsonb_agg(ordered).label("pairs")
+    ).group_by(Pair.dataset_id)
+    if dataset_ids is not None:
+        ids = sa.bindparam("marked_summaries", list(dataset_ids), type_=ARRAY(sa.Uuid))
+        query = query.where(Pair.dataset_id == sa.any_(ids))
+    return query
 
 
 def viewer_only_facet_counts(
@@ -264,8 +297,8 @@ async def _has_newer_stamp(session: AsyncSession, *stamps: str | None) -> bool:
 
 
 async def rebuild_benchmark_facets(session: AsyncSession) -> None:
-    """Rebuild marked publications' facet pairs, counts, and viewer-only counts, or
-    all when a stamp lags; the caller commits marks and tables together."""
+    """Rebuild marked publications' facet pairs, counts, summaries, and viewer-only
+    counts, or all when a stamp lags; the caller commits marks and tables together."""
     await session.execute(
         sa.select(sa.func.pg_advisory_xact_lock(sa.func.hashtext(REBUILD_LOCK)))
     )
@@ -274,16 +307,17 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
             sa.select(
                 SiteCounts.facets_taxonomy_version,
                 SiteCounts.facet_counts_taxonomy_version,
+                SiteCounts.facet_summaries_taxonomy_version,
                 SiteCounts.viewer_only_facet_counts_ready,
             )
         )
     ).first()
-    built, counts_built, viewer_only_ready = (
-        (stamp_row[0], stamp_row[1], bool(stamp_row[2]))
+    built, counts_built, summaries_built, viewer_only_ready = (
+        (stamp_row[0], stamp_row[1], stamp_row[2], bool(stamp_row[3]))
         if stamp_row is not None
-        else (None, None, False)
+        else (None, None, None, False)
     )
-    if await _has_newer_stamp(session, built, counts_built):
+    if await _has_newer_stamp(session, built, counts_built, summaries_built):
         # A release overlap: the newer release's process rebuilds these pairs and marks.
         return
     # Committed marks no open writer holds: a holder needs its mark until it commits.
@@ -304,6 +338,16 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
                 sa.delete(CountStale)
                 .where(CountStale.mark_id.in_(unheld_counts))
                 .returning(CountStale.dataset_id)
+            )
+        ).all()
+    )
+    unheld_summaries = sa.select(SummaryStale.mark_id).with_for_update(skip_locked=True)
+    marked_summaries = set(
+        (
+            await session.scalars(
+                sa.delete(SummaryStale)
+                .where(SummaryStale.mark_id.in_(unheld_summaries))
+                .returning(SummaryStale.dataset_id)
             )
         ).all()
     )
@@ -351,6 +395,31 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
                     _STORED_COUNTS, facet_counts(count_members)
                 )
             )
+        stamp_updates: dict[str, Any] = {}
+        if summaries_built != TAXONOMY_REGISTRY.version:
+            await session.execute(sa.delete(Summary))
+            await session.execute(
+                sa.insert(Summary).from_select(_STORED_SUMMARIES, facet_summaries())
+            )
+            stamp_updates["facet_summaries_taxonomy_version"] = (
+                TAXONOMY_REGISTRY.version
+            )
+        else:
+            summaries_to_rebuild = marked_pairs | marked_summaries
+            if summaries_to_rebuild:
+                summary_ids = sa.bindparam(
+                    "marked_summaries_delete",
+                    list(summaries_to_rebuild),
+                    type_=ARRAY(sa.Uuid),
+                )
+                await session.execute(
+                    sa.delete(Summary).where(Summary.dataset_id == sa.any_(summary_ids))
+                )
+                await session.execute(
+                    sa.insert(Summary).from_select(
+                        _STORED_SUMMARIES, facet_summaries(summaries_to_rebuild)
+                    )
+                )
         if not viewer_only_ready:
             await session.execute(sa.delete(ViewerOnlyCount))
             await session.execute(
@@ -358,31 +427,34 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
                     _STORED_VIEWER_ONLY, viewer_only_facet_counts()
                 )
             )
-            await session.execute(
-                sa.update(SiteCounts).values(viewer_only_facet_counts_ready=True)
+            stamp_updates["viewer_only_facet_counts_ready"] = True
+        else:
+            viewer_only_to_rebuild = (
+                marked_pairs | marked_counts | marked_summaries | marked_viewer_only
             )
-            return
-        viewer_only_to_rebuild = marked_pairs | marked_counts | marked_viewer_only
-        if viewer_only_to_rebuild:
-            vo_ids = sa.bindparam(
-                "marked_viewer_only_delete",
-                list(viewer_only_to_rebuild),
-                type_=ARRAY(sa.Uuid),
-            )
-            await session.execute(
-                sa.delete(ViewerOnlyCount).where(
-                    ViewerOnlyCount.dataset_id == sa.any_(vo_ids)
+            if viewer_only_to_rebuild:
+                vo_ids = sa.bindparam(
+                    "marked_viewer_only_delete",
+                    list(viewer_only_to_rebuild),
+                    type_=ARRAY(sa.Uuid),
                 )
-            )
-            await session.execute(
-                sa.insert(ViewerOnlyCount).from_select(
-                    _STORED_VIEWER_ONLY,
-                    viewer_only_facet_counts(viewer_only_to_rebuild),
+                await session.execute(
+                    sa.delete(ViewerOnlyCount).where(
+                        ViewerOnlyCount.dataset_id == sa.any_(vo_ids)
+                    )
                 )
-            )
+                await session.execute(
+                    sa.insert(ViewerOnlyCount).from_select(
+                        _STORED_VIEWER_ONLY,
+                        viewer_only_facet_counts(viewer_only_to_rebuild),
+                    )
+                )
+        if stamp_updates:
+            await session.execute(sa.update(SiteCounts).values(**stamp_updates))
         return
     await session.execute(sa.delete(Pair))
     await session.execute(sa.delete(Count))
+    await session.execute(sa.delete(Summary))
     await session.execute(sa.delete(ViewerOnlyCount))
     all_members = _members(benchmark)
     await session.execute(
@@ -390,6 +462,9 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
     )
     await session.execute(
         sa.insert(Count).from_select(_STORED_COUNTS, facet_counts(all_members))
+    )
+    await session.execute(
+        sa.insert(Summary).from_select(_STORED_SUMMARIES, facet_summaries())
     )
     await session.execute(
         sa.insert(ViewerOnlyCount).from_select(
@@ -400,6 +475,7 @@ async def rebuild_benchmark_facets(session: AsyncSession) -> None:
         sa.update(SiteCounts).values(
             facets_taxonomy_version=TAXONOMY_REGISTRY.version,
             facet_counts_taxonomy_version=TAXONOMY_REGISTRY.version,
+            facet_summaries_taxonomy_version=TAXONOMY_REGISTRY.version,
             viewer_only_facet_counts_ready=True,
         )
     )

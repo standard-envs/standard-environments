@@ -11,7 +11,7 @@ import * as datasetApi from "@/data/dataset-client";
 import * as dataHooks from "@/data/hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as identityStore from "@/lib/identity-store";
-import type { ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
+import type { ZeroDatasetFacetCountsSnapshot, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
 import { BUNDLED_TAXONOMY_REGISTRY } from "@/data/taxonomy-registry";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
@@ -20,9 +20,10 @@ import { openWithRetainedFailure } from "@/test/retained-failure";
 import { publishedLine } from "./benchmarks-index";
 import BenchmarksPage from "./page";
 
-const zeroReplica = vi.hoisted(/** Control Zero Library rows and facets without altering REST tests. */ () => ({
+const zeroReplica = vi.hoisted(/** Control Zero Library rows, facets, and counts without altering REST tests. */ () => ({
   list: undefined as ZeroDatasetPublication[] | undefined,
   facets: undefined as ZeroDatasetFacetsSnapshot | undefined,
+  facetCounts: undefined as ZeroDatasetFacetCountsSnapshot | undefined,
 }));
 
 vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks so existing REST tests stay unchanged. */ async (importOriginal) => ({
@@ -31,6 +32,11 @@ vi.mock("@/lib/zero-reads", /** Stub only dataset Zero hooks so existing REST te
     enabled ? zeroReplica.list : undefined,
   useZeroDatasetFacets: /** Expose mocked Zero facet snapshot to `useDatasetFacets` without a live provider. */ (enabled: boolean) =>
     enabled ? zeroReplica.facets : undefined,
+  useZeroDatasetFacetCounts: /** Expose mocked Zero facet counts snapshot to `useDatasets` without a live provider. */ (
+    _domainKey: string | null,
+    _capabilityKey: string | null,
+    enabled: boolean,
+  ) => (enabled ? zeroReplica.facetCounts : undefined),
 }));
 
 /** Render the benchmark index with an inspectable query client. */
@@ -93,6 +99,7 @@ function collection(...items: DatasetSummary[]) {
 beforeEach(() => {
   zeroReplica.list = undefined;
   zeroReplica.facets = undefined;
+  zeroReplica.facetCounts = undefined;
   window.history.replaceState(null, "", "/benchmarks");
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
@@ -501,10 +508,20 @@ describe("BenchmarksPage", () => {
       pairs: [
         { pairId: 1, datasetId: APEX_AGENTS.id, domainKey: "finance_accounting", domainLabel: "Finance & Accounting", capabilityKey: "tool_api_use", capabilityLabel: "Tool & API Use" },
       ],
+      taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+      summariesTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
+      hasStaleMarks: false,
+      hasSummaryStaleMarks: false,
+      hasViewerOnlyStaleMarks: false,
+      hasMalformedSummaries: false,
+      viewerOnlyReady: true,
+      viewerOnlyMemberCount: 0,
+    };
+    zeroReplica.facetCounts = {
+      publications: [zeroRow],
       counts: [
         { countId: 1, datasetId: APEX_AGENTS.id, domainKey: "finance_accounting", capabilityKey: null, taskCount: 120 },
       ],
-      taxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
       countsTaxonomyVersion: BUNDLED_TAXONOMY_REGISTRY.version,
       hasStaleMarks: false,
       hasCountStaleMarks: false,
@@ -526,6 +543,7 @@ describe("BenchmarksPage", () => {
 
     zeroReplica.list = undefined;
     zeroReplica.facets = undefined;
+    zeroReplica.facetCounts = undefined;
     renderPage();
     expect(await screen.findByRole("heading", { level: 2, name: "Apex Agents" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Refresh now" })).toBeInTheDocument();

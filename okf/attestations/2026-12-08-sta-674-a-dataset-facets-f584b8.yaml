@@ -1,0 +1,56 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:16.245136Z"
+  kind: reread
+  status: pass
+  method: "Read updated Benchmark Library facets passages in zero-display-sync.md, live-events.md, and dataset-taxonomy-publication.md against migration e1a7c4b8f903, dataset_facets.py, schema.ts, queries.ts, publication.json, zero-dataset-facets.ts, and hooks.ts; rest of each note not re-read."
+  details: "STA-674-A: add one-row-per-publication benchmark_facet_summaries with stale marks and site_counts.facet_summaries_taxonomy_version, read via datasets.facetSummaries, and split single-select counts into parameterized datasets.facetCounts."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:16.245136Z"
+  kind: reread
+  status: pass
+  method: "Read updated Benchmark Library facets passages in zero-display-sync.md, live-events.md, and dataset-taxonomy-publication.md against migration e1a7c4b8f903, dataset_facets.py, schema.ts, queries.ts, publication.json, zero-dataset-facets.ts, and hooks.ts; rest of each note not re-read."
+  details: "STA-674-A: add one-row-per-publication benchmark_facet_summaries with stale marks and site_counts.facet_summaries_taxonomy_version, read via datasets.facetSummaries, and split single-select counts into parameterized datasets.facetCounts."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:16.245136Z"
+  kind: reread
+  status: pass
+  method: "Read updated Benchmark Library facets passages in zero-display-sync.md, live-events.md, and dataset-taxonomy-publication.md against migration e1a7c4b8f903, dataset_facets.py, schema.ts, queries.ts, publication.json, zero-dataset-facets.ts, and hooks.ts; rest of each note not re-read."
+  details: "STA-674-A: add one-row-per-publication benchmark_facet_summaries with stale marks and site_counts.facet_summaries_taxonomy_version, read via datasets.facetSummaries, and split single-select counts into parameterized datasets.facetCounts."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:17.517059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes with git grep for benchmark_facet|facetSummaries|facetCounts|datasets.facets|site_counts (0 hits in each note). Bodies not re-read."
+  details: "Dependency-only: named via shared db/tables/__init__.py, live-events.md, or zero-display-sync.md."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:17.517059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes with git grep for benchmark_facet|facetSummaries|facetCounts|datasets.facets|site_counts (0 hits in each note). Bodies not re-read."
+  details: "Dependency-only: named via shared db/tables/__init__.py, live-events.md, or zero-display-sync.md."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:17.517059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes with git grep for benchmark_facet|facetSummaries|facetCounts|datasets.facets|site_counts (0 hits in each note). Bodies not re-read."
+  details: "Dependency-only: named via shared db/tables/__init__.py, live-events.md, or zero-display-sync.md."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:17.517059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes with git grep for benchmark_facet|facetSummaries|facetCounts|datasets.facets|site_counts (0 hits in each note). Bodies not re-read."
+  details: "Dependency-only: named via shared db/tables/__init__.py, live-events.md, or zero-display-sync.md."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/sta-674-a-dataset-facets"
+  at: "2026-12-08T16:56:17.517059Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all five notes with git grep for benchmark_facet|facetSummaries|facetCounts|datasets.facets|site_counts (0 hits in each note). Bodies not re-read."
+  details: "Dependency-only: named via shared db/tables/__init__.py, live-events.md, or zero-display-sync.md."

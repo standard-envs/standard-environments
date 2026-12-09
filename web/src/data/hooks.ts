@@ -1,6 +1,6 @@
 "use client";
 
-import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroDataset, useZeroDatasetFacetCounts, useZeroDatasetFacets, useZeroDatasets, useZeroTaskDisplay, useZeroTaskFacets } from "@/lib/zero-reads";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
@@ -655,12 +655,14 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   const signedIn = Boolean(devUserId);
   const listZeroEnabled = signedIn && (mode.kind === "unfiltered" || mode.kind === "metadata");
   const taxonomyZeroEnabled = signedIn && mode.kind === "single_taxonomy";
+  const domainKey = mode.kind === "single_taxonomy" ? mode.domainKey : null;
+  const capabilityKey = mode.kind === "single_taxonomy" ? mode.capabilityKey : null;
   const zeroList = useZeroDatasets(listZeroEnabled);
-  const zeroFacets = useZeroDatasetFacets(taxonomyZeroEnabled);
+  const zeroFacetCounts = useZeroDatasetFacetCounts(domainKey, capabilityKey, taxonomyZeroEnabled);
   const zeroRows = listZeroEnabled && Array.isArray(zeroList) ? zeroList : undefined;
   const zeroSnapshot =
-    taxonomyZeroEnabled && zeroFacets && typeof zeroFacets === "object" && "counts" in zeroFacets
-      ? zeroFacets
+    taxonomyZeroEnabled && zeroFacetCounts && typeof zeroFacetCounts === "object" && "counts" in zeroFacetCounts
+      ? zeroFacetCounts
       : undefined;
   const zeroData = useMemo(
     /** Build the REST-ordered Library collection from replicated Zero publications and stored facet counts. */
@@ -676,7 +678,7 @@ export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilter
   );
   const zeroWaiting =
     (listZeroEnabled && zeroList === ZERO_PENDING) ||
-    (taxonomyZeroEnabled && zeroFacets === ZERO_PENDING);
+    (taxonomyZeroEnabled && zeroFacetCounts === ZERO_PENDING);
   // Review note: a completed empty Zero list answers directly without calling REST;
   // `DERIVED_CORPUS_ID` only synthesizes when `/datasets` returns 404/405/501 on a
   // pre-datasets server, where `datasets.list` is also absent and Zero falls back.
