@@ -2,8 +2,9 @@
 
 import hashlib
 import os
+import re
+import shutil
 import subprocess
-import venv
 import zipfile
 from pathlib import Path
 
@@ -14,8 +15,8 @@ from ge_core.harbor.pin import HarborPin
 
 
 @pytest.fixture
-def verified_backend(tmp_path):
-    """Bake a real backend wheel with the production pip hash-verification flags."""
+def trusted_wheelhouse(tmp_path):
+    """Write a backend wheel and stage it in the trusted wheelhouse by copy."""
     incoming = tmp_path / "incoming"
     incoming.mkdir()
     wheel = incoming / "fixture_backend-1.0-py3-none-any.whl"
@@ -59,26 +60,9 @@ get_requires_for_build_editable=get_requires_for_build_wheel
         + "\n"
     )
     trusted = tmp_path / "trusted"
-    pip_environment = tmp_path / "pip-environment"
-    venv.EnvBuilder(with_pip=True, symlinks=True).create(pip_environment)
-    command = [
-        str(pip_environment / "bin/python"),
-        "-m",
-        "pip",
-        "download",
-        "--no-index",
-        "--find-links",
-        str(incoming),
-        "--no-deps",
-        "--require-hashes",
-        "--only-binary=:all:",
-        "--dest",
-        str(trusted),
-        "--requirement",
-        str(lock),
-    ]
-    subprocess.run(command, check=True, capture_output=True)
-    return trusted, wheel, command
+    trusted.mkdir()
+    shutil.copy2(wheel, trusted / wheel.name)
+    return trusted, wheel, lock
 
 
 def project(path: Path, name: str):
@@ -89,11 +73,11 @@ def project(path: Path, name: str):
     )
 
 
-def test_managed_probe_and_private_wheels_execute_verified_backend(
-    tmp_path, monkeypatch, verified_backend
+def test_managed_probe_and_private_wheels_execute_the_staged_backend(
+    tmp_path, monkeypatch, trusted_wheelhouse
 ):
-    """Frozen workspace setup and pinned fork builds use only verified backends."""
-    trusted, _, _ = verified_backend
+    """Frozen workspace setup and pinned fork builds use the staged backend."""
+    trusted, _, _ = trusted_wheelhouse
     monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "empty-cache"))
     monkeypatch.setenv("UV_PYTHON_DOWNLOADS", "never")
     monkeypatch.setenv("UV_HTTP_RETRIES", "0")
@@ -163,26 +147,90 @@ def test_managed_probe_and_private_wheels_execute_verified_backend(
         assert archive.read("ge_core/__init__.py") == b'BACKEND="verified-1.0"'
 
 
-def test_toolchain_refuses_backend_bytes_outside_lock(verified_backend):
-    """A substituted wheel is refused before becoming an executable build dependency."""
-    _, wheel, command = verified_backend
-    wheel.write_bytes(wheel.read_bytes() + b"changed backend bytes")
-    # A fresh destination cannot reuse the previously verified artifact.
-    command = list(command)
-    command[command.index("--dest") + 1] += "-fresh"
-    result = subprocess.run(command, capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "DO NOT MATCH THE HASHES" in result.stderr
+def _uv_install(
+    target: Path, wheelhouse: Path, lock: Path
+) -> subprocess.CompletedProcess[str]:
+    """Install the lock's backend wheels offline with the toolchain's hash check."""
+    return subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--target",
+            str(target),
+            "--no-index",
+            "--find-links",
+            str(wheelhouse),
+            "--no-deps",
+            "--require-hashes",
+            "--only-binary",
+            ":all:",
+            "--requirement",
+            str(lock),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_toolchain_pins_every_backend_wheel() -> None:
+    """The toolchain installs only backend wheels pinned by sha256 in the locks."""
+    root = Path(__file__).resolve().parents[3]
+    toolchain = (root / "infra/runner-builder/toolchain.Dockerfile").read_text()
+    uncommented = "\n".join(
+        line for line in toolchain.splitlines() if not line.lstrip().startswith("#")
+    )
+    wheelhouse = [
+        " ".join(step.replace("\\\n", " ").split())
+        for step in re.split(r"(?m)^RUN ", uncommented)[1:]
+        if "pip download" in step
+    ]
+    assert len(wheelhouse) == 1
+    assert "--require-hashes" in wheelhouse[0]
+    assert "--only-binary=:all:" in wheelhouse[0]
+    assert "--dest /opt/ge/build-backend-wheels" in wheelhouse[0]
+    assert "build-backends/*.txt" in wheelhouse[0]
+    for pin_file in sorted((root / "images/batch-runner/build-backends").glob("*.txt")):
+        bodies = (
+            pin.split("#", 1)[0].strip()
+            for pin in pin_file.read_text().replace("\\\n", " ").splitlines()
+        )
+        assert all("--hash=sha256:" in body for body in bodies if body)
+
+
+def test_a_hash_checked_install_refuses_backend_bytes_outside_lock(
+    tmp_path, monkeypatch, trusted_wheelhouse
+):
+    """A hash-checked install refuses a substituted backend wheel."""
+    _, wheel, lock = trusted_wheelhouse
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "intact-cache"))
+    intact = _uv_install(tmp_path / "intact", wheel.parent, lock)
+    assert intact.returncode == 0, intact.stderr
+    assert (tmp_path / "intact" / "fixture_backend.py").is_file()
+    with zipfile.ZipFile(wheel) as archive:
+        entries = {name: archive.read(name) for name in archive.namelist()}
+    entries["fixture_backend.py"] = entries["fixture_backend.py"].replace(
+        b'BACKEND="verified-1.0"', b'BACKEND="tampered-1.0"'
+    )
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for name, content in entries.items():
+            archive.writestr(name, content)
+    # uv reuses a cached wheel, so the refusal needs a cache that never saw it.
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "refused-cache"))
+    refused = _uv_install(tmp_path / "refused", wheel.parent, lock)
+    assert refused.returncode != 0
+    assert "hash" in refused.stderr.lower()
+    assert not (tmp_path / "refused" / "fixture_backend.py").exists()
 
 
 def test_missing_trusted_backend_never_queries_available_untrusted_index(
-    tmp_path, monkeypatch, verified_backend
+    tmp_path, monkeypatch, trusted_wheelhouse
 ):
     """An incomplete trusted wheelhouse refuses instead of using an index backend."""
     import http.server
     import threading
 
-    trusted, _, _ = verified_backend
+    trusted, _, _ = trusted_wheelhouse
     requests = []
 
     class Index(http.server.BaseHTTPRequestHandler):
