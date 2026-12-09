@@ -334,12 +334,12 @@ def test_no_form_is_built_past_the_depth_asked_for(secret) -> None:
     """Each extra encoding depth adds forms, so a build stopped at one depth returns
     none of the forms only a deeper build has."""
     every = set(scrubber._encoded_secret_forms(secret, max_length=1 << 12))
+    depths = [
+        set(scrubber._encoded_secret_forms(secret, max_length=1 << 12, max_depth=depth))
+        for depth in range(5)
+    ]
     for depth in range(4):
-        built, deeper = (
-            set(scrubber._encoded_secret_forms(secret, max_length=1 << 12, max_depth=d))
-            for d in (depth, depth + 1)
-        )
-        assert built < deeper <= every, depth
+        assert depths[depth] < depths[depth + 1] <= every, depth
 
 
 def test_a_scrubber_used_on_plain_text_masks_a_deeper_form_in_a_shorter_one() -> None:

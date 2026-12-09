@@ -4,7 +4,9 @@ code fails here unless `control_plane_allowlist.toml` names its host and reason.
 from __future__ import annotations
 
 import ast
+import re
 import tomllib
+import unicodedata
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +46,10 @@ GUARDED_CALLS = frozenset(
         "put_run_tree",
     }
 )
+GUARDED_NODE_TYPES = frozenset(
+    {ast.Import, ast.ImportFrom, ast.Attribute, ast.Call, ast.Constant}
+)
+POSSIBLE_ESCAPED_PATH = re.compile(r"""['"](?:\\\r?\n)*/|\\(?:[xuUN]|[0-7])""")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,18 +85,39 @@ def _guarded(node: ast.AST) -> str | None:
 
 def sites(source: str, module: str) -> Iterator[Site]:
     """Every guarded use in *source*, with the dotted name of its enclosing def."""
+    tree = ast.parse(source)
+    if not any(
+        type(node) in GUARDED_NODE_TYPES and _guarded(node) is not None
+        for node in ast.walk(tree)
+    ):
+        return
 
-    def walk(node: ast.AST, scope: str) -> Iterator[Site]:
-        """Visit *node*'s children inside *scope*."""
-        for child in ast.iter_child_nodes(node):
-            inner = scope
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                inner = f"{scope}.{child.name}" if scope else child.name
-            if (name := _guarded(child)) is not None:
-                yield Site(module, scope, name, getattr(child, "lineno", 0))
-            yield from walk(child, inner)
+    class Visitor(ast.NodeVisitor):
+        """Collect guarded uses while tracking their enclosing definitions."""
 
-    yield from walk(ast.parse(source), "")
+        def __init__(self) -> None:
+            """Start at module scope."""
+            self.scope = ""
+            self.found: list[Site] = []
+
+        def visit(self, node: ast.AST) -> None:
+            """Inspect a node and traverse its children exactly once."""
+            if (
+                type(node) in GUARDED_NODE_TYPES
+                and (name := _guarded(node)) is not None
+            ):
+                self.found.append(
+                    Site(module, self.scope, name, getattr(node, "lineno", 0))
+                )
+            previous = self.scope
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                self.scope = f"{previous}.{node.name}" if previous else node.name
+            self.generic_visit(node)
+            self.scope = previous
+
+    visitor = Visitor()
+    visitor.visit(tree)
+    yield from visitor.found
 
 
 def _allowed(site: Site, entry: dict) -> bool:
@@ -131,31 +158,56 @@ def _entries() -> list[dict]:
     return tomllib.loads(ALLOWLIST.read_text())["allow"]
 
 
+def _candidate_source(source: str) -> bool:
+    """Retain text that could parse to a guarded name or path."""
+    normalized = unicodedata.normalize("NFKC", source)
+    return (
+        any(
+            name in normalized
+            for name in GUARDED_ATTRIBUTES | GUARDED_CALLS | {"tempfile", "tmp"}
+        )
+        or POSSIBLE_ESCAPED_PATH.search(normalized) is not None
+    )
+
+
 def _control_plane_sites() -> list[Site]:
     """Every guarded use under the control-plane roots."""
     found: list[Site] = []
     for root in ROOTS:
         for path in sorted((REPO / root).rglob("*.py")):
             module = str(path.relative_to(REPO))
-            found.extend(sites(path.read_text(), module))
+            source = path.read_text()
+            if _candidate_source(source):
+                found.extend(sites(source, module))
     return found
 
 
-def test_control_plane_code_uses_no_guarded_name_outside_its_allowlist() -> None:
+@pytest.fixture(scope="module")
+def control_plane_sites() -> list[Site]:
+    """Scan each control-plane source once for both repository checks."""
+    return _control_plane_sites()
+
+
+def test_control_plane_code_uses_no_guarded_name_outside_its_allowlist(
+    control_plane_sites: list[Site],
+) -> None:
     """A new temp tree, data-dir path or whole read on the control plane fails."""
-    missing = unallowed(_control_plane_sites(), _entries())
+    missing = unallowed(control_plane_sites, _entries())
 
     assert not missing, "\n".join(
         f"{s.module}:{s.line} {s.function or '<module>'} uses {s.name}" for s in missing
     )
 
 
-def test_every_allowlist_entry_is_still_used_and_names_its_host() -> None:
+def test_every_allowlist_entry_is_still_used_and_names_its_host(
+    control_plane_sites: list[Site],
+) -> None:
     """A stale entry would quietly admit the next use; every entry must also say
     where it runs and why."""
-    found = _control_plane_sites()
     problems = [
-        problem for entry in _entries() for problem in entry_problems(entry, found)
+        problem
+        for entry in _entries()
+        for problem in entry_problems(entry, control_plane_sites)
     ]
 
     assert not problems, "stale or incomplete entries:\n" + "\n".join(problems)
@@ -221,6 +273,39 @@ def test_an_allowed_function_does_not_admit_its_neighbours() -> None:
     assert [(s.function, s.name) for s in missing] == [
         ("new_route", "materialise_bundle")
     ]
+
+
+def test_scanner_reports_nested_scopes_and_encoded_paths() -> None:
+    """Record every guarded site with its original scope and line."""
+    source = (
+        "import tempfile\n"
+        "class C:\n"
+        "    def f(self):\n"
+        "        return self.bundle_root, ('\\x2f' 'tmp')\n"
+        "    async def g(self, storage):\n"
+        "        return await storage.get_bytes()\n"
+    )
+    assert [(s.function, s.name, s.line) for s in sites(source, "m.py")] == [
+        ("", "tempfile", 1),
+        ("C.f", "bundle_root", 4),
+        ("C.f", "/tmp", 4),
+        ("C.g", "get_bytes", 6),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("source", "name"),
+    [
+        ("value = item.𝚋undle_root", "bundle_root"),
+        ("value = ('/' 't' 'm' 'p')", "/tmp"),
+        (r"value = '\x2f\x74\x6d\x70'", "/tmp"),
+        ("value = ('\\\n/' 't' 'm' 'p')", "/tmp"),
+    ],
+)
+def test_prefilter_keeps_nonliteral_guarded_sites(source: str, name: str) -> None:
+    """Python normalization and string concatenation cannot hide guarded uses."""
+    assert _candidate_source(source)
+    assert [site.name for site in sites(source, "m.py")] == [name]
 
 
 def test_the_batch_host_runnable_admits_tempfile_only_in_its_staging_function() -> None:

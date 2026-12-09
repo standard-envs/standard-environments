@@ -126,11 +126,13 @@ def _surface_findings(root: Path, paths: list[Path]) -> list[str]:
             findings.extend(_first_party_lock_findings(tomllib.loads(path.read_text())))
             continue
         try:
-            lines = path.read_text().splitlines()
+            text = path.read_text()
         except (UnicodeDecodeError, OSError):
             continue
+        if not FORBIDDEN.search(text):
+            continue
         toml_section = ""
-        for line_number, line in enumerate(lines, 1):
+        for line_number, line in enumerate(text.splitlines(), 1):
             if line.startswith("["):
                 toml_section = line.strip()
             if match := _forbidden_surface_match(line, toml_section):
