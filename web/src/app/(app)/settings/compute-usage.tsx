@@ -39,6 +39,7 @@ import {
 } from "@/data/compute-usage-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
 import { UsageClockProvider } from "@/data/usage-clock";
+import { computeFeatureLabel } from "@/lib/compute-feature-label";
 
 const KINDS = ["estimate", "billed", "allocated"] as const;
 
@@ -640,7 +641,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
         <span className="inline-flex flex-wrap items-center gap-1.5">
           <Who userId={userId} names={names} />
           <span className="font-normal text-muted">in {month}</span>
-          {drill.feature ? <Chip tone="accent">{drill.feature}</Chip> : null}
+          {drill.feature ? <Chip tone="accent">{computeFeatureLabel(drill.feature)}</Chip> : null}
         </span>
       }
       aside={
@@ -669,7 +670,7 @@ function UserMonth({ month, userId }: { month: string; userId: string }) {
                     className="text-accent hover:underline"
                     onClick={() => drill.go({ feature: feature.feature, page: null })}
                   >
-                    {feature.feature}
+                    {computeFeatureLabel(feature.feature)}
                   </button>
                 </td>
                 <TotalsCells totals={feature} />

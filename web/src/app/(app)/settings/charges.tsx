@@ -10,6 +10,7 @@ import { useChargeRuns, useChargeTotals } from "@/data/charges-hooks";
 import { formatCents } from "@/data/compute-usage-client";
 import { useBillingOrganizations } from "@/data/organizations-hooks";
 import { usePersonNames } from "@/data/person-names-hooks";
+import { computeFeatureLabel } from "@/lib/compute-feature-label";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 
@@ -53,7 +54,7 @@ function ScopeCharges({ viewer, organizationId }: { viewer: string; organization
   useMarkContent(totals.data !== undefined);
   return (
     <>
-      {totals.isLoading ? <p role="status" className="text-[12px] text-accent">Loading…</p> : null}
+      {totals.isLoading ? <p role="status" className="text-[12px] text-faint">Loading…</p> : null}
       {totals.error ? <p role="alert" className="text-[12px] text-err">{totals.error.message}</p> : null}
       {totals.data && !month ? <p role="status" className="text-[12px] text-muted">No charges recorded.</p> : null}
       {month ? (
@@ -108,9 +109,9 @@ function MonthCharges({ viewer, organizationId, month, rows }: { viewer: string;
           <p className="text-2xl font-semibold tabular-nums text-cost">{formatCents(total.chargeCents)}</p>
         </div>
         <div><p className="text-[11px] text-faint">Runs</p><p className="text-lg tabular-nums">{total.runs}</p></div>
-        <div><p className="text-[11px] text-faint">Running</p><p className="text-lg tabular-nums text-accent">{total.running}</p></div>
+        <div><p className="text-[11px] text-faint">Running</p><p className="text-lg tabular-nums">{total.running}</p></div>
       </section>
-      <TotalsTable title="Kinds of work" first="Kind of work" rows={features} label={(id) => id} />
+      <TotalsTable title="Kinds of work" first="Kind of work" rows={features} label={computeFeatureLabel} />
       {organizationId ? <TotalsTable title="People" first="Person" rows={people} label={(id) => <PersonName person={names.data?.get(id)} settled={names.isSuccess} />} /> : null}
       <section className="space-y-2">
         <h2 className="text-[14px] font-medium">Runs</h2>
@@ -126,7 +127,7 @@ function MonthCharges({ viewer, organizationId, month, rows }: { viewer: string;
           <label className="grid gap-1"><span className="text-faint">Kind of work</span>
             <select className="input" value={kind ?? ""} onChange={(event) => setFeature(event.target.value)}>
               <option value="">All kinds</option>
-              {features.map(({ id }) => <option key={id} value={id}>{id}</option>)}
+              {features.map(({ id }) => <option key={id} value={id}>{computeFeatureLabel(id)}</option>)}
             </select>
           </label>
         </div>
@@ -199,14 +200,14 @@ function RunTable({ viewer, month, organizationId, userId, feature, total, names
             <td className="max-w-64 break-all px-3 py-2"><div className="font-mono text-[11px]">{run.subjectId}</div><div className="text-faint">{run.subjectKind}</div></td>
             <td className="px-3 py-2 whitespace-nowrap text-muted">{new Date(run.launchedAt).toLocaleString()}</td>
             {organizationId ? <td className="px-3 py-2"><PersonName person={names.data?.get(run.userId)} settled={names.isSuccess} /></td> : null}
-            <td className="px-3 py-2">{run.feature}</td>
+            <td className="px-3 py-2">{computeFeatureLabel(run.feature)}</td>
             <td className="px-3 py-2"><ChargeState state={run.state} /></td>
             <td className="px-3 py-2 text-right tabular-nums text-cost">{formatCents(run.chargeCents)}</td>
           </tr>
         ))}</tbody>
       </table>
       {data && data.runs.length === 0 ? <p role="status" className="p-3 text-[12px] text-muted">No matching runs.</p> : null}
-      {result.isLoading ? <p role="status" className="p-3 text-[12px] text-accent">Loading…</p> : null}
+      {result.isLoading ? <p role="status" className="p-3 text-[12px] text-faint">Loading…</p> : null}
       {result.error ? <p role="alert" className="p-3 text-[12px] text-err">{result.error.message}</p> : null}
     </div>
   );

@@ -11,14 +11,14 @@ vi.mock("@/data/person-names-hooks", () => ({ usePersonNames: () => ({ data: new
 const own = [
   { month: "2027-01", organizationId: "platform", userId: "me", feature: "harbor_run", chargeCents: 17, runs: 1, running: 1 },
   { month: "2027-01", organizationId: "org", userId: "me", feature: "harbor_run", chargeCents: 25, runs: 2, running: 0 },
-  { month: "2026-12", organizationId: "org", userId: "me", feature: "harbor_run", chargeCents: 900, runs: 1, running: 0 },
+  { month: "2026-12", organizationId: "org", userId: "me", feature: "future_feature", chargeCents: 900, runs: 1, running: 0 },
 ];
 const other = { ...own[1], userId: "bob", chargeCents: 1000, runs: 1 };
 const runs: ChargeRun[] = [
   { month: "2027-01", organizationId: "platform", userId: "me", feature: "harbor_run", subjectKind: "job", subjectId: "run-1", launchedAt: Date.UTC(2027, 0, 9), chargeCents: 17, state: "running" },
   { month: "2027-01", organizationId: "org", userId: "me", feature: "harbor_run", subjectKind: "job", subjectId: "run-2", launchedAt: Date.UTC(2027, 0, 8), chargeCents: 0, state: "charged" },
   { month: "2027-01", organizationId: "org", userId: "me", feature: "harbor_run", subjectKind: "job", subjectId: "run-3", launchedAt: Date.UTC(2027, 0, 7), chargeCents: 25, state: "charged" },
-  { month: "2026-12", organizationId: "org", userId: "me", feature: "harbor_run", subjectKind: "job", subjectId: "older-run", launchedAt: Date.UTC(2026, 11, 9), chargeCents: 900, state: "charged" },
+  { month: "2026-12", organizationId: "org", userId: "me", feature: "future_feature", subjectKind: "job", subjectId: "older-run", launchedAt: Date.UTC(2026, 11, 9), chargeCents: 900, state: "charged" },
   { month: "2027-01", organizationId: "org", userId: "bob", feature: "harbor_run", subjectKind: "job", subjectId: "bob-run", launchedAt: Date.UTC(2027, 0, 6), chargeCents: 1000, state: "charged" },
 ];
 vi.mock("@/data/charges-hooks", () => ({
@@ -35,7 +35,10 @@ it("shows the latest month's own charges across organizations with running and z
   expect(screen.getByLabelText("Month")).toHaveValue("2027-01");
   expect(screen.getAllByText("$0.42")).toHaveLength(2); // monthly total and the single feature
   expect(screen.queryByLabelText("Scope")).toBeNull();
+  expect(within(screen.getByRole("table", { name: "Kinds of work" })).getByText("Harbor run")).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Harbor run" })).toHaveValue("harbor_run");
   const runs = screen.getByRole("table", { name: "Runs" });
+  expect(within(runs).getAllByText("Harbor run")).toHaveLength(3);
   expect(within(runs).getByText("Running")).toBeInTheDocument();
   expect(within(runs).getByText("$0.17")).toBeInTheDocument();
   expect(within(runs).getByText("$0.00")).toBeInTheDocument();
@@ -43,6 +46,9 @@ it("shows the latest month's own charges across organizations with running and z
   expect(screen.queryByText(/markup|cost per second/i)).toBeNull();
   fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-12" } });
   expect(screen.getByText("older-run")).toBeInTheDocument();
+  expect(within(screen.getByRole("table", { name: "Kinds of work" })).getByText("future_feature")).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "future_feature" })).toHaveValue("future_feature");
+  expect(within(screen.getByRole("table", { name: "Runs" })).getByText("future_feature")).toBeInTheDocument();
   expect(screen.queryByText("run-1")).toBeNull();
 });
 

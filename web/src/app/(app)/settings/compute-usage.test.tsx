@@ -402,7 +402,7 @@ describe("ComputeUsage", () => {
     );
 
     const features = await screen.findByRole("table", { name: "Features" });
-    expect(await within(features).findByRole("button", { name: "harbor_run" })).toBeInTheDocument();
+    expect(await within(features).findByRole("button", { name: "Harbor run" })).toBeInTheDocument();
     const attempts = await screen.findByRole("table", { name: "Attempts" });
     const row = (await within(attempts).findByText("ge-a-agent")).closest("tr")!;
     expect(within(row).getByText(/completed · user pays/)).toBeInTheDocument();
@@ -445,6 +445,7 @@ describe("ComputeUsage", () => {
       }),
     );
     mount();
+    expect(await screen.findByText("Harbor run")).toBeInTheDocument();
 
     await userEvent.click(await screen.findByRole("button", { name: /^Lab/ }));
     expect(url.search.toString()).toBe("section=compute-usage&month=2026-09&organization=org-lab");
@@ -490,7 +491,7 @@ describe("ComputeUsage", () => {
     );
     mount();
 
-    for (const name of [/^Lab/, /^Amy/, "harbor_run"]) {
+    for (const name of [/^Lab/, /^Amy/, "Harbor run"]) {
       expect(await screen.findByRole("button", { name })).toHaveClass("text-accent");
     }
   });

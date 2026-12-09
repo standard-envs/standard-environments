@@ -73,6 +73,7 @@ covers:
   - "infra/control-plane/dev/tests/main_vm.tftest.hcl"
   - "web/src/app/(app)/settings/compute-usage.tsx"
   - "web/src/app/(app)/settings/compute-usage.test.tsx"
+  - "web/src/lib/compute-feature-label.ts"
   - "web/src/data/charges-client.ts"
   - "web/src/data/charges-hooks.ts"
   - "web/src/data/charges-hooks.test.tsx"
@@ -527,7 +528,7 @@ The organization reads are for its current owners. REST answers 404 to someone n
 to a plain member and for a personal or the internal organization. Zero sends those viewers no
 rows, and takes an owner's rows away when they are removed.
 
-Settings → Charges defaults to the viewer’s own charges and newest month with runs. Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. A lost ownership removes the scope.
+Settings → Charges defaults to the viewer’s own charges and newest month with runs. Current owners of shared organizations can select their organization; that scope shows totals by person as well as kind of work. Each month lists the total, run and running counts, then runs newest first, optionally filtered by person or feature, 50 per page. The page sums cents from the charge-only reads. A running run can have a nonzero charge, and a charged run can be zero. Both Settings billing pages use `computeFeatureLabel` for feature labels, retaining unrecognized ids and using raw ids for filters. All lanes represented in the charge tables use the same display; launches before the cutoff are absent. Zero answers first, with REST fallback when it cannot. A lost ownership removes the scope.
 
 The platform owner's reads carry the same amounts: `charge_cents` on each attempt and
 `charged_cents` in each sum. They can differ from the amounts at the markup, which apply today's
