@@ -464,8 +464,8 @@ The record's fields:
   per-thread usage, as on macOS.
 - `collected` and `uncollectable`: what the pass found, from `gc.callbacks`.
 - `allocated_blocks`: `sys.getallocatedblocks()` after the pass, standing in for heap size.
-  It is used because an exact count of tracked objects took about 22% of a full pass's own
-  time when measured on a synthetic heap.
+  It is used because an exact count of tracked objects took 21% to 23% of a full pass's own
+  time on synthetic heaps of 0.7M to 4.0M tracked objects, against about 1% for this count.
 - `loop`: whether the loop thread ran the pass.
 
 When wall time is close to user plus system time, the heap's size is the cost. Voluntary
