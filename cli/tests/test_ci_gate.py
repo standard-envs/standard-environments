@@ -599,14 +599,29 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
-    """The recipe runs init and test in each registry root with tests/, and
-    infra/litellm/gcp, the paused lint job's one root, is still such a root."""
+    """The recipe runs readonly init and test in each tested root, matching
+    ci.yml's LiteLLM GCP Terraform step."""
     recipe = "\n".join(_contracts_recipe())
     registry = tomllib.loads((ROOT / "infra/terraform-roots.toml").read_text())
+    ci_lint = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"][
+        "lint"
+    ]
+    tf_step = next(
+        step["run"]
+        for step in ci_lint["steps"]
+        if step.get("name") == "Test LiteLLM GCP Terraform"
+    )
 
     assert 'scripts/terraform_roots.py" tested --repo .' in recipe
-    assert '$(TF_RUN) -chdir="$$root" init -backend=false -input=false' in recipe
+    assert (
+        '$(TF_RUN) -chdir="$$root" init -backend=false -input=false -lockfile=readonly'
+        in recipe
+    )
     assert '$(TF_RUN) -chdir="$$root" test -no-color' in recipe
+    assert (
+        "terraform -chdir=infra/litellm/gcp init "
+        "-backend=false -input=false -lockfile=readonly" in tf_step
+    )
     assert "infra/litellm/gcp" in [root["path"] for root in registry["roots"]]
     assert (ROOT / "infra/litellm/gcp/tests").is_dir()
 
@@ -711,11 +726,14 @@ def test_shared_contracts_run_terraform_in_an_older_pushed_tree(
 
     assert result.returncode == 0, result.stderr
     ran = calls.read_text().splitlines() if calls.exists() else []
-    tested = ["init -backend=false -input=false", "test -no-color"]
+    tested = ["init -backend=false -input=false -lockfile=readonly", "test -no-color"]
     assert ran == [f"-chdir=infra/app {step}" for step in tested if registered]
 
 
-TERRAFORM_STEPS = [["init", "-backend=false", "-input=false"], ["test", "-no-color"]]
+TERRAFORM_STEPS = [
+    ["init", "-backend=false", "-input=false", "-lockfile=readonly"],
+    ["test", "-no-color"],
+]
 
 
 def _run_contracts_terraform(
