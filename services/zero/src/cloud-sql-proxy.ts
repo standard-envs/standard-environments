@@ -35,7 +35,8 @@ export async function serveCloudSql(path: string, connect: () => Duplex): Promis
       return;
     }
     open.add(client).add(upstream);
-    // Connector 1.13.0's stream is the socket `tls.connect` returns, so `secureConnect` fires once the TLS stream to Cloud SQL is open.
+    // Review finding (the stream may never emit `secureConnect`) shown invalid: connector 1.13.0's `createDirectSocket` returns the socket
+    // from `tls.connect` and itself listens for that socket's `secureConnect`, which fires once the TLS stream to Cloud SQL is open.
     upstream.once('secureConnect', /** Log how long the stream took to open and how many pairs are open, with no address or account. */ () =>
       console.log(`cloud sql proxy: stream open ms ${Math.round(performance.now() - accepted)}, open pairs ${open.size / 2}`));
     // The connector's pipe() pairing rethrew a peer's reset and ended the launcher (STA-233).

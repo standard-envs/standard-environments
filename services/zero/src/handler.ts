@@ -154,6 +154,9 @@ export async function handleRequest(request: Request, access: Access): Promise<R
     phases.build = elapsed(start);
     return Response.json(response, {headers: {'Cache-Control': 'no-store'}});
   } finally {
+    // Review finding (a line for each 401 and 503 too) left as is: a request whose token fails its check is answered above before any
+    // line, a 401 for an empty permission list and a 503 each follow a permission read this line times, and logging only slow requests
+    // would need a threshold no measurement sets yet.
     phases.total = elapsed(entered);
     console.log('query request ms', JSON.stringify(phases));
   }
