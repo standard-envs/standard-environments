@@ -14,6 +14,19 @@ from scripts import suite_lock
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_empty_selection_does_not_start_a_python_suite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty selection never reaches the bounded pytest runner."""
+    from unittest.mock import Mock
+
+    bounded = Mock()
+    monkeypatch.setattr(gate, "run_bounded_suite", bounded)
+    monkeypatch.setattr(gate, "web_readers", lambda _paths: [])
+    gate.execute([])
+    bounded.assert_not_called()
+
+
 def _executable(path: Path, text: str) -> None:
     """Write one small executable boundary for the hook."""
     path.write_text(text)

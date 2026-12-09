@@ -212,7 +212,14 @@ because `uv` follows the link and syncs the tree's editable installs into the ve
 The refusal names the link and its target and says to remove the link, then run `uv sync` in
 the tree with `UV_PROJECT_ENVIRONMENT` unset; an absent `.venv` passes and `uv` creates it.
 The hook's own `uv run --no-sync` and `--no-project` calls never sync the project and are
-unchanged. A direct `uv run pytest` relies on its checkout's own setup.
+unchanged. A direct `uv run pytest <test-path>` relies on its checkout's own setup.
+
+The root, ge-core, ge-criteria and ge-okf pytest configurations load
+`ge_core.pytest_target_guard`. With no named file or directory, it reports that no
+test files were named and exits 5 before collection; a named path, including `.`, runs
+normally. There is no project-specific opt-out; pytest's own plugin and configuration
+overrides can disable it. This prevents an empty shell expansion from running the
+configured testpaths or the current directory.
 
 Codex's native stream does not report the served model or reviewed commit scope;
 the receipt records those values from the actual invocation. The checker validates
