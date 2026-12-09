@@ -451,8 +451,9 @@ reaches that helper. Generic guards do not supply that link. A missing link stop
 push before checks start; add an affected test that imports or reads the source.
 A guard that lists repository files declares which in a module-level literal `SCANS` and
 lists them only through `scripts/repo_scans.py` (STA-708, 2026-12-09). The selector reads
-that literal from the surface map's facts and runs the guard for each changed path it
-matches, with the same matcher. A pattern is repo-relative and matched one segment at a
+that literal from each tracked test that has one, needing no map, so a documentation-only
+selection still reads no import cache, and runs the guard for each changed path it matches,
+with the same matcher. A pattern is repo-relative and matched one segment at a
 time with `fnmatch`, so `*`, `?` and `[...]` never cross `/`; `**` spans any number of
 folders (one or more at the end), a leading `!` excludes, and the last matching pattern
 decides. A dict names groups, each matched on its own. A group may be a JSON source,
@@ -471,14 +472,14 @@ fallback below. A guard that builds its cases at import, where no process may st
 `walked_files` (`test_member_lock_writers.py`, `test_migration_dml_guard.py`): it walks
 only each pattern's literal folder, raises on a pattern with none, and is checked to list
 what Git lists for both. A test that lists files above its own folder with no literal
-`SCANS` runs for every path in its own package (`test_ci_gate.py`,
-`test_collection_spawns_nothing.py`, `test_deletion_openapi.py`, and the benchmark-builder,
-code-review and run-analysis generator tests); its own folder holds fixtures, which the
-selector reaches by name, and a guard with a row keeps only its row. Rows in
-`SHARED_GUARD_INPUTS` (`scripts/run_touched_tests.py`) remain for inputs that are not a
-file listing: the Harbor and guide readers, `test_suite_sibling_imports.py`,
-`test_schema_revision.py`, the plugin-exec tests and the two image pins. Since 2026-11-10 that includes
-`cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
+`SCANS`, which the surface map's facts record, runs for every path in its own package
+(`test_ci_gate.py`, `test_collection_spawns_nothing.py`, `test_deletion_openapi.py`, and
+the benchmark-builder, code-review and run-analysis generator tests); its own folder holds
+fixtures, which the selector reaches by name, and a guard with a row keeps only its row.
+Rows in `SHARED_GUARD_INPUTS` (`scripts/run_touched_tests.py`) remain for inputs that are
+not a file listing: the Harbor and guide readers, `test_suite_sibling_imports.py`,
+`test_schema_revision.py`, the plugin-exec tests and the two image pins. Since 2026-11-10
+that includes `cli/tests/test_gateway_runtime_pin.py`, which runs for a change to the gateway facade's
 source, a workspace package's `src` or `pyproject.toml`, `images/gateway-runtime/` or
 `uv.lock`, and fails when the pinned facade image was built from different source.
 Since 2026-12-05 `cli/tests/test_litellm_proxy_pin.py` does the same for the production LiteLLM proxy image,

@@ -98,7 +98,6 @@ EMPTY: dict[str, Any] = {
     "words": [],
     "paths": [],
     "handlers": {},
-    "scans": None,
     "scans_repo": False,
 }
 TEST_TREES = frozenset({"cli", "packages", "services"})
@@ -355,7 +354,8 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
 
 def extract(source: str, package: str) -> dict[str, Any]:
     """What one file says: the modules it imports, the names it mentions, the URL
-    pieces in its strings, its route handlers, and its `SCANS` or undeclared scan."""
+    pieces in its strings, its route handlers, and whether it lists repository files
+    with no `SCANS`."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError, RecursionError):
@@ -380,7 +380,6 @@ def extract(source: str, package: str) -> dict[str, Any]:
         "words": sorted(set(WORD.findall(source))),
         "paths": sorted(tokens),
         "handlers": _handlers(module),
-        "scans": repo_scans.declared_scans(module),
         "scans_repo": repo_scans.scans_undeclared(module),
     }
 

@@ -1508,26 +1508,42 @@ def _tree_owners(path: str) -> list[str]:
 
 
 @functools.cache
-def _repo_scanners(tree: str) -> tuple[dict[str, list[Any]], list[str]]:
-    """Each runnable test's `SCANS` groups, and the tests listing repository files
-    with none, read from the surface map's cached facts of *tree*."""
+def _declared_scanners(tree: str) -> dict[str, tuple[Any, ...]]:
+    """Each tracked runnable test's `SCANS` groups, read from the test itself, since a
+    literal needs no map and a documentation-only selection reads no import cache."""
+    found: dict[str, tuple[Any, ...]] = {}
+    for test in _tracked_python_files(tree):
+        source = Path(tree, test)
+        if python_test_role(test) != "runnable" or not source.is_file():
+            continue
+        text = source.read_text(errors="replace")
+        # Only a top-level statement declares `SCANS`, and it starts a line.
+        if not (text.startswith("SCANS") or "\nSCANS" in text):
+            continue
+        with contextlib.suppress(SyntaxError, ValueError):
+            if groups := repo_scans.declared_scans(ast.parse(text)):
+                found[test] = groups
+    return found
+
+
+@functools.cache
+def _undeclared_scanners(tree: str) -> list[str]:
+    """The runnable tests listing repository files with no `SCANS`, from the surface
+    map's cached facts of *tree*."""
     root = Path(tree)
     with surface_map.mapping(root):
         try:
             files, _ = surface_map.read_facts(root, surface_map.cache_path(root))
         except subprocess.CalledProcessError:
-            # Review finding invalid: an unreadable map selects no `SCANS` guard, as
+            # Review finding invalid: an unreadable map selects no fallback test, as
             # `pick` and this file's other Git readers fall back to empty; raising would
             # add a refusal (Code 14), and a source change already stops as unmapped.
             files = {}
-    tests = {
-        test: facts
+    return [
+        test
         for test, facts in files.items()
-        if python_test_role(test) == "runnable"
-    }
-    declared = {test: facts["scans"] for test, facts in tests.items() if facts["scans"]}
-    undeclared = [test for test, facts in tests.items() if facts["scans_repo"]]
-    return declared, undeclared
+        if python_test_role(test) == "runnable" and facts["scans_repo"]
+    ]
 
 
 @functools.cache
@@ -1554,10 +1570,9 @@ def _shared_guard_readers(path: str) -> list[str]:
         )
     ]
     tree = str(Path.cwd())
-    declared, undeclared = _repo_scanners(tree)
     scans = [
         guard
-        for guard, groups in declared.items()
+        for guard, groups in _declared_scanners(tree).items()
         if any(
             repo_scans.scan_matches(
                 _source_patterns(tree, group["json"], group["key"])
@@ -1568,6 +1583,8 @@ def _shared_guard_readers(path: str) -> list[str]:
             for group in groups
         )
     ]
+    # A fallback test's own package is under cli/, packages/ or services/.
+    undeclared = _undeclared_scanners(tree) if python_surface(path) else []
     trees = [
         test
         for test in undeclared

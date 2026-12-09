@@ -1278,8 +1278,8 @@ def test_an_undeclared_scan_selects_its_guard_inside_its_own_package_tree(
 def _real_readers(
     monkeypatch: pytest.MonkeyPatch, guards: list[str], path: str
 ) -> list[str]:
-    """What this checkout's *guards* select for *path*, their facts read from disk;
-    the scans cached for this checkout are forgotten before and after."""
+    """What this checkout's *guards* select for *path*, the map's facts being theirs
+    alone; the scans cached for this checkout are forgotten before and after."""
     facts = _facts({guard: (ROOT / guard).read_text() for guard in guards})
     monkeypatch.chdir(ROOT)
     monkeypatch.setattr(gate.surface_map, "cache_path", lambda root: Path(root))
@@ -1661,12 +1661,15 @@ def _empty_map(
     monkeypatch: pytest.MonkeyPatch, files: dict[str, str] | None = None
 ) -> None:
     """Answer the map and its linked check without building a repository map; the
-    facts the guards' `SCANS` are read from are those of *files*."""
-    facts = _facts(files or {})
-    monkeypatch.setattr(gate.surface_map, "cache_path", lambda root: Path(root))
-    monkeypatch.setattr(
-        gate.surface_map, "read_facts", lambda *_args: (facts, len(facts))
-    )
+    tracked tests whose `SCANS` are read, and the map's facts, are those of *files*."""
+    if files is not None:
+        facts = _facts(files)
+        python = tuple(path for path in files if path.endswith(".py"))
+        monkeypatch.setattr(gate, "_tracked_python_files", lambda _tree: python)
+        monkeypatch.setattr(gate.surface_map, "cache_path", lambda root: Path(root))
+        monkeypatch.setattr(
+            gate.surface_map, "read_facts", lambda *_args: (facts, len(facts))
+        )
     picked = gate.surface_map.Picked(gate.surface_map.NO_MAP, [], {}, 0, 0.0)
     monkeypatch.setattr(gate.surface_map, "pick", lambda *_args: picked)
     monkeypatch.setattr(gate.surface_map, "linked", lambda *_args: True)
