@@ -1,0 +1,14 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/12-08-26-mac-a-t3c"
+  at: "2026-12-09T17:41:58.244094Z"
+  kind: reread
+  status: pass
+  method: "Read User and request flow against auth-session.ts, (app)/layout.tsx, AccountRecoveryShell, identity.tsx and auth/unverified/route.ts; checked missing-session and 401 redirects, transport/body failure and 5xx handling, 403 and invalid principal refusal, and neutral shell provider boundary. Other sections not re-read."
+  details: "Document account-check-unavailable recovery without a verified identity; no automatic retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/12-08-26-mac-a-t3c"
+  at: "2026-12-09T17:41:59.570749Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides and the Getting started sign-in summary against getting-started.json signing-in blocks and the layout recovery branch; other guide sections not re-read."
+  details: "Getting started explains the account-check-unavailable notice and Reload."

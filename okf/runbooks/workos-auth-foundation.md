@@ -275,6 +275,13 @@ The account menu displays safe profile information and offers server-action sign
 WorkOS returns sign-out to the registered `/auth/signed-out` URI, which redirects
 to `/` and follows the site's normal entry routing. Only `reason=unverified` shows
 the account-verification recovery page there.
+When `/identity/current` times out, has a transport failure (including reading its
+response body), or returns 5xx, the protected layout renders role-neutral navigation
+and an inline verification-unavailable notice instead of the page error boundary.
+It mounts no private route content, identity provider, cache or live-read provider;
+Reload rechecks the account on the current URL. There is no automatic retry. Missing
+sessions and 401 keep their redirects; 403 and malformed principals still raise errors.
+The `/auth/unverified` route's separate recheck still refuses to sign out on an error.
 Benchmark reads start beneath the verified identity boundary, scoped by user, role and
 review capability. Identity changes and sign-out clear their in-memory results; the
 app's query cache is mounted under the same scope, so an identity change replaces it

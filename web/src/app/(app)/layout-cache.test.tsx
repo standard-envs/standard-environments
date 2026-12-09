@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountScopedShell } from "@/components/account-scoped-shell";
 import { IdentityProvider } from "@/lib/identity";
+import { AccountRecoveryShell } from "@/components/app-shell";
 
 const fake = vi.hoisted(/** Hold the fixture spies for the layout test. */ () => ({ zeroMount: vi.fn(), zeroClose: vi.fn(), liveMount: vi.fn(), liveClose: vi.fn(), listMovedTo: undefined as number | undefined }));
 vi.mock("@/lib/zero-reads", /** Observe the actual composition's Zero lifecycle. */ () => ({
@@ -42,6 +43,16 @@ beforeEach(/** Prepare delayed cache and cross-tab fixtures. */ () => {
   Object.defineProperty(navigator, "locks", { configurable: true, value: {} });
 });
 afterEach(/** Restore globals used by the layout test. */ () => { cleanup(); vi.unstubAllGlobals(); Object.defineProperty(navigator, "locks", { configurable: true, value: undefined }); });
+
+it("renders a neutral recovery shell without opening account-scoped reads", () => {
+  render(<AccountRecoveryShell notice="Account verification is temporarily unavailable. Reload to try again." />);
+  expect(screen.getByRole("status")).toHaveTextContent("Account verification is temporarily unavailable.");
+  expect(screen.getByRole("button", { name: "Reload" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Benchmarks" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /switch identity|documentation|command palette/i })).not.toBeInTheDocument();
+  expect(fake.zeroMount).not.toHaveBeenCalled();
+  expect(fake.liveMount).not.toHaveBeenCalled();
+});
 
 it("shows navigation and private content immediately, then hides it on account change", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

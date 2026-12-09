@@ -5,7 +5,7 @@ vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn(), signOut: vi.fn
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-ge-return-to": "/tasks/123?tab=history" })) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
 import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
-import { authenticatedIdentity } from "./auth-session";
+import { authenticatedIdentity, IdentityUnavailableError } from "./auth-session";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
@@ -49,6 +49,16 @@ it.each([403, 503])("does not fall back to a development account when API return
   vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status })));
   await expect(authenticatedIdentity()).rejects.toThrow("could not be verified");
+});
+
+it("distinguishes a timeout reading the principal body from a malformed response", async () => {
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
+  const response = new Response();
+  vi.spyOn(response, "text").mockRejectedValue(new DOMException("Aborted", "AbortError"));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
+  await expect(authenticatedIdentity()).rejects.toBeInstanceOf(IdentityUnavailableError);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not JSON")));
+  await expect(authenticatedIdentity()).rejects.toBeInstanceOf(SyntaxError);
 });
 
 it("hands a session GE rejects to the unverified route instead of signing out during render (ticket 403)", async () => {
