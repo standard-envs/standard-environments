@@ -175,7 +175,9 @@ export function useCustomBenchmarkMembers(
     };
   }
   if (partialMembers !== undefined) {
-    // A reconnect keeps the whole list it had; a first open shows its first page, gated until the rest arrive.
+    // A reconnect keeps the whole list it had; a first open shows its first page. Either waits with readiness pending until the rest arrive.
+    // Review finding (a kept list may be stale), shown invalid: the kept list is what the reader showed until the new whole answer, and with
+    // readiness pending nothing can be selected or launched from it before that answer replaces it.
     const kept = revocationActive ? undefined : sameRetained;
     return {
       ...rest,

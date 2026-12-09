@@ -1204,7 +1204,9 @@ export function useZeroCustomMemberList(
     emptyIsAnswer: true, fallbackOnDisconnect: true, read: "customBenchmarks.members",
   });
   const result = Array.isArray(answer) ? answer[0] ?? ZERO_PENDING : answer;
-  return useZeroPendingDeadline(result, deadlineKey, false, "customBenchmarks.members");
+  // A first page still waits for the rest, so the deadline that hands the list to REST keeps running.
+  const partial = typeof result === "object" && "partial" in result && result.partial;
+  return useZeroPendingDeadline(result, deadlineKey, partial, "customBenchmarks.members");
 }
 /** Open the shared published benchmark list in the replica. */
 const openCommunityBenchmarks = (zero: Zero<Schema>) => zero.materialize(queries.customBenchmarks.community({}), { ttl: 60 }) as FileView;

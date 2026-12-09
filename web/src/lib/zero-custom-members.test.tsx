@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { openCustomMemberList, pickCustomMemberList, type ZeroCustomMember } from "./zero-custom-members";
-import { ZERO_PENDING } from "./zero-connection";
+import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
 import { ZeroReadProvider, useZeroCustomMemberList, useZeroCustomMemberPage } from "./zero-reads";
 import { resetSync, sync } from "./zero-reads.test-support";
 
@@ -13,7 +13,7 @@ vi.mock("@rocicorp/zero", async () => (await import("./zero-reads.test-support")
 
 const BENCH_ID = "11111111-1111-4111-8111-111111111111";
 
-afterEach(resetSync);
+afterEach(/** Restore real timers and the sync fake. */ () => { vi.useRealTimers(); resetSync(); });
 
 it("detaches member facts from later replica mutations", /** A retained answer must not mutate in place. */ () => {
   const row = {
@@ -391,4 +391,25 @@ it("keeps the whole member list shown while a reopened window catches up", /** A
   act(/** Deliver the reopened window. */ () => sync.listeners[2]([{ ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }], "complete"));
   await waitFor(/** The shrunk list replaces the old one. */ () => expect(screen.getByTestId("reopen")).toHaveTextContent("whole:101"));
   expect(seen).toEqual(["other", "partial:100", "whole:102", "whole:101"]);
+});
+
+it("falls back to REST when the rest of a partial member list misses the deadline", /** A first page alone does not end the wait for the whole list. */ async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: "sync-jwt" })));
+  const firstWindow = Array.from({ length: 101 }, /** Build the first window and its lookahead row. */ (_, ordinal) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] }));
+  /** Render whether the list is partial, whole, or left to REST. */
+  function Probe() {
+    const list = useZeroCustomMemberList(BENCH_ID, true);
+    const label = list === ZERO_PENDING ? "pending" : list === undefined ? "rest" : "items" in list ? `${list.partial ? "partial" : "whole"}:${list.items.length}` : "revoked";
+    return <span data-testid="stalled">{label}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(/** Wait for the first window's listener. */ () => expect(sync.listeners).toHaveLength(1));
+  act(/** Deliver the first window only. */ () => sync.listeners[0](firstWindow, "complete"));
+  await waitFor(/** The first page shows. */ () => expect(screen.getByTestId("stalled")).toHaveTextContent("partial:100"));
+  await act(/** Pass the pending deadline with the second window still loading. */ async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS); });
+  expect(screen.getByTestId("stalled")).toHaveTextContent("rest");
+  act(/** The second window lands late. */ () => sync.listeners[1]([{ ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }], "complete"));
+  await waitFor(/** The whole list replaces REST. */ () => expect(screen.getByTestId("stalled")).toHaveTextContent("whole:101"));
 });
