@@ -4,6 +4,10 @@ from unittest.mock import Mock
 
 import pytest
 from google.auth.credentials import AnonymousCredentials
+
+# Pre-load the Compute SDK at collection so its one-time import is not charged to
+# the first test that builds a client.
+from google.cloud import compute_v1  # noqa: F401
 from urllib3.connection import HTTPSConnection
 
 from ge_core.gcp_batch.client import GoogleReservationClient

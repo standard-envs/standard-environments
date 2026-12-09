@@ -33,6 +33,27 @@ def helper():
     return module
 
 
+class _ExpiredSelector:
+    """A selector whose startup deadline has already passed, so no test sleeps."""
+
+    def __enter__(self):
+        """Return this selector."""
+        return self
+
+    def __exit__(self, *args):
+        """Close the fake selector."""
+        return None
+
+    def register(self, *args):
+        """Accept the startup pipe."""
+        return None
+
+    def select(self, timeout):
+        """Return the deadline expiration."""
+        assert 0 < timeout <= 3
+        return []
+
+
 def test_start_waits_for_ready_event_without_repeated_reads(
     monkeypatch, helper, capsys
 ):
@@ -229,33 +250,13 @@ def test_start_timeout_signals_child_group(tmp_path, monkeypatch, helper, capsys
 
         pid = 12345
 
-    class Selector:
-        """Deliver the deadline without sleeping in the test."""
-
-        def __enter__(self):
-            """Return this selector."""
-            return self
-
-        def __exit__(self, *args):
-            """Close the fake selector."""
-            return None
-
-        def register(self, *args):
-            """Accept the startup pipe."""
-            return None
-
-        def select(self, timeout):
-            """Return the deadline expiration."""
-            assert 0 < timeout <= 3
-            return []
-
     def spawn(arguments, **kwargs):
         """Verify that startup uses a private inherited descriptor."""
         assert "--startup-fd" in arguments and len(kwargs["pass_fds"]) == 1
         return Process()
 
     monkeypatch.setattr(helper.subprocess, "Popen", spawn)
-    monkeypatch.setattr(helper.selectors, "DefaultSelector", Selector)
+    monkeypatch.setattr(helper.selectors, "DefaultSelector", _ExpiredSelector)
     monkeypatch.setattr(
         helper, "_signal_group", lambda pid, sig: signals.append((pid, sig))
     )
@@ -385,47 +386,117 @@ def test_real_child_exit_before_notice_reports_failure(helper, capsys):
         )
 
 
-def test_real_timeout_terminates_child_group(helper, monkeypatch, capsys):
-    """An unresponsive child is signaled when the real deadline expires."""
-    with tempfile.TemporaryDirectory(
-        prefix="ge-mcp-", dir=Path.home() / ".cache"
-    ) as directory:
-        root = Path(directory)
-        config = root / "config"
-        config.write_text(json.dumps({"timeout_sec": 0.01, "servers": []}))
-        original = subprocess.Popen
-        children = []
+def test_start_timeout_terminates_a_real_child_group(
+    tmp_path, helper, monkeypatch, capsys
+):
+    """An unresponsive child is signaled when the startup deadline expires."""
+    config = tmp_path / "config"
+    config.write_text(json.dumps({"timeout_sec": 0.01, "servers": []}))
+    original = subprocess.Popen
+    children = []
 
-        def spawn(arguments, **kwargs):
-            """Keep the private pipe open in an unresponsive owned process."""
-            assert "--startup-fd" in arguments
-            child = original(
-                [sys.executable, "-c", "import time; time.sleep(30)"], **kwargs
-            )
-            children.append(child)
-            return child
+    def spawn(arguments, **kwargs):
+        """Keep the private pipe open in an unresponsive owned process."""
+        assert "--startup-fd" in arguments
+        child = original(
+            [sys.executable, "-c", "import time; time.sleep(30)"], **kwargs
+        )
+        children.append(child)
+        return child
 
-        def reap():
-            """Notify the test after the owned child exits."""
+    def reap():
+        """Notify the test after the owned child exits."""
+        children[0].wait()
+        stopped.set()
+
+    monkeypatch.setattr(helper.subprocess, "Popen", spawn)
+    monkeypatch.setattr(helper.selectors, "DefaultSelector", _ExpiredSelector)
+    try:
+        assert helper._start(config, tmp_path / "socket", tmp_path / "status") == 1
+        assert (
+            json.loads(capsys.readouterr().out)["error"] == "helper_lifecycle_failure"
+        )
+        stopped = threading.Event()
+        thread = threading.Thread(target=reap, daemon=True)
+        thread.start()
+        assert stopped.wait(5)
+        assert children[0].returncode == -helper.signal.SIGTERM
+    finally:
+        if children and children[0].poll() is None:
+            children[0].kill()
             children[0].wait()
-            stopped.set()
 
-        monkeypatch.setattr(helper.subprocess, "Popen", spawn)
-        try:
-            assert helper._start(config, root / "socket", root / "status") == 1
-            assert (
-                json.loads(capsys.readouterr().out)["error"]
-                == "helper_lifecycle_failure"
-            )
-            stopped = threading.Event()
-            thread = threading.Thread(target=reap, daemon=True)
-            thread.start()
-            assert stopped.wait(5)
-            assert children[0].returncode == -helper.signal.SIGTERM
-        finally:
-            if children and children[0].poll() is None:
-                children[0].kill()
-                children[0].wait()
+
+class _HungServer:
+    """A server process that takes each request and never answers it."""
+
+    pid = 4242
+    returncode = None
+
+    def __init__(self) -> None:
+        """Record what the session writes, and give it a stdout nothing feeds."""
+        self.written: list[bytes] = []
+        self.stdin_closed = False
+        self.stdin = self
+        self.stdout = asyncio.StreamReader()
+
+    def write(self, data: bytes) -> None:
+        """Keep one request as the session sent it."""
+        self.written.append(data)
+
+    async def drain(self) -> None:
+        """Accept the write at once."""
+
+    def close(self) -> None:
+        """Note that the session closed the server's stdin."""
+        self.stdin_closed = True
+
+    async def wait(self) -> int:
+        """Report an exit, as a process does after its stdin closes."""
+        return 0
+
+
+async def test_a_timed_out_tool_call_stops_its_server_and_is_not_replayed(
+    monkeypatch, helper
+):
+    """A call past its deadline stops the owned server and a later call is refused."""
+    descriptor, write_fd = os.pipe()
+    signals = []
+
+    async def no_sleep(delay):
+        """Skip the grace period between the TERM and the KILL."""
+
+    monkeypatch.setattr(
+        helper, "_owned_session_pidfds", lambda pid, identity: [descriptor]
+    )
+    monkeypatch.setattr(
+        helper, "_pidfd_call", lambda name, fd, sig: signals.append((name, fd, sig))
+    )
+    monkeypatch.setattr(helper.asyncio, "sleep", no_sleep)
+    session = helper.ServerSession(
+        {"name": "task", "command": "x", "arguments": []}, 0.05
+    )
+    server = _HungServer()
+    session.process = server
+    session._reader_task = asyncio.create_task(session._read_messages())
+    request = {"name": "increment", "arguments": {}}
+    try:
+        with pytest.raises(helper.TransportFailure) as timed_out:
+            await session.request("tools/call", request)
+        with pytest.raises(helper.TransportFailure) as replayed:
+            await session.request("tools/call", request)
+        assert timed_out.value.category == "mcp_timeout"
+        assert replayed.value.category == "mcp_session_unavailable"
+        assert [json.loads(line)["method"] for line in server.written] == ["tools/call"]
+        assert signals == [
+            ("pidfd_send_signal", descriptor, helper.signal.SIGTERM),
+            ("pidfd_send_signal", descriptor, helper.signal.SIGKILL),
+        ]
+        assert server.stdin_closed and session.process is None
+    finally:
+        os.close(write_fd)
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
 
 
 def test_dead_starting_helper_cleans_only_identity_fenced_children(

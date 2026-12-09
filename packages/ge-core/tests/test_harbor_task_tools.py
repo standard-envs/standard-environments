@@ -155,25 +155,77 @@ async def test_tool_session_keeps_state_and_cleans_up(tmp_path):
     assert await _pid_is_stopped(helper_pid)
 
 
-async def test_timeout_does_not_replay_and_stops_server(tmp_path):
-    pid_file = tmp_path / "pid"
-    calls = tmp_path / "calls"
-    environment = LocalEnvironment()
-    async with HarborTaskTools(
-        environment,
-        [
-            server(
-                "--hang-tool",
-                "--pid-file",
-                str(pid_file),
-                "--call-file",
-                str(calls),
+class TimeoutEnvironment:
+    """Environment double whose helper lists one tool and times out every call."""
+
+    os = TaskOS.LINUX
+
+    def __init__(self) -> None:
+        """Keep each command the client runs and each request body it uploads."""
+        self.commands: list[str] = []
+        self.requests: dict[str, dict] = {}
+
+    async def upload_file(self, source_path: Path | str, target_path: str) -> None:
+        """Read a request body as the helper would find it at `target_path`."""
+        if Path(target_path).name.startswith("request-"):
+            self.requests[target_path] = json.loads(Path(source_path).read_text())
+
+    async def exec(
+        self,
+        command: str,
+        cwd: str | None = None,
+        env: dict[str, str] | None = None,
+        timeout_sec: int | None = None,
+        user: str | int | None = None,
+    ) -> ExecResult:
+        """Answer a helper command with the envelope the real helper prints."""
+        self.commands.append(command)
+        parts = shlex.split(command)
+        if (
+            parts[0] != "python3"
+            or parts[1:2] == ["--version"]
+            or parts[2] != "request"
+        ):
+            return ExecResult(
+                stdout=json.dumps({"ok": True, "result": None}),
+                stderr="",
+                return_code=0,
             )
-        ],
-        timeout_sec=1,
-    ) as client:
+        if self.requests[parts[4]]["op"] == "list":
+            tool = {"name": "increment", "inputSchema": {"type": "object"}}
+            answer = {"ok": True, "result": [{"server": "task", "tool": tool}]}
+            return ExecResult(stdout=json.dumps(answer), stderr="", return_code=0)
+        answer = {"ok": False, "error": "mcp_timeout"}
+        return ExecResult(stdout=json.dumps(answer), stderr="", return_code=1)
+
+    def helper_operations(self) -> list[str]:
+        """The helper subcommands run, in order, ignoring probes and file removals."""
+        parts = [shlex.split(command) for command in self.commands]
+        return [part[2] for part in parts if part[0] == "python3" and len(part) > 2]
+
+
+# Review (2026-12-09), shown invalid: the helper's stop on a timeout is pinned in
+# test_mcp_stdio_startup, and a `close` reaching a real helper that stops its server in
+# test_tool_session_keeps_state_and_cleans_up; this test pins the client's half.
+async def test_timeout_does_not_replay_and_stops_server():
+    """A timed-out call raises once and is never re-sent; the exit closes the server."""
+    environment = TimeoutEnvironment()
+    async with HarborTaskTools(environment, [server()], timeout_sec=1) as client:
         await client.list_tools()
         with pytest.raises(TaskToolError, match="timed out"):
             await client.call_tool("increment", {})
-    assert calls.read_text().splitlines() == ["increment"]
-    assert await _pid_stopped(pid_file)
+    calls = [r for r in environment.requests.values() if r["op"] == "call"]
+    assert calls == [
+        {"op": "call", "server": "task", "name": "increment", "arguments": {}}
+    ]
+    assert environment.helper_operations() == [
+        "start",
+        "request",
+        "request",
+        "close",
+    ]
+    assert shlex.split(environment.commands[-1])[:3] == [
+        "rm",
+        "-rf",
+        "--",
+    ]

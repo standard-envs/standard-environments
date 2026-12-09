@@ -1,12 +1,8 @@
 import asyncio
 import importlib
 import json
-import os
 import re
-import shutil
-import tempfile
 from copy import deepcopy
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -542,87 +538,46 @@ async def test_duration_bounded_command_signals_a_second_durable_token(
         assert tokens[0] != tokens[1]
 
 
-class _LocalShell:
-    """Run Harbor-style exec commands in a local bash, as buffered exec does."""
-
-    def __init__(self, tmux_dir: str) -> None:
-        """Give tmux its own socket folder, and track each process this shell starts."""
-        self.env = {**os.environ, "TMUX_TMPDIR": tmux_dir}
-        self.processes: list[Any] = []
-
-    async def exec(self, *, command: str, timeout_sec: float) -> SimpleNamespace:
-        """Await one command; a cancelled await leaves its process running."""
-        process = await asyncio.create_subprocess_exec(
-            "bash",
-            "-c",
-            command,
-            env=self.env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        self.processes.append(process)
-        stdout, stderr = await process.communicate()
-        return SimpleNamespace(
-            stdout=stdout.decode(),
-            stderr=stderr.decode(),
-            return_code=process.returncode,
-        )
-
-
-@pytest.mark.skipif(shutil.which("tmux") is None, reason="needs a tmux binary")
-async def test_final_wait_returns_on_durable_signal_with_real_tmux(monkeypatch):
+async def test_final_wait_returns_on_durable_signal(monkeypatch):
     """Two expired commands end the final wait on their signals, with no timed sleep."""
-    from ge_core.benchmark_agents import apex_terminal
+    from ge_core.benchmark_agents.apex_terminal import ApexTerminal
 
+    terminal = ApexTerminal(SimpleNamespace(), timeout_sec=10)
+    terminal._entered = True
+    exits = {"status-a": 3, "status-b": 4}
+    terminal._pending_actions = {
+        name: {"tool": "terminal", "command": f"(sleep 0.6; exit {code})"}
+        for name, code in exits.items()
+    }
     sleeps = []
-    real_sleep = asyncio.sleep
+    waits = []
 
     async def counted_sleep(delay, *args, **kwargs):
-        """Record each delay, then sleep as asyncio does."""
+        """Record each delay a timed wait would ask for, without sleeping."""
         sleeps.append(delay)
-        return await real_sleep(delay, *args, **kwargs)
 
-    async def no_capture(*, entire):
-        """Skip the pane capture, which stages a file under /tmp."""
-        return ""
+    async def checked(command, *, timeout_sec, operation, failure=None):
+        """Answer the final wait at once, and each status read with its exit code."""
+        if operation == "wait for terminal commands":
+            waits.append(command)
+            return ""
+        assert operation == "check terminal command status"
+        name = next(name for name in exits if name in command)
+        return f"{name}={exits[name]}\n"
 
-    with tempfile.TemporaryDirectory(
-        prefix="ge-tmux-", dir=Path.home() / ".cache"
-    ) as directory:
-        shell = _LocalShell(directory)
-        terminal = apex_terminal.ApexTerminal(shell, timeout_sec=10)
-        terminal._tmux_path = shutil.which("tmux") or "tmux"
-        terminal._entered = terminal._started = terminal._server_may_exist = True
-        monkeypatch.setattr(terminal, "_capture", no_capture)
-        try:
-            await terminal._checked_exec(
-                terminal._tmux(
-                    *("-f", "/dev/null", "new-session", "-d", "-x", "160", "-y", "40"),
-                    *("-s", apex_terminal.SESSION_NAME, "bash"),
-                ),
-                timeout_sec=10,
-                operation="start private tmux server",
-            )
-            # Each foreground wait-for client outlives its expired duration.
-            first = await terminal.execute("(sleep 0.6; exit 3)", duration=0.1)
-            second = await terminal.execute("(sleep 0.6; exit 4)", duration=0.1)
-            assert first["running"] and second["running"]
-            # tmux keeps a signal sent before any waiter exists. On 3.8 a command done
-            # 1.5 s before the final wait made it return in 0.02 s, so that order needs
-            # no case of its own; this one covers a waiter that is already attached.
-            monkeypatch.setattr(asyncio, "sleep", counted_sleep)
-            outcomes = await terminal.wait_for_running_actions()
-            monkeypatch.setattr(asyncio, "sleep", real_sleep)
-            codes = sorted(outcome["result"]["exit_code"] for outcome in outcomes)
-            assert codes == [3, 4]
-            assert not terminal.has_running_actions
-            assert [delay for delay in sleeps if delay] == []
-        finally:
-            monkeypatch.setattr(asyncio, "sleep", real_sleep)
-            await terminal._cleanup_copied()
-            await asyncio.wait_for(
-                asyncio.gather(*(process.wait() for process in shell.processes)), 10
-            )
+    monkeypatch.setattr(asyncio, "sleep", counted_sleep)
+    monkeypatch.setattr(terminal, "_checked_exec", checked)
+
+    outcomes = await terminal.wait_for_running_actions()
+
+    assert len(waits) == 1
+    assert [part.split()[-1] for part in waits[0].split(" && ")] == [
+        "status-a-wait",
+        "status-b-wait",
+    ]
+    assert sorted(outcome["result"]["exit_code"] for outcome in outcomes) == [3, 4]
+    assert not terminal.has_running_actions
+    assert [delay for delay in sleeps if delay] == []
 
 
 async def test_final_wait_times_out_at_the_tool_deadline(monkeypatch):

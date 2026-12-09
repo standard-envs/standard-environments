@@ -1,0 +1,13 @@
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/sta-658-harness-client-agent-catalog"
+  at: "2026-12-09T05:40:01.467553Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-11-16 probe paragraph against PROBE_BINARIES in packages/ge-core/tests/test_direct_port_package.py and searched test_apex_swe_port.py for tmux (only a command-string check remains). The rest of the note was not re-read."
+  details: "Added the 2026-12-09 attestation paragraph: the real-tmux test is mocked, so the probe's PATH links no host tool."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-658-harness-client-agent-catalog"
+  at: "2026-12-09T05:40:03.633452Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_harness_package.py, MAX_FILES and directory-header limits: only the covers row and the sentence that tests exercise archive member and expanded-byte limits independently, which the scaled-down test still does. The rest of the note was not read."

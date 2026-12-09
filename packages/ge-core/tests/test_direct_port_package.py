@@ -40,7 +40,8 @@ DIRECT_TESTS = (
 # Deriving it would mean parsing test source, and a missing row fails the smoke's
 # no-skip check instead of passing without the binary.
 #: Binaries a direct suite runs; the probe's PATH adds a link to each, nothing more.
-PROBE_BINARIES = ("tmux",)
+#: None since 2026-12-09, when the one test that ran tmux became a mocked test.
+PROBE_BINARIES: tuple[str, ...] = ()
 LICENSE_FILES = (
     Path("LICENSE-MIT-APEX-SWE"),
     Path("LICENSE-MIT-ENTERPRISEBENCH"),

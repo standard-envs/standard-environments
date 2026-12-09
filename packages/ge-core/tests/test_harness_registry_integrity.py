@@ -60,6 +60,31 @@ def fresh_registry_time(monkeypatch: pytest.MonkeyPatch) -> datetime:
     return now
 
 
+def _discovery_from(base: dict[str, object]):
+    """A `discover_harness_registry` that replays *base* as a fresh discovery."""
+
+    def discover(*, generated_at: datetime | None = None) -> dict[str, object]:
+        """Stamp *base* with this call's time and the Harbor source installed now."""
+        copy = _snapshot_at(base, generated_at or datetime.now(UTC))
+        copy["source"] = harness_registry._current_source()
+        copy["digest"] = harness_registry._snapshot_digest(copy)
+        return copy
+
+    return discover
+
+
+@pytest.fixture
+def stub_discovery(
+    monkeypatch: pytest.MonkeyPatch, discovered_registry: dict[str, object]
+) -> None:
+    """Refresh from the module's one real discovery; proofs and writes stay real."""
+    monkeypatch.setattr(
+        harness_registry,
+        "discover_harness_registry",
+        _discovery_from(discovered_registry),
+    )
+
+
 def _hold_registry_refresh_lock(
     path: str,
     snapshot: dict[str, object],
@@ -719,6 +744,7 @@ def _goose_smoke_proof(*, source_sha256: str) -> GatewaySmokeProof:
     )
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> None:
     path = tmp_path / "harnesses.json"
     proof_path = tmp_path / "gateway-smokes.json"
@@ -773,6 +799,7 @@ def test_refresh_consumes_a_matching_retained_gateway_smoke(tmp_path: Path) -> N
         ),
     ],
 )
+@pytest.mark.usefixtures("stub_discovery")
 def test_pin_bump_keeps_a_retained_gateway_smoke_proven_and_launchable(
     tmp_path: Path, mutate
 ) -> None:
@@ -949,6 +976,7 @@ def test_a_verbatim_model_harness_reports_no_provider_for_a_self_hosted_alias() 
     assert proof.harbor_model == alias and proof.provider == "self-hosted"
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_refresh_reloads_proofs_after_acquiring_registry_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -995,6 +1023,7 @@ def test_gateway_smoke_refuses_trial_result_that_does_not_prove_route(
         )
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
     tmp_path: Path,
 ) -> None:
@@ -1034,6 +1063,7 @@ def test_refresh_seeds_proofs_from_a_committed_ledger_beneath_the_data_dir(
     assert [row["trial_id"] for row in ledger["proofs"]] == ["trial-from-data-dir"]
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_a_newer_proof_from_another_pin_wins_over_an_older_seed_proof(
     tmp_path: Path,
 ) -> None:
@@ -1096,6 +1126,7 @@ def test_host_client_credential_handoff_drift_rejects_route(name, monkeypatch):
     assert derived.accepted_providers == frozenset()
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
     path = tmp_path / "gateway-smokes.json"
     goose = _goose_smoke_proof(
@@ -1168,6 +1199,7 @@ def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials(
         view.platform_litellm_plan(("copilot-cli",), _LING)
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
     tmp_path: Path,
     fresh_registry_time: datetime,
@@ -1217,11 +1249,23 @@ def _proven_rows(path: Path) -> dict[str, str | None]:
 
 
 @pytest.fixture(scope="module")
-def git_proven_rows(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str | None]:
+def git_proven_rows(
+    tmp_path_factory: pytest.TempPathFactory, discovered_registry: dict[str, object]
+) -> dict[str, str | None]:
     """Committed-seed proven rows from the unchanged git install, computed once."""
-    return _proven_rows(tmp_path_factory.mktemp("git_registry") / "harnesses.json")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            harness_registry,
+            "discover_harness_registry",
+            _discovery_from(discovered_registry),
+        )
+        return _proven_rows(tmp_path_factory.mktemp("git_registry") / "harnesses.json")
 
 
+# Review (2026-12-09), shown invalid: install type reaches discovery only through
+# `_current_source()`, which the stub still calls under each wheel fake; the refresh,
+# proof admission and writes run for real, so the rows compare on the wheel path.
+@pytest.mark.usefixtures("stub_discovery")
 def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1246,6 +1290,7 @@ def test_a_wheel_install_at_the_pin_admits_what_the_git_install_admits(
     assert _proven_rows(tmp_path / "wheel" / "harnesses.json") == git_proven_rows
 
 
+@pytest.mark.usefixtures("stub_discovery")
 def test_an_unproven_wheel_install_still_admits_the_committed_proofs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

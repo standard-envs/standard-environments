@@ -1,7 +1,7 @@
-import os
-import subprocess
+import importlib.util
 import sys
-import tarfile
+import tomllib
+import types
 from pathlib import Path
 
 import pytest
@@ -57,87 +57,99 @@ def test_malformed_packaged_catalog_is_rejected(monkeypatch):
         load_agent_catalog()
 
 
-def _minimal_subprocess_env(tmp_path: Path) -> dict[str, str]:
-    temporary_directory = tmp_path / "tmp"
-    temporary_directory.mkdir()
-    env = {
-        "PATH": os.environ["PATH"],
-        "PYTHONNOUSERSITE": "1",
-        "PYTHONSAFEPATH": "1",
-        "TMPDIR": str(temporary_directory),
-    }
-    if uv_cache_dir := os.environ.get("UV_CACHE_DIR"):
-        env["UV_CACHE_DIR"] = uv_cache_dir
-    return env
+PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+HOOK_MODULES = (
+    "hatchling",
+    "hatchling.builders",
+    "hatchling.builders.hooks",
+    "hatchling.builders.hooks.plugin",
+    "hatchling.builders.hooks.plugin.interface",
+)
 
 
-def _run_checked(command: list[str], *, cwd: Path, env: dict[str, str]):
-    result = subprocess.run(
-        command,
-        cwd=cwd,
-        env=env,
-        timeout=120,
-        check=False,
-        capture_output=True,
-        text=True,
+def _catalog_hook(monkeypatch):
+    """The build hook class, loaded against a stand-in for hatchling's hook base."""
+    for name in HOOK_MODULES:
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+
+    class BuildHookInterface:
+        """What hatchling gives a hook: a string root and the target being built."""
+
+        def __init__(
+            self, root, config, build_config, metadata, directory, target_name, app=None
+        ):
+            """Keep the root and the distribution being built, as hatchling does."""
+            self.root = root
+            self.target_name = target_name
+
+    monkeypatch.setattr(
+        sys.modules[HOOK_MODULES[-1]],
+        "BuildHookInterface",
+        BuildHookInterface,
+        raising=False,
     )
-    assert result.returncode == 0, (
-        f"command failed ({result.returncode}): {command!r}\n"
-        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    spec = importlib.util.spec_from_file_location(
+        "ge_core_hatch_build", PACKAGE_ROOT / "hatch_build.py"
     )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.CustomBuildHook
 
 
-def test_source_distribution_contains_packaged_agent_catalog(tmp_path):
-    package_root = Path(__file__).resolve().parents[1]
-    expected_count = len(load_agent_catalog().items)
-    env = _minimal_subprocess_env(tmp_path)
-    _run_checked(
-        [
-            "uv",
-            "build",
-            "--sdist",
-            str(package_root),
-            "--out-dir",
-            str(tmp_path),
-            "--no-create-gitignore",
-        ],
-        cwd=tmp_path,
-        env=env,
+# Review (2026-12-09), shown invalid: no sdist build runs here (it cost 2 s, STA-658
+# ruling). These pin our hook and its registration; pyproject sets no sdist
+# include or exclude, and hatchling's `force_include` is its own tested behavior.
+@pytest.mark.parametrize(
+    ("target", "destination"),
+    [
+        ("sdist", "src/ge_core/data/agent_catalog.json"),
+        ("wheel", "ge_core/data/agent_catalog.json"),
+    ],
+)
+@pytest.mark.parametrize("from_git_checkout", [True, False])
+def test_build_hook_ships_the_catalog_in_each_distribution(
+    tmp_path, monkeypatch, target, destination, from_git_checkout
+):
+    """A git build ships the canonical catalog; a build from an sdist, its own copy."""
+    root = (
+        tmp_path / "packages" / "ge-core"
+        if from_git_checkout
+        else tmp_path / "unpacked" / "ge_core-0.1.0"
     )
-    archive = next(tmp_path.glob("ge_core-*.tar.gz"))
-    with tarfile.open(archive) as source_distribution:
-        assert any(
-            name.endswith("/src/ge_core/data/agent_catalog.json")
-            for name in source_distribution.getnames()
-        )
-    _run_checked(
-        [
-            "uv",
-            "build",
-            "--wheel",
-            str(archive),
-            "--out-dir",
-            str(tmp_path),
-            "--no-create-gitignore",
-        ],
-        cwd=tmp_path,
-        env=env,
-    )
-    wheel = next(tmp_path.glob("ge_core-*.whl"))
-    _run_checked(
-        [
-            sys.executable,
-            "-I",
-            "-c",
-            (
-                "import sys; sys.path.insert(0, sys.argv[1]); "
-                "import ge_core.agent_catalog as module; "
-                "assert sys.argv[1] in module.__file__; "
-                "assert len(module.load_agent_catalog().items) == int(sys.argv[2])"
-            ),
-            str(wheel),
-            str(expected_count),
-        ],
-        cwd=tmp_path,
-        env=env,
-    )
+    packaged = root / "src/ge_core/data/agent_catalog.json"
+    canonical = tmp_path / "okf/agents/catalog.json"
+    for path in (packaged, canonical) if from_git_checkout else (packaged,):
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+    build_data: dict[str, dict[str, str]] = {"force_include": {}}
+
+    _catalog_hook(monkeypatch)(
+        str(root), {}, None, None, str(tmp_path), target
+    ).initialize("standard", build_data)
+
+    source = canonical if from_git_checkout else packaged
+    assert build_data["force_include"] == {str(source): destination}
+
+
+def test_build_hook_ships_the_catalog_the_library_loads(monkeypatch):
+    """In this checkout the hook ships the catalog file the library loads."""
+    build_data: dict[str, dict[str, str]] = {"force_include": {}}
+
+    _catalog_hook(monkeypatch)(
+        str(PACKAGE_ROOT), {}, None, None, str(PACKAGE_ROOT), "wheel"
+    ).initialize("standard", build_data)
+
+    [(source, destination)] = build_data["force_include"].items()
+    assert destination == "ge_core/data/agent_catalog.json"
+    shipped = AgentCatalog.model_validate_json(Path(source).read_text())
+    assert shipped == load_agent_catalog()
+
+
+def test_pyproject_registers_the_catalog_hook_for_every_distribution():
+    """The custom hook is registered for every build target, not for one."""
+    document = tomllib.loads((PACKAGE_ROOT / "pyproject.toml").read_text())
+    build = document["tool"]["hatch"]["build"]
+    assert build["hooks"]["custom"] == {"path": "hatch_build.py"}
+    assert (PACKAGE_ROOT / "hatch_build.py").is_file()
+    assert build["targets"]["wheel"]["packages"] == ["src/ge_core"]

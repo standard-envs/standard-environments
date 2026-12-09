@@ -3,8 +3,10 @@ Fake CLIs replay the bodies recorded live on the main VM on 2026-10-01 (U1)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shlex
+import signal
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -219,20 +221,72 @@ async def test_a_sign_in_refusal_on_stderr_is_credential_unusable(tmp_path) -> N
     assert result.models == ()
 
 
-async def test_a_run_past_the_timeout_kills_its_process_group(tmp_path) -> None:
-    """A run past the timeout kills its process group and records no exit status."""
-    pidfile = tmp_path / "child.pid"
-    binary = _fake_cli(
-        tmp_path, "agy", f"sleep 30 & echo $! > {pidfile}; wait", "1.2.14"
-    )
+class _FakeProcess:
+    """A child with open pipes that ends, closing them, once its group is killed."""
 
-    # Long enough for `--version` and the listing's shell to start on a loaded machine:
-    # at half a second the version call alone timed out and no child was ever started.
-    result = await _list(AGY, binary, tmp_path, secret="tok", timeout_seconds=3)
+    def __init__(self, pid: int, stdout: bytes | None = None) -> None:
+        """Start already exited with `stdout`, or running when `stdout` is None."""
+        self.pid = pid
+        self.stdout = asyncio.StreamReader()
+        self.stderr = asyncio.StreamReader()
+        self.returncode: int | None = None
+        self._exited = asyncio.Event()
+        if stdout is not None:
+            self.exit(0, stdout)
+
+    def exit(self, code: int, stdout: bytes = b"") -> None:
+        """End the child: flush its output, close both pipes, release `wait`."""
+        self.stdout.feed_data(stdout)
+        self.stdout.feed_eof()
+        self.stderr.feed_eof()
+        self.returncode = code
+        self._exited.set()
+
+    async def wait(self) -> int:
+        """Return the exit status once the child has ended."""
+        await self._exited.wait()
+        assert self.returncode is not None
+        return self.returncode
+
+
+# Review (2026-12-09), shown invalid: a real group still dies on a timeout, pinned by
+# test_a_chatty_run_past_the_timeout_is_killed_and_reaped (a real `sleep` child, both
+# pids checked); this test pins the listing's mapping to PROVIDER_TIMEOUT.
+async def test_a_run_past_the_timeout_kills_its_process_group(
+    tmp_path, monkeypatch
+) -> None:
+    """A run past the timeout kills its process group and records no exit status."""
+    started: list[tuple[int, tuple[str, ...], dict]] = []
+    killed: list[tuple[int, int]] = []
+    children: dict[int, _FakeProcess] = {}
+
+    async def spawn(*argv, **kwargs):
+        """Answer `--version` at once; leave the listing running until it is killed."""
+        probe = argv[-1] == "--version"
+        child = _FakeProcess(1000 + len(started), b"1.2.14\n" if probe else None)
+        started.append((child.pid, argv, kwargs))
+        children[child.pid] = child
+        return child
+
+    def killpg(pgid: int, sig: int) -> None:
+        """Record the group kill and end its leader, as SIGKILL does."""
+        killed.append((pgid, sig))
+        if children[pgid].returncode is None:
+            children[pgid].exit(-sig)
+
+    monkeypatch.setattr(cli_listing.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(cli_listing.os, "killpg", killpg)
+
+    result = await _list(
+        AGY, tmp_path / "bin" / "agy", tmp_path, secret="tok", timeout_seconds=0.05
+    )
 
     assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
     assert result.exit_status is None
-    assert await pid_dead(int(pidfile.read_text()))
+    listing_pid, listing_argv, listing_kwargs = started[-1]
+    assert listing_argv[-1] != "--version"
+    assert listing_kwargs["start_new_session"] is True
+    assert (listing_pid, signal.SIGKILL) in killed
 
 
 async def test_a_chatty_run_past_the_timeout_is_killed_and_reaped(tmp_path) -> None:
@@ -259,16 +313,19 @@ async def test_a_chatty_run_past_the_timeout_is_killed_and_reaped(tmp_path) -> N
 async def test_a_listing_past_the_old_byte_cap_and_model_ceiling_lists_whole(
     tmp_path,
 ) -> None:
-    """No undated cap (Code rule 12): 80,000 models and about 5 MB of output, past the
+    """No undated cap (Code rule 12): 4,200 models and about 4.3 MB of output, past the
     old 4 MiB read cap and 4,096-model ceiling, all list."""
-    line = "gemini-3.%d-flash-high\\tGemini %d with a long display name\\n"
-    listing = f"awk 'BEGIN {{ for (n = 0; n < 80000; n++) printf \"{line}\", n, n }}'"
-    binary = _fake_cli(tmp_path, "agy", listing, "1.2.14")
+    line = "gemini-3.%d-flash-high\tGemini %d " + "x" * 1000 + "\n"
+    body = "".join(line % (n, n) for n in range(4200))
+    assert len(body) > 4 * 1024 * 1024
+    listing = tmp_path / "models.tsv"
+    listing.write_text(body)
+    binary = _fake_cli(tmp_path, "agy", f"cat {shlex.quote(str(listing))}", "1.2.14")
 
     result = await _list(AGY, binary, tmp_path, secret="tok")
 
     assert result.reason is None
-    assert len(result.models) == 80000
+    assert len(result.models) == 4200
 
 
 def _codex_listing(*, rotate: str | None, cache: bool = True) -> str:
