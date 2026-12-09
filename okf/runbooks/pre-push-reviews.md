@@ -219,9 +219,11 @@ unchanged. A direct `uv run pytest <test-path>` relies on its checkout's own set
 When HEAD is the pushed SHA and `git status` is empty, the gate reads the pushing checkout
 itself, and `_pushed_tree` checks it once after the gate returns. If HEAD is no longer the
 pushed SHA or `git status` is no longer empty, the push fails with a message that names what
-moved and says to re-run the push. Every caller of `_pushed_tree` gets the check: the gate,
-the selected-tests listing and the merge check. A gate that failed reports its own failure,
-not this one, and a detached worktree of the pushed SHA is never checked. The user asked
+moved and says to re-run the push. Every caller that reuses the checkout gets the check:
+the gate and the selected-tests listing. The merge check never reuses it, because the
+commit it tests is made by `git commit-tree` and no checkout is on it. A gate that failed
+reports its own failure, not this one, because a failed gate raises before the check
+runs, and a detached worktree of the pushed SHA is never checked. The user asked
 for this fail-closed step on 2026-12-09 (STA-599). It has two limits: an edit made and
 undone while the gate ran leaves HEAD and status as they were, so it is not seen; and an edit
 made after the check, before the push leaves, is not seen either.

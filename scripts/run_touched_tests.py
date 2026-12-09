@@ -1954,6 +1954,8 @@ def _checkout_moved(sha: str) -> str:
     status = _git_output(
         ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"]
     )
+    # Review finding shown invalid: a rename's second entry is its old path, and both
+    # are named; the list is whole because a cap with no incident behind it is refused.
     entries = [os.fsdecode(entry) for entry in status.split(b"\0") if entry]
     return f"git status lists {', '.join(entries)}" if entries else ""
 
@@ -1965,7 +1967,9 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
     if not _checkout_moved(sha):
         yield Path.cwd()
         if moved := _checkout_moved(sha):
-            # Reached only when the block returned: a failed gate keeps its own error.
+            # Reached only when the block returned; a failed gate raises and keeps its
+            # own error. Review finding shown invalid: merge_check returns codes here,
+            # but its commit comes from commit-tree and is never HEAD, so never reused.
             raise SystemExit(
                 f"pre-push: the checkout changed while the gate read it ({moved}); "
                 "re-run the push"

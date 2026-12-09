@@ -302,6 +302,25 @@ def test_a_failed_gate_is_not_hidden_by_a_changed_checkout(
         )
 
 
+def test_a_checkout_changed_while_tests_are_selected_fails_the_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The selected-tests listing reads the reused checkout, so it is checked too."""
+    state, _asked = _clean_reused_checkout(tmp_path, monkeypatch)
+
+    def surfaces(_paths: list[str], **_kwargs: object) -> tuple[list[str], bool, list]:
+        """Change the checkout as a session editing during the listing does."""
+        state["status"] = " M probe.py\0"
+        return [], False, []
+
+    monkeypatch.setattr(gate, "touched_surfaces", surfaces)
+
+    with pytest.raises(SystemExit, match="re-run the push"):
+        gate.selected_tests_for_head(
+            [gate.PushedGroup(SHA, ["probe.py"], base="c" * 40)], SHA
+        )
+
+
 def test_an_unchanged_checkout_passes_the_check_after_the_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

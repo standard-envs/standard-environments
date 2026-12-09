@@ -1,7 +1,7 @@
 - note: "okf/runbooks/pre-push-reviews.md"
   by: "claude/sta-599-gate-pins-clean-checkout"
-  at: "2026-12-09T12:53:51.771419Z"
+  at: "2026-12-09T12:57:33.003786Z"
   kind: reread
   status: pass
-  method: "Read the new paragraph after the tree-binding paragraph and the mocked-tests paragraph (the lines that said the gate reads edits made during it) against _checkout_moved and _pushed_tree in scripts/run_touched_tests.py and the new tests in cli/tests/test_clone_handoff_mocked.py. Checked that every caller of _pushed_tree (execute_groups, selected_tests_for_head, merge_check) inherits the check and that a failing gate raises before the post-check. The rest of the note was not re-read."
-  details: "The note now says the reused clean checkout is read again once after the gate, what happens when HEAD or status moved, that the user asked for the step on 2026-12-09 (STA-599), and its two limits."
+  method: "Read the new paragraph after the tree-binding paragraph and the mocked-tests paragraph (the lines that said the gate reads edits made during it) against _checkout_moved and _pushed_tree in scripts/run_touched_tests.py, the new tests in cli/tests/test_clone_handoff_mocked.py and merge_check.check in scripts/merge_check.py. Checked that execute_groups and selected_tests_for_head reuse the checkout and get the check, that merge_check tests a commit-tree commit no checkout is on, and that a failing gate raises before the post-check. The rest of the note was not re-read."
+  details: "The note now says the reused clean checkout is read again once after the gate, what happens when HEAD or status moved, which callers get the check, that the user asked for the step on 2026-12-09 (STA-599), and its two limits."
