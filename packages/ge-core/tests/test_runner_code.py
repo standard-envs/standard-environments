@@ -428,7 +428,11 @@ def _bundled_pip_main(tmp_path_factory: pytest.TempPathFactory):
         pip_logger.handlers[:] = prior_handlers
         for name in list(sys.modules):
             if name not in prior_modules:
-                sys.modules.pop(name, None)
+                loaded = sys.modules.pop(name, None)
+                parent_name, _, attr = name.rpartition(".")
+                parent = sys.modules.get(parent_name) if parent_name else None
+                if parent is not None and getattr(parent, attr, None) is loaded:
+                    delattr(parent, attr)
 
 
 def _docker_dependency_install(
@@ -437,7 +441,9 @@ def _docker_dependency_install(
     """Run the Dockerfile dependency-install arguments against an offline index."""
     import contextlib
     import io
+    import logging
     import shlex
+    import warnings
 
     root = repo_root()
     assert root is not None
@@ -461,8 +467,21 @@ def _docker_dependency_install(
         "--ignore-installed",
     ]
     stdout, stderr = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-        returncode = pip_main(full_args)
+    root_logger = logging.getLogger()
+    prior_root_handlers = list(root_logger.handlers)
+    prior_root_level = root_logger.level
+    prior_disable = logging.root.manager.disable
+    try:
+        with (
+            warnings.catch_warnings(),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+        ):
+            returncode = pip_main(full_args)
+    finally:
+        root_logger.handlers[:] = prior_root_handlers
+        root_logger.setLevel(prior_root_level)
+        logging.disable(prior_disable)
     return subprocess.CompletedProcess(
         args=["pip", *full_args],
         returncode=returncode,
