@@ -8,6 +8,7 @@ import fcntl
 import hashlib
 import os
 import plistlib
+import select
 import shutil
 import signal
 import subprocess
@@ -144,7 +145,8 @@ def _fake(directory: Path, name: str, body: str = RECORDER) -> None:
 
 @pytest.fixture
 def mac(tmp_path: Path) -> Mac:
-    """Every tool faked, and nightly.sh copied next to a fake dump.sh."""
+    """Every tool faked, nightly.sh beside a fake dump.sh; BASH_ENV swaps the external
+    sleep for a virtual second, so watched_copy's loop spins while a fake copy lives."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for tool in ("gcloud", "osascript", "launchctl", "cloud-sql-proxy"):
@@ -159,8 +161,10 @@ def mac(tmp_path: Path) -> Mac:
     _fake(scripts, "dump.sh")
     (tmp_path / "ge-cas").mkdir()
     (tmp_path / "ge-mirror").mkdir()
+    (tmp_path / "bash_env").write_text("sleep() { :; }\n")
     env = {
         **os.environ,
+        "BASH_ENV": str(tmp_path / "bash_env"),
         "HOME": str(tmp_path / "home"),
         "PATH": f"{bin_dir}:/usr/bin:/bin",
         "FAKE_ROOT": str(tmp_path),
@@ -355,11 +359,13 @@ def test_only_the_copier_holds_the_cas_lock(mac: Mac) -> None:
 
 def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:
     """PR 703 review: SIGTERM never leaves a copy running once the run has exited."""
-    pid_file = mac.root / "copier.pid"
+    read, write = os.pipe()
+    started = fcntl.fcntl(write, fcntl.F_DUPFD, 10)  # never the script's lock fds 7, 8
+    os.close(write)
     _fake(
         mac.root / "bin",
         "gcloud",
-        f'#!/bin/sh\ncase "$*" in *no-clobber*) echo $$ >{pid_file}\n'
+        f'#!/bin/sh\ncase "$*" in *no-clobber*) echo $$ >/dev/fd/{started}\n'
         "  exec sleep 30;; esac\n",
     )
     run = subprocess.Popen(
@@ -367,21 +373,21 @@ def test_a_stopped_run_takes_its_copy_down_with_it(mac: Mac) -> None:
         env=mac.env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        pass_fds=(started,),
     )
+    os.close(started)
     copier = None
     try:
-        for _ in range(100):
-            if pid_file.exists() and pid_file.read_text().strip():
-                copier = int(pid_file.read_text())
-                break
-            time.sleep(0.1)
-        assert copier is not None
+        # The copy writes its pid once it runs; EOF means the run ended without one.
+        assert select.select([read], [], [], 15)[0]
+        copier = int(os.read(read, 64))
         run.send_signal(signal.SIGTERM)
         run.wait(timeout=15)
-        time.sleep(0.5)
+        # stop_copier waits for the copy, so it is gone before the run exits.
         with pytest.raises(ProcessLookupError):
             os.kill(copier, 0)
     finally:
+        os.close(read)
         run.kill()
         if copier is not None:
             with contextlib.suppress(ProcessLookupError):
@@ -628,13 +634,13 @@ def test_a_tripped_space_check_alerts_even_when_the_copy_exits_cleanly(
     del mac.env["GE_BACKUP_MIN_FREE_GB"]
     mac.env["GE_BACKUP_SPACE_CHECK_SECONDS"] = "1"
     _free(mac, 60)
-    # The stop signal misses (here: ignored), and the copy then exits 0 on its own.
+    # The copy exits 0 as the stop signal lands, as one ending on its own then would.
     _fake(
         mac.root / "bin",
         "gcloud",
         '#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
-        "case \"$*\" in *no-clobber*) trap '' TERM\n"
-        '  echo 40 >"$FAKE_ROOT/free-gib"; sleep 2;; esac\n',
+        "case \"$*\" in *no-clobber*) trap 'kill $!; exit 0' TERM\n"
+        '  echo 40 >"$FAKE_ROOT/free-gib"; sleep 30 & wait;; esac\n',
     )
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
