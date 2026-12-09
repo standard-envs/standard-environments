@@ -11,6 +11,10 @@ from ge_api.db import zero_publication
 GRANTEE = "pg_signal_backend"
 PUBLICATION = "ge_zero_rollout_test"
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
+#: Catalog rows as `REPLICA_COLUMNS` returns them: table, oid, column, attnum, type oid
+#: (25 text, 23 int4, 20 int8), NOT NULL, place in the primary key.
+RUN_ID = ("runs", 16384, "run_id", 1, 25, True, 1)
+SCORE = ("runs", 16384, "score", 2, 23, False, None)
 
 
 def document() -> dict:
@@ -171,3 +175,84 @@ def test_repo_imports_publish_named_columns_only() -> None:
     }
     assert "repo_import_trees" not in tables
     assert "repo_blob_objects" not in tables
+
+
+def test_each_change_zero_resets_on_changes_the_replica_shape() -> None:
+    """Zero 1.12 without event triggers copies afresh on each (`getTableDifference`)."""
+    before = zero_publication.replica_shape([RUN_ID, SCORE])
+    resets = {
+        "type": [RUN_ID, SCORE[:4] + (20,) + SCORE[5:]],
+        "not null": [RUN_ID, SCORE[:5] + (True, None)],
+        "key added": [RUN_ID, SCORE[:5] + (True, 2)],
+        "key dropped": [RUN_ID[:6] + (None,), SCORE],
+        "column re-added": [RUN_ID, SCORE[:3] + (3,) + SCORE[4:]],
+        "table re-created": [row[:1] + (16390,) + row[2:] for row in (RUN_ID, SCORE)],
+        "column unpublished": [RUN_ID],
+    }
+    for change, rows in resets.items():
+        assert zero_publication.replica_shape(rows) != before, change
+
+
+def test_a_key_compares_its_published_columns_in_key_order() -> None:
+    """Zero compares the published key names in order, not their positions."""
+    both = [RUN_ID, SCORE[:5] + (True, 2)]
+    swapped = [RUN_ID[:6] + (2,), SCORE[:5] + (True, 1)]
+    assert zero_publication.replica_shape(swapped) != zero_publication.replica_shape(
+        both
+    )
+    behind_unpublished = [RUN_ID[:6] + (2,), SCORE]
+    assert zero_publication.replica_shape(
+        behind_unpublished
+    ) == zero_publication.replica_shape([RUN_ID, SCORE])
+    assert zero_publication.replica_shape(
+        [SCORE, RUN_ID]
+    ) == zero_publication.replica_shape([RUN_ID, SCORE])
+
+
+def test_a_type_only_change_moves_the_generation_at_the_next_real_commit(
+    monkeypatch,
+) -> None:
+    """A migration that changes only a published column's type wakes the launcher;
+    an unchanged catalog and an autocommit block do not."""
+    listeners = {}
+    monkeypatch.setattr(
+        zero_publication.sa.event,
+        "listen",
+        lambda target, name, fn: listeners.__setitem__(name, fn),
+    )
+    monkeypatch.setattr(
+        zero_publication.sa.event,
+        "remove",
+        lambda target, name, fn: listeners.pop(name),
+    )
+    notified = []
+    monkeypatch.setattr(
+        zero_publication, "notify", lambda connection, name: notified.append(name)
+    )
+    catalog = [RUN_ID, SCORE]
+    options = {}
+
+    class Connection:
+        """Answers every read with the catalog rows as they stand at the call."""
+
+        def execute(self, statement, parameters=None):
+            """The current catalog rows."""
+            return list(catalog)
+
+        def get_execution_options(self):
+            """The isolation level the test set."""
+            return options
+
+    connection = Connection()
+    with zero_publication.publication_notifications(connection, PUBLICATION) as arm:
+        arm()
+        listeners["commit"](connection)
+        assert notified == []
+        catalog[1] = SCORE[:4] + (20,) + SCORE[5:]
+        options["isolation_level"] = "AUTOCOMMIT"
+        listeners["commit"](connection)
+        assert notified == []
+        options.clear()
+        listeners["commit"](connection)
+        assert notified == [PUBLICATION]
+    assert listeners == {}

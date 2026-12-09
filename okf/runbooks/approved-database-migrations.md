@@ -124,8 +124,9 @@ onto a newer schema; a migration landing mid-rollout fails that release's health
 and the newer release behind it ships. A rerun of a failed migration run skips its
 guarded jobs, so it never starts Deploy; dispatch Migrate instead. Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
-After taking that lock, Alembic snapshots Zero's publication table/column names and
-compares them before each real transaction commit. A changed fingerprint advances
+After taking that lock, Alembic snapshots what Zero 1.12 compares before keeping its copy
+(each published column's name, attnum, type and NOT NULL, and each table's primary key and
+oid) and compares it before each real transaction commit (STA-583). A changed fingerprint advances
 `zero_publication_revisions` and queues `pg_notify('ge_zero_publication_changed', 'ge_zero_display')` with the DDL, including
 the commit before an autocommit block; its callback runs before
 `guard_replay_after_partial_commit` marks COMMIT started. Converge and first-time bootstrap also notify with their
