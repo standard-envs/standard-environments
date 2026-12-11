@@ -15,6 +15,9 @@ import pytest
 from test_deploy_workflow_script import ROOT, _commit, _git, _load, _repo, _workflow
 from test_release_helpers_script import _api, _github, _last, _retire
 
+#: The worker's retention file, which infra/litellm/gcp/call_records.tf reads.
+RETENTION_FILE = "services/worker/src/ge_worker/call_record_retention.json"
+
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
@@ -230,8 +233,8 @@ def test_what_the_apply_leaves_in_the_root_turns_the_job_red(
 
 
 def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
-    """Only infra/litellm/ moves the gateway; an older merge than the last apply, or
-    a change elsewhere, applies nothing, and a first apply always runs."""
+    """Only infra/litellm/ and the retention file it reads move the gateway; an older
+    merge or other change applies nothing, and a first apply always runs."""
     mod = _load()
     base = _git(repo, "rev-parse", "HEAD")
     code = _commit(repo, "services/api/src/ge_api/main.py")
@@ -246,6 +249,12 @@ def test_a_gateway_change_applies_and_nothing_else_does(repo: Path) -> None:
         f"{base}...{callback} changes infra/litellm/callbacks/ge_call_records.py",
     )
     assert mod.gateway_decision(callback, code, cwd=repo)[0] is False
+    assert (ROOT / RETENTION_FILE).is_file()
+    retention = _commit(repo, RETENTION_FILE)
+    assert mod.gateway_decision(callback, retention, cwd=repo) == (
+        True,
+        f"{callback}...{retention} changes {RETENTION_FILE}",
+    )
     assert mod.gateway_decision("", code, cwd=repo) == (
         True,
         "no successful gateway apply on record",
@@ -545,9 +554,11 @@ def test_the_inputs_step_plans_the_commits_own_gateway_tree(
     repo: Path, tmp_path: Path
 ) -> None:
     """Run the step itself, so Terraform plans the root the merge's own registry gives
-    the gateway job, from the merge's infra/litellm/ files and nothing outside them."""
+    the gateway job, from its infra/litellm/ files and the retention file they read."""
     _gateway_registry(repo, "infra/litellm/gw")
-    target = _commit(repo, "infra/litellm/gw/main.tf", "services/api/app.py")
+    target = _commit(
+        repo, "infra/litellm/gw/main.tf", "services/api/app.py", RETENTION_FILE
+    )
     _gateway_registry(repo, "infra/litellm/gcp")
     _commit(repo, "infra/litellm/gw/main.tf", "infra/litellm/gw/later.tf")
     (repo / "infra/litellm/gw/main.tf").write_text("working tree\n")
@@ -561,7 +572,8 @@ def test_the_inputs_step_plans_the_commits_own_gateway_tree(
     assert root == temp / "target/infra/litellm/gw"
     assert sorted(p.name for p in root.iterdir()) == ["main.tf"]
     assert (root / "main.tf").read_text() == "infra/litellm/gw/main.tf\n"
-    assert not (temp / "target/services").exists()
+    assert (temp / "target" / RETENTION_FILE).read_text() == f"{RETENTION_FILE}\n"
+    assert sorted(p.name for p in (temp / "target/services").iterdir()) == ["worker"]
 
 
 def test_the_inputs_step_stops_unless_the_registry_gives_one_gateway_root(

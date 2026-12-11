@@ -81,8 +81,8 @@ first. `-target` picks the resource, not the attribute: with its other inputs (s
 only when the plan's one change is the in-place `deletion_policy` update, then restore
 the inputs and apply the replacement.
 
-A merge that changes anything under `infra/litellm/` is applied by Deploy's `gateway`
-job (2026-11-30); before that no workflow applied this root, and the callbacks secret
+A merge that changes anything under `infra/litellm/`, or the worker retention file its
+`call_records.tf` reads, is applied by Deploy's `gateway` job (2026-11-30); before that no workflow applied this root, and the callbacks secret
 stayed at its 2026-11-11 version while main moved on. The job runs on beast with
 beast's own gcloud login and reads both provider keys from the state's secret
 versions (`scripts/gateway_provider_keys.sh`), masked in the run's log. The keys still
@@ -93,7 +93,9 @@ ends. It plans only the two services in the job's `SERVICES`,
 (the runtime facade, since 2026-12-01), and what they depend on. It runs
 `last-release.sh`, `deploy_decide.py`, `terraform_roots.py` and the guard from the
 workflow's own revision, as the `apply` job does, and plans the merge's own `infra/litellm/`
-files, taken with `git archive`, in the one root that merge's `infra/terraform-roots.toml`
+files and, when the merge holds it, the worker's `call_record_retention.json`, which
+`call_records.tf` reads (both are `deploy_decide.py`'s `GATEWAY`, so a change to either runs
+the job), taken with `git archive`, in the one root that merge's `infra/terraform-roots.toml`
 gives the `gateway` job (red unless it gives exactly one), with the Terraform that merge's
 `mise.toml` pins, since its root requires that exact version.
 `scripts/terraform_roots.py check-plan` first refuses the plan when it destroys a secret

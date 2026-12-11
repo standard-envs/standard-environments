@@ -603,7 +603,7 @@ TERRAFORM_INPUTS = (
     ".terraform.lock.hcl",
 )
 #: Beyond infra/: the Terraform pin, the registry, the script that checks it and lists
-#: tested roots, and deploy_decide.py, whose GATEWAY that check reads.
+#: tested roots, and deploy_decide.py, whose GATEWAY_TREES that check reads.
 TERRAFORM_TOOLING = {
     "mise.toml",
     "mise.lock",

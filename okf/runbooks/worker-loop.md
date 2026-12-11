@@ -307,8 +307,9 @@ stamps `se_key_access.minted_at` for unconfirmed SE keys in the batch with one `
 `UPDATE` (no extra reads, zero rows updated for already-confirmed keys), before its
 ack; it never reads the object, and a redelivered notice adds nothing. Tombstoned owners
 and records through a requested deletion cutoff are excluded. A notice without a usable creation
-time is indexed without one and queues backfill, including under a deletion cutoff. A notice past a configured
-retention cutoff is indexed and queues its expiry in the same transaction. A post-commit check requeues a deletion that raced the insert; the existing local
+time is indexed without one and queues backfill, including under a deletion cutoff. A notice past the
+retention cutoff is indexed and queues its expiry in the same transaction. The days come from
+`ge_worker/call_record_retention.json`, which the bucket's lifecycle rule also reads (no environment variable sets them). A post-commit check requeues a deletion that raced the insert; the existing local
 reconcile recovers tombstoned owners missing a request or retaining index rows and queues expired indexed records by object creation time, without scanning the bucket.
 The separate call-record consumer shares the gateway wake but never delays key revocation; legacy
 NULL timestamps are backfilled once from exact-name object listings with failure-only retries. The storage

@@ -811,7 +811,7 @@ script beside the Makefile, with `--repo .`. Both calls go through `uv run --no-
 older tree's own `pyproject.toml` is never read or synced, and a tree with no registry runs
 neither. The selector adds it for a `.tf`, `.tf.json`, `.tftest.hcl`,
 `.tftest.json`, `.tfvars`, `.tfvars.json` or `.terraform.lock.hcl` file under `infra/`, for the
-registry and that script, for `scripts/deploy_decide.py` (whose `GATEWAY` the check reads), and
+registry and that script, for `scripts/deploy_decide.py` (whose `GATEWAY_TREES` the check reads), and
 for the mise pin. It also adds it for each file a tested root
 reads, such as `infra/main-vm/startup.sh` or `infra/litellm/callbacks/`'s Python:
 `terraform_roots.py`'s `reads` finds every `templatefile` or `file*` call (`file`, `fileset`,

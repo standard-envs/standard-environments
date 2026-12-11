@@ -367,7 +367,7 @@ On every merge (not a rollback, and not while `DEPLOY_PAUSED` is `true`) the `te
   no `.tf` files, a path the registry names more than once (as two roots, or a root and a
   module), or a root that names both a job and an exemption, neither, or a job other than
   `terraform` or `gateway`. It also fails when the registry gives the `gateway` job other than
-  exactly one root, or one outside `infra/litellm/` (`deploy_decide.py`'s `GATEWAY`), since that
+  exactly one root, or one outside `infra/litellm/` (`deploy_decide.py`'s `GATEWAY_TREES`), since that
   job applies one root and runs only when that tree changes. It fails too on a file read the
   pre-push selection cannot follow, naming its file and line: a `templatefile` or `file*` call
   in a registered root's `.tf`, `.tf.json` or Terraform test files whose path is not a literal

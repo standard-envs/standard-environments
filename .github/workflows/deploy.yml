@@ -677,8 +677,9 @@ jobs:
           uv run --no-project python scripts/deploy_decide.py gateway \
             --since "$since" --head "$COMMIT" --failed "$failed" >> "$GITHUB_OUTPUT"
 
-      # Terraform plans the commit's own gateway files, which reach only infra/litellm/, in
-      # the one root the commit's infra/terraform-roots.toml gives this job.
+      # Terraform plans the commit's own gateway files, infra/litellm/ and the worker's
+      # retention file call_records.tf reads (deploy_decide.GATEWAY), in the one root the
+      # commit's infra/terraform-roots.toml gives this job.
       - name: Take the commit's gateway inputs
         if: steps.decide.outputs.gateway == 'true'
         id: inputs
@@ -689,7 +690,12 @@ jobs:
           # does: the last successful gateway apply is #3044's merge, which added the registry,
           # and the decide step finds no infra/litellm/ change in since...head for any merge that
           # apply carries, so no merge without the registry gets here.
-          git archive "$COMMIT" infra/litellm infra/terraform-roots.toml | tar -x -C "$RUNNER_TEMP/target"
+          # A queued merge from before the retention file reads none, so ls-tree names it only
+          # when the merge holds it.
+          retention="$(git ls-tree --name-only "$COMMIT" -- \
+            services/worker/src/ge_worker/call_record_retention.json)"
+          git archive "$COMMIT" infra/litellm infra/terraform-roots.toml $retention \
+            | tar -x -C "$RUNNER_TEMP/target"
           root="$(uv run --no-project python scripts/terraform_roots.py deploy --job gateway --one \
             --repo "$RUNNER_TEMP/target")"
           # Review 2026-12-01 (CWE-74, a newline in the registry path adds BASH_ENV): only a

@@ -1738,8 +1738,9 @@ so a change counts from the first call after the worker writes it. No credential
 off. One switch covers SE, job and plugin keys. It is not on the key's metadata because
 `/key/update` replaces a key's whole metadata and would wipe `ge_user_id` (probe 2026-11-10).
 
-**Bucket and index** (`infra/litellm/gcp/call_records.tf`). Uniform access, public access prevention,
-no lifecycle rule and no `force_destroy`. The gateway account holds `roles/storage.objectCreator` on
+**Bucket and index** (`infra/litellm/gcp/call_records.tf`). Uniform access, public access prevention
+and no `force_destroy`. While the retention file holds `null` the bucket has no lifecycle rule; with a
+number of days it gets one Delete rule at that age (see the retention paragraph below). The gateway account holds `roles/storage.objectCreator` on
 that bucket only, so it can add objects but never read or delete one. An `OBJECT_FINALIZE`
 notification on `users/` (`JSON_API_V1`, which carries the object's metadata) publishes to
 `<name>-call-records`, with one pull subscription per `event_deployments` entry, pulled by
@@ -1769,13 +1770,20 @@ failure keeps them for the retry.
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
 cutoff. A notice lacking its creation time is still indexed. The post-commit check marks its owner's deletion request pending, and that pass deletes the object only if its GCS creation time is at or before the cutoff, then removes the row only if the object is gone. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set
 keeps that requeue from being cleared by an older cleanup; the
-existing local reconcile recovers tombstoned owners with no request or surviving index rows and, when `GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS`
-is set, queues indexed objects by GCS creation time for expiry and removes their index rows after deletion.
+existing local reconcile recovers tombstoned owners with no request or surviving index rows and, when the
+retention file sets a number of days, queues indexed objects by GCS creation time for expiry and removes their index rows after deletion.
 A one-time worker pass backfills legacy index times from object metadata; failures retry with backoff.
-Unindexed objects are not covered by the index-only expiry pass. A row stored without a creation
+The index-only expiry pass never sees an unindexed object, one whose notice was lost or any object on an install
+with no subscription, so the bucket's lifecycle Delete rule expires those at the same age. A row stored without a creation
 time, from a notice or a legacy worker, enqueues backfill. A later migration can make the
-column NOT NULL after the backfill completes. The setting is unset
-by default: no retention duration is chosen here. With it set, the worker refuses to start unless
+column NOT NULL after the backfill completes.
+
+Retention is one value: `days` in `services/worker/src/ge_worker/call_record_retention.json`. The worker
+reads it (`call_record_config.retention_days`; no environment variable sets it), and so does the lifecycle
+rule in `call_records.tf`. It is `null`, so records are kept until deleted, until a retention period is
+chosen. A number of days reaches the worker at its next release. Deploy's gateway plan then refuses the
+bucket change, so the gateway root is applied by hand (`okf/runbooks/platform-gateway-cloud-run.md`
+section 1). With a number set, the worker refuses to start unless
 `GE_WORKER_GATEWAY_CALLS_SUBSCRIPTION` or `GE_WORKER_GATEWAY_CALLS_BUCKET` names the bucket, because
 expiry work with no bucket could never finish. A first notice older than the configured cutoff
 is indexed and queues expiry in the same transaction, so the object remains discoverable until

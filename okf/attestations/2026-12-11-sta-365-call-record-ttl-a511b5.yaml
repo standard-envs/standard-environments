@@ -1,0 +1,35 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:16:12.320695Z"
+  kind: reread
+  status: pass
+  method: "Read the call-records bucket and retention paragraphs against call_records.tf, call_record_config.py, settings.py and the retention reads at batch_events.py:319, service.py:9042, main.py:698; the rest of the note was not read."
+  details: "Retention is one value in ge_worker/call_record_retention.json, read by the worker and the bucket's lifecycle Delete rule; no environment variable sets it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:16:13.679379Z"
+  kind: reread
+  status: pass
+  method: "Read the call-record consumer paragraph against batch_events.py:312-330 and call_record_config.py; the rest of the runbook was not read."
+  details: "The retention cutoff names its source file, which the bucket's lifecycle rule also reads."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:23:53.254325Z"
+  kind: reread
+  status: pass
+  method: "Read section 1's gateway-job paragraph (lines 80-104) against deploy.yml's inputs step and deploy_decide.GATEWAY; the rest of the runbook was not read."
+  details: "The gateway job also takes the worker's retention file call_records.tf reads, when the merge holds it, and a change to it runs the job."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:23:54.589790Z"
+  kind: reread
+  status: pass
+  method: "Read the terraform_roots check bullet (lines 360-374) against terraform_roots.py's import and problems(); the rest of the runbook was not read."
+  details: "The gateway-root rule names deploy_decide.GATEWAY_TREES, the folders only."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/sta-365-call-record-ttl"
+  at: "2026-12-11T04:23:56.017378Z"
+  kind: reread
+  status: pass
+  method: "Read the Terraform selection paragraph (lines 805-820) against run_touched_tests.TERRAFORM_TOOLING and terraform_roots.py's import; the rest of the runbook was not read."
+  details: "deploy_decide.py is selected for the GATEWAY_TREES the roots check reads."

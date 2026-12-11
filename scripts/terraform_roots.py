@@ -16,9 +16,9 @@ from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.terraform_roots` it is not.
 try:
-    from deploy_decide import GATEWAY
+    from deploy_decide import GATEWAY_TREES as GATEWAY
 except ModuleNotFoundError:
-    from scripts.deploy_decide import GATEWAY
+    from scripts.deploy_decide import GATEWAY_TREES as GATEWAY
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = "infra/terraform-roots.toml"
