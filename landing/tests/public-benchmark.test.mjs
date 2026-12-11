@@ -722,7 +722,7 @@ test("with no listing named the page opens the list, reading only the cards", ()
   assert.equal(root.querySelector('[role="status"]').textContent, "Results are unavailable right now.");
 });
 
-test("the socket carries no credentials, keeps nothing, and a drop never falls back to HTTP", t => {
+test("the socket carries no credentials, keeps the public rows in IndexedDB, and a drop never falls back to HTTP", t => {
   const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
   const root = document.querySelector("main");
   const { FakeZero, made } = fakeZero();
@@ -732,7 +732,7 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   /** Click the button with this label. */
   const press = label => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
   assert.deepEqual(Object.keys(zero.options).sort(), ["disconnectTimeoutMs", "kvStore", "schema", "server"]);
-  assert.equal(zero.options.kvStore, "mem");
+  assert.equal(zero.options.kvStore, "idb");
   assert.equal(zero.options.disconnectTimeoutMs, 10_000);
   const [documents] = zero.views;
   assert.equal(documents.query.args.listing, LISTING);

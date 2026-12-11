@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-461-landing-indexeddb"
+  at: "2026-12-11T04:00:11.315429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for kvStore, indexeddb, idb, public-benchmark, public Benchmarks, Benchmarks page, landing/src/lib, bytask, docs_seed and zero-display-sync: zero-comparison matches only its frontmatter link to zero-display-sync (lines 8-9); campaigns matches its frontmatter link (line 11) and two lines about the signed-in web app's Zero reads (169, 252), neither about the landing page. Not read: the rest of either note, which I did not re-read against the code."
+  details: "zero-display-sync.md now says the public Benchmarks page keeps its rows in IndexedDB (kvStore idb) and a return visit draws the leaderboard from them before the first pokeEnd (STA-461); neither note states the landing client's store."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-461-landing-indexeddb"
+  at: "2026-12-11T04:00:11.315429Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for kvStore, indexeddb, idb, public-benchmark, public Benchmarks, Benchmarks page, landing/src/lib, bytask, docs_seed and zero-display-sync: zero-comparison matches only its frontmatter link to zero-display-sync (lines 8-9); campaigns matches its frontmatter link (line 11) and two lines about the signed-in web app's Zero reads (169, 252), neither about the landing page. Not read: the rest of either note, which I did not re-read against the code."
+  details: "zero-display-sync.md now says the public Benchmarks page keeps its rows in IndexedDB (kvStore idb) and a return visit draws the leaderboard from them before the first pokeEnd (STA-461); neither note states the landing client's store."

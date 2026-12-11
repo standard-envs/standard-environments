@@ -1,4 +1,4 @@
-// Opens the page's Zero socket with no credentials and keeps nothing in the browser.
+// Opens the page's Zero socket with no credentials and keeps the public rows it receives in the browser's IndexedDB.
 import { Zero } from "@rocicorp/zero";
 import type { ChartLoader, MoreLoader } from "./analysis.ts";
 import type { PublicByTaskPart } from "./leaderboard.ts";
@@ -37,7 +37,7 @@ interface View { addListener(listener: (rows: readonly unknown[], result: string
  *  `Client` and the chart loaders are for tests. */
 export function startPublicBenchmark(root: HTMLElement, server: string, listing: string | null,
   { Client = Zero, loadCharts, loadMore }: { Client?: typeof Zero; loadCharts?: ChartLoader; loadMore?: MoreLoader } = {}): void {
-  const zero = new Client({ server, schema: publicSchema, kvStore: "mem", disconnectTimeoutMs: DISCONNECT_MS });
+  const zero = new Client({ server, schema: publicSchema, kvStore: "idb", disconnectTimeoutMs: DISCONNECT_MS });
   /** Tell the view what the socket is doing. */
   const followConnection = (setConnection: (kind: Connection) => void) => {
     let connected = false;
