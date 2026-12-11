@@ -1,0 +1,163 @@
+# Standard Environments
+
+> Standard Environments is a platform for evaluating and refining agentic workflows. It runs AI agents, each a harness such as Claude Code or Codex paired with a model, against repeatable tasks that are graded automatically. You compare the setups you actually use side by side, on your own subscriptions, API keys or hardware, and every transcript, file and grade is kept.
+
+An agentic workflow changes whenever a prompt, a harness or a model changes, and each change moves both the result and the bill. Public benchmarks don't test your work, and one run of your own proves little: two runs of the same setup often differ by more than two different setups do. So the platform tests your own work with the setups you use, each one repeated, and puts the cost next to the score. When a change helps, it goes back into your code as a pull request and is tested again.
+
+Access is invite-only early access while compute grows. Ask for access with the form at https://standardenvs.com/#access or on the contact page. The app and its in-app guides need a sign-in, so this file describes the features itself. A signed-out visitor can read the public benchmark results at https://standardenvs.com/benchmarks/.
+
+Every task is a container in Harbor's task format (https://harborframework.com/docs). Harbor runs and grades the tasks. Standard Environments adds the task library, authoring, credentials, hosting, built-in agent plugins and analysis around them. A task built here also runs under stock `harbor run`.
+
+### Core concepts
+
+- **Evaluation** (also called a task): one job for an agent, made of instructions, a container to work in, and a grader.
+- **Harness**: the agent program that attempts an evaluation, such as Claude Code or Codex. It calls the model, uses tools and writes a trajectory for grading.
+- **Benchmark**: a named, ordered set of evaluations you can rerun as one suite.
+- **Trial**: one attempt at one evaluation, with its transcript, files and score.
+- **Reward**: a trial's score, a number from 0 to 1.
+- **Round**: one attempt at every evaluation of a benchmark by one setup (a harness and model with the same options). Launching three rounds attempts each evaluation three times.
+- **Run group**: one or more runs gathered as a single entry. Every comparison is between run groups, and a group can span dates and harness versions.
+- **Campaign**: a public benchmark split among contributors, each running their share on their own keys.
+
+### The loop: create, run, explore, refine
+
+1. **Create**: build evaluations from your own apps, data, MCP tools and recorded API replicas, or fork tasks from open benchmarks into a custom benchmark.
+2. **Run**: launch the models, harnesses and reasoning levels you want to compare, each task more than once, on your own credentials.
+3. **Explore**: compare run groups on the evaluations they share, with cost, consistency and significance beside the score, and have an agent read the trajectories behind the grades.
+4. **Refine**: draft prompt and skill fixes from failing traces, test the edited version against the committed one, and open a pull request with the winner.
+
+### Evaluations and the task format
+
+**Evaluations** holds everything you own: the benchmarks you build, the evaluations you fork and the ones you write. Write one in the browser with **+ New task**, author it locally with the `se` CLI, import a repository of them from GitHub, or fork published ones.
+
+A task folder holds `task.toml` (limits and the container image), `instruction.md` (the agent's prompt), `environment/` (the container's files), `solution/solve.sh` (a reference solution) and `tests/` (the grader). A multi-step task gives each step its own instruction. Tasks can declare MCP servers and run Docker inside the task.
+
+Each evaluation opens in a workbench that shows it beside its runs, with **Run** to launch a trial and **Edit** to change it.
+
+### Grading and the validity gate
+
+A grader turns what the agent produced into a reward from 0 to 1, and runs after the agent finishes. Programmatic criteria check files and outputs in code. For work a program can't score, a judge model grades against criteria you write, each with a description, levels and a weight.
+
+An evaluation is checked before it counts. A do-nothing agent must score 0.0, and the reference solution must score 1.0. The gate also checks the folder structure, the `task.toml` profile and a canary line in the instructions, and `harbor check` reviews the task's quality. **Harbor checks** runs these with `harbor analyze` and `harbor lint` to screen for leaked answers, spec gaps and reward hacking.
+
+### Running agents
+
+**Run** on an evaluation, or **Launch benchmark** on a benchmark, opens run setup:
+
+- **Agent**: the harness, the model and the credential that pays for the model calls. The model list comes from what your saved credentials can call.
+- **Harness options**: whatever the pinned harness version offers, such as reasoning effort, maximum turns or turning off web search.
+- **Grading**: a judge model and credential for evaluations graded by a rubric. Purely programmatic evaluations need no judge.
+- **Rounds** (on a benchmark launch): how many times each evaluation is attempted. More rounds narrow the uncertainty and cost more.
+
+Each run gets its own machine. A single-step task with a separate verifier is graded on a second machine from the recorded output. Multi-step and shared-verifier tasks are graded in place.
+
+After a run you can retry only the failed or void trials, resume a cancelled group, run every trial again, rerun failed tasks on a task's newer version, or add a second judge's scores to the same work.
+
+A trial page shows everything one attempt did: the transcript, the files, the grades, and the harness, model, version, duration, tokens and cost. If a check kept the trial off the leaderboards, the page says which one.
+
+### Harnesses
+
+**Harnesses** lists every harness you can run, from Harbor's built-in set and from individual benchmarks, with its source to read. You pick an exact release, including Claude Code, Codex, Gemini CLI, Antigravity, Grok Build and Cursor. To bring your own harness, upload a version or import one from a connected repository under **My harnesses**. Each saved version is private to you and cannot be changed.
+
+### Models and credentials
+
+Runs use credentials you save in **Settings → Credentials**:
+
+- **Sign-ins (subscriptions)**: Claude Code, Codex, Antigravity, Grok, Cursor and Muse Code.
+- **API keys**: Anthropic, OpenAI, Google, OpenRouter, DeepSeek, CheaperInference, Cursor and Meta.
+- **Your own hardware**: any OpenAI-compatible server, including Unsloth Studio, LM Studio, Ollama, vLLM, llama.cpp and LiteLLM. Connect it through an outbound relay, so no inbound port is opened, or at a public HTTPS address.
+
+Every saved key and sign-in is encrypted with AES-256-GCM under its own key, which Google Cloud KMS wraps, and the full key is never shown again. A run on an API key usually goes through the platform's gateway with a short-lived key for that job. Credential-shaped text is masked in logs and transcripts, and revoking a credential deletes the saved copy. Your runs are used for your results and nothing else.
+
+### API keys and the model gateway
+
+API keys made in **Settings → API keys** sign in the `se` CLI and act as you: each one can upload evaluations and launch work. Used at the platform's gateway address, the same key calls models on one of your saved API keys from any machine. Your provider bills that saved key, and each call is kept as a call record while recording is on.
+
+### Benchmarks
+
+**Benchmarks** is the catalog. **Library** holds published benchmark suites: open benchmarks converted to Harbor's task format, split into tasks anyone signed in can open, fork and run. **Community** holds custom benchmarks an admin has published. Filter by domain and capability, or search names, descriptions and task text.
+
+Each benchmark has its evaluations, a leaderboard and its recorded rounds. A leaderboard row is one setup: a model on one harness release at one reasoning level with the same options. Fork one evaluation, a selection or a whole benchmark into a custom benchmark to get a private copy you can edit and run.
+
+Benchmarks an admin lists on the public site show their results to anyone, without signing in, at https://standardenvs.com/benchmarks/.
+
+### Custom benchmarks
+
+A custom benchmark is your own ordered list of evaluations, so you can test each new model against the same work. It is private to you, or to your shared organization, until you share it by email with View or Edit access. Fill it by forking, or link it to a connected repository's evaluation set. A fork's runs can count on its source benchmark.
+
+### Benchmark builder
+
+Describe what you want to measure, such as a domain, a language or a failure mode. The builder agent searches the public catalog and the published Community benchmarks, proposes a list, and once you confirm, builds a private benchmark of forks. It never launches a run. It can also look up how long tasks actually took to run. It is admin-only until an admin opens it to everyone.
+
+### Analyze
+
+**Analyze** compares run groups on the evaluations they share, as a tab on every benchmark. Its statistics cover:
+
+- cost and tokens, including reward-versus-cost frontiers;
+- time and speed;
+- outcome and quality;
+- consistency across reruns (pass@k and pass^k);
+- head-to-head comparisons with paired significance tests;
+- tool behavior;
+- grader agreement;
+- per-task and per-sector results, and what the benchmark is made of.
+
+**SE Analyze** runs an agent over a finished trial, run group, round or comparison and writes a report. The report says why attempts passed or failed, whose fault each failure was, and every problem that was not the agent's, such as a broken grader. Each failure gets a tier: domain reasoning, professional conduct or basic reliability.
+
+### Campaigns
+
+A campaign lets several people finish one public benchmark on one locked setup: the model, harness, reasoning level and judge. Contributors pledge slices of open tasks and run them on their own API keys or sign-ins. They watch every tile score live, and the completed campaign publishes once, as one result. Start one from a Library or Community benchmark, or join a live one under **Campaigns**.
+
+### Repositories, se.toml and Prompts
+
+Connect GitHub in **Settings → Repositories** so the platform can read the evaluations a repository commits. Nothing in your repository runs on the platform: your own CI generates and checks the tasks, and the platform reads what is committed. An `se.toml` file at the repository root says where the evaluations live, and a repository without one has its `evals/` folder read. Each import of a new commit can move a linked custom benchmark to the new versions, and an earlier import can be made current again.
+
+When `se.toml` names your prompts and skills, the benchmark's **Prompts** tab edits them. You run the edited prompts against the committed ones as one comparison, and the winner goes to your repository as a pull request. That is the only time the platform writes to your repository.
+
+### Task QA and skill refinement
+
+**Task QA** is a chat on a benchmark. Ask it whether an attempt failed, whether its grader scored it accurately, or whether a task is realistic. It uses the same failure analysis as SE Analyze.
+
+**Skill refinement** works from a Task QA chat. You discuss a change, prepare a proposal, and launch a refinement. The refinement proposes an edit to the benchmark's enabled skills, with its diff and evidence, which you test against the current version before using it.
+
+Task QA is admin-only until an admin opens it to everyone.
+
+### Plugins
+
+The built-in agent plugins are SE Analyze, Task QA, the benchmark builder and skill refinement. Each runs on the harness, model and credential you pick in **Settings → Plugins**. For each plugin, an admin decides whether everyone can launch it, only admins, or nobody.
+
+### MCP servers
+
+**MCP** is a catalog of Model Context Protocol servers. Search across names, groups, descriptions and tool names, read and download a server's source, and copy a ready `[[environment.mcp_servers]]` snippet into a task's `task.toml` to give the agent that server.
+
+### Organizations and task orgs
+
+Every account has a **Personal** organization and can join one shared organization. In a shared organization, private means everyone in it: members open and run each other's private evaluations and benchmarks, fork them and see the runs launched there, but cannot edit each other's work unless it is shared with Edit. A **task org** is the `org` in a task's `org/name`, and it controls who can publish and version evaluations under that name.
+
+Every new account can author evaluations and custom benchmarks and create API keys.
+
+### The `se` command-line tool
+
+`se` authors evaluations on your machine and wraps `harbor`, so a task built locally also runs under stock `harbor run`. `se task init` creates a task folder, `se task validate` runs the validity gate, and `se push` uploads the task to your private Evaluations. `se push` scans every file it uploads, including files inside archives, for credentials. A file that looks like one stops the upload until you fix it or mark it as checked. `se auth` signs the CLI in with an API key.
+
+### Custom environments built with the team
+
+For complex enterprise workflows, the team works with yours to put your applications, data and tools into isolated sandboxes. It replays real events and stands up SaaS replicas over MCP or recorded APIs. Each task grades the outcome you care about, lives in your repository and runs on your own keys. Use the contact page to ask.
+
+## Public pages
+
+The public site. Everything else needs a sign-in.
+
+- [Home](https://standardenvs.com/): what the platform does, and the early-access form
+- [Benchmarks](https://standardenvs.com/benchmarks/): listed benchmarks with their leaderboards, task lists and graded runs, readable without signing in
+- [About](https://standardenvs.com/about/): what the platform does, how it runs and how to reach the team
+- [Blog](https://standardenvs.com/blog/): posts from the team
+- [Blog RSS feed](https://standardenvs.com/blog/rss.xml): the same posts as a feed
+- [Contact](https://standardenvs.com/contact/): access requests, questions and workflow builds
+- [Security policy](https://standardenvs.com/security-policy/): how to report a security concern, what the credential protections cover, and how to test responsibly
+- [Terms](https://standardenvs.com/terms/): the terms of service
+- [Privacy](https://standardenvs.com/privacy/): the privacy policy
+
+## External references
+
+- [Harbor documentation](https://harborframework.com/docs): the task format and runner every Standard Environments task uses

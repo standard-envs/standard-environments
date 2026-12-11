@@ -36,7 +36,7 @@ after the counts. A part that is not a whole `PublicCard` is left out. With no k
 benchmark or a malformed value the Worker serves the page as built, and a `?listing=` results
 page is always served as built.
 
-## robots.txt and sitemap
+## robots.txt, sitemap and llms.txt
 
 `src/pages/robots.txt.ts` builds `/robots.txt`: every crawler may read every page, and a
 `Sitemap:` line names `/sitemap.xml` at the site origin. The sitemap integration writes
@@ -45,6 +45,11 @@ page is always served as built.
 static files in `dist/`, and neither is in `run_worker_first`, the list of paths the Worker
 runs first for, so the Worker does not run for them. `astro dev` serves `/robots.txt` but none
 of the sitemap files, since only `astro build` writes them.
+
+`public/llms.txt` is a hand-written file in the shape llmstxt.org describes: what the product is,
+how to get access, an H3 per feature area, then the public pages and Harbor's documentation as
+link lists (ADR-0033). It is copied into `dist/` as written and is not in `run_worker_first`, so the
+Worker does not run for it. The PR that changes a feature updates it when the change alters what it says.
 
 `public/_headers` gives every file under `/_astro/` `Cache-Control: public, max-age=31536000, immutable`.
 Astro puts a content hash in each of those file names, so a changed file is a new URL, and `/_astro` is not
