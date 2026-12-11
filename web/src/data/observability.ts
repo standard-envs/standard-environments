@@ -135,13 +135,6 @@ export function completeValue(e: ExecutionMetrics, key: string): number | null {
   return m?.value != null && m.covered === m.eligible ? m.value : null;
 }
 
-/** Minimum, quartiles and maximum by linear interpolation; empty input is unknown. */
-export function fiveNumber(values: readonly number[]): [number, number, number, number, number] | null {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  return [sorted[0], quantile(sorted, .25)!, quantile(sorted, .5)!, quantile(sorted, .75)!, sorted[sorted.length - 1]];
-}
-
 /** Quantile `q` by linear interpolation between sorted values; empty input is unknown. */
 export function quantile(values: readonly number[], q: number): number | null {
   if (!values.length) return null;
