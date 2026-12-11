@@ -369,6 +369,13 @@ def test_migrate_takes_the_commit_from_releases_title(tmp_path: Path) -> None:
     assert (tmp_path / "output").read_text() == f"sha={'a' * 40}\n"
 
 
+def test_a_tick_names_the_workflow_commit(tmp_path: Path) -> None:
+    """A scheduled Migrate ships main's tip, which the runner puts in GITHUB_SHA."""
+    done = _name_commit(tmp_path, "schedule", "")
+    assert done.returncode == 0, done.stderr
+    assert (tmp_path / "output").read_text() == f"sha={'b' * 40}\n"
+
+
 def test_a_dispatched_migrate_takes_main(tmp_path: Path) -> None:
     done = _name_commit(tmp_path, "workflow_dispatch", "")
     assert done.returncode == 0, done.stderr
