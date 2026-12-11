@@ -366,6 +366,11 @@ def _snapshot(
     response: httpx.Response,
 ) -> Iterator[dict]:
     """The first window: one newest page, shown oldest first."""
+    # The records route refuses limit below 1, so a zero tail starts from Date.
+    if filters.tail == 0 and filters.limit is None:
+        window.snapshotted = True
+        window.watermark = _http_date(response)
+        return
     page = page_records(login, client, filters)
     rows = page["items"]
     cursor = page.get("next_cursor")
@@ -373,8 +378,6 @@ def _snapshot(
     window.snapshotted = True
     window.held = held
     yield from window.take(rows, anchor=True)
-    if window.watermark is None and filters.tail == 0:
-        window.watermark = _http_date(response)
 
 
 def _excluded(

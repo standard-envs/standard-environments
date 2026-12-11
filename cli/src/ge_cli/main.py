@@ -1010,6 +1010,8 @@ def trace_live(
     login, filters = _trace_filters(
         this_key, key_prefix, key_kind, session, saved_key, model, status, since
     )
+    if tail < 0:
+        _trace_error(ValueError("give --tail a number of 0 or more"))
 
     def run(http: httpx.Client) -> None:
         """Warn when recording is off, then follow and print each call."""

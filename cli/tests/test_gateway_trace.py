@@ -236,6 +236,18 @@ def test_a_zero_limit_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert script.seen == []
 
 
+def test_a_negative_tail_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """`--tail` below zero is refused before a request."""
+    script = _Script([])
+    mock_platform(monkeypatch, script)
+
+    result = runner.invoke(app, ["trace", "live", "--tail", "-1"])
+
+    assert result.exit_code == 2
+    assert "tail" in result.stderr
+    assert script.seen == []
+
+
 def test_a_huge_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     """A duration past what a timestamp can hold is a refusal, exit 2."""
     mock_platform(monkeypatch, _Script([]))
@@ -341,7 +353,7 @@ def test_an_empty_snapshot_waits_for_a_server_timestamp(login, monkeypatch) -> N
 
 
 def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  # noqa: F811
-    """`--tail 0` with no rows anchors from the stream's Date, not the client clock."""
+    """`--tail 0` skips the first page and anchors from the stream's Date."""
     later = _record("c2", "2026-12-11T00:01:30Z")
     monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
     script = _Script(
@@ -350,7 +362,6 @@ def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  #
                 f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
                 headers={"date": "Fri, 11 Dec 2026 00:00:40 GMT"},
             ),
-            _page(),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(later),
             httpx.Response(401),
@@ -364,7 +375,8 @@ def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  #
         next(found)
 
     assert [line["call_id"] for line in lines] == ["c2"]
-    assert script.seen[3].url.params["created_after"] == "2026-12-11T00:00:30Z"
+    assert not any(seen.url.path.endswith("/records") for seen in script.seen[:2])
+    assert script.seen[2].url.params["created_after"] == "2026-12-11T00:00:30Z"
 
 
 def test_an_empty_zero_tail_without_a_date_sends_no_bound(login, monkeypatch) -> None:  # noqa: F811
@@ -374,7 +386,6 @@ def test_an_empty_zero_tail_without_a_date_sends_no_bound(login, monkeypatch) ->
     script = _Script(
         [
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
-            _page(),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
             _page(later),
             httpx.Response(401),
@@ -388,7 +399,7 @@ def test_an_empty_zero_tail_without_a_date_sends_no_bound(login, monkeypatch) ->
         next(found)
 
     assert [line["call_id"] for line in lines] == ["c2"]
-    assert "created_after" not in script.seen[3].url.params
+    assert "created_after" not in script.seen[2].url.params
 
 
 def test_stream_subscribes_before_snapshot(login, monkeypatch) -> None:  # noqa: F811
