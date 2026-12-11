@@ -479,6 +479,11 @@ describe("useDatasetFacets over Zero", /** Cover stored-pair Library facets, cro
     expect(splitSearchWords("a\ufeffb c")).toEqual(["a\ufeffb", "c"]);
   });
 
+  it("splits a Library keyword on the storage separator", /** The browser sends only searchable words to Zero. */ () => {
+    expect(splitSearchWords("\u0000Playwright\u0000MCP\u0000playwright")).toEqual(["playwright", "mcp"]);
+    expect(splitSearchWords("\u0000 \t")).toEqual([]);
+  });
+
   it("narrows facets to benchmarks a stored word set matched, with 0 REST calls", /** Verify facets under a word-set search count only matched benchmarks. */ () => {
     replica.facets = zeroFacetsSnapshot();
     replica.searchWords = new Map([["playwright", new Set([AGENCY_ID])]]);

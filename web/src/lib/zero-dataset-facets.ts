@@ -423,9 +423,8 @@ export const pickDatasetFacetCountsSnapshot = (
 /** Open one `datasets.searchWord` view per word of *id* (a JSON word list); one `{word → dataset ids}` row once all are complete. */
 export function openDatasetSearchWords(zero: Zero<Schema>, id: string): ZeroFileView {
   const words = JSON.parse(id) as string[];
-  // Review finding (no limit on the words sent to Zero) does not hold: a word limit is a cap, which Code rule 12 admits
-  // only with a measured, dated incident, and none is recorded; REST takes the same words with no limit either. useDatasets and
-  // useDatasetFacets opening one word share one query and subscription: Zero's QueryManager refcounts it by ID (`++entry.count`).
+  // Review finding (cap search subscriptions): Code rule 12 requires a dated incident for a cap, and Code rule 14
+  // requires the principal's request for a new refusal. Zero refcounts a word shared by cards and facets.
   // Review finding (share a scan across words): a combined view needed matching chunk text to attribute words in Zero.
   // On 2026-12-11, its three-term zqlite result was 6.51 MB of JSON and the per-word publication views totaled 29.9 KB.
   const views = words.map(/** One stored word-set read per word. */ (word) =>

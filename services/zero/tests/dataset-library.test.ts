@@ -183,13 +183,18 @@ test('datasets.facetCounts narrows benchmark_facet_counts to the selected single
   assert.equal((await handleRequest(request('datasets.facetCounts', {domainKey: 'finance_accounting', capabilityKey: null}, TOKEN), access([]))).status, 401);
 });
 
-test('datasets.searchWord takes one token under the Library whitespace rule', /** Check the named argument schema without running a query. */ () => {
+test('datasets.searchWord takes one token under the Library separator rule', /** Check the named argument schema without running a query. */ () => {
   const args = KEYED_QUERIES['datasets.searchWord'];
-  for (const separator of [' ', '\t', '\u0085', '\u001c']) {
+  for (const separator of ['\u0000', ' ', '\t', '\u0085', '\u001c']) {
     assert.equal(args.safeParse({word: `first${separator}second`}).success, false);
     assert.equal(args.safeParse({word: separator}).success, false);
   }
   assert.equal(args.safeParse({word: 'mcp\ufeffserver'}).success, true);
+});
+
+test('datasets.searchWord rejects a storage separator before the transform', /** A malformed token fails argument validation even without viewer keys. */ async () => {
+  const res = await handleRequest(request('datasets.searchWord', {word: 'mcp\u0000server'}), access([]));
+  assert.equal(res.status, 400);
 });
 
 test('datasets.searchWord matches one lowercase literal word in a current publication\'s chunks, parent-driven', /** Assert the word-set search AST and its auth guards. */ async () => {

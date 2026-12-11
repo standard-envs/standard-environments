@@ -1,12 +1,12 @@
 import type { ZeroBenchmarkFacetPair, ZeroDatasetFacetsSnapshot, ZeroDatasetPublication } from "@/lib/zero-reads";
-import { SEARCH_WHITESPACE } from "../../../services/zero/src/search-whitespace";
+import { splitSearchWords } from "../../../services/zero/src/search-words";
 
 import type { DatasetFacets, DatasetFilters } from "./dataset-client";
 import { BUNDLED_TAXONOMY_REGISTRY } from "./taxonomy-registry";
 
-type FacetAxis = "domain" | "capability";
+export { splitSearchWords };
 
-const CHUNK_CHARACTERS = 100;
+type FacetAxis = "domain" | "capability";
 
 /** Lookup registry terms by key and label for one Library facet axis. */
 function registryMaps(axis: FacetAxis): {
@@ -73,24 +73,6 @@ export function classifyDatasetFilters(filters: DatasetFilters = {}): DatasetFil
   }
   if (words.length > 0) return { kind: "metadata", words };
   return { kind: "unfiltered" };
-}
-
-/** Split *q* into deduplicated lowercase chunks matching `catalog_search.split_words`. */
-export function splitSearchWords(q: string): string[] {
-  const seen = new Set<string>();
-  const words: string[] = [];
-  for (const rawWord of q.toLowerCase().split(SEARCH_WHITESPACE)) {
-    if (!rawWord) continue;
-    const characters = Array.from(rawWord);
-    for (let start = 0; start < characters.length; start += CHUNK_CHARACTERS) {
-      const piece = characters.slice(start, start + CHUNK_CHARACTERS).join("");
-      if (!seen.has(piece)) {
-        seen.add(piece);
-        words.push(piece);
-      }
-    }
-  }
-  return words;
 }
 
 /** Map selected registry labels on *axis* to keys, preserving unknown legacy values. */

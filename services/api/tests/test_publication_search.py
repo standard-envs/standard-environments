@@ -22,7 +22,7 @@ from ge_api.services.catalog_search_build import (
     write_word_sets,
 )
 from ge_api.services.dataset_filters import PublicationFilters, publication_conditions
-from ge_api.services.publication_search import CHUNK_BYTES, chunks, matches
+from ge_api.services.publication_search import CHUNK_BYTES, chunks, matches, word_set
 
 
 class _Result:
@@ -263,6 +263,21 @@ async def test_a_write_skips_a_set_whose_publication_was_deleted_after_the_read(
     ]
     assert any(kept in values.values() for values in named)
     assert not any(gone in values.values() for values in named)
+
+
+def test_storage_separator_splits_library_words_for_indexing_and_rest() -> None:
+    """A NUL separates words for indexing, matching, and REST filtering."""
+    query = "Play%wright\x00mcp"
+    stored = chunks(word_set(["MCP\x00Play%wright"]))
+    assert stored == ["mcp play%wright"]
+    assert matches(stored, query)
+    assert not matches(stored, "\x00")
+    long_token = "x" * (CHUNK_BYTES + 1)
+    assert word_set([f"MCP\x00{long_token}"]) == ["mcp", long_token]
+
+    conditions = publication_conditions(None, PublicationFilters(q=query))
+    params = sa.and_(*conditions).compile(dialect=postgresql.dialect()).params
+    assert {"play/%wright", "mcp"} <= set(params.values())
 
 
 def test_the_library_search_reads_stored_word_sets_and_task_search_does_not() -> None:

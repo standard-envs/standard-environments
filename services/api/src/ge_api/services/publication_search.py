@@ -1,7 +1,7 @@
 """The per-benchmark word set the Library's one search reads over Zero.
 
-The index matches a word inside a whitespace token; the set holds those tokens, lowered,
-unique and sorted, in chunks of whole tokens, so a word matches a chunk the same way.
+The set holds whole lowercase tokens, unique and sorted. A search matches substrings
+inside those tokens, as the index does.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Iterable, Sequence
 
-from ge_api.services.catalog_search import split_words
+from ge_api.services.catalog_search import search_tokens, split_words
 
 #: UTF-8 bytes of whole tokens per chunk. Measured 2026-12-09 (STA-469) in zero-cache's
 #: SQLite: 12-58 ms a word over 10-60 MB, at most 216 KB synced for a word in every one.
@@ -17,8 +17,8 @@ CHUNK_BYTES = 256
 
 
 def word_set(texts: Iterable[str]) -> list[str]:
-    """The unique, lowered whitespace tokens of *texts*, sorted."""
-    return sorted({token for text in texts for token in text.lower().split()})
+    """The unique lowercase search tokens of *texts*, sorted."""
+    return sorted({token for text in texts for token in search_tokens(text)})
 
 
 def chunks(tokens: Sequence[str]) -> list[str]:

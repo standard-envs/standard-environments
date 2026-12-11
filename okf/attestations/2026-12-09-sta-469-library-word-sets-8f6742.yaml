@@ -152,3 +152,17 @@
   status: pass
   method: "Re-read the Library word sets section against task_rows, _task_assignments and member_texts, and checked the three-term zqlite probe against openDatasetSearchWords and the current searchWord shape. The rest of the note was not re-read."
   details: "Member reads share the grouped current taxonomy join. The zqlite experiment records the result size trade-off for retaining separate word queries."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T05:53:01.510241Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Library search sections against search_words.ts, queries.ts searchWordArgs, handler.ts and the Python search_tokens helper, tracing split_words, word_set and document_match. The rest of each note was not reread."
+  details: "The browser, Zero named query and Python search paths share the whitespace and NUL separator rule. The named transform rejects a separator in a token."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T05:53:01.510241Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Library search sections against search_words.ts, queries.ts searchWordArgs, handler.ts and the Python search_tokens helper, tracing split_words, word_set and document_match. The rest of each note was not reread."
+  details: "The browser, Zero named query and Python search paths share the whitespace and NUL separator rule. The named transform rejects a separator in a token."
