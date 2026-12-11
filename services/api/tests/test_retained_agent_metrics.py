@@ -7,6 +7,12 @@ import pytest
 from ge_api.services import results
 from ge_api.services import retained_agent_metadata as retained_readers
 from ge_api.services.retained_job_metrics import harbor_inventory_matches
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the first retained-effort test's phase.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 
 def _write(path, payload):

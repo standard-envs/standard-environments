@@ -21,6 +21,12 @@ from ge_api.services.trace_metrics import (
     compact_trajectory,
 )
 from ge_api.services.trace_tool_metrics import TOOL_CLASSES, tool_class
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the antigravity conversion test's phase.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 
 def _trace(agent: str, *calls: tuple[str, dict[str, Any]]) -> dict[str, Any]:

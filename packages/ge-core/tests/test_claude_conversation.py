@@ -10,8 +10,14 @@ from test_conversation_tools import TASK_QA_TOOLS as TOOL_SPEC
 
 from ge_core.claude_conversation import ClaudeConversation
 from ge_core.conversation import conversation_clis
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.pinned_clis import child_env, pinned_cli
 from ge_core.plugin_exec import CredentialKind, credential_command
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import is not
+# charged to the checkpoint test's phase.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 SERVER = r"""
 import json, sys

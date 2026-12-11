@@ -17,6 +17,7 @@ import httpx
 import pytest
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, VirtualKeyRequest
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.saved_key_routes import (
     RECORD_SWITCH_FIELD,
@@ -25,6 +26,11 @@ from ge_core.models.saved_key_routes import (
     record_switch_credential_name,
     saved_key_route,
 )
+
+# Pre-load Harbor's LiteLLM module at collection so the one-time import, which
+# `ge_callbacks` also needs, is not charged to the first record test's phase.
+with local_litellm_model_cost_map():
+    import harbor.llms.litellm_config as _harbor_litellm_config  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[3]
 CALLBACKS = ROOT / "infra" / "litellm" / "callbacks"
