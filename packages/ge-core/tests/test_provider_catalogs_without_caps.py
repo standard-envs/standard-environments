@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import httpx
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters import provider_http_catalogs
 from ge_core.adapters.provider_http_catalogs import (
     AnthropicModelsCatalog,
@@ -24,7 +25,6 @@ from ge_core.models.credential import (
     CredentialProvider,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     FreshnessRequirement,

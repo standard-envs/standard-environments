@@ -129,6 +129,8 @@ from ge_api.services.stored_leaderboard import (
 from ge_api.services.task_access import public_benchmark, visible_to
 from ge_api.services.trial_policy import complete_grade
 from ge_api.services.visibility import job_evidence_allowed, trial_evidence_allowed
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES
+from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import LIVE_LANES
 from ge_core.harbor.continuation import (
@@ -148,8 +150,6 @@ from ge_core.models.credential import (
     CredentialRole,
     subscription_max_concurrency_default,
 )
-from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
-from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage

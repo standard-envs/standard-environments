@@ -8,12 +8,12 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
     rank_and_filter_models,
 )
 from ge_core.cli_listing import LISTING_ROWS
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogModel,
     ModelPrice,
@@ -37,7 +37,7 @@ def _seeded_ref():
 def test_a_slug_with_no_suffix_has_no_effort_and_gpt_oss_has_exactly_medium(
     monkeypatch,
 ) -> None:
-    from ge_core.models.model_shapes import agy_model_efforts
+    from ge_cli_core.models.model_shapes import agy_model_efforts
 
     assert agy_model_efforts("claude-sonnet-4-6") == frozenset()
     assert agy_model_efforts("claude-opus-4-6-thinking") == frozenset()
@@ -322,7 +322,7 @@ def _alive(pid: int) -> bool:
 def test_the_service_builds_no_source_for_a_user_listed_row() -> None:
     """Plan U9: no process lists a user-listed provider itself; the main VM's sweep
     writes their lists to `user_cli_models` and readers read the rows."""
-    from ge_core.models.model_providers import CatalogSource
+    from ge_cli_core.models.model_providers import CatalogSource
 
     service = build_model_catalog_service(object(), secret_store=object())
 

@@ -45,7 +45,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_core.models.job_env import with_default_judge_effort
+from ge_cli_core.models.job_env import with_default_judge_effort
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused, enforce_ceiling

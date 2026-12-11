@@ -1,8 +1,7 @@
 # ge-cli-core
 
 The contracts the `se` CLI shares with the general-environments platform, so a task
-checked on a laptop and on the server is checked by one definition. It imports only the
-standard library.
+checked on a laptop and on the server is checked by one definition.
 
 - `ge_cli_core.task_layout`: a task's shared paths, step names and step files, and bundle limits.
 - `ge_cli_core.trace_layout`: the layout check for an uploaded group of native traces.
@@ -19,6 +18,11 @@ standard library.
 - `ge_cli_core.secret_scan` and `bounded_tar`: the credential checks on files about to be stored.
 - `sensitive-key-policy.json` and `secret-filename-policy.json`: the credential shapes, key
   names and file names both of those read, shared with the web app.
+- `ge_cli_core.models.credential` and `ge_cli_core.gateway_protocol`: provider and
+  credential identifiers, environment names, and gateway wire protocols.
+- `ge_cli_core.models.job_env`, `model_providers`, `model_shapes`,
+  `platform_gateway_providers`, `provider_upstreams` and `ge_cli_core.harbor.agy_models`:
+  provider registry, model aliases, launch selectors and upstream routes.
 
 `ge-core` depends on this package, and the platform imports these modules from here.
 `packages/ge-cli-core/tests/test_boundary.py` fails if a module here imports anything

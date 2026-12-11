@@ -10,12 +10,12 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_cli_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.openrouter_sync import sync_openrouter_catalog
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 _CATALOG = _FIXTURES / "openrouter-models-cache-markers-2026-11-07.json"

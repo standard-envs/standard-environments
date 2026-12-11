@@ -13,13 +13,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Protocol
 
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
-from ge_core.adapters.provider_http_catalogs import (
-    DEFAULT_REFRESH_SECONDS,
-    HTTP_CATALOG_ADAPTERS,
-)
-from ge_core.models.credential import CredentialProvider
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
     CatalogSource,
@@ -27,8 +21,14 @@ from ge_core.models.model_providers import (
     ModelSurface,
     litellm_byok_provider,
 )
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import ProviderUpstream
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_cli_core.models.provider_upstreams import ProviderUpstream
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.provider_http_catalogs import (
+    DEFAULT_REFRESH_SECONDS,
+    HTTP_CATALOG_ADAPTERS,
+)
+from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,

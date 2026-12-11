@@ -1,5 +1,4 @@
-"""Every `ge_cli_core` module imports with no `ge_core` and nothing beyond the standard
-library, so `se` can depend on this package alone (ADR-0030)."""
+"""The shared modules load without Harbor, platform packages or third-party imports."""
 
 from __future__ import annotations
 
@@ -15,7 +14,9 @@ _MODULES = (
     "ge_cli_core.credential_channel",
     "ge_cli_core.file_scrub",
     "ge_cli_core.gate",
+    "ge_cli_core.gateway_protocol",
     "ge_cli_core.harbor",
+    "ge_cli_core.harbor.agy_models",
     "ge_cli_core.harbor.errors",
     "ge_cli_core.harbor.pin",
     "ge_cli_core.harbor.reward_errors",
@@ -24,6 +25,13 @@ _MODULES = (
     "ge_cli_core.harbor.scoring",
     "ge_cli_core.harbor.task_instruction",
     "ge_cli_core.linear_shapes",
+    "ge_cli_core.models",
+    "ge_cli_core.models.credential",
+    "ge_cli_core.models.job_env",
+    "ge_cli_core.models.model_providers",
+    "ge_cli_core.models.model_shapes",
+    "ge_cli_core.models.platform_gateway_providers",
+    "ge_cli_core.models.provider_upstreams",
     "ge_cli_core.scrub_cuts",
     "ge_cli_core.scrubber",
     "ge_cli_core.secret_scan",

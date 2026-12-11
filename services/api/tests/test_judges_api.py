@@ -15,13 +15,13 @@ from starlette.requests import Request
 from ge_api import deps
 from ge_api.db.tables import UserCredential
 from ge_api.routers import judges
-from ge_core.models import job_env
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import (
+from ge_cli_core.models import job_env
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     CatalogSource,
     ProviderModel,
 )
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import (
     CatalogFreshness,

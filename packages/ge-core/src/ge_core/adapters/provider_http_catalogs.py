@@ -15,6 +15,12 @@ from uuid import UUID
 
 import httpx
 
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    DeliveryMode,
+    ModelProvider,
+    ProviderPrice,
+)
 from ge_core.adapters.cheaperinference_catalog import (
     PRICE_MAX_AGE,
     cheaperinference_price_is_fresh,
@@ -24,12 +30,6 @@ from ge_core.adapters.cheaperinference_catalog import (
 from ge_core.credentials.grok_session import GrokSessionInvalid, grok_access_token
 from ge_core.credentials.muse_login import muse_meta_entry
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    DeliveryMode,
-    ModelProvider,
-    ProviderPrice,
-)
 from ge_core.ports.model_gateway import (
     MODEL_LIST_REFRESH_SECONDS,
     CatalogFreshness,

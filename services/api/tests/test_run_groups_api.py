@@ -24,7 +24,7 @@ from ge_api.services.jobs import JobSubmissionRefused, PlatformGatewayIntent
 from ge_api.services.run_groups import (
     RunGroupRefused,
 )
-from ge_core.models.model_shapes import (
+from ge_cli_core.models.model_shapes import (
     login_deployment_alias,
     self_hosted_canonical_model,
 )

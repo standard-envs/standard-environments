@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary"
-description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli-core holds the first contracts on the standard library alone; the rest of the PyPI path waits on open decisions."
+description: "se --help imports no package ge-cli-core alone lacks, such as Harbor or GCP, and se registry and se okf are offered only where their packages are installed; ge-cli-core holds the provider registry and earlier shared contracts; the rest of the PyPI path waits on open decisions."
 resource: "cli/src/ge_cli/main.py"
 tags:
   - adr
@@ -22,6 +22,10 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
   - "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
   - "packages/ge-cli-core/src/ge_cli_core/secret_scan.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/job_env.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/credential.py"
+  - "packages/ge-cli-core/src/ge_cli_core/gateway_protocol.py"
   - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
@@ -32,6 +36,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-786"
   - "https://linear.app/standard-environments/issue/STA-793"
   - "https://linear.app/standard-environments/issue/STA-787"
+  - "https://linear.app/standard-environments/issue/STA-788"
 ---
 
 # ADR-0030: CLI PyPI Packaging, Starting from a Light Import Boundary
@@ -42,10 +47,10 @@ Accepted for the import boundary only, agreed on
 [STA-296](https://linear.app/standard-environments/issue/STA-296) (the 2026-12-04 plan) and built
 in [STA-778](https://linear.app/standard-environments/issue/STA-778). The first `ge-cli-core`
 slice is built in [STA-786](https://linear.app/standard-environments/issue/STA-786), the second
-in [STA-793](https://linear.app/standard-environments/issue/STA-793) and the third in
-[STA-787](https://linear.app/standard-environments/issue/STA-787), all on the D1
-recommendation; the user's answer on D1 is still pending on STA-296. The later steps under
-"Planned, not decided" wait on the open decisions listed there.
+in [STA-793](https://linear.app/standard-environments/issue/STA-793), and the third in
+[STA-787](https://linear.app/standard-environments/issue/STA-787). The provider registry
+moved in [STA-788](https://linear.app/standard-environments/issue/STA-788). These moves
+follow the D1 recommendation. The remaining decisions are open on STA-296.
 
 ## Context
 
@@ -78,8 +83,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     locates the package without importing it.
   - A monorepo checkout lists both, after `models`.
   - An install with neither package lists neither group. That is `se` once it depends on
-    `ge-cli-core` alone (planned PR 2c). Until then, `ge-cli` requires `ge-core`, which brings
-    `ge_cloud_run_identity`, so any install of today's wheel still lists `registry` and can
+    `ge-cli-core` alone (planned PR 2d). Until then, `ge-cli` requires `ge-core`, which brings
+    `ge_cloud_run_identity`, so an install with `ge-core` still lists `registry` and can
     run it.
   - The next such group is a new row, not another special case.
 - **The test that holds the boundary.** `cli/tests/test_import_boundary.py` runs `se --help` in
@@ -91,7 +96,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   - It holds `credential_channel`, `task_layout`, `trace_layout`, `harbor/scoring` and
     `harbor/pin`, moved by `git mv`. The old `ge_core` paths are gone and every importer imports
     from `ge_cli_core`. `ge_core.harbor` still re-exports `main_score`.
-  - `ge-core` depends on it. `ge-cli` depends on it beside `ge-core` until PR 2c.
+  - `ge-core` depends on it. `ge-cli` depends on it beside `ge-core` until PR 2d.
   - `pin.py` still reads the Harbor pin from `ge-core`'s installed metadata.
   - `packages/ge-cli-core/tests/test_boundary.py` imports every module in a fresh interpreter
     with `ge_core`, `harbor`, `google` and `ge_api` unimportable. It fails on any module outside
@@ -125,18 +130,25 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     read the policies at their new path.
   - `langgraph_project.stage_project` copies `linear_shapes.py` and the key policy into the
     staged graph's `ge_cli_core/` folder, and the alert-triage graph imports them from there.
-  - `test_boundary.py` lists all 19 modules, refuses `pydantic` too, and reads both policies
-    from `ge_cli_core`'s own files.
+  - The boundary test reads both policies from `ge_cli_core`'s own files.
+- **`ge-cli-core`, provider registry (STA-788).** The model provider registry, job
+  environment, model names, upstream routes, and Antigravity aliases move by `git mv`.
+  Credential provider and kind enums, credential environment name sets, and wire
+  protocol values live in shared leaves. The platform re-exports those same objects
+  at their existing credential and gateway route paths. The API schema carries the
+  shared enum descriptions and keeps the same credential values. The boundary test imports
+  the registry without Harbor, the platform, or Pydantic. This slice declares the
+  pinned Pydantic dependency for the remaining shared models.
 
 ## Planned, not decided
 
 The STA-769 research plans these as later PRs. Each waits on a decision still open on STA-296:
 
-- **D1, move style.** The first three slices are built on the recommendation while the user's answer is
+- **D1, move style.** The first four slices are built on the recommendation while the user's answer is
   pending: delete each old path and rewrite its importers, keeping `X as X` re-exports only where
   a module stays and gives some symbols away. The alternative is a re-export at every old path.
-  Still to move: the provider registry and harness manifest, after which `se`
-  depends on `ge-cli-core` alone.
+  Still to move: the harness package, repository manifest, and human-review models,
+  after which `se` depends on `ge-cli-core` alone.
 - **D2, Harbor.** How a PyPI user gets Harbor: an optional extra pinned to upstream Harbor once
   it is 14 days old, or the fork published.
 - **D3, licence.** The licence for the published packages.

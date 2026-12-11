@@ -14,8 +14,8 @@ from uuid import uuid4
 
 import pytest
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.models.model_providers import MODEL_PROVIDERS
 
 
 class _FakeSecretStore:

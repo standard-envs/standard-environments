@@ -260,7 +260,7 @@ describe("selfHostedSourceLabel", () => {
 });
 
 describe("displayModelName", () => {
-  // Written by `self_hosted_canonical_model` (ge_core.models.model_shapes).
+  // Written by `self_hosted_canonical_model` (ge_cli_core.models.model_shapes).
   const NEMOTRON = "NVIDIA-Nemotron-3.5-Lightning-30B-A3B-GGUF";
 
   it("drops the self-hosted prefix and its provider segment", () => {

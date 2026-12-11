@@ -16,10 +16,10 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.own_key_catalogs import own_key_catalogs
 from ge_api.services.user_cli_models import _entry
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, litellm_byok_provider
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
 from ge_core.cli_listing import model_to_json
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, litellm_byok_provider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,

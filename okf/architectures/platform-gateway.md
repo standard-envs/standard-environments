@@ -22,13 +22,13 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
   - resource: "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
   - resource: "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
-  - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
-  - resource: "packages/ge-core/src/ge_core/models/model_providers.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/models/platform_gateway_providers.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
   - resource: "packages/ge-core/src/ge_core/models/credential.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
   - resource: "packages/ge-core/src/ge_core/ports/gateway_route.py"
-  - resource: "packages/ge-core/src/ge_core/models/model_shapes.py"
-  - resource: "packages/ge-core/src/ge_core/models/provider_upstreams.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/models/model_shapes.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/models/provider_upstreams.py"
   - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/model.py"
   - resource: "services/api/src/ge_api/services/gateway_login_models.py"
@@ -1013,7 +1013,7 @@ supplies it; current catalog prices are not substituted for historical charges.
 
 ## Own-key routes for every upstream (2026-10-22)
 
-`PROVIDER_UPSTREAMS` (`ge_core/models/provider_upstreams.py`) holds one row per vault
+`PROVIDER_UPSTREAMS` (`ge_cli_core/models/provider_upstreams.py`) holds one row per vault
 provider the gateway can call: LiteLLM provider, `api_base`, listing path, cache-marker
 globs and OpenRouter author namespace. The platform table and the own-key rows both read it.
 An own-key row is an API-key `ModelProvider` with no harness and an upstream row

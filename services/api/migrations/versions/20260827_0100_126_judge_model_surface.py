@@ -6,7 +6,7 @@ _build_judge_from_toml`` reads it for every AgentJudge; each backend's
 ``model_args`` renders the CLI flag), so the codex-only pairing was our
 restriction, not rewardkit's. This widens both database halves to the exact
 per-backend value sets the application now enforces
-(``ge_core.models.job_env.JUDGE_MODEL_VALUES``):
+(``ge_cli_core.models.job_env.JUDGE_MODEL_VALUES``):
 
 * codex: ``gpt-5.2`` (unchanged transport evidence);
 * claude-code: ids/aliases probed live against the claude CLI (2026-08-27);

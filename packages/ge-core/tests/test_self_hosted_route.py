@@ -331,13 +331,13 @@ def test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness(
 def test_a_run_names_a_self_hosted_model_by_its_own_id(
     model_id: str, name: str
 ) -> None:
-    from ge_core.models.model_shapes import (
+    from ge_cli_core.models.model_shapes import (
         is_self_hosted_alias,
         is_self_hosted_model,
         names_self_hosted_model,
         self_hosted_canonical_model,
     )
-    from ge_core.models.platform_gateway_providers import is_platform_gateway_model
+    from ge_cli_core.models.platform_gateway_providers import is_platform_gateway_model
 
     assert self_hosted_canonical_model(model_id) == name
     assert is_self_hosted_model(name) and names_self_hosted_model(name)
@@ -347,7 +347,7 @@ def test_a_run_names_a_self_hosted_model_by_its_own_id(
 
 
 def test_a_self_hosted_model_id_with_no_usable_character_is_refused() -> None:
-    from ge_core.models.model_shapes import self_hosted_canonical_model
+    from ge_cli_core.models.model_shapes import self_hosted_canonical_model
 
     with pytest.raises(ValueError, match="no usable name"):
         self_hosted_canonical_model("///")

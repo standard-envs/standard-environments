@@ -301,6 +301,7 @@ from ge_api.services.verifier_details_backfill import (
     preview_grader_refusals,
 )
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
@@ -319,7 +320,6 @@ from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settin
 from ge_core.harbor.launch_options import EFFORT_OPTION
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
 from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused

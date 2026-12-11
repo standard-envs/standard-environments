@@ -734,8 +734,8 @@ class InertOpenRouterGateway:
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
+        from ge_cli_core.models.model_providers import MODEL_PROVIDERS
         from ge_core.adapters.model_catalogs import unavailable_catalog
-        from ge_core.models.model_providers import MODEL_PROVIDERS
         from ge_core.ports.model_gateway import CatalogUnavailableReason
 
         del credential, freshness
@@ -1054,8 +1054,8 @@ async def seed_cli_listing(
         read_listing,
         record_listing,
     )
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.cli_listing import listing_row, model_to_json
-    from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
 
     if isinstance(credential, (str, UUID)):

@@ -7760,7 +7760,7 @@
         "type": "object"
       },
       "CredentialKind": {
-        "description": "Which credential this is: one of the two run paths (R24, R27), or an admin key.\n\nOAuth is the *primary* path, not the fallback: it is materially cheaper\nthan API billing for Gemini, Claude, and Codex, which is what makes the\nonboarding lever in D14 actually lower a barrier. R27 has users supplying\nboth, so this is a per-credential property rather than a per-user mode.",
+        "description": "A subscription credential, provider API key or organization admin key.",
         "enum": [
           "oauth_subscription",
           "api_key",
@@ -7983,7 +7983,7 @@
         "type": "object"
       },
       "CredentialProvider": {
-        "description": "Whose credential this is.\n\nThe initial providers come from SPEC 5.3c's licensing table; OpenRouter is\nadded by ADR-0003. Deliberately *not* \"every provider Harbor's agent roster\ncan reach\": an entry here is a claim\nthat we know which env vars satisfy it and what its terms permit, and a\nprovider we cannot say that about must not be offerable (102's `unknown`\nstate).",
+        "description": "Provider identifiers registered for a platform credential.",
         "enum": [
           "anthropic",
           "openai",

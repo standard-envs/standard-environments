@@ -372,7 +372,7 @@ async def test_atlas_lhaw_claude_request_keeps_its_own_markers_when_points_are_i
     _completion_upstream: tuple[list[dict[str, Any]], AsyncHTTPHandler],
 ) -> None:
     """Injected points must not add breakpoints beside Atlas's own Claude marks."""
-    from ge_core.models.provider_upstreams import CACHE_CONTROL_INJECTION_POINTS
+    from ge_cli_core.models.provider_upstreams import CACHE_CONTROL_INJECTION_POINTS
 
     bodies, client = _completion_upstream
     module = _module()

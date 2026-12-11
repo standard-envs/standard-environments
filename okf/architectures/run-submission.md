@@ -407,7 +407,7 @@ covers:
   - "services/api/src/ge_api/db/tables/jobs.py"
   - "services/api/src/ge_api/db/tables/run_purges.py"
   - "services/api/migrations/versions/20260920_455_run_purges.py"
-  - "packages/ge-core/src/ge_core/models/job_env.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/job_env.py"
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - "packages/ge-core/src/ge_core/comparison_fingerprint.py"
   - "packages/ge-core/src/ge_core/harbor/lane_reservation.py"
@@ -3912,7 +3912,7 @@ an order that names a judge the gateway serves (self-hosted or CheaperInference)
 before the redirect is kept; an active gateway job of the same order is answered without it):
 the redirect never adds a refusal and never changes the direct route's refusal. On a gateway
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
-(`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
+(`gateway_selection_id`, now in `ge_cli_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider
 OpenRouter lists (its upstream's `openrouter_namespace`), so CheaperInference ids stay its own.
 The launcher sends that pick by its Harbor name (`openrouter/<id>`) once the key's live listing

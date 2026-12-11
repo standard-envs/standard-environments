@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ge_core.models.provider_upstreams import gateway_cache_rules
+from ge_cli_core.models.provider_upstreams import gateway_cache_rules
 
 RULES_FILE = (
     Path(__file__).resolve().parents[1]

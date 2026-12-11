@@ -214,7 +214,7 @@ def test_launch_option_kwargs_admit_generic_options_and_the_effort_alias() -> No
     """Launch options (layer 2): kwargs are admitted against the pinned agent's
     declared options; `model_effort` is an alias for the row's effort kwarg."""
     from ge_api.services.jobs import LaunchOptionAdmission, launch_option_kwargs
-    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 
     codex = MODEL_PROVIDERS["codex"]
     claude = MODEL_PROVIDERS["claude-code"]

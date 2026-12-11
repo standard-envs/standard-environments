@@ -8,8 +8,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, RunGroupJob
+from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_core.config import IdentityBackend, Settings
-from ge_core.models.model_shapes import is_self_hosted_alias
 from ge_core.ports.identity import Principal
 
 OWNER_KEYS_SPEND_REFUSAL = (

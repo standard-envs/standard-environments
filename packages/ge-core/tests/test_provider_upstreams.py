@@ -11,19 +11,19 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.models.credential import CredentialProvider
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     litellm_byok_provider,
     litellm_byok_provider_for_model,
     own_key_gateway_providers,
 )
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import (
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_cli_core.models.provider_upstreams import (
     CACHE_CONTROL_INJECTION_POINTS,
     PROVIDER_UPSTREAMS,
 )
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,

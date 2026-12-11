@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_core.config import get_settings
 from ge_core.credentials.usage import (
     _MAX_AMOUNT_DIGITS,
@@ -45,7 +46,6 @@ from ge_core.credentials.usage import (
     stated_balance_read,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.provider_upstreams import provider_upstream
 
 TOKEN = "sk-ant-oat01-example-token"
 DEEPSEEK_KEY = "sk-deepseek-example"

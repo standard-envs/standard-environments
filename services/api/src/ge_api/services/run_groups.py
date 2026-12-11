@@ -149,6 +149,7 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import runnable_to, visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
+from ge_cli_core.models.model_shapes import is_self_hosted_model
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
@@ -193,7 +194,6 @@ from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialRole
 from ge_core.models.load_settings import configuration_settings
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_shapes import is_self_hosted_model
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage

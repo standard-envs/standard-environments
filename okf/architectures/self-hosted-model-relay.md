@@ -94,8 +94,8 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 
 | Component | Where | Role |
 |-----------|-------|------|
-| Provider row `self-hosted` | `ge_core/models/model_providers.py` | `AccessMode.USER_ENDPOINT`, live-enumerated catalog, run + judge surfaces, provider-route judge with prefix `openai`, admits `openai/sh-…` |
-| Alias shapes | `ge_core/models/model_shapes.py` | `SELF_HOSTED_ALIAS_PATTERN` (`sh-<endpoint8hex>-<slug>`), `SELF_HOSTED_JUDGE_ROUTE_PATTERN` (`openai/sh-…`) |
+| Provider row `self-hosted` | `ge_cli_core/models/model_providers.py` | `AccessMode.USER_ENDPOINT`, live-enumerated catalog, run + judge surfaces, provider-route judge with prefix `openai`, admits `openai/sh-…` |
+| Alias shapes | `ge_cli_core/models/model_shapes.py` | `SELF_HOSTED_ALIAS_PATTERN` (`sh-<endpoint8hex>-<slug>`), `SELF_HOSTED_JUDGE_ROUTE_PATTERN` (`openai/sh-…`) |
 | Alias derivation | `ge_core/models/self_hosted.py` `gateway_alias`, `alias_fits`, `legacy_gateway_alias` | Slug is the lowercased model id with junk collapsed to `-`, then the row's effective quantization lowercased with `_` as `-` (dropped when unknown or when the id already ends in it). The slug is truncated first so the quant is never cut. A digest `sha256(model_id + "\0" + quant)[:8]` is appended only when another row already holds the readable name, so `unsloth/Qwen3.8-Flash-Next-GGUF` at `UD-IQ1_M` on endpoint `a08ef901` is `sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-ud-iq1-m`. `legacy_gateway_alias` keeps the pre-2026-09-30 derivation (`…-bf0e9c66`) to recognise rows named before it |
 | Relay settings | `ge_core/config.py` `RelaySettings` | `public_host` (unset disables relay mode), `public_port`, `internal_host`, `port_range`, `plugin_token`, `tls_ca_file` (unset refuses relay registration) |
 | Connector renderer | `ge_core/relay/connector_config.py` | Renders `frpc.toml` (TLS on with `trustedCaFile = "ge-relay-ca.pem"` and `serverName` = the public host, `loginFailExit`, `user` = first 8 hex of the endpoint id, `metadatas.token`, `localPort`, `remotePort`) and per-OS run commands |

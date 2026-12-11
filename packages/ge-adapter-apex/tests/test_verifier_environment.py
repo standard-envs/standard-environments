@@ -22,12 +22,12 @@ from rewardkit.reward import aggregate_scores
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
 from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
-from ge_core.adapters.local_runner import LocalHarborRunner
-from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     JOB_ENV_SELECTOR_VALUES,
     refused_job_env_selector_names,
 )
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
 from ge_core.ports.runner import JobSpec
 
 
@@ -368,7 +368,7 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
 
     # Every CLI judge GE offers exists in the pinned registry; the rest are the
     # reviewed UNOFFERED_REWARDKIT_JUDGES (fx), which the verifier build also checks.
-    from ge_core.models.job_env import UNOFFERED_REWARDKIT_JUDGES
+    from ge_cli_core.models.job_env import UNOFFERED_REWARDKIT_JUDGES
 
     offered = JOB_ENV_SELECTOR_VALUES["REWARDKIT_JUDGE"]
     assert offered <= known_agents()
@@ -377,7 +377,7 @@ def test_rendered_verifier_transports_model_selector_to_pinned_rewardkit(
     # values are shape-admitted since 128 (the account catalog is queryable,
     # and the frozen gpt-5.2 rotted into an account-side 400). The value this
     # test transports must satisfy that shape or the seam would refuse it.
-    from ge_core.models.job_env import JUDGE_MODEL_VALUES, is_codex_judge_model
+    from ge_cli_core.models.job_env import JUDGE_MODEL_VALUES, is_codex_judge_model
 
     assert JOB_ENV_SELECTOR_VALUES["REWARDKIT_MODEL"] == frozenset().union(
         *JUDGE_MODEL_VALUES.values()

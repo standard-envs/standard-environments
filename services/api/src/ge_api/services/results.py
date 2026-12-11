@@ -222,6 +222,7 @@ from ge_cli_core.harbor.safe_read import (
     read_confined_text,
     resolve_chosen_root,
 )
+from ge_cli_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.scrubber import scrub_structure
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -319,7 +320,6 @@ from ge_core.models.credential import (
     credential_source_for,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.ports.storage import ObjectStorage

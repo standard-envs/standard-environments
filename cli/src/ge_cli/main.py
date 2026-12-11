@@ -35,7 +35,7 @@ from ge_cli_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_cli_core.harbor.scaffold import build_task_scaffold, write_task_scaffold
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     JOB_ENV_SELECTOR_VALUES,
     ROUTED_JUDGE_PREFIXES,
     effort_selector,

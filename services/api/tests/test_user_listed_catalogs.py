@@ -12,8 +12,8 @@ from ge_api.db.tables import HarnessReleaseRow
 from ge_api.services.user_cli_models import (
     request_sign_in_listings,
 )
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
 
 CODEX = MODEL_PROVIDERS["codex"]
 CLAUDE = MODEL_PROVIDERS["claude-code"]

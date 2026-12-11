@@ -42,7 +42,7 @@ import logging
 import shutil
 from dataclasses import dataclass
 
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 
 logger = logging.getLogger("ge_worker.verifier_parity")
 

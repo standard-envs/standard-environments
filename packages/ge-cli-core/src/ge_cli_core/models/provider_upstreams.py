@@ -13,8 +13,8 @@ from decimal import Decimal
 from fnmatch import fnmatchcase
 from types import MappingProxyType
 
-from ge_core.models.credential import CredentialProvider
-from ge_core.ports.gateway_route import GatewayProtocol
+from ge_cli_core.gateway_protocol import GatewayProtocol
+from ge_cli_core.models.credential import CredentialProvider
 
 __all__ = [
     "CACHE_CONTROL_INJECTION_POINTS",

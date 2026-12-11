@@ -254,6 +254,12 @@ from ge_api.services.trial_records import save_trial_records
 from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
+from ge_cli_core.models.model_providers import litellm_byok_provider, own_key_judge_row
+from ge_cli_core.models.model_shapes import (
+    SELF_HOSTED_MODEL_PREFIX,
+    is_self_hosted_model,
+)
+from ge_cli_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_cli_core.scrubber import Scrubber, nested_secrets
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.cheaperinference_catalog import (
@@ -342,12 +348,6 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import litellm_byok_provider, own_key_judge_row
-from ge_core.models.model_shapes import (
-    SELF_HOSTED_MODEL_PREFIX,
-    is_self_hosted_model,
-)
-from ge_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token

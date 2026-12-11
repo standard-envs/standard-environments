@@ -29,13 +29,13 @@ from ge_api.services.platform_catalogs import (  # noqa: E402
     store_gateway_catalog,
     stored_gateway_models,
 )
+from ge_cli_core.models.platform_gateway_providers import (  # noqa: E402
+    PLATFORM_GATEWAY_PROVIDERS,
+)
 from ge_core.adapters.dev_identity import DEFAULT_FIXTURES  # noqa: E402
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient  # noqa: E402
 from ge_core.config import get_settings  # noqa: E402
 from ge_core.models.credential import CredentialProvider  # noqa: E402
-from ge_core.models.platform_gateway_providers import (  # noqa: E402
-    PLATFORM_GATEWAY_PROVIDERS,
-)
 from ge_core.models.review import ReviewState  # noqa: E402
 from ge_core.models.task import TaskProvenance  # noqa: E402
 from ge_core.ports.model_gateway import (  # noqa: E402

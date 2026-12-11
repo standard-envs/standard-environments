@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core.models.model_shapes import agy_model_efforts, is_agy_model_id
+from ge_cli_core.models.model_shapes import agy_model_efforts, is_agy_model_id
 
 #: Efforts `agy --effort` will parse at all. Anything outside this is
 #: rejected before a model is chosen, so it is not a per-slug question.
@@ -87,8 +87,8 @@ def test_efforts_come_from_agys_own_vocabulary() -> None:
 def test_the_provider_row_is_wired_to_the_measured_rule_not_a_list() -> None:
     """Derive-and-compare (138.A/462): the row carries the shape and the
     effort rule, never a second copy of the enumeration."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
     from ge_core.models.credential import CredentialKind, CredentialProvider
-    from ge_core.models.model_providers import MODEL_PROVIDERS, CatalogSource
 
     row = MODEL_PROVIDERS["agy"]
     assert row.credential_provider is CredentialProvider.ANTIGRAVITY
@@ -117,8 +117,8 @@ def test_a_base_takes_one_of_the_measured_tiers() -> None:
 
 def test_the_listing_folds_each_tiered_slug_into_one_base() -> None:
     """The recorded `agy models` output, as the card shows it: one model per base."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.cli_listing import parse_tab_separated
-    from ge_core.models.model_providers import MODEL_PROVIDERS
 
     models = parse_tab_separated(_FIXTURE.read_bytes(), MODEL_PROVIDERS["agy"])
 
@@ -138,8 +138,8 @@ def test_the_listing_folds_each_tiered_slug_into_one_base() -> None:
 def test_the_agy_row_binds_reasoning_effort_to_the_catalog() -> None:
     """The codex shape: Harbor's `reasoning_effort` becomes `--effort`, its choices
     the picked model's listed tiers."""
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.harbor.launch_options import user_facing_launch_options
-    from ge_core.models.model_providers import MODEL_PROVIDERS
 
     row = MODEL_PROVIDERS["agy"]
     options = {o.name: o for o in user_facing_launch_options("antigravity-cli")}
@@ -151,7 +151,7 @@ def test_the_agy_row_binds_reasoning_effort_to_the_catalog() -> None:
 
 def test_an_earlier_runs_suffixed_slug_is_named_by_its_base() -> None:
     """Retries and replays of runs launched before the fold still admit."""
-    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogModel
 
     row = MODEL_PROVIDERS["agy"]

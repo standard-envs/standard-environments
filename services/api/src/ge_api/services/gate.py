@@ -102,6 +102,7 @@ from ge_api.services.quality import QUALITY_AGENT
 from ge_cli_core.harbor.errors import classify_exception
 from ge_cli_core.harbor.reward_errors import reward_error_category
 from ge_cli_core.harbor.scoring import NoMainScore, main_score
+from ge_cli_core.models.job_env import with_default_judge_effort
 from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -114,7 +115,6 @@ from ge_core.bundle import (  # noqa: F401 -- re-exported for callers
 )
 from ge_core.lanes import REMOTE_PHASE_LANES
 from ge_core.models.credential import CredentialRole
-from ge_core.models.job_env import with_default_judge_effort
 from ge_core.models.task import RUNG_TARGETS as _RUNG_TARGETS
 from ge_core.models.task import GateError, GateRung
 from ge_core.models.trial import RewardStatus

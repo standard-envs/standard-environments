@@ -10,7 +10,7 @@ Adding a task/container environment channel later requires a different
 transport. It must not broaden this bootstrap-process allowlist.
 
 Every value below is DERIVED from the provider table
-(``ge_core.models.model_providers``): a new provider is one row there, never a
+(``ge_cli_core.models.model_providers``): a new provider is one row there, never a
 second list here (ticket 138.A).
 """
 
@@ -20,14 +20,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from types import MappingProxyType
 
-from ge_core.models.model_providers import (
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     JudgeSelector,
     ModelProvider,
     ModelSurface,
     own_key_judge_row,
 )
-from ge_core.models.model_shapes import (
+from ge_cli_core.models.model_shapes import (
     CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
     DEFAULT_JUDGE_EFFORT,

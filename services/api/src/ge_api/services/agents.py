@@ -55,6 +55,12 @@ from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import gateway_providers, stored_gateway_models
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
+from ge_cli_core.models.model_providers import (
+    CatalogSource,
+    ModelSurface,
+    gateway_only_credential_providers,
+)
+from ge_cli_core.models.model_shapes import gateway_selection_id
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import Settings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -83,12 +89,6 @@ from ge_core.models.credential import (
     credential_source_for,
     subscription_max_concurrency_default,
 )
-from ge_core.models.model_providers import (
-    CatalogSource,
-    ModelSurface,
-    gateway_only_credential_providers,
-)
-from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal
 from ge_core.ports.model_gateway import (

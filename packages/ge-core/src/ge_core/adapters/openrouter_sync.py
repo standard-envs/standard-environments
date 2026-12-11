@@ -6,13 +6,13 @@ import hashlib
 
 import httpx
 
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
     apply_platform_registrations,
 )
 from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_read
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 
 _PROVIDER = PLATFORM_GATEWAY_PROVIDERS["openrouter"]

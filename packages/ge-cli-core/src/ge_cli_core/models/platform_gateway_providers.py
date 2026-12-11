@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from types import MappingProxyType
 
-from ge_core.models.credential import CredentialProvider
-from ge_core.models.provider_upstreams import (
+from ge_cli_core.models.credential import CredentialProvider
+from ge_cli_core.models.provider_upstreams import (
     CACHE_CONTROL_INJECTION_POINTS,
     PROVIDER_UPSTREAMS,
     ProviderUpstream,

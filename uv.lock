@@ -1537,6 +1537,9 @@ dev = [{ name = "pytest", specifier = "==9.1.1" }]
 name = "ge-cli-core"
 version = "0.1.0"
 source = { editable = "packages/ge-cli-core" }
+dependencies = [
+    { name = "pydantic" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1544,6 +1547,7 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "pydantic", specifier = "==2.14.4" }]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = "==9.1.1" }]

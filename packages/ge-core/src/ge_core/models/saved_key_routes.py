@@ -11,8 +11,8 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from ge_cli_core.models.model_providers import litellm_byok_provider
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.model_providers import litellm_byok_provider
 from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 __all__ = [

@@ -5,21 +5,16 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from enum import StrEnum
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 from pydantic import SecretStr
 
+from ge_cli_core.gateway_protocol import GatewayProtocol as GatewayProtocol
+
 if TYPE_CHECKING:
     from ge_core.models.saved_key_routes import SavedKeyRoute
-
-
-class GatewayProtocol(StrEnum):
-    OPENAI_COMPATIBLE = "openai_compatible"
-    ANTHROPIC_COMPATIBLE = "anthropic_compatible"
-    UNPROVEN = "unproven"
 
 
 @dataclass(frozen=True)

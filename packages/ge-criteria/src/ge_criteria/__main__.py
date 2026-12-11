@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Never
 
 from ge_cli_core.credential_channel import read_role_credential_channel
+from ge_cli_core.models.job_env import refused_job_env_selector_names
 from ge_core.models.credential import (
     PROVIDER_CREDENTIAL_ENV_NAMES,
     PROVIDER_ENV_SURFACE,
 )
-from ge_core.models.job_env import refused_job_env_selector_names
 from ge_criteria.verifier import run
 
 

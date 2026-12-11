@@ -8,6 +8,11 @@ from datetime import UTC, datetime
 
 import httpx
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
+from ge_cli_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
+    PlatformGatewayProvider,
+)
 from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
     apply_platform_registrations,
@@ -18,11 +23,6 @@ from ge_core.adapters.openrouter_sync import sync_openrouter_catalog
 from ge_core.adapters.provider_http_catalogs import (
     openai_shaped_model_ids,
     static_price_observed_at,
-)
-from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
-from ge_core.models.platform_gateway_providers import (
-    PLATFORM_GATEWAY_PROVIDERS,
-    PlatformGatewayProvider,
 )
 
 __all__ = ["SyncResult", "sync_provider_catalog"]

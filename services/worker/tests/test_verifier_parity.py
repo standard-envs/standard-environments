@@ -23,7 +23,10 @@ from pathlib import Path
 import pytest
 
 from ge_cli_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES, UNOFFERED_REWARDKIT_JUDGES
+from ge_cli_core.models.job_env import (
+    JOB_ENV_SELECTOR_VALUES,
+    UNOFFERED_REWARDKIT_JUDGES,
+)
 from ge_core.pinned_clis import pinned_cli
 from ge_worker.verifier_parity import (
     COMMIT_LABEL,

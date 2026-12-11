@@ -15,6 +15,7 @@ import httpx
 import pytest
 from process_support import pid_dead
 
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core import cli_listing
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.cli_listing import (
@@ -34,7 +35,6 @@ from ge_core.cli_listing import (
     pinned_signin,
 )
 from ge_core.models.credential import CredentialKind
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.pinned_clis import PinnedCli, pinned_cli
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 

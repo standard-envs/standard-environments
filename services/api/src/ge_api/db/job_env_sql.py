@@ -9,15 +9,15 @@ database disagree, naming the next migration as the fix (ticket 138.A).
 
 from __future__ import annotations
 
-from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
-from ge_core.models.model_providers import (
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_VALUES
+from ge_cli_core.models.model_providers import (
     MODEL_PROVIDERS,
     CatalogSource,
     JudgeSelector,
     ModelProvider,
     ModelSurface,
 )
-from ge_core.models.model_shapes import (
+from ge_cli_core.models.model_shapes import (
     AGY_EFFORT_BASE_PATTERN,
     AGY_EFFORT_SUFFIX_PATTERN,
     AGY_EFFORT_VALUES,

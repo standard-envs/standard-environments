@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from ge_cli_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 
 _ROOT = Path(__file__).resolve().parents[3]
 _FIXTURES = Path(__file__).parent / "fixtures" / "cache_probe"

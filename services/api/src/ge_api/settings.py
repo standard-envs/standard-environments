@@ -58,7 +58,7 @@ def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
     """No credential path defaults to a literal catalog (ticket 191).
 
     Every provider that can enumerate a catalog now has a row in
-    ``ge_core.models.model_providers`` and serves it live; a provider with no
+    ``ge_cli_core.models.model_providers`` and serves it live; a provider with no
     row and no stored key shows why, never a hard-coded list. The type stays
     for a deployment that must pin an unreviewed path's choices explicitly.
     """

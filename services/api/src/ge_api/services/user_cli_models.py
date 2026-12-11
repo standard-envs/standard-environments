@@ -19,10 +19,10 @@ from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.identity import User
 from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_api.services.harness_releases import is_cataloged, newest_release
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.cli_listing import ListingCause, listing_provider_id, listing_row
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     retryable_catalog_failure,

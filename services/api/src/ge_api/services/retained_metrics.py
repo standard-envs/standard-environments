@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, JobModelTarget
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.trajectory_metrics import (
     MAX_METRIC_COUNT,
@@ -22,7 +23,6 @@ from ge_core.harbor.trajectory_metrics import (
     combine_summaries,
     metric_number,
 )
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import FreshnessRequirement, ModelCatalog
 
 if TYPE_CHECKING:

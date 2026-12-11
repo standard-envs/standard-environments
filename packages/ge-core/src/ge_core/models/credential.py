@@ -50,6 +50,18 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
+from ge_cli_core.models.credential import (
+    PROVIDER_CREDENTIAL_ENV_NAMES as PROVIDER_CREDENTIAL_ENV_NAMES,
+)
+from ge_cli_core.models.credential import (
+    PROVIDER_ENV_SURFACE as PROVIDER_ENV_SURFACE,
+)
+from ge_cli_core.models.credential import (
+    CredentialKind as CredentialKind,
+)
+from ge_cli_core.models.credential import (
+    CredentialProvider as CredentialProvider,
+)
 from ge_core.credentials.grok_session import (
     GrokSessionInvalid,
     grok_session_entry,
@@ -149,60 +161,6 @@ AGENT_CREDENTIAL_FILES = (
 )
 
 
-class CredentialProvider(StrEnum):
-    """Whose credential this is.
-
-    The initial providers come from SPEC 5.3c's licensing table; OpenRouter is
-    added by ADR-0003. Deliberately *not* "every provider Harbor's agent roster
-    can reach": an entry here is a claim
-    that we know which env vars satisfy it and what its terms permit, and a
-    provider we cannot say that about must not be offerable (102's `unknown`
-    state).
-    """
-
-    ANTHROPIC = "anthropic"
-    OPENAI = "openai"
-    GOOGLE = "google"
-    OPENROUTER = "openrouter"
-    CHEAPERINFERENCE = "cheaperinference"
-    #: An OpenAI-compatible key, gateway-routed like CheaperInference (460);
-    #: a new member also needs its `ALTER TYPE credential_provider` migration.
-    DEEPSEEK = "deepseek"
-    #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
-    #: and rewardkit's `agy` judge both drive.
-    #:
-    #: **Its own provider rather than a Google credential kind**, deliberately.
-    #: Three facts separate them and any one of them would be enough. The
-    #: credential is an Antigravity OAuth token minted by a browser sign-in
-    #: against an Antigravity subscription -- not a Gemini API key and not a
-    #: Google Cloud identity, and its terms are the ones the *principal* holds,
-    #: not the unresearched Gemini subscription terms that keep
-    #: `(GOOGLE, OAUTH_SUBSCRIPTION)` refused below. It is consumed through
-    #: `AGY_*` variables that no Google-provider agent reads. And the rows
-    #: already stored as `google`/`oauth_subscription` were registered under a
-    #: pair this file refuses to materialise; quietly redefining what they mean
-    #: would make an existing credential runnable without anybody re-consenting
-    #: to it.
-    ANTIGRAVITY = "antigravity"
-    #: xAI's `grok` CLI signed in with `grok login`: a session file that grok-build
-    #: reads from `~/.grok/auth.json`, refreshed by the platform alone (ADR-0008).
-    XAI = "xai"
-    #: Cursor's CLI. An API key is `CURSOR_API_KEY`; a browser login is the JSON
-    #: `agent login` writes, seeded at `~/.config/cursor/auth.json` on Linux.
-    CURSOR = "cursor"
-    #: Meta's Muse Code CLI takes a `META_API_KEY` or the `muse login` auth.json Harbor
-    #: seeds from `MUSE_AUTH_JSON_PATH`. Review finding shown invalid (no save-time
-    #: probe): no Meta probe endpoint is recorded yet, so, like the other native
-    #: API-key providers, it is shape-checked at save and live-checked at run.
-    META = "meta"
-    #: A user-run model server reached through the gateway (ticket 144). Never a
-    #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
-    SELF_HOSTED = "self_hosted"
-    #: A compute credential (`COMPUTE_PROVIDERS`): it starts a run's machines on
-    #: the user's own account and `env_for` never hands it to an agent or judge.
-    HUGGINGFACE = "huggingface"
-
-
 #: The name a person would recognise, keyed by provider id.
 #:
 #: The wire value stays the lower-case `StrEnum` member (`"antigravity"`,
@@ -269,28 +227,6 @@ class CredentialRole(StrEnum):
     #: Runs the verifier's judge. Never inferable from the agent, because it is
     #: the *rubric* that names the judge model.
     JUDGE = "judge"
-
-
-class CredentialKind(StrEnum):
-    """Which credential this is: one of the two run paths (R24, R27), or an admin key.
-
-    OAuth is the *primary* path, not the fallback: it is materially cheaper
-    than API billing for Gemini, Claude, and Codex, which is what makes the
-    onboarding lever in D14 actually lower a barrier. R27 has users supplying
-    both, so this is a per-credential property rather than a per-user mode.
-    """
-
-    #: An OAuth token or token bundle from a subscription the user already
-    #: pays for. `claude setup-token` output; a Codex `auth.json`.
-    OAUTH_SUBSCRIPTION = "oauth_subscription"
-    #: The user's own provider API key, billed per token. Also what LiteLLM
-    #: needs for the judge half of a run (R27).
-    API_KEY = "api_key"
-    #: An organization admin key: it reads the org's billing for Check usage and
-    #: cannot call a model, so `env_for` has no path for it and no run uses it.
-    #: Review: `credential_source_for` still says `byo_api_key` for it; every run
-    #: path refuses it first, so no run reads that source.
-    ADMIN_KEY = "admin_key"
 
 
 #: How long before expiry a credential starts warning.
@@ -419,7 +355,7 @@ def credential_source_for(kind: CredentialKind) -> CredentialSource:
 def _gateway_only(provider: CredentialProvider) -> bool:
     """Whether only the LiteLLM control plane may consume this key (460); the
     provider table imports this module, so it is read at call time."""
-    from ge_core.models.model_providers import gateway_only_credential_providers
+    from ge_cli_core.models.model_providers import gateway_only_credential_providers
 
     return provider in gateway_only_credential_providers()
 
@@ -795,95 +731,6 @@ class CredentialMaterial(BaseModel):
         for name in self.unset:
             composed.pop(name, None)
         return composed
-
-
-#: Every variable any mapping below touches, set or unset.
-#:
-#: Exported so the runner and tests can assert on the *whole* reviewed surface.
-#: The Harbor process ambient environment is already a positive allowlist; this
-#: set does not strip it. Instead, each selected role carries the applicable
-#: names from ``CredentialMaterial.unset`` so the supervisor can delete hostile
-#: contributor literals before applying that role's values. Force flags stay on
-#: the surface, but no mapping emits their dangerous one-byte values.
-PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
-    {
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_FORCE_OAUTH",
-        "OPENAI_API_KEY",
-        "OPENAI_BASE_URL",
-        "OPENAI_API_BASE",
-        "OPENROUTER_API_KEY",
-        "OPENROUTER_BASE_URL",
-        "CODEX_AUTH_JSON",
-        "CODEX_AUTH_JSON_B64",
-        "CODEX_ACCESS_TOKEN",
-        "CODEX_FORCE_AUTH_JSON",
-        # Harbor's codex agent resolves this FIRST, ahead of the blob we set
-        # (codex.py:1308). An inherited value therefore points the run at
-        # somebody else's auth.json while we still record the submitter's tier
-        # -- so it is on the surface and in every OpenAI `unset` list below,
-        # and the runner is the only thing allowed to set it.
-        "CODEX_AUTH_JSON_PATH",
-        # Codex honors this process variable when locating its login cache. A
-        # contributor-controlled value can redirect either the Harbor agent or
-        # RewardKit judge away from the cache selected for this job.
-        "CODEX_HOME",
-        "GOOGLE_API_KEY",
-        "GEMINI_API_KEY",
-        # The Antigravity CLI's headless-auth surface
-        # (`antigravity_cli.py:183-214`). `AGY_AUTH_JSON` is ours -- the blob
-        # the vault carries, mirroring `CODEX_AUTH_JSON`. The other two are
-        # Harbor's own and are deletion-only here: `_resolve_auth_token_path`
-        # reads `AGY_AUTH_JSON_PATH` *first*, and `AGY_FORCE_AUTH_JSON` makes
-        # it fall back to the operator's own `~/.gemini/antigravity-cli/`
-        # token. Either one inherited from a shell silently runs somebody
-        # else's job on the operator's Antigravity subscription while we still
-        # record the submitter's tier. Only the runner may set the path.
-        "AGY_AUTH_JSON",
-        "AGY_AUTH_JSON_PATH",
-        "AGY_FORCE_AUTH_JSON",
-        # grok-build's session file: our blob, and Harbor's path it reads first.
-        "GROK_AUTH_JSON",
-        "GROK_AUTH_JSON_PATH",
-        "XAI_API_KEY",
-        # cursor-cli: the key Harbor already forwards, and the login file it
-        # seeds from CURSOR_AUTH_JSON_PATH (harbor-patches cursor auth file).
-        "CURSOR_API_KEY",
-        "CURSOR_AUTH_JSON",
-        "CURSOR_AUTH_JSON_PATH",
-        # muse-code: the key run() reads, and the base URL run() would otherwise
-        # inherit from a shell (native-only, so it is unset, never set).
-        "META_API_KEY",
-        "MUSE_CODE_BASE_URL",
-        # Its sign-in: our blob, and the path Harbor seeds auth.json from with no key.
-        "MUSE_AUTH_JSON",
-        "MUSE_AUTH_JSON_PATH",
-    }
-)
-
-#: Credential-bearing values that may be set through an explicit role channel.
-#: The wider surface above also contains deletion-only process-control names;
-#: accepting those as values would undo the fail-closed mappings in ``env_for``.
-PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
-    {
-        "ANTHROPIC_API_KEY",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "OPENAI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "CODEX_AUTH_JSON",
-        "CODEX_AUTH_JSON_B64",
-        "GOOGLE_API_KEY",
-        "GEMINI_API_KEY",
-        "AGY_AUTH_JSON",
-        "GROK_AUTH_JSON",
-        "CURSOR_API_KEY",
-        "CURSOR_AUTH_JSON",
-        "META_API_KEY",
-        "MUSE_AUTH_JSON",
-    }
-)
 
 
 def env_for(

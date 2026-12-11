@@ -30,7 +30,7 @@ class _Session:
 @pytest.mark.parametrize("provider_id", ["openai", "claude-code", "google"])
 async def test_review_frozen_provider_prefix_matches_bare_retained_model(provider_id):
     """A provider-scoped bare identity uses its own frozen registry-prefixed rate."""
-    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 
     entry = MODEL_PROVIDERS[provider_id]
     name = f"{entry.harbor_model_prefix}/sample-model"

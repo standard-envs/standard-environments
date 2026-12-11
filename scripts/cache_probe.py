@@ -25,13 +25,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from ge_core.models.credential import CredentialProvider
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import (
+from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_cli_core.models.provider_upstreams import (
     PROVIDER_UPSTREAMS,
     SYSTEM_ONLY_POINTS,
     provider_upstream,
 )
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.saved_key_routes import SAVED_KEY_NAME_PATTERN
 
 #: Unmarked call 2 at or above this share caches on its own.

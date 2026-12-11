@@ -19,6 +19,16 @@ from ge_cli_core.harbor.pin import (
     installed_harbor_commit,
     pinned_harbor_version,
 )
+from ge_cli_core.models.model_shapes import (
+    SELF_HOSTED_MODEL_PREFIX,
+    is_self_hosted_alias,
+    is_self_hosted_model,
+    names_self_hosted_model,
+)
+from ge_cli_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
+    gateway_provider_for_model,
+)
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
     load_custom_agent_class,
@@ -44,16 +54,6 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.harbor.source_identity import custom_agent_source_sha256
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
-from ge_core.models.model_shapes import (
-    SELF_HOSTED_MODEL_PREFIX,
-    is_self_hosted_alias,
-    is_self_hosted_model,
-    names_self_hosted_model,
-)
-from ge_core.models.platform_gateway_providers import (
-    PLATFORM_GATEWAY_PROVIDERS,
-    gateway_provider_for_model,
-)
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,

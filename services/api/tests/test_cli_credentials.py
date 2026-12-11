@@ -35,7 +35,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP
+from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_HELP
 
 
 @pytest.mark.parametrize("command", ["gate", "job-submit"])

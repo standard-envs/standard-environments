@@ -799,7 +799,7 @@ def test_a_harness_offers_the_kinds_its_provider_row_lists(
     from types import MappingProxyType
 
     from ge_api.adapters import harbor_roster
-    from ge_core.models import model_providers
+    from ge_cli_core.models import model_providers
 
     rows = dict(model_providers.MODEL_PROVIDERS)
     # A row lists only with kinds it launches, so dropping one drops its listing too.
@@ -994,7 +994,7 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
 ):
     """Devin (PR 379): on an account-scoped catalog row, a non-preferred credential
     must not inherit the preferred credential's catalog."""
-    from ge_core.models.model_providers import (
+    from ge_cli_core.models.model_providers import (
         ModelProvider,
         ModelSurface,
         providers_for_surface,
@@ -1099,7 +1099,7 @@ async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog(
 ):
     """Devin (PR 379 round 2): the per-credential fetch rechecks health after the
     await, like surface_catalogs, so a concurrent revocation cannot publish models."""
-    from ge_core.models.model_providers import ModelSurface, providers_for_surface
+    from ge_cli_core.models.model_providers import ModelSurface, providers_for_surface
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,

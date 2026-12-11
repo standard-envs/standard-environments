@@ -29,7 +29,7 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     run_file_pages,
 )
-from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 
 logger = logging.getLogger(__name__)
 

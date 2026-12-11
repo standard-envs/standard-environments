@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ge_api.db.tables import JobEnv
-from ge_core.models.job_env import (
+from ge_cli_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
     JOB_ENV_SELECTOR_RULES,
     JOB_ENV_SELECTOR_VALUES,

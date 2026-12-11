@@ -6,9 +6,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from ge_api.schemas import AgentCatalogModelRead, AgentModelCatalogRead
+from ge_cli_core.models.model_shapes import gateway_selection_id
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.model_shapes import gateway_selection_id
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,

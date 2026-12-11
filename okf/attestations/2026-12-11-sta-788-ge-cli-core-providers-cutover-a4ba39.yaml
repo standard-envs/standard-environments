@@ -1,0 +1,246 @@
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:37.601228Z"
+  kind: reread
+  status: pass
+  method: "Read the updated references against the moved platform provider rows, upstream routing, model aliases, and job environment in ge_cli_core. Checked the old-to-new source paths and compared the moved registry and migration consumers with origin/main."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:39.799595Z"
+  kind: reread
+  status: pass
+  method: "Read the provider slice against ge-cli-core's wheel metadata, the registry, the credential and gateway aliases, and the CLI imports. Ran the registry in a clean Python 3.12 wheel and used the monorepo CLI to reject an unsupported judge."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:42.020987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in cli/src/ge_cli/_gateway_smoke.py, packages/ge-core/tests/test_atlas_lhaw_port.py. The linked note was not reread."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:44.270019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in cli/src/ge_cli/_gateway_smoke.py, packages/ge-core/tests/test_local_runner.py. The linked note was not reread."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:46.471232Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in cli/src/ge_cli/_traces.py. The linked note was not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:48.648147Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in okf/architectures/run-submission.md. The linked note was not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:48.648147Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in okf/architectures/run-submission.md. The linked note was not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:50.820871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in okf/architectures/run-submission.md, services/api/src/ge_api/services/campaigns.py. The linked note was not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:53.093483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in okf/architectures/run-submission.md, services/api/src/ge_api/services/plugin_runs.py, services/api/src/ge_api/services/task_qa_choices.py, services/worker/src/ge_worker/plugin_runs.py. The linked note was not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:55.240816Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in okf/architectures/run-submission.md, services/worker/src/ge_worker/cli_model_listing.py, services/worker/src/ge_worker/plugin_runs.py, services/worker/src/ge_worker/verifier_parity.py. The linked note was not reread."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:57.440339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in okf/coverage-policy.json. The linked note was not reread."
+- note: "okf/agents/README.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:52:59.594580Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in packages/ge-core/src/ge_core/benchmark_agents/atlas_lhaw.py. The linked note was not reread."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:01.723366Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in packages/ge-core/src/ge_core/cli_listing.py, services/api/src/ge_api/services/user_cli_models.py, services/worker/src/ge_worker/cli_model_listing.py. The linked note was not reread."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:03.865921Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in packages/ge-core/src/ge_core/credentials/live_probe.py, packages/ge-core/src/ge_core/credentials/usage.py, services/api/src/ge_api/services/credential_vault_options.py. The linked note was not reread."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:06.019904Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in packages/ge-core/tests/test_cache_probe.py, scripts/cache_probe.py. The linked note was not reread."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:08.163174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/routers/tasks.py. The linked note was not reread."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:08.163174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/routers/tasks.py. The linked note was not reread."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:08.163174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/routers/tasks.py. The linked note was not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:08.163174Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/routers/tasks.py. The linked note was not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:10.316018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/evaluation_config.py, services/api/src/ge_api/services/evaluation_config_lineage.py, services/api/src/ge_api/services/results.py, services/api/src/ge_api/services/runs.py, services/api/src/ge_api/services/trial_analysis.py. The linked note was not reread."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:12.461287Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/owner_key_spend.py. The linked note was not reread."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:14.645598Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/owner_key_spend.py, services/api/tests/test_jobs_api.py, uv.lock. The linked note was not reread."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:16.794530Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/plugin_runs.py, services/worker/src/ge_worker/plugin_runs.py. The linked note was not reread."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:18.923650Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/results.py. The linked note was not reread."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:21.073280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/round_completion.py. The linked note was not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:21.073280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/src/ge_api/services/round_completion.py. The linked note was not reread."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:23.268453Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in services/api/tests/test_run_groups_api.py. The linked note was not reread."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/sta-788-ge-cli-core-providers-cutover"
+  at: "2026-12-11T08:53:25.443713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Checked the moved imports, citations, or resolved metadata named by impact in uv.lock. The linked note was not reread."
