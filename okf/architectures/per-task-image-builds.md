@@ -69,7 +69,13 @@ image_policy = "on_demand"
 ```
 
 Package the complete agent context in `environment/` and the verifier context in
-`tests/`, each with its Dockerfile. Keep existing task-local `docker_image` aliases:
+`tests/` (when separate), each with its Dockerfile. `image_sources._inspect_image_sources`
+treats `tests/` as a build role only when Harbor uses it as a separate verifier: for
+single-step tasks when `task_layout.step_verifier_separate` holds, and for multi-step
+tasks only when at least one separate step lacks its own `steps/<name>/tests`
+definition (`Dockerfile`, `docker-compose.yaml`, or `docker_image`) and falls back to
+`tests/`; shared-verifier tasks ignore `tests/Dockerfile` and `tests/docker-compose.yaml`.
+Keep existing task-local `docker_image` aliases:
 the corresponding recipe produces that alias logically, and another recipe can
 reference it in `FROM` or `COPY --from`. Runtime tags are unique to each build.
 So Batch sizing counts an on-demand verifier that names a `docker_image` as built, and

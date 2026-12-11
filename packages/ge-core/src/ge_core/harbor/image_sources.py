@@ -894,15 +894,37 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
     image_services: dict[str, str] = {}
     image_service_platforms: dict[str, str] = {}
     verifier = raw.get("verifier") or {}
+    all_steps = step_verifier_roles(raw)
     # A step's verifier folder is a role only when it exists; else Harbor uses `tests/`.
-    steps = [
-        (role, c) for role, c in step_verifier_roles(raw) if (root / role).is_dir()
-    ]
-    for role, config in (
+    steps = [(role, c) for role, c in all_steps if (root / role).is_dir()]
+    listed = raw.get("steps")
+    step_envs = {
+        f"steps/{step['name']}/tests": (step.get("verifier") or {}).get("environment")
+        or {}
+        for step in (listed if isinstance(listed, list) else ())
+        if isinstance(step, Mapping) and isinstance(step.get("name"), str)
+    }
+    tests_needed = (
+        any(
+            not (
+                (root / role).is_dir()
+                and (
+                    bool(step_envs.get(role, {}).get("docker_image"))
+                    or (root / role / "Dockerfile").is_file()
+                    or (root / role / EXECUTED_COMPOSE_FILE).is_file()
+                )
+            )
+            for role, _ in all_steps
+        )
+        if listed
+        else step_verifier_separate(verifier, {})
+    )
+    roles: list[tuple[str, dict[str, Any]]] = [
         ("environment", raw.get("environment") or {}),
-        ("tests", verifier.get("environment") or {}),
+        *([("tests", verifier.get("environment") or {})] if tests_needed else []),
         *steps,
-    ):
+    ]
+    for role, config in roles:
         directory = root / role
         if directory.is_symlink():
             raise ImageSourceError(f"{role}: build role directory cannot be a symlink")
@@ -1083,6 +1105,6 @@ def _inspect_image_sources(root: TaskPath) -> ImageSources | None:
                 f"{key}: platform {platform} conflicts with source alias {alias} "
                 f"built for {producer.platform or 'an implicit platform'}"
             )
-    for role in ("environment", "tests", *(role for role, _ in steps)):
+    for role, _ in roles:
         result.ordered(role)
     return result
