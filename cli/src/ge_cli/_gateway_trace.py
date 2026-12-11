@@ -119,7 +119,6 @@ class _Window:
 
     seen: dict[str, datetime] = field(default_factory=dict)
     watermark: datetime | None = None
-    held: set[str] = field(default_factory=set)
     snapshotted: bool = False
 
     def take(self, rows: list[dict], *, anchor: bool) -> list[dict]:
@@ -129,7 +128,7 @@ class _Window:
         fresh = []
         for row in sorted(rows, key=lambda item: _instant(item["created_at"])):
             created = _instant(row["created_at"])
-            if row["call_id"] in self.seen or row["call_id"] in self.held:
+            if row["call_id"] in self.seen:
                 continue
             self.seen[row["call_id"]] = created
             fresh.append(row)
@@ -368,13 +367,17 @@ def _snapshot(
     """The first window: the newest `--tail` rows, shown oldest first."""
     # The records route refuses limit below 1, so a zero tail starts from Date.
     if filters.tail == 0 and filters.limit is None:
-        window.snapshotted = True
         window.watermark = _http_date(response)
+        if window.watermark is not None:
+            _remember(login, client, filters, window, window.watermark)
+        window.snapshotted = True
         return
     rows, cursor = _tail_rows(login, client, filters)
-    held = _excluded(login, client, filters, rows, cursor) if rows and cursor else set()
+    if rows and cursor:
+        shown = {row["call_id"] for row in rows}
+        oldest = min(_instant(row["created_at"]) for row in rows)
+        _remember(login, client, filters, window, oldest, shown)
     window.snapshotted = True
-    window.held = held
     yield from window.take(rows, anchor=True)
 
 
@@ -392,26 +395,27 @@ def _tail_rows(
     return rows[: filters.tail], cursor
 
 
-def _excluded(
+def _remember(
     login: Login,
     client: httpx.Client,
     filters: Filters,
-    shown: list[dict],
-    cursor: str | None,
-) -> set[str]:
-    """Ids inside the overlap that the tail page left out, so a wake skips them."""
-    oldest = min(_instant(row["created_at"]) for row in shown)
-    # Same whole second _stamp sends, so the slice below the exact overlap is held too.
-    bound = (oldest - _OVERLAP).replace(microsecond=0)
-    held: set[str] = set()
-    while cursor:
-        page = fetch_records(login, client, filters, cursor=cursor, order="desc")
-        for row in page["items"]:
-            if _instant(row["created_at"]) < bound:
-                return held
-            held.add(row["call_id"])
-        cursor = page.get("next_cursor") or ""
-    return held
+    window: _Window,
+    anchor: datetime,
+    shown: set[str] | None = None,
+) -> None:
+    """Record one overlap page in `seen`. Ids in *shown* stay free to print."""
+    page = fetch_records(
+        login,
+        client,
+        filters,
+        order="asc",
+        created_after=_stamp(anchor - _OVERLAP),
+    )
+    skip = shown or set()
+    for row in page["items"]:
+        if row["call_id"] in skip:
+            continue
+        window.seen[row["call_id"]] = _instant(row["created_at"])
 
 
 def _wake(

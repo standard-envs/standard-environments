@@ -353,7 +353,8 @@ def test_an_empty_snapshot_waits_for_a_server_timestamp(login, monkeypatch) -> N
 
 
 def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  # noqa: F811
-    """`--tail 0` skips the first page and anchors from the stream's Date."""
+    """`--tail 0` remembers the overlap once from Date, and the wake starts there."""
+    already = _record("old", "2026-12-11T00:00:35Z")
     later = _record("c2", "2026-12-11T00:01:30Z")
     monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
     script = _Script(
@@ -362,8 +363,9 @@ def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  #
                 f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
                 headers={"date": "Fri, 11 Dec 2026 00:00:40 GMT"},
             ),
+            _page(already),
             _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
-            _page(later),
+            _page(already, later),
             httpx.Response(401),
         ]
     )
@@ -375,8 +377,10 @@ def test_an_empty_zero_tail_uses_the_server_date(login, monkeypatch) -> None:  #
         next(found)
 
     assert [line["call_id"] for line in lines] == ["c2"]
-    assert not any(seen.url.path.endswith("/records") for seen in script.seen[:2])
-    assert script.seen[2].url.params["created_after"] == "2026-12-11T00:00:30Z"
+    overlap = script.seen[1]
+    assert overlap.url.params["order"] == "asc"
+    assert overlap.url.params["created_after"] == "2026-12-11T00:00:30Z"
+    assert script.seen[3].url.params["created_after"] == "2026-12-11T00:00:30Z"
 
 
 def test_an_empty_zero_tail_without_a_date_sends_no_bound(login, monkeypatch) -> None:  # noqa: F811
@@ -475,18 +479,18 @@ def test_seen_drops_ids_older_than_the_overlap() -> None:
 
 
 def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # noqa: F811
-    """A full `--tail` page keeps older overlap rows out of the next wake."""
+    """A truncated tail remembers the overlap once, ascending, and skips those ids."""
     older = _record("old", "2026-12-11T00:00:39Z")
     newest = _record("new", "2026-12-11T00:00:40Z")
     monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
     script = _Script(
         [
             _sse(
-                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
-                f'data: ["gateway_calls:{USER}"]\n\n',
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'
+                f'data: ["gateway_calls:{USER}"]\n\n'
             ),
             _page(newest, cursor="older"),
-            _page(older),
+            _page(older, newest),
             _page(older, newest),
             httpx.Response(401),
         ]
@@ -499,6 +503,10 @@ def test_a_full_tail_stays_out_of_the_next_wake(login, monkeypatch) -> None:  # 
         next(found)
 
     assert [line["call_id"] for line in lines] == ["new"]
+    overlap = script.seen[2]
+    assert overlap.url.params["order"] == "asc"
+    assert overlap.url.params["created_after"] == "2026-12-11T00:00:30Z"
+    assert "cursor" not in overlap.url.params
 
 
 def test_a_row_indexed_after_the_snapshot_is_printed(login, monkeypatch) -> None:  # noqa: F811
@@ -509,11 +517,11 @@ def test_a_row_indexed_after_the_snapshot_is_printed(login, monkeypatch) -> None
     script = _Script(
         [
             _sse(
-                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
-                f'data: ["gateway_calls:{USER}"]\n\n',
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'
+                f'data: ["gateway_calls:{USER}"]\n\n'
             ),
             _page(newest, cursor="older"),
-            _page(),
+            _page(newest),
             _page(late),
             httpx.Response(401),
         ]
@@ -536,11 +544,11 @@ def test_the_floored_overlap_is_held(login, monkeypatch) -> None:  # noqa: F811
     script = _Script(
         [
             _sse(
-                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n',
-                f'data: ["gateway_calls:{USER}"]\n\n',
+                f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'
+                f'data: ["gateway_calls:{USER}"]\n\n'
             ),
             _page(newest, cursor="older"),
-            _page(sliver),
+            _page(sliver, newest),
             _page(sliver, newest),
             httpx.Response(401),
         ]
@@ -556,7 +564,7 @@ def test_the_floored_overlap_is_held(login, monkeypatch) -> None:  # noqa: F811
 
 
 def test_a_failed_overlap_lookup_retries_the_snapshot(login, monkeypatch) -> None:  # noqa: F811
-    """A 503 while collecting excluded ids leaves the snapshot unstarted."""
+    """A 503 while reading the overlap page leaves the snapshot unstarted."""
     newest = _record("new", "2026-12-11T00:00:40Z")
     older = _record("old", "2026-12-11T00:00:39Z")
     waits: list[float] = []
