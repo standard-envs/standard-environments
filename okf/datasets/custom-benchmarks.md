@@ -1113,12 +1113,12 @@ transactions.
 scores the owner's run groups per target configuration. A round is one run group, one
 evaluation-config digest and one attempt number. After a pass, a covered reader
 (`viewer_may_read_stored_page`) is served the rows stored at the end of
-`rebuild_benchmark`; with no header, when that coverage excludes the reader, or when
-the header's `computed_at` moved after it was authorized, the read is still the live
-build, logged `leaderboard_live_read` with `reason=rounds_missing`, `rounds_viewer` or
-`rounds_raced` (STA-765); a stored hit logs nothing. The graded trial ids stored with
-those rows are the ones the score statement aggregated, and the page names only the
-runs those rows show. A stored read keeps
+`rebuild_benchmark`; with no header (`rounds_missing`), when that coverage excludes the
+reader (`rounds_viewer`), or when the header's `computed_at` moved after it was
+authorized or the stored payload fails validation (`rounds_raced`), the read is still
+the live build, logged as `leaderboard_live_read reason=` (STA-765); a stored hit logs
+nothing. The graded trial ids stored with those rows are the ones the score statement
+aggregated, and the page names only the runs those rows show. A stored read keeps
 `scores_updating` on while a mark is held on the boards this read passes (every group
 board and the judge board, or, for a named run, the comparison groups whose definition
 covers that run (a task filter that names no runs covers one only when its tasks

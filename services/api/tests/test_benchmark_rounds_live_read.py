@@ -82,7 +82,7 @@ async def _read(monkeypatch, caplog, *, header, covered=True, stored=None):
 async def test_each_live_fallback_of_the_rounds_route_logs_its_reason(
     monkeypatch, caplog, header, covered, reads_store, reason
 ) -> None:
-    """No header, an uncovered viewer and a generation gone mid-read each log their own
+    """No header, an uncovered viewer and a covered stored-page miss each log their own
     `leaderboard_live_read` reason, and still build the page live."""
     stored_page, live = await _read(monkeypatch, caplog, header=header, covered=covered)
 

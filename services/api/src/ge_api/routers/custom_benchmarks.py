@@ -717,7 +717,8 @@ async def list_benchmark_rounds(
             authorized_at=authorized_at,
         )
     if rounds is None:
-        # A covered viewer with no page means the stored generation moved mid-read.
+        # A covered viewer with no page: the stored generation moved mid-read, or its
+        # payload failed validation (`stored_rounds_page` returns None for both).
         reads_live(
             ("benchmark", benchmark_id),
             "rounds_missing"

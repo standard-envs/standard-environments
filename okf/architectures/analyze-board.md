@@ -680,7 +680,8 @@ round gaps: their scope may be narrower than the owner's or hold rows it lacks. 
 owner's totals to a viewer's access was measured no faster and dropped (2026-12-04); STA-363
 stores viewer rows, sized from those logs. `GET /custom-benchmarks/{id}/rounds` reads no fold:
 its live build logs `rounds_missing` (no stored header), `rounds_viewer` (the stored coverage
-excludes the reader) or `rounds_raced` (the authorized generation moved) since STA-765.
+excludes the reader) or `rounds_raced` (a covered reader's stored page moved mid-read or failed
+validation; the route cannot tell which) since STA-765.
 
 Since STA-156b (2026-12-04) the round-gap helpers, serving a benchmark's Standard round-gap
 and completion GETs and the model-group ones on benchmarks and datasets, score the fold when the
