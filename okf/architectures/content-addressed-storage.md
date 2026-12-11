@@ -183,6 +183,9 @@ manifest and 3 tarball task archives in the dev database;
 Harbor digest and repoints their rows; an archive it cannot read is reported as a
 failure and the rest are still restored.
 
+The authenticated archive endpoint streams a layered bundle from these same CAS
+objects or relays a legacy gzip tar. See [task bundle downloads](task-bundle-downloads.md).
+
 ## Verified streams on every adapter (SN-U1, 2026-10-01)
 
 Sparse dataset publication can use the GCS generation-aware storage port. Its

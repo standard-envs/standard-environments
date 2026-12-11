@@ -44,7 +44,6 @@ import re
 import stat
 import tarfile
 import threading
-import zlib
 from collections import deque
 from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager, suppress
@@ -130,6 +129,7 @@ from ge_core.scrubber import (
     scrub_structure,
 )
 from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
+from ge_core.tar_stream import TarMemberSizeMismatch, tar_gz
 
 logger = logging.getLogger(__name__)
 
@@ -2856,7 +2856,7 @@ class _Packed:
         self.row = row
         self.scrubber = scrubber
 
-    def chunks(self) -> Iterator[bytes]:
+    def chunks(self) -> Generator[bytes]:
         """The member's scrubbed bytes, read again from the tree."""
         if self.entry is None:
             yield self.note
@@ -2873,33 +2873,12 @@ class _Packed:
         yield from _encoded(chunks)
 
 
-def _tar_gz(members: list[_Packed]) -> Iterator[bytes]:
-    """A gzipped tar written as it is read: each member's header, its bytes and
-    its block padding in turn, so memory holds one chunk at a time."""
-    compressor = zlib.compressobj(9, zlib.DEFLATED, 31)
-    written = 0
-    for member in members:
-        header = member.info.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape")
-        written += len(header)
-        if packed := compressor.compress(header):
-            yield packed
-        size = 0
-        for data in member.chunks():
-            size += len(data)
-            if size > member.info.size:
-                raise OSError("run folder changed while it was packed")
-            if packed := compressor.compress(data):
-                yield packed
-        if size != member.info.size:
-            raise OSError("run folder changed while it was packed")
-        padding = -size % tarfile.BLOCKSIZE
-        written += size + padding
-        if packed := compressor.compress(tarfile.NUL * padding):
-            yield packed
-    # Two zero blocks end the archive; `tarfile` pads the stream to a record.
-    end = 2 * tarfile.BLOCKSIZE
-    end += -(written + end) % tarfile.RECORDSIZE
-    yield compressor.compress(tarfile.NUL * end) + compressor.flush()
+def _tar_gz(members: list[_Packed]) -> Generator[bytes]:
+    """Frame the scrubbed run members and preserve the run-specific size error."""
+    try:
+        yield from tar_gz((member.info, member.chunks()) for member in members)
+    except TarMemberSizeMismatch as exc:
+        raise OSError("run folder changed while it was packed") from exc
 
 
 def open_run_folder_archive(resolved: ResolvedTrialArtifacts) -> ArtifactDownload:

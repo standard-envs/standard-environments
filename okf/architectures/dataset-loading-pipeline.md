@@ -966,7 +966,9 @@ is a path separator. The archive is never silently short: a file that was cut, n
 refused by the reader's safety check is named in an `OMITTED.txt` member. An archive whose
 scrubbed content would pass `MAX_RUN_ARCHIVE_BYTES` (1 GiB) is refused with 413 before a byte
 is sent: `open_run_folder_archive` sizes every scrubbed member first, then streams the tar.gz
-as it reads each file again (SN-U7), so the download holds no temporary file. It still costs
+as it reads each file again (SN-U7). The tar and gzip framing now comes from
+`ge_core.tar_stream` and is shared with [task bundle downloads](task-bundle-downloads.md).
+The download holds no temporary file. It still costs
 the API a thread per download; ticket 452's later layers would build it once into the bucket
 and serve it by signed URL.
 

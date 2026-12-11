@@ -60607,6 +60607,60 @@
         ]
       }
     },
+    "/tasks/{task_id}/archive": {
+      "get": {
+        "description": "Authorize the exact version and release the DB before reading its archive.",
+        "operationId": "downloadTaskArchive",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No visible task at this ID"
+          },
+          "409": {
+            "description": "Task archive unavailable"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Task storage temporarily unreachable"
+          }
+        },
+        "summary": "Download an immutable task archive",
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
     "/tasks/{task_id}/delete": {
       "post": {
         "description": "Delete the previewed runs, then the version.",

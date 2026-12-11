@@ -58,6 +58,9 @@ STA-65 (2026-12-07) adds eight operations tagged `organizations`: two reads and 
 
 STA-65 (2026-12-08) adds three reads tagged `charges`. STA-701 calls all three from `web/src/data/charges-client.ts` for Settings → Charges, so they are `page-read`. Zero answers first; REST answers when a replica cannot. The scan also lists `web/src/data/organizations-client.ts` on the organization charges read because its path template matches it. [Compute usage](compute-usage-metering.md#what-accounts-are-charged-sta-65)
 
+STA-775 adds `GET /tasks/{task_id}/archive` under `tasks`. The gzip response is
+`file-or-stream`. [Task bundle downloads](task-bundle-downloads.md)
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
