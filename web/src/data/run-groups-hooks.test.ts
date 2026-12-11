@@ -108,6 +108,25 @@ describe("run group reads wait for their run group's changes", () => {
   });
 
   it.each([
+    ["one run group", () => vi.spyOn(api, "fetchRunGroup").mockResolvedValue(working as unknown as api.RunGroup),
+      () => useRunGroup("dev-contributor", GROUP, false)],
+    ["its cohort", () => vi.spyOn(api, "fetchRunGroupCohort").mockResolvedValue({ contributorCount: 1, runCount: 1, limit: 50, offset: 0, members: [] } as unknown as api.RunGroupCohort),
+      () => useRunGroupCohort("dev-contributor", GROUP, true, false)],
+    ["its lineage", () => vi.spyOn(api, "fetchRunGroupLineage").mockResolvedValue({ items: [{ status: "running", isCurrent: true }] } as unknown as api.RunGroupLineagePage),
+      () => useRunGroupLineage("dev-contributor", GROUP, { limit: 20, cursor: null }, true, false)],
+    ["its retry state", () => vi.spyOn(api, "fetchRunGroupRetryState").mockResolvedValue({ activeCount: 1, pendingCount: 0 } as unknown as api.RunGroupOperatorRetryState),
+      () => useRunGroupRetryState("dev-contributor", GROUP, true, false)],
+  ] as const)("skips SSE subscription for %s when watch is false", async (_name, spy, hook) => {
+    const fetch = spy();
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(hook as () => unknown, { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(streamSubjects()).toEqual([]);
+    view.unmount();
+  });
+
+  it.each([
     ["the run group page", (group: object) => vi.spyOn(api, "fetchRunGroups").mockResolvedValueOnce({ items: [group], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage)
       .mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
       () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 })],

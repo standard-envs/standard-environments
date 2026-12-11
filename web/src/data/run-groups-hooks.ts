@@ -113,10 +113,10 @@ export function runGroupsQuery(devUserId: string, source: BenchmarkSource, page:
   };
 }
 
-/** One run group, re-read whenever it changes. */
-export function useRunGroup(devUserId: string, groupId?: string) {
+/** One run group, re-read whenever it changes while `watch` is true. */
+export function useRunGroup(devUserId: string, groupId?: string, watch = true) {
   const queryKey = ["run-group", devUserId, groupId];
-  useLiveSubjects([liveSubject.runGroup(groupId)], queryKey);
+  useLiveSubjects([watch && liveSubject.runGroup(groupId)], queryKey);
   const group = useQuery({
     queryKey,
     queryFn: ({ signal }) => {
@@ -129,14 +129,15 @@ export function useRunGroup(devUserId: string, groupId?: string) {
   return group;
 }
 
-/** The groups comparable with this one, re-read when this group changes while `enabled`. */
+/** The groups comparable with this one, re-read when this group changes while `enabled` and `watch`. */
 export function useRunGroupCohort(
   devUserId: string,
   groupId: string,
   enabled: boolean,
+  watch = true,
 ) {
   const queryKey = ["run-group-cohort", devUserId, groupId];
-  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
+  useLiveSubjects([enabled && watch && liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -146,15 +147,16 @@ export function useRunGroupCohort(
   });
 }
 
-/** One page of this group's attempt lineage, re-read when the group changes while `enabled`. */
+/** One page of this group's attempt lineage, re-read when the group changes while `enabled` and `watch`. */
 export function useRunGroupLineage(
   devUserId: string,
   groupId: string,
   page: { readonly limit: number; readonly cursor: string | null },
   enabled: boolean,
+  watch = true,
 ) {
   const queryKey = ["run-group-lineage", devUserId, groupId, page.limit, page.cursor];
-  useLiveSubjects([enabled && liveSubject.runGroup(groupId)], queryKey);
+  useLiveSubjects([enabled && watch && liveSubject.runGroup(groupId)], queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -176,14 +178,15 @@ export function runGroupRetryStateQuery(devUserId: string, groupId: string) {
   };
 }
 
-/** This group's retry state, re-read when its retry state can have changed while `enabled`. */
+/** This group's retry state, re-read when its retry state can have changed while `enabled` and `watch`. */
 export function useRunGroupRetryState(
   devUserId: string,
   groupId: string,
   enabled: boolean,
+  watch = true,
 ) {
   const query = runGroupRetryStateQuery(devUserId, groupId);
-  useLiveSubjects([enabled && liveSubject.runGroupRetry(groupId)], query.queryKey);
+  useLiveSubjects([enabled && watch && liveSubject.runGroupRetry(groupId)], query.queryKey);
   return useQuery({ ...query, enabled });
 }
 

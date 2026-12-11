@@ -1010,6 +1010,11 @@ that gap. When a stream sends `ready`, every subscription whose subject that str
 hears re-reads once; "hears" means the subjects the `ready` frame lists as kept, so one the
 server refused on an earlier stream and accepts now re-reads too. When a subscription joins a stream that already hears its subject, it
 re-reads only if a frame for that subject arrived after its query's read began.
+An expanded terminal Zero-backed row in `RunGroupsTable` skips `run_group:` and
+`run_group_retry:` SSE subscriptions (`watch = false` on `useRunGroup`,
+`useRunGroupLineage`, `useRunGroupRetryState`, and always on `useRunGroupCohort`) so
+`ready` does not fire a second read; Zero summary-row updates invalidate those expanded
+queries instead, while active rows (`hasNonterminalChild` or pending retries) keep SSE open.
 
 `web/eslint.config.mjs` refuses a `refetchInterval` that is not `false`, any `setInterval`, a
 sleep inside a loop, and a refetch inside a loop, outside tests. Three lines carry a reasoned

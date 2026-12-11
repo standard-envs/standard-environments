@@ -1,0 +1,56 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:13:33.777307Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections against web/src/data/run-groups-hooks.ts (useRunGroup, useRunGroupCohort, useRunGroupLineage, useRunGroupRetryState), web/src/app/(app)/runs/run-groups-table.tsx (GroupRow watchLive and Zero summary invalidation), and web/src/lib/live-events.tsx (ready fresh catch-up). Rest of notes not re-read."
+  details: "STA-757: gated SSE subscriptions on watch/watchLive for expanded terminal Zero-backed rows and added Zero summary invalidation."
+- note: "okf/architectures/run-submission.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:13:33.777307Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections against web/src/data/run-groups-hooks.ts (useRunGroup, useRunGroupCohort, useRunGroupLineage, useRunGroupRetryState), web/src/app/(app)/runs/run-groups-table.tsx (GroupRow watchLive and Zero summary invalidation), and web/src/lib/live-events.tsx (ready fresh catch-up). Rest of notes not re-read."
+  details: "STA-757: gated SSE subscriptions on watch/watchLive for expanded terminal Zero-backed rows and added Zero summary invalidation."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:14:21.093697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
+  details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."
+- note: "okf/architectures/campaigns.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:14:21.093697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
+  details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:14:21.093697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
+  details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."
+- note: "okf/architectures/task-qa.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:14:21.093697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
+  details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:14:21.093697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
+  details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent7/sta-757-dedupe-rungroup-expand"
+  at: "2026-12-11T03:14:21.093697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useRunGroup, watchLive, run-groups-table, run-groups-hooks, run_group:, and run_group_retry; only campaigns.md line 252 hit useStoredNewerVersions (unchanged). Did not re-read full notes."
+  details: "Dependency-only: live-events.md and run-submission.md documented watchLive gating on expanded terminal Zero-backed rows in RunGroupsTable."

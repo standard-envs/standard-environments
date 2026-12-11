@@ -40,6 +40,7 @@ import {
   type RunGroupProgress,
   type RetryRunGroupFailuresInput,
   type RunGroupOperatorRetryResult,
+  type RunGroupOperatorRetryState,
 } from "@/data/run-groups-client";
 
 function targetHarnessLabel(target: RunGroup["targets"][number]): string {
@@ -65,6 +66,7 @@ function targetMetaLine(
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 import {
+  runGroupRetryStateKey,
   useRunGroup,
   useRunGroupCohort,
   useRunGroupLineage,
@@ -318,8 +320,20 @@ function GroupRow({
     null,
   ]);
   const [lineagePageIndex, setLineagePageIndex] = useState(0);
+  const liveBackedByZero = listed.summaryFacts !== undefined;
+  // Read cached detail and retry state so SSE watch gating stays current without lag.
+  const detailState = expanded && liveBackedByZero
+    ? queryClient.getQueryState<RunGroup>(["run-group", devUserId, listed.groupId])
+    : undefined;
+  const cachedDetail = detailState?.status === "error" ? undefined : detailState?.data;
+  const cachedRetryState = expanded && mayControl
+    ? queryClient.getQueryData<RunGroupOperatorRetryState>(runGroupRetryStateKey(devUserId, listed.groupId))
+    : undefined;
+  const cachedActive = (cachedDetail ?? listed).summaryFacts?.hasNonterminalChild
+    ?? (cachedDetail ?? listed).children.some((child) => child.status !== null && isActiveRunStatus(child.status));
+  const watchLive = !liveBackedByZero || cachedActive || (cachedRetryState?.pendingCount ?? 0) > 0;
   // A row from the replica carries no children, so an expanded one reads them over REST.
-  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined);
+  const detail = useRunGroup(devUserId, expanded && listed.summaryFacts ? listed.groupId : undefined, watchLive);
   // Review finding (cached detail shown while refetching) shown invalid: those bytes came from
   // a read authorized when it arrived, and the refetch replaces them with the withheld read.
   /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
@@ -343,19 +357,39 @@ function GroupRow({
     : null;
   /** A cohort exists once every trial of a fingerprinted group is graded; both the fetch and the box read it. */
   const showCohort = group.trialDataVisible && !hasNonterminalChild && group.comparisonFingerprint != null;
-  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort);
+  const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, false);
   const lineage = useRunGroupLineage(
     devUserId,
     group.groupId,
     { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null },
     expanded && lineageVisible,
+    watchLive,
   );
   // Retry state describes owner/operator actions; shared evidence uses lineage.
   const retryState = useRunGroupRetryState(
     devUserId,
     group.groupId,
     expanded && mayControl,
+    watchLive,
   );
+  const listedSnapshot = liveBackedByZero ? listedRowSnapshot(listed) : null;
+  const prevListedRef = useRef(listedSnapshot);
+  const wasExpandedRef = useRef(expanded);
+  useEffect(() => {
+    const prevSnapshot = prevListedRef.current;
+    const wasExpanded = wasExpandedRef.current;
+    prevListedRef.current = listedSnapshot;
+    wasExpandedRef.current = expanded;
+    if (!liveBackedByZero || watchLive || prevSnapshot === listedSnapshot) return;
+    const refetchType = expanded && wasExpanded ? "active" : !expanded ? "none" : null;
+    if (refetchType === null) return;
+    void Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["run-group", devUserId, group.groupId], exact: true, refetchType }),
+      queryClient.invalidateQueries({ queryKey: ["run-group-cohort", devUserId, group.groupId], refetchType }),
+      queryClient.invalidateQueries({ queryKey: ["run-group-lineage", devUserId, group.groupId], refetchType }),
+      queryClient.invalidateQueries({ queryKey: ["run-group-retry-state", devUserId, group.groupId], refetchType }),
+    ]);
+  }, [devUserId, expanded, group.groupId, listedSnapshot, liveBackedByZero, queryClient, watchLive]);
   const mayRunAgain = mayControl && retryState.data?.canRunAgain === true;
   /** Work Pause or Cancel can still stop: a live child, or a failure the scheduler may retry. */
   const hasStoppableWork = hasNonterminalChild || (retryState.data?.pendingCount ?? 0) > 0;
@@ -1436,6 +1470,14 @@ function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): strin
     `quota-paced by ${quotaPaced.metric} (last snapshot: ${inUse}/${quotaPaced.limit} in use, ` +
     `${waiting} VM${waiting === 1 ? "" : "s"} waiting); raise the quota`
   );
+}
+
+/** Canonical JSON of a Zero row, stripping wall-clock `expiresInSeconds` so sibling ticks never invalidate. */
+function listedRowSnapshot(group: RunGroup): string {
+  return JSON.stringify({
+    ...group,
+    stockout: group.stockout ? { ...group.stockout, expiresInSeconds: undefined } : null,
+  });
 }
 
 /** True for null or undefined, as an optional wire field may be either. */
