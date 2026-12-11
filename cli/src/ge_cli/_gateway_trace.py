@@ -389,7 +389,14 @@ def _tail_rows(
     rows = list(page["items"])
     cursor = page.get("next_cursor") or ""
     while cursor and len(rows) < filters.tail:
-        page = fetch_records(login, client, filters, cursor=cursor, order="desc")
+        page = fetch_records(
+            login,
+            client,
+            filters,
+            cursor=cursor,
+            order="desc",
+            limit=str(filters.tail - len(rows)),
+        )
         rows.extend(page["items"])
         cursor = page.get("next_cursor") or ""
     return rows[: filters.tail], cursor
