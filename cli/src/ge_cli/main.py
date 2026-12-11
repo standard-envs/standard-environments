@@ -917,7 +917,7 @@ _THIS_KEY = typer.Option(False, "--this-key", help="Only calls made with this ke
 _JSON = typer.Option(False, "--json", help="One JSON object per line.")
 
 
-def _traced(login: _push.Login, run: Any) -> None:
+def _traced(run: Any) -> None:
     """Run *run* with one client, reporting a refusal as exit 2."""
     try:
         with _push.client() as http:
@@ -1027,7 +1027,7 @@ def trace_live(
         ):
             typer.echo(_gateway_trace.render(row, as_json=as_json))
 
-    _traced(login, run)
+    _traced(run)
 
 
 @trace_app.command("ls")
@@ -1079,7 +1079,7 @@ def trace_ls(
         if cursor_next:
             typer.echo(f"next cursor: {cursor_next}", err=True)
 
-    _traced(login, run)
+    _traced(run)
 
 
 @trace_app.command("sessions")
@@ -1114,7 +1114,7 @@ def trace_sessions(
         if cursor_next:
             typer.echo(f"next cursor: {cursor_next}", err=True)
 
-    _traced(login, run)
+    _traced(run)
 
 
 @trace_app.command("recording")
@@ -1139,7 +1139,7 @@ def trace_recording(
             raise _gateway_trace.TraceRefused(f"{action}: say status, on or off")
         typer.echo(f"recording {'on' if enabled else 'off'}")
 
-    _traced(login, run)
+    _traced(run)
 
 
 @trace_app.command("delete")
@@ -1172,7 +1172,7 @@ def trace_delete(
         else:
             typer.echo("deletion finished")
 
-    _traced(login, run)
+    _traced(run)
 
 
 @traces_app.command("push")

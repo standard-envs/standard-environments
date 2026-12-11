@@ -187,6 +187,17 @@ def test_a_bad_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
     assert "Traceback" not in result.stderr + result.stdout
 
 
+def test_a_huge_since_exits_2(login, monkeypatch) -> None:  # noqa: F811
+    """A duration past what a timestamp can hold is a refusal, exit 2."""
+    mock_platform(monkeypatch, _Script([]))
+
+    result = runner.invoke(app, ["trace", "ls", "--since", "999999999999d"])
+
+    assert result.exit_code == 2
+    assert "ISO-8601" in result.stderr
+    assert "Traceback" not in result.stderr + result.stdout
+
+
 def test_sse_parser_frames() -> None:
     """Events dispatch on the blank line, joining multi-line data and skipping
     comments."""
@@ -376,6 +387,20 @@ def test_stream_dedups_the_overlap_window(login, monkeypatch) -> None:  # noqa: 
     refetch = script.seen[2]
     assert refetch.url.params["order"] == "asc"
     assert refetch.url.params["created_after"] == "2026-12-11T00:00:40Z"
+
+
+def test_seen_drops_ids_older_than_the_overlap() -> None:
+    """A call behind the watermark by more than 10s leaves the dedup set."""
+    window = _gateway_trace._Window()
+    window.take([_record("old", "2026-12-11T00:00:40Z")], anchor=True)
+    window.take([_record("new", "2026-12-11T00:01:30Z")], anchor=False)
+
+    assert set(window.seen) == {"new"}
+    again = window.take([_record("old", "2026-12-11T00:00:40Z")], anchor=False)
+    assert [row["call_id"] for row in again] == ["old"]
+    edge = window.take([_record("edge", "2026-12-11T00:01:20.400Z")], anchor=False)
+    assert [row["call_id"] for row in edge] == ["edge"]
+    assert "edge" in window.seen
 
 
 def test_snapshot_reads_one_page(login, monkeypatch) -> None:  # noqa: F811

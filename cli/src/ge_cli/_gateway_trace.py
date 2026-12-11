@@ -47,7 +47,12 @@ def parse_since(value: str, now: datetime) -> datetime:
     found = _DURATION.match(value)
     if found:
         count, unit = found.groups()
-        return now - timedelta(seconds=int(count) * _DURATION_UNIT[unit])
+        try:
+            return now - timedelta(seconds=int(count) * _DURATION_UNIT[unit])
+        except OverflowError as exc:
+            raise TraceRefused(
+                f"{value}: give an ISO-8601 time, or a duration like 15m"
+            ) from exc
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
@@ -112,7 +117,7 @@ class Filters:
 class _Window:
     """What this process has already shown, so a reread prints nothing twice."""
 
-    seen: set[str] = field(default_factory=set)
+    seen: dict[str, datetime] = field(default_factory=dict)
     watermark: datetime | None = None
     snapshotted: bool = False
 
@@ -124,12 +129,20 @@ class _Window:
         for row in sorted(rows, key=lambda item: item["created_at"]):
             if row["call_id"] in self.seen:
                 continue
-            self.seen.add(row["call_id"])
+            self.seen[row["call_id"]] = _instant(row["created_at"])
             fresh.append(row)
         if fresh and not anchor:
             newest = max(_instant(row["created_at"]) for row in fresh)
             if self.watermark is None or newest > self.watermark:
                 self.watermark = newest
+        if self.watermark is not None:
+            # _stamp floors the wake's created_after, so keep that whole second.
+            horizon = (self.watermark - _OVERLAP).replace(microsecond=0)
+            self.seen = {
+                call_id: created
+                for call_id, created in self.seen.items()
+                if created >= horizon
+            }
         return fresh
 
 
