@@ -3,15 +3,18 @@ rule that reads it, all against mocked sessions."""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import visitors
 
 from ge_api.db.tables import Task
+from ge_api.services import catalog_search_build
 from ge_api.services.catalog_search_build import (
     member_texts,
     read_word_sets,
@@ -42,18 +45,40 @@ class _Result:
         return self.rows
 
 
-class _Session:
-    """Answers each `execute` with the next queued rows and records each statement."""
+class _Stream:
+    """Member rows in database order, fetched in partitions."""
 
-    def __init__(self, answers: list[list[Any]]) -> None:
-        """Queue *answers* in call order."""
+    def __init__(self, rows: list[Any]) -> None:
+        """Hold *rows* for the member stream."""
+        self.rows = rows
+
+    async def partitions(self, size: int) -> AsyncIterator[list[Any]]:
+        """Fetch member rows in groups of *size*."""
+        for start in range(0, len(self.rows), size):
+            yield self.rows[start : start + size]
+
+
+class _Session:
+    """Return queued results and record the executed and streamed statements."""
+
+    def __init__(
+        self, answers: list[list[Any]], members: list[Any] | None = None
+    ) -> None:
+        """Queue *answers* in call order and hold the streamed *members*."""
         self.answers = answers
+        self.members = members or []
         self.statements: list[tuple[Any, Any]] = []
+        self.streams: list[Any] = []
 
     async def execute(self, statement: Any, params: Any = None) -> _Result:
         """Record *statement* and answer with the next rows."""
         self.statements.append((statement, params))
         return _Result(self.answers.pop(0) if self.answers else [])
+
+    async def stream(self, statement: Any) -> _Stream:
+        """Record *statement* and return the member stream."""
+        self.streams.append(statement)
+        return _Stream(self.members)
 
 
 def _member(**text: Any) -> SimpleNamespace:
@@ -91,13 +116,52 @@ def test_member_texts_reads_only_columns_the_index_triggers_announce() -> None:
             if isinstance(element, sa.Column) and element.table is Task.__table__
         }
 
-    assert read(member_texts(uuid4())) <= read(task_rows())
+    assert read(member_texts()) <= read(task_rows())
+
+
+async def test_word_sets_stream_members_once_and_group_across_partitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep each benchmark's own members across fetches and index empty publications."""
+    monkeypatch.setattr(catalog_search_build, "_BATCH_ROWS", 2)
+    leading, first, between, last, trailing = (UUID(int=n) for n in range(1, 6))
+    names = {
+        leading: "leading",
+        first: "first",
+        between: "between",
+        last: "last",
+        trailing: "trailing",
+    }
+    publications = [
+        SimpleNamespace(dataset_id=key, name=name, org=None, description=None)
+        for key, name in names.items()
+    ]
+    members = [
+        _member(dataset_id=first, title="python"),
+        _member(dataset_id=first, title="docker"),
+        _member(dataset_id=first, title="postgres"),
+        _member(dataset_id=last, title="rust"),
+    ]
+    session = _Session([[], publications], members)
+
+    current, changed = await read_word_sets(session)  # type: ignore[arg-type]
+
+    assert len(session.statements) == 2
+    assert len(session.streams) == 1
+    assert current == set(names)
+    assert {key: stored for key, (_, stored) in changed.items()} == {
+        leading: ["leading"],
+        first: ["docker first postgres python"],
+        between: ["between"],
+        last: ["last rust"],
+        trailing: ["trailing"],
+    }
 
 
 async def test_a_word_set_holds_task_text_mcp_names_and_benchmark_text() -> None:
     """MCP server names and the benchmark's own text match; metadata line names do not,
     and a build rewrites only the sets whose words changed."""
-    kept, edited = uuid4(), uuid4()
+    kept, edited = UUID(int=1), UUID(int=2)
     publications = [
         SimpleNamespace(dataset_id=kept, name="acme/web", org="Acme", description=None),
         SimpleNamespace(
@@ -105,13 +169,15 @@ async def test_a_word_set_holds_task_text_mcp_names_and_benchmark_text() -> None
         ),
     ]
     members = [
+        _member(dataset_id=kept, title="Scrape"),
         _member(
+            dataset_id=edited,
             title="Book a flight",
             tags=["travel"],
             search_text='mcp_servers: ["github", "playwright-mcp"]\nsoftware: chrome',
-        )
+        ),
     ]
-    first = _Session([[], publications, [_member(title="Scrape")], members])
+    first = _Session([[], publications], members)
     current, changed = await read_word_sets(first)  # type: ignore[arg-type]
     assert current == {kept, edited}
     stored = changed[edited][1]
@@ -121,8 +187,8 @@ async def test_a_word_set_holds_task_text_mcp_names_and_benchmark_text() -> None
     assert not matches(stored, "software")
 
     earlier = [(kept, changed[kept][0]), (edited, changed[edited][0])]
-    members[0].title = "Book a train"
-    again = _Session([earlier, publications, [_member(title="Scrape")], members])
+    members[1].title = "Book a train"
+    again = _Session([earlier, publications], members)
     _, rewritten = await read_word_sets(again)  # type: ignore[arg-type]
     assert set(rewritten) == {edited}
     assert matches(rewritten[edited][1], "train")
@@ -137,8 +203,11 @@ async def test_a_benchmark_matches_words_its_different_tasks_hold() -> None:
             dataset_id=suite, name="acme/suite", org="Acme", description=None
         )
     ]
-    members = [_member(title="Write a python script"), _member(tags=["docker"])]
-    _, changed = await read_word_sets(_Session([[], publications, members]))  # type: ignore[arg-type]
+    members = [
+        _member(dataset_id=suite, title="Write a python script"),
+        _member(dataset_id=suite, tags=["docker"]),
+    ]
+    _, changed = await read_word_sets(_Session([[], publications], members))  # type: ignore[arg-type]
     stored = changed[suite][1]
     assert matches(stored, "python docker")
     assert not matches(stored, "python kubernetes")

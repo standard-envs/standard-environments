@@ -124,3 +124,10 @@
   status: pass
   method: "Re-read the Status section against the run's R-469U research (sections 3, 5, 7) and the principal's 12-09 ruling to settle design questions by research; decision 3 checked against read_word_sets, which builds one word set per benchmark from all its members, and the new test_a_benchmark_matches_words_its_different_tasks_hold."
   details: "Decision 3 (per-benchmark matching) is settled by research ticket R-469U, no longer open; names its two trade-offs: cross-task two-word matches and no N matching tasks line on plain keyword searches."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-469-library-word-sets"
+  at: "2026-12-11T03:45:49.508502Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Library word sets section against member_texts, _publication_members, read_word_sets, and the partition and token tests in test_publication_search.py. The rest of the note was not re-read."
+  details: "One ordered member stream replaces one read per current publication. Empty publications still receive their own metadata word sets."

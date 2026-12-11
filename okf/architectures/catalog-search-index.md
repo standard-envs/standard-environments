@@ -130,9 +130,11 @@ benchmarks get none. The chunks live in `benchmark_search_chunks`, under one
 the sets that changed, in the transaction that announces the index version. A publication
 no longer current loses its rows. The write locks the changed sets' publications
 (`FOR KEY SHARE`) and skips one deleted since the snapshot, so a deletion cannot fail the
-announce. `member_texts` reads one publication's members at a time, so the build holds one
-benchmark's task text and the chunks of the sets that changed, and `test_member_texts_reads_only_columns_the_index_triggers_announce`
-holds it to the columns the triggers above name. The build logs
+announce. `member_texts` streams the current members in one query ordered by publication ID.
+The build groups the stream across fetches, keeping one benchmark's task text plus the active
+fetch partition and the chunks of the sets that changed. A publication with no eligible members
+still gets a word set from its own metadata. `test_member_texts_reads_only_columns_the_index_triggers_announce`
+holds the read to the columns the triggers above name. The build logs
 `search word sets: N benchmarks, B bytes, C changed`.
 
 A word matches a chunk exactly when it lies inside one of the benchmark's tokens, this

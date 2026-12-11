@@ -6,7 +6,9 @@ import asyncio
 import logging
 import re
 import shutil
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from itertools import groupby
+from operator import attrgetter
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -272,8 +274,8 @@ async def read_catalog_into(session: AsyncSession, target: Path) -> int:
     return writer.count
 
 
-def member_texts(dataset_id: UUID) -> sa.Select[Any]:
-    """Each benchmark member *dataset_id* pins, with the columns `_task_texts` reads."""
+def member_texts() -> sa.Select[Any]:
+    """Member text for current benchmarks, ordered by publication ID."""
     assigned = (
         sa.select(
             sa.func.array_agg(
@@ -291,6 +293,7 @@ def member_texts(dataset_id: UUID) -> sa.Select[Any]:
     )
     return (
         sa.select(
+            Membership.dataset_id,
             Task.name,
             Task.title,
             Task.summary,
@@ -310,10 +313,33 @@ def member_texts(dataset_id: UUID) -> sa.Select[Any]:
         )
         .outerjoin(TaskMetadataDocument, TaskMetadataDocument.task_id == Task.task_id)
         .where(
-            Membership.dataset_id == dataset_id,
+            Membership.dataset_id.in_(current_publication_ids()),
             Task.visibility == TaskVisibility.BENCHMARK,
         )
+        .order_by(Membership.dataset_id)
     )
+
+
+async def _publication_members(
+    session: AsyncSession, publications: Sequence[Any]
+) -> AsyncIterator[tuple[Any, list[Any]]]:
+    """Group one member stream by publication, yielding empty publications as well."""
+    if not publications:
+        return
+    pending = iter(publications)
+    publication = next(pending)
+    members: list[Any] = []
+    stream = await session.stream(member_texts())
+    async for batch in stream.partitions(_BATCH_ROWS):
+        for dataset_id, rows in groupby(batch, key=attrgetter("dataset_id")):
+            while publication.dataset_id != dataset_id:
+                yield publication, members
+                publication = next(pending)
+                members = []
+            members.extend(rows)
+    yield publication, members
+    for publication in pending:
+        yield publication, []
 
 
 def _publication_chunks(publication: Any, rows: Sequence[Any]) -> list[str]:
@@ -327,8 +353,8 @@ def _publication_chunks(publication: Any, rows: Sequence[Any]) -> list[str]:
 
 # Review finding (bound the word-set build's memory) stands down: a budget is a cap,
 # which Code rule 12 admits only with a dated incident, and none exists; the merge hold
-# measures it (production word_set_bytes <= 100 MB, STA-469-SZ). It reads only admin-
-# published benchmarks, one at a time: the member text the Tantivy build already reads.
+# measures it (production word_set_bytes <= 100 MB, STA-469-SZ). The read holds one
+# publication's member rows plus the current fetch partition.
 async def read_word_sets(
     session: AsyncSession,
 ) -> tuple[set[UUID], dict[UUID, tuple[str, list[str]]]]:
@@ -355,16 +381,15 @@ async def read_word_sets(
             )
             .join(Dataset, Dataset.dataset_id == Publication.dataset_id)
             .where(Publication.dataset_id.in_(current_publication_ids()))
+            .order_by(Publication.dataset_id)
         )
     ).all()
     changed: dict[UUID, tuple[str, list[str]]] = {}
     total = 0
-    for publication in publications:
-        # Review finding (a member query per benchmark) stands: no measured cost, which
-        # Evidence rule 4 asks before a performance change; these indexed reads run on
-        # the worker after its 60 s wait, and one benchmark's text is held at a time.
-        rows = (await session.execute(member_texts(publication.dataset_id))).all()
+    async for publication, rows in _publication_members(session, publications):
         found = await asyncio.to_thread(_publication_chunks, publication, rows)
+        # Release this group before the stream assembles the next one.
+        del rows
         total += sum(len(chunk.encode()) + 1 for chunk in found)
         if stored.get(publication.dataset_id) != (key := chunks_digest(found)):
             changed[publication.dataset_id] = (key, found)
