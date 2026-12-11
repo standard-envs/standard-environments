@@ -178,7 +178,8 @@ The Tasks and Custom benchmarks guides name the persistent Update fork action. T
 describes the current-fork preview and the Custom benchmarks guide locates the row menu action.
 Both guides explain how to retry a failed Prompts listing after an Edit-to-View downgrade.
 The Custom benchmarks Prompts row and the Repositories guide say a Prompts edit reaches the repository only
-through Open pull request, which opens a pull request and never writes the default branch. The row also
+through Open pull request, which opens a pull request and never writes the default branch. While it is open the
+same button reads Push edits to GitHub and adds commits to it. The row also
 says the tab shows for every benchmark a repository keeps (2026-12-11; `test_docs_seed_content.py` checks both).
 The Admin settings guide's Dataset imports paragraph says a run keeps the result it finishes with and that
 cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then

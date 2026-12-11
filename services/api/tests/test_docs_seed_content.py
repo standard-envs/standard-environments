@@ -237,13 +237,17 @@ def test_prompts_guides_say_edits_reach_the_repository_by_pull_request():
     its tab shows for every benchmark a repository keeps, [prompts] or not."""
     row = _table("custom-benchmarks", "custom-benchmarks-tabs-table")["Prompts"]
     assert "Appears when a repository keeps the benchmark." in row
+    # The button reads Push edits to GitHub once a pull is open (prompts-workspace.tsx).
     assert "Open pull request" in row
+    assert "Push edits to GitHub" in row
+    assert "or adds them to the one still open" not in row
     assert "never writes your default branch" in row
     assert "commit them to the repository" not in row
     repos = _inline(
         _block("settings-repositories", "settings-repositories-p")["content"]
     )
     assert "Open pull request" in repos
+    assert "Push edits to GitHub" in repos
     assert "save an edit in" not in repos
 
 
