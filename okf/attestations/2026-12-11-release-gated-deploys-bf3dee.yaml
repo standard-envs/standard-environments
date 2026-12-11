@@ -227,3 +227,17 @@
   status: pass
   method: "PR 3861 push gate: re-read ADR-0028 decision 4 and main-vm.md's release paragraph against migrate-database.yml's pending steps after moving the preflight behind the hosted checkout"
   details: "The preflight runs after pending's hosted checkout of the workflow's main commit (for scripts/retry_network.sh) and before any self-hosted checkout; Release sets no timeout (Code rule 12: no recorded incident)."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:59:03.437664Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 infra-only threads: re-read ADR-0028 decision 4 and its consequence, and main-vm.md's release paragraph and built-commit query note, against migrate-database.yml's preflight and build-images.yml's pending decision"
+  details: "The preflight admits a skipped build job only when deploy_decide.py pending, from the last production release to the commit, prints deploy=false; a skip while images were needed is refused."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/release-gated-deploys"
+  at: "2026-12-11T05:59:03.437664Z"
+  kind: reread
+  status: pass
+  method: "PR 3861 infra-only threads: re-read ADR-0028 decision 4 and its consequence, and main-vm.md's release paragraph and built-commit query note, against migrate-database.yml's preflight and build-images.yml's pending decision"
+  details: "The preflight admits a skipped build job only when deploy_decide.py pending, from the last production release to the commit, prints deploy=false; a skip while images were needed is refused."

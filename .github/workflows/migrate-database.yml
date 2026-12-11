@@ -41,8 +41,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Owner's call (PR 3861): after only this hosted checkout of the workflow's main
-      # commit (for the retry helper), so an off-main or unbuilt release migrates nothing,
-      # and Deploy, which needs this run's success, never reaches beast.
+      # commit (the retry helper and deploy_decide.py, with full history), so an off-main
+      # or unbuilt release migrates nothing, and Deploy, which needs this run's success,
+      # never reaches beast.
       - name: Refuse a release of a commit off main or without a built image
         if: github.event_name == 'workflow_run'
         env:
@@ -57,15 +58,32 @@ jobs:
             ahead|identical) ;;
             *) echo "${SHA} is not on main (${status}); release a main commit" >&2; exit 1 ;;
           esac
-          # The runbook's query: a Build images run titled with SHA whose build job succeeded.
+          # The runbook's query: a successful Build images run titled with SHA, and its build job.
           ids="$(scripts/retry_network.sh gh run list -R "$repo" --workflow build-images.yml --branch main \
             --status success --limit 100 --json databaseId,displayTitle \
             --jq ".[] | select(.displayTitle == \"Build images ${SHA}\") | .databaseId")"
+          skipped=false
           for id in $ids; do
             built="$(scripts/retry_network.sh gh run view "$id" -R "$repo" --json jobs \
-              --jq 'any(.jobs[]; .name == "build" and .conclusion == "success")')"
-            [ "$built" = true ] && exit 0
+              --jq '[.jobs[] | select(.name == "build") | .conclusion][0] // ""')"
+            case "$built" in
+              success) exit 0 ;;
+              skipped) skipped=true ;;
+            esac
           done
+          # Build skips its build job when deploy_decide.py finds nothing the images carry
+          # changed since the last production release; the same decision over the same
+          # range admits that skip now, and refuses one made while images were needed.
+          if "$skipped"; then
+            since="$(infra/main-vm/last-release.sh sha)"
+            decision="$(python3 scripts/deploy_decide.py pending --since "$since" --head "$SHA")"
+            if [ "$decision" = deploy=false ]; then
+              echo "${SHA} needs no new images since ${since}; its skipped build stands"
+              exit 0
+            fi
+            echo "${SHA} skipped its build job but changes what the images carry since ${since:-the first release}; release a built commit" >&2
+            exit 1
+          fi
           echo "${SHA} has no Build images run whose build job succeeded; release a built commit" >&2
           exit 1
       - name: Decide whether main has a migration the last applied run has not seen

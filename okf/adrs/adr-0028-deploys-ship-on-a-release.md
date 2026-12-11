@@ -71,8 +71,12 @@ chooses a batch.
    `require-migration-head.sh`). Right after naming the commit and checking out the
    workflow's own `main` commit on a hosted runner, before any self-hosted checkout,
    `pending` requires that `main` equals or descends from the commit (the compare API
-   reads `ahead` or `identical`) and that a Build images run titled with it has a
-   `build` job that succeeded (the runbook's query). It runs for every release,
+   reads `ahead` or `identical`) and that a successful Build images run titled with it
+   has a `build` job that succeeded (the runbook's query), or one that skipped while
+   `deploy_decide.py pending`, the decision Build makes, finds nothing the images carry
+   changed from the last production release to the commit (an infra-only release, which
+   Deploy's `terraform` and `gateway` jobs then ship). A `build` job skipped while images
+   were needed, as a superseded run's is, is refused. It runs for every release,
    migration or not; a refusal fails Migrate, so Deploy never runs and nothing reaches
    beast, the database or the infrastructure. Without it a tag can name any commit,
    since Migrate's ref no longer says so, and a release could migrate ahead of its code
@@ -114,7 +118,9 @@ chooses a batch.
 - Only a commit whose tree has `release.yml` can be released, so the first release names
   a commit at or after the one that added it.
 - A release of an unbuilt or off-main commit is refused at Migrate's preflight and
-  changes nothing; cut a release of a built `main` commit instead. The preflight reads
+  changes nothing; cut a release of a built `main` commit instead. An infra-only
+  release needs no build: its skipped `build` job passes when nothing the images carry
+  changed since the last production release. The preflight reads
   the newest 100 successful Build images runs, so a commit older than that is refused
   too and needs a newer one.
 - A release of a commit that lacks a migration already on `main` is refused before

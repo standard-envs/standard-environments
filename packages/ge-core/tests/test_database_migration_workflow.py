@@ -486,9 +486,56 @@ case "$1 $2" in
   *) exit 2 ;;
 esac
 """
+#: Stands in for `last-release.sh sha`: the last production release Deploy recorded.
+STUB_LAST_RELEASE = """#!/usr/bin/env bash
+[ "$1" = sha ] || exit 2
+echo "$SINCE"
+"""
+BUILD_JOB = '[.jobs[] | select(.name == "build") | .conclusion][0] // ""'
 
 
-def _preflight(tmp_path: Path, **answers: str) -> subprocess.CompletedProcess:
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+def _commit(repo: Path, path: str) -> str:
+    """Commit a change to `path` and return the new commit's SHA."""
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"{path}\n")
+    _git(repo, "add", path)
+    _git(repo, "commit", "-q", "-m", path)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def release_repo(tmp_path: Path) -> dict[str, str]:
+    """A checkout like the preflight's: the real deploy_decide.py and retry helper, a
+    stubbed last-release.sh, and main as a release, then an infra-only commit, then an
+    app commit on top of it."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "t@example.com")
+    _git(repo, "config", "user.name", "t")
+    for name in ("deploy_decide.py", "retry_network.sh"):
+        (repo / "scripts").mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
+    last = repo / "infra" / "main-vm" / "last-release.sh"
+    last.parent.mkdir(parents=True)
+    last.write_text(STUB_LAST_RELEASE)
+    last.chmod(0o755)
+    released = _commit(repo, "README.md")
+    infra = _commit(repo, "infra/control-plane/dev/main.tf")
+    app = _commit(repo, "services/api/src/ge_api/main.py")
+    return {"cwd": str(repo), "released": released, "infra": infra, "app": app}
+
+
+def _preflight(
+    tmp_path: Path, cwd: Path = ROOT, **answers: str
+) -> subprocess.CompletedProcess:
     """Run the release preflight as Actions would, `gh` answering from `answers`."""
     (step,) = [
         s for s in workflow()["jobs"]["pending"]["steps"] if s.get("name") == PREFLIGHT
@@ -506,11 +553,12 @@ def _preflight(tmp_path: Path, **answers: str) -> subprocess.CompletedProcess:
         "SHA": "a" * 40,
         "COMPARE": "ahead",
         "RUN_IDS": "",
+        "SINCE": "",
         **answers,
     }
     return subprocess.run(
         ["bash", "-c", step["run"]],
-        cwd=ROOT,
+        cwd=cwd,
         env=env,
         capture_output=True,
         text=True,
@@ -519,8 +567,9 @@ def _preflight(tmp_path: Path, **answers: str) -> subprocess.CompletedProcess:
 
 def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
     """PR 3861: the preflight follows naming the commit and the hosted checkout of the
-    workflow's own commit that carries the retry helper, and precedes every other step,
-    so a refusal stops Migrate (and Deploy after it) before beast or the database."""
+    workflow's own commit, with full history, that carries the retry helper and
+    deploy_decide.py, and precedes every other step, so a refusal stops Migrate (and
+    Deploy after it) before beast or the database."""
     steps = workflow()["jobs"]["pending"]["steps"]
     names = [s.get("name", s.get("uses", "")) for s in steps]
     preflight = names.index(PREFLIGHT)
@@ -529,6 +578,7 @@ def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
     assert preflight == 2
     assert steps[1]["uses"].startswith("actions/checkout@")
     assert "ref" not in steps[1].get("with", {})
+    assert steps[1]["with"]["fetch-depth"] == "0"
     assert steps[preflight]["if"] == "github.event_name == 'workflow_run'"
     assert workflow()["jobs"]["pending"]["runs-on"] == "ubuntu-latest"
 
@@ -536,17 +586,20 @@ def test_the_release_preflight_runs_first_and_only_for_releases() -> None:
 @pytest.mark.parametrize(
     ("answers", "refusal"),
     [
-        ({"COMPARE": "diverged", "RUN_IDS": "7", "BUILT_7": "true"}, "is not on main"),
-        ({"COMPARE": "behind", "RUN_IDS": "7", "BUILT_7": "true"}, "is not on main"),
+        ({"COMPARE": "diverged", "RUN_IDS": "7", "BUILT_7": "success"}, "not on main"),
+        ({"COMPARE": "behind", "RUN_IDS": "7", "BUILT_7": "success"}, "not on main"),
         ({"RUN_IDS": ""}, "has no Build images run whose build job succeeded"),
-        ({"RUN_IDS": "7 8", "BUILT_7": "false", "BUILT_8": "false"}, "build job"),
+        (
+            {"RUN_IDS": "7 8", "BUILT_7": "failure", "BUILT_8": ""},
+            "build job succeeded",
+        ),
     ],
 )
 def test_the_release_preflight_refuses_an_off_main_or_unbuilt_commit(
     tmp_path: Path, answers: dict[str, str], refusal: str
 ) -> None:
-    """PR 3861: an off-main tag or a commit whose build job never succeeded (skipped,
-    superseded or failed) is refused whether or not it carries a migration."""
+    """PR 3861: an off-main tag, or a commit with no successful Build images run or
+    whose build job failed, is refused whether or not it carries a migration."""
     done = _preflight(tmp_path, **answers)
 
     assert done.returncode == 1
@@ -560,7 +613,7 @@ def test_the_release_preflight_admits_a_built_main_commit(
     """A commit on main (its tip or behind it) with a successful build job passes; the
     compare runs SHA...main and the Build lookup matches the runbook's query."""
     done = _preflight(
-        tmp_path, COMPARE=compare, RUN_IDS="7 8", BUILT_7="false", BUILT_8="true"
+        tmp_path, COMPARE=compare, RUN_IDS="7 8", BUILT_7="failure", BUILT_8="success"
     )
 
     assert done.returncode == 0, done.stderr
@@ -570,8 +623,80 @@ def test_the_release_preflight_admits_a_built_main_commit(
     )
     assert "--workflow build-images.yml --branch main --status success" in log[1]
     assert log[2:] == [
-        "run view 7 -R davidbzyk/general-environments --json jobs --jq "
-        'any(.jobs[]; .name == "build" and .conclusion == "success")',
-        "run view 8 -R davidbzyk/general-environments --json jobs --jq "
-        'any(.jobs[]; .name == "build" and .conclusion == "success")',
+        f"run view 7 -R davidbzyk/general-environments --json jobs --jq {BUILD_JOB}",
+        f"run view 8 -R davidbzyk/general-environments --json jobs --jq {BUILD_JOB}",
     ]
+
+
+def test_the_release_preflight_admits_an_infra_only_release_whose_build_skipped(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """PR 3861: Build skips its build job when deploy_decide.py finds nothing the images
+    carry changed since the last release; for an infra-only range that skip stands, so
+    Deploy's terraform and gateway jobs can ship it."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        SHA=release_repo["infra"],
+        SINCE=release_repo["released"],
+        RUN_IDS="7",
+        BUILT_7="skipped",
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "needs no new images" in done.stdout
+    assert "nothing deployable changed" in done.stderr
+
+
+def test_the_release_preflight_refuses_a_skipped_build_while_images_were_needed(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """PR 3861: a build job skipped although the range changes what the images carry
+    (a superseded run, say) leaves no image for the commit, so it is refused."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        SHA=release_repo["app"],
+        SINCE=release_repo["released"],
+        RUN_IDS="7",
+        BUILT_7="skipped",
+    )
+
+    assert done.returncode == 1
+    assert "skipped its build job but changes what the images carry" in done.stderr
+    assert "services/api/src/ge_api/main.py" in done.stderr
+
+
+def test_the_release_preflight_refuses_a_skipped_build_with_no_release_on_record(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """With no production release on record deploy_decide.py ships everything, so a
+    skipped build job cannot stand for it."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        SHA=release_repo["infra"],
+        RUN_IDS="7",
+        BUILT_7="skipped",
+    )
+
+    assert done.returncode == 1
+    assert "since the first release" in done.stderr
+
+
+def test_the_release_preflight_takes_a_built_run_over_a_skipped_one(
+    tmp_path: Path, release_repo: dict[str, str]
+) -> None:
+    """A commit with a run whose build job succeeded passes without the range check."""
+    done = _preflight(
+        tmp_path,
+        cwd=Path(release_repo["cwd"]),
+        SHA=release_repo["app"],
+        SINCE=release_repo["released"],
+        RUN_IDS="7 8",
+        BUILT_7="skipped",
+        BUILT_8="success",
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "needs no new images" not in done.stdout

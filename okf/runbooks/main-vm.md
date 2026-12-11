@@ -678,10 +678,11 @@ uses two of the three `workflow_run` levels GitHub allows. Migrate follows Relea
 tag, and the migrator's GCP trust policy and the `database-migration-dev` environment admit
 only `main`. Migrate starts only from a Release run the `release` event fired, and its first
 check after naming the commit, on a hosted runner before any self-hosted checkout,
-refuses a commit that is not on `main` or has no Build images run whose `build` job
-succeeded (ADR-0028 decision 4). A refused release migrates nothing, and Deploy never
-runs. A release whose commits change neither the images nor a migration (docs,
-workflows) ends with Deploy finding nothing to release. The chain runs only for merges and releases by actor
+refuses a commit that is not on `main`, or that has no Build images run whose `build` job
+succeeded while the images it carries changed since the last production release
+(ADR-0028 decision 4). A refused release migrates nothing, and Deploy never runs. A
+release whose commits change neither the images nor a migration (docs, workflows) ends
+with Deploy finding nothing to release. The chain runs only for merges and releases by actor
 `130847618`, because the triggering actor carries through each `workflow_run`: a release
 published from another account is skipped at Migrate's `pending`.
 
@@ -703,6 +704,10 @@ gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes
 A release of a commit that was not built, or is not on `main`, is refused up front by
 Migrate's preflight, which runs the query above for the release commit (the newest 100
 successful Build runs), so it changes nothing; release the newest built commit instead.
+An infra-only batch (Terraform roots, `infra/litellm/`) needs no build: the preflight
+admits a commit whose `build` job skipped when `deploy_decide.py pending`, run from the
+last production release to it as Build runs it, finds nothing the images carry changed,
+and refuses a skip made while images were needed, such as a superseded run's.
 Behind it, Deploy's `terraform` and `gateway` jobs run after `build` and only when it
 succeeded or skipped (an infra-only release skips it), so a failed build still applies no
 infrastructure. Only a
