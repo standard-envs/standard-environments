@@ -10,9 +10,29 @@ import pytest
 from ge_api.services import jobs
 from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 
 TIERED_CLIS = ["antigravity-cli", "claude-code", "codex", "grok-build"]
 ROUTED = "openrouter/deepseek/deepseek-r3"
+
+
+@pytest.fixture(autouse=True)
+def loaded_harnesses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report the test harnesses as loaded and keep their real option definitions."""
+    definitions = []
+    for name in (*TIERED_CLIS, "goose", "gemini-cli", "opencode", "mini-swe-agent"):
+        provider = provider_row_for_harness(name)
+        definitions.append(
+            NativeAgentDefinition(
+                name,
+                provider.credential_provider if provider else None,
+                provider.credential_kinds if provider else (),
+                ModelCatalogState.RUNTIME_DEFAULT
+                if provider
+                else ModelCatalogState.UNKNOWN,
+            )
+        )
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: tuple(definitions))
 
 
 def _model(name: str, efforts: list[str]) -> SimpleNamespace:

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from harbor.agents import base as harbor_agent_base
 from harbor.agents.base import BaseAgent
 from harbor.agents.factory import AgentFactory
 from harbor.models.task.config import TaskOS
@@ -232,10 +233,13 @@ def test_a_step_that_fails_to_route_leaves_no_child_to_read_logs_from(
 
 
 def test_a_child_takes_the_routers_model_unless_it_names_its_own(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Harbor's `--model` reaches the router only, so a child that names no model
     gets that one and a child that names one keeps it."""
+    monkeypatch.setattr(
+        harbor_agent_base, "parse_model_name", lambda name, **options: (None, name)
+    )
     specs = children()
     specs["executor"]["model_name"] = "other/model"
     router = StepRouterAgent(

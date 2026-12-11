@@ -7,7 +7,8 @@ import math
 import os
 import sys
 from collections.abc import Sequence
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -46,11 +47,12 @@ def test_missing_token_breakdown_does_not_fabricate_zero() -> None:
 
 
 def test_pricing_catalog_failure_is_fail_closed(monkeypatch) -> None:
-    class BrokenCatalog:
-        def get(self, _model: str):
-            raise RuntimeError("pricing catalog unavailable")
-
-    monkeypatch.setattr(live_cost.litellm, "model_cost", BrokenCatalog())
+    """A failing lookup leaves the estimate unpriced."""
+    model_cost = Mock()
+    model_cost.get.side_effect = RuntimeError("pricing catalog unavailable")
+    monkeypatch.setattr(
+        live_cost, "litellm_module", lambda: SimpleNamespace(model_cost=model_cost)
+    )
 
     assert (
         live_cost.estimate_live_cost(
@@ -59,6 +61,7 @@ def test_pricing_catalog_failure_is_fail_closed(monkeypatch) -> None:
         )
         is None
     )
+    model_cost.get.assert_called_once_with("gpt-5-mini")
 
 
 def test_an_image_without_litellm_leaves_estimates_unpriced(

@@ -34,7 +34,9 @@ from ge_api.testing import (
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings, Settings
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import (
+    CredentialKind,
     CredentialProvider,
 )
 from ge_core.ports.gateway_route import (
@@ -109,14 +111,27 @@ DEEPSEEK_MODELS_BODY = (
 ).read_bytes()
 
 
-def test_a_harness_that_takes_a_providers_key_natively_keeps_its_native_route() -> None:
+def test_a_harness_that_takes_a_providers_key_natively_keeps_its_native_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """claude-code takes an Anthropic key itself, so the key never becomes an
     own-key gateway route there; goose has no native path and takes one."""
-    from ge_api.services.jobs import _own_key_row_for
+    from ge_api.services import jobs
+
+    definitions = (
+        NativeAgentDefinition(
+            "claude-code",
+            CredentialProvider.ANTHROPIC,
+            (CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION),
+            ModelCatalogState.RUNTIME_DEFAULT,
+        ),
+        NativeAgentDefinition("goose", None, (), ModelCatalogState.UNKNOWN),
+    )
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: definitions)
 
     model = "anthropic/claude-haiku-5-5"
-    assert _own_key_row_for(ModelTarget("claude-code", model)) is None
-    row = _own_key_row_for(ModelTarget("goose", model))
+    assert jobs._own_key_row_for(ModelTarget("claude-code", model)) is None
+    row = jobs._own_key_row_for(ModelTarget("goose", model))
     assert row is not None and row.credential_provider is CredentialProvider.ANTHROPIC
 
 

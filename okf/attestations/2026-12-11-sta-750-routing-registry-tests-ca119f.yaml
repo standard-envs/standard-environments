@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-750"
+  at: "2026-12-11T03:04:27.837562Z"
+  kind: reread
+  status: pass
+  method: "Read the pinned harness options passage against test_run_setup_harness_options_table_follows_the_pinned_harnesses and Harbor import_environment.local_litellm_model_cost_map. Other passages were not re-read."
+  details: "Collection loads the pinned LiteLLM dependency before the test compares the Run setup table with installed option declarations."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/sta-750"
+  at: "2026-12-11T03:04:30.246638Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the setup runbook body for test_jobs_api, BYOK, native, provider and credential. No passage describes the routing test input. The runbook was not re-read against the change."
+  details: "The change supplies typed roster entries to the native versus BYOK routing test."
