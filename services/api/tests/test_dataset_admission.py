@@ -5081,6 +5081,24 @@ def test_full_validation_refuses_a_file_edited_after_its_own_check(
     )
 
 
+def _pin_tree_clocks(
+    monkeypatch: pytest.MonkeyPatch, *, sidecar_ts_ns: int, now_ns: int
+) -> None:
+    """Pin sidecar and validation clocks for deterministic racy-clean tests."""
+    original_index = admission_module._index_task_tree_manifests
+
+    def pinned_index(
+        context: admission_module._ValidationContext, wanted: frozenset[str]
+    ) -> admission_module._TaskTreeManifestIndex:
+        """Return the real sidecar index with its timestamp pinned."""
+        index = original_index(context, wanted)
+        index.sidecar_ts_ns = sidecar_ts_ns
+        return index
+
+    monkeypatch.setattr(admission_module, "_index_task_tree_manifests", pinned_index)
+    monkeypatch.setattr(fs_clock, "fs_clock_now_ns", lambda: now_ns)
+
+
 def _settle_tree_clocks(
     monkeypatch: pytest.MonkeyPatch, entries: list[dict[str, object]]
 ) -> None:
@@ -5088,20 +5106,11 @@ def _settle_tree_clocks(
     latest_ns = max(
         max(int(str(e["mtime_ns"])), int(str(e["ctime_ns"]))) for e in entries
     )
-    settled_sidecar_ns = latest_ns + 60 * 10**9
-    settled_now_ns = settled_sidecar_ns + 60 * 10**9
-    original_index = admission_module._index_task_tree_manifests
-
-    def settled_index(
-        context: admission_module._ValidationContext, wanted: frozenset[str]
-    ) -> admission_module._TaskTreeManifestIndex:
-        """Return the real sidecar index with its timestamp moved past the tree."""
-        index = original_index(context, wanted)
-        index.sidecar_ts_ns = settled_sidecar_ns
-        return index
-
-    monkeypatch.setattr(admission_module, "_index_task_tree_manifests", settled_index)
-    monkeypatch.setattr(fs_clock, "fs_clock_now_ns", lambda: settled_now_ns)
+    _pin_tree_clocks(
+        monkeypatch,
+        sidecar_ts_ns=latest_ns + 60 * 10**9,
+        now_ns=latest_ns + 120 * 10**9,
+    )
 
 
 def _catalog_with_many_task_files(
@@ -5131,7 +5140,7 @@ def _catalog_with_many_task_files(
 
 
 def test_full_validation_hashes_a_same_tick_rewrite_with_matching_stat_fields(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unsampled same-tick rewrite with matching stat fields must be refused."""
     definition, task_root, entries, receipt = _catalog_with_many_task_files(tmp_path)
@@ -5182,6 +5191,10 @@ def test_full_validation_hashes_a_same_tick_rewrite_with_matching_stat_fields(
         target_entry["size"],
         target_entry["mtime_ns"],
         target_entry["ctime_ns"],
+    )
+    target_ts_ns = max(rewritten_stat.st_mtime_ns, rewritten_stat.st_ctime_ns)
+    _pin_tree_clocks(
+        monkeypatch, sidecar_ts_ns=target_ts_ns, now_ns=target_ts_ns + 60 * 10**9
     )
     report = validate_dataset_admission(
         tmp_path,
@@ -5367,6 +5380,10 @@ def test_calibration_mode_blocks_same_tick_rewrite_preventing_promotion(
         ),
     )
 
+    target_ts_ns = max(rewritten_stat.st_mtime_ns, rewritten_stat.st_ctime_ns)
+    _pin_tree_clocks(
+        monkeypatch, sidecar_ts_ns=target_ts_ns, now_ns=target_ts_ns + 60 * 10**9
+    )
     report = validate_dataset_admission(
         tmp_path,
         definition,
