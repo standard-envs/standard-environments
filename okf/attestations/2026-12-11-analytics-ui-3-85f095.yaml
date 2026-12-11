@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/analytics-ui-3"
+  at: "2026-12-11T12:17:56.293868Z"
+  kind: reread
+  status: pass
+  method: "Read changed card, chip, tooltip and registry/aggregation contract against note passages on stored dimensions and cards; unrelated sections not reread."
+  details: "Native precision/recall/F1 card uses stored dimensions only and retains coverage eligibility, zero and ties."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/analytics-ui-3"
+  at: "2026-12-11T12:17:57.452936Z"
+  kind: reread
+  status: pass
+  method: "Read seed-guide update and Analyze heading passages against the changed analyze.json outcome section; other guide authoring paths not reread."
+  details: "Outcome guide adds native reward-metric selector and coverage help; seed structure, anchors and import rules unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/analytics-ui-3"
+  at: "2026-12-11T12:17:58.615114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Analyze references and related analyze-board dependency; no campaign source or behavior changed. Campaign note not reread."
+  details: "Analyze board display-only card."

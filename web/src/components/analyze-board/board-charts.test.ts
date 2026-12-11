@@ -9,6 +9,7 @@ import { overallScores, termScores } from "./board-sector-charts";
 import { contrast, PALETTE } from "./board-theme";
 import { rowFit, type Option, type View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
+import { rewardMetricBoard } from "./fixtures/reward-metric-board";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
 const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
@@ -84,6 +85,28 @@ it("ranks a median-aggregated metric by its stored value, with no interval", () 
 const wide = (n: number, chars: number[]) => rowFit(n, 1440, { ringed: false, chars });
 /** A built bar chart's bars, as run group and value, left to right. */
 const drawnBars = (built: { opt: Option }) => (built.opt.series as { type: string; data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]);
+
+it("ranks only present native precision, recall and F1 as upright bars with measured coverage", () => {
+  const card = CARDS.find((c) => c.id === "q-agent-metrics")!;
+  const v = patched(rewardMetricBoard());
+  const [a, b] = v.m.ids;
+  expect(card.list!(patched({}), null)).toEqual([]);
+  expect(card.list!(patched(rewardMetricBoard(["findings", "validator/recall"])), null)).toEqual([]);
+  expect(card.list!(v, null)).toEqual(["reward:precision", "reward:recall", "reward:f1"]);
+  /** Draw the card's selected dimension for the given scope. */
+  const draw = (metric: string, scope = "all") => card.upright!(v, { metric, scope, tau: "0.5" }, wide);
+  const recall = draw("reward:recall");
+  expect(recall.opt.yAxis).toMatchObject({ type: "value", min: 0, max: 1 });
+  expect(recall.opt.xAxis).toMatchObject({ type: "category" });
+  expect(drawnBars(recall)).toEqual([[b, 0.75], [a, 0]]);
+  expect(drawnBars(draw("reward:f1"))).toEqual([[a, 0.5], [b, 0.5]]);
+  const precision = draw("reward:precision", "lineup");
+  expect(drawnBars(precision)).toEqual([[b, 0.8]]);
+  expect(precision.missing).toEqual([a]);
+  expect(tooltipHtml(precision.opt)).toMatch(/recorded on 2 of 3 tasks/);
+  expect(tooltipHtml(precision.opt)).toMatch(/Trials[\s\S]*>2</);
+  expect(card.detail!(v, "reward:precision", "0.5")).toContain("1 of 2 run groups");
+});
 
 it("draws By task as one upright bar per lineup run group on the task picked, its stored mean there, best first", () => {
   const v = patched({ task_field: [] });

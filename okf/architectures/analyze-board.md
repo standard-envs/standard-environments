@@ -90,9 +90,11 @@ when the viewer is served there, and the assembled document over REST otherwise.
 browser calculates nothing and runs nothing in a container. SE Analyze (the agent
 report) is separate and unchanged.
 
-[ADR-0034](../adrs/adr-0034-analytics-label-sources.md) records the accepted, not
-yet implemented sources for agent precision/recall/F1, judge agreement with a
-reference judge and model-judged hallucination on analyzed attempts.
+[ADR-0034](../adrs/adr-0034-analytics-label-sources.md) records the accepted sources
+for agent precision/recall/F1, judge agreement with a reference judge and model-judged
+hallucination on analyzed attempts. The native
+agent reward-dimension card (ANALYTICS-UI-3) is implemented below; derived answer-key
+and judge metrics and hallucination indexing remain separate work.
 
 ## Model-group leaderboard refresh
 
@@ -2420,12 +2422,23 @@ holding one value, saturated tasks) open from a one-line count. Rank intervals s
 where run groups share a stored rank, whose chance of first counts the ties.
 Since 2026-11-30 (STA-110) one picker offers reward: since 2026-12-01 (STA-109) the What the
 benchmark is made of card's (`sec-mix`), which lists the sector measures (`analyze_sectors.KEYS`); the
-Each run group in each sector table (`sec-grid`) that offered them before is gone. No picker offers a
-grader's reward dimensions, and the board stores no `judge:` criterion or Rubric row. Failure signals offers the failure rate and the registry's
+Each run group in each sector table (`sec-grid`) that offered them before is gone.
+The Outcome and quality card Agent precision, recall and F1 (ANALYTICS-UI-3) offers the
+exact stored `reward:precision`, `reward:recall` and `reward:f1` keys in that order when a
+configuration row exists. It uses the existing reward-dimension eligibility rule above,
+without new projections or board parts, on Standard, model and custom boards. Each bar
+is the mean of the measured task means, ranked best first, with a zero-based linear axis
+for nonnegative values. Recorded zeros and ties remain; missing values are not inferred,
+and `findings` and derived answer-key metrics are not offered. The verifier defines its
+measure (recall can be weighted). The single-measure chip remains visible, All/Lineup
+chooses the groups, bar hover gives task and trial counts, and (i) gives group coverage.
+No other picker offers a grader's reward dimensions, and the board stores no `judge:`
+criterion or Rubric row. Failure signals offers the failure rate and the registry's
 Reliability rows, Time and speed's By task offers the registry's timed Efficiency rows, Behaviour's
-cards offer its Behaviour rows, and Per round and Retries per round offer the round usage. The page's code names no grader criterion or
-benchmark; the measures it names itself (reward, cost, time, pass@k and the like) are ones
-every run records. An every-effort preset groups run groups that agree on
+cards offer its Behaviour rows, and Per round and Retries per round offer the round usage.
+The page's code names no grader criterion or benchmark. Apart from the three native reward
+dimensions above, the measures it names itself (reward, cost, time, pass@k and the like)
+are ones every run records. An every-effort preset groups run groups that agree on
 model, provider, harness and harness version and differ in effort, and is offered only
 where a group holds two efforts; two presets with one short name are told apart by the
 harness, then the provider, the version and the full model name, by the same `distinguish`

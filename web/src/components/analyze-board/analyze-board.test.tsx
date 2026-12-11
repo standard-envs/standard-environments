@@ -14,6 +14,7 @@ import { AnalyzeBoard } from "./analyze-board";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
 import stored from "./fixtures/stored-board.json";
+import { rewardMetricBoard } from "./fixtures/reward-metric-board";
 
 // The document the API stored for two models over three tasks (written by the API's board path).
 const BENCHMARK = "c01beb85-f6c3-41d8-969c-cd36a344ef8e";
@@ -451,6 +452,41 @@ it("draws a measure the registry adds to a group with no board list to edit", as
   const ranked = within(behaviour).getByRole("heading", { name: /^Ranked/ }).closest("article")!;
   const about = within(ranked).getByRole("button", { name: "About Brand new count" });
   expect(document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent).toContain("A measure only the registry names.");
+});
+
+it("shows native agent measures by selected metric, not a missing or derived quantity", async () => {
+  serve({ board: rewardMetricBoard() });
+  mount([row(A)]);
+  const chart = await screen.findByRole("img", { name: "Agent precision, recall and F1" });
+  const card = within(chart.closest("article")!);
+  expect(card.queryByRole("button", { name: "findings" })).toBeNull();
+  expect(card.queryByRole("button", { name: "validator/recall" })).toBeNull();
+  fireEvent.click(card.getByRole("button", { name: "All" }));
+  expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.8");
+  fireEvent.click(card.getByRole("button", { name: "recall" }));
+  expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.75,0");
+  fireEvent.click(card.getByRole("button", { name: "Lineup" }));
+  expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0");
+  fireEvent.click(card.getByRole("button", { name: "All" }));
+  fireEvent.click(card.getByRole("button", { name: "f1" }));
+  expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.5,0.5");
+});
+
+it("names the sole stored agent metric on its chip", async () => {
+  serve({ board: rewardMetricBoard(["recall", "findings"]) });
+  mount([]);
+  const chart = await screen.findByRole("img", { name: "Agent precision, recall and F1" });
+  const card = within(chart.closest("article")!);
+  expect(card.getByRole("button", { name: "recall" })).toHaveAttribute("aria-pressed", "true");
+  expect(card.queryByRole("button", { name: "precision" })).toBeNull();
+  expect(card.queryByRole("button", { name: "f1" })).toBeNull();
+});
+
+it("omits the agent metrics card when the board has no qualifying native measure", async () => {
+  serve({ board: rewardMetricBoard(["findings", "validator/recall"]) });
+  mount([]);
+  await screen.findByRole("heading", { name: "Outcome and quality" });
+  expect(screen.queryByRole("heading", { name: "Agent precision, recall and F1" })).toBeNull();
 });
 
 it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
