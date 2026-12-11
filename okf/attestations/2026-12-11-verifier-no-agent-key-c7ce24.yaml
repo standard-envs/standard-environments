@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched note bodies for credential_channel, verifier_env, gateway_runtime, scrub_materials, task_secrets, and platform_env (0 matches in both); bodies were not otherwise re-read."
   details: "Named by dependency on local_runner.py; no credential-channel or verifier_env claim."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/verifier-no-agent-key"
+  at: "2026-12-11T04:08:50.674316Z"
+  kind: reread
+  status: pass
+  method: "Read the JUDGE_FILL_NAMES bullet in run-submission.md (L710-722) against task_env.py (JUDGE_FILL_NAMES, SERVICE_CHANNEL_NAMES); other sections were not re-read."
+  details: "Include gateway-protocol base-URL env names in JUDGE_FILL_NAMES so unused base-URL declarations blank cleanly without a gateway judge."
