@@ -464,13 +464,19 @@ async def get_task(
     status_code=status.HTTP_200_OK,
     responses={
         200: {
+            "description": (
+                "A storage or integrity failure after headers interrupts the body. "
+                "Complete the download and verify the gzip trailer before using it."
+            ),
             "content": {
                 ARCHIVE_MEDIA_TYPE: {"schema": {"type": "string", "format": "binary"}}
-            }
+            },
         },
         404: {"description": "No visible task at this ID"},
-        409: {"description": "Task archive unavailable"},
-        503: {"description": "Task storage temporarily unreachable"},
+        409: {
+            "description": "Indexed task archive missing or invalid before streaming"
+        },
+        503: {"description": "Task storage temporarily unreachable before streaming"},
     },
     summary="Download an immutable task archive",
 )

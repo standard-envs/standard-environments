@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import io
+import json
 import random
 import tarfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
@@ -325,3 +327,14 @@ def test_blob_stream_rejects_chunks_larger_than_recorded_size():
         next(_blob_chunks(storage, digest, size=len(data) - 1))
 
     assert reader.closed
+
+
+def test_openapi_describes_archive_errors_at_each_stage():
+    """The generated schema tells download clients how to detect an incomplete body."""
+    openapi = Path(__file__).resolve().parents[1] / "openapi.json"
+    responses = json.loads(openapi.read_text())["paths"]["/tasks/{task_id}/archive"][
+        "get"
+    ]["responses"]
+    assert "gzip trailer" in responses["200"]["description"]
+    for status_code in ("409", "503"):
+        assert "before streaming" in responses[status_code]["description"]

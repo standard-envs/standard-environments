@@ -114,4 +114,6 @@ async def task_archive_chunks(storage: ObjectStorage, digest: str) -> Generator[
         entries = await run_in_threadpool(_archive_entries, raw)
     except (FileNotFoundError, LayerManifestError, CorruptObject, TooLarge) as exc:
         raise TaskTreeUnavailable("task archive is unavailable") from exc
+    # PR 3851 review covered the per-request gzip cost. ADR-0028 specifies on-demand
+    # streaming here, and Code rule 12 requires a dated incident for an admission cap.
     return tar_gz(_layer_members(storage, entries))

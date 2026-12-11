@@ -29,9 +29,9 @@ implements:
 addresses the same version throughout its lifetime, including superseded versions. The API
 requires an authenticated caller. It applies the existing task visibility predicate for owned,
 listed, benchmark, organization, and shared rows, including returned forks and administrator
-access. Absent and invisible IDs both return 404 before any storage access. An indexed task
-without an available archive returns 409. A transient error that prevents opening the archive
-returns the API's retryable storage 503.
+access. Absent and invisible IDs both return 404 before any storage access. Before streaming,
+the route returns 409 for an indexed task with a missing or invalid archive and 503 if storage
+is temporarily unreachable.
 
 After copying the archive digest the route releases its database connection and checks the
 CAS object type. A legacy gzip tar uses the object's stored size and verified reader to return
@@ -44,6 +44,6 @@ The trial service still owns the scrubber, omission notes, and size policy.
 
 The response uses `application/gzip`, `Content-Disposition: attachment` with a
 `task-<uuid>.tar.gz` filename, and `Cache-Control: private, no-store`. Between requests
-CAS holds the manifest or legacy tar and the addressed blobs. If storage fails after headers,
-the body terminates early and the active reader closes. A client must complete the download
-and verify the gzip trailer before publishing an extracted checkout.
+CAS holds the manifest or legacy tar and the addressed blobs. A storage or integrity failure
+after HTTP 200 headers terminates the body early and closes the active reader. Both OpenAPI
+and the Task format guide tell clients to complete the download and verify the gzip trailer.

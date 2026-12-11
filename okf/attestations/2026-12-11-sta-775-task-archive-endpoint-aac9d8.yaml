@@ -68,3 +68,17 @@
   status: unknown
   method: "Dependency-only: Searched for run folder, trial_artifacts, tar.gz, archive stream and packed member and compared the hits to the changed dataset pipeline paragraph. The orchestration note body was outside this scope."
   details: "The dependency adds the shared tar framing to its run download paragraph. No orchestration contract changes."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/agent4"
+  at: "2026-12-11T04:31:21.691104Z"
+  kind: reread
+  status: pass
+  method: "Read the updated error descriptions in the task schema and guide against route setup and the verified blob generator. The stream begins before member reads and an incomplete transfer interrupts the body."
+  details: "PR 3851 review round one distinguishes pre-stream 409 and 503 from interrupted 200 downloads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-12-11T04:31:21.691104Z"
+  kind: reread
+  status: pass
+  method: "Read the updated error descriptions in the task schema and guide against route setup and the verified blob generator. The stream begins before member reads and an incomplete transfer interrupts the body."
+  details: "PR 3851 review round one distinguishes pre-stream 409 and 503 from interrupted 200 downloads."

@@ -60633,13 +60633,13 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "A storage or integrity failure after headers interrupts the body. Complete the download and verify the gzip trailer before using it."
           },
           "404": {
             "description": "No visible task at this ID"
           },
           "409": {
-            "description": "Task archive unavailable"
+            "description": "Indexed task archive missing or invalid before streaming"
           },
           "422": {
             "content": {
@@ -60652,7 +60652,7 @@
             "description": "Validation Error"
           },
           "503": {
-            "description": "Task storage temporarily unreachable"
+            "description": "Task storage temporarily unreachable before streaming"
           }
         },
         "summary": "Download an immutable task archive",
