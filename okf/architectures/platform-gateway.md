@@ -1761,8 +1761,9 @@ while pending, a completion status and request errors.
 request and returns the committed row's `generation`. `GET` reads the caller's latest status;
 `generation` is null before any request. The owner's Zero query `gatewayCallDeletions.own` publishes
 only `user_id`, `pending` and `generation`. The page keeps the greatest generation across POST,
-GET and replica answers, including a settlement that arrives before POST returns. If Zero cannot
-answer, the owner-only `gateway_call_deletion:<user_id>` live subject wakes the REST read on the
+GET and replica answers, including a settlement that arrives before POST returns. While
+REST fallback is active (including the post-revocation check in ADR-0032), the owner-only
+`gateway_call_deletion:<user_id>` live subject wakes the REST read on the
 same transaction that changes the row. No polling or change to the recording switch is needed.
 Account tombstones ask for every owned record to be removed. The worker checks each object's
 original owner metadata because owner path sanitization can collide, deletes with a generation

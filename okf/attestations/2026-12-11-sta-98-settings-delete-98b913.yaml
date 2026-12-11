@@ -124,10 +124,52 @@
   status: pass
   method: "Read Following app context against the new DOCS_TARGETS row, seed binding, deletion region and docs-context handlers. Other rendering contracts not reread."
   details: "Deletion target follows its bound guide and reveals the Settings region."
-- note: "okf/adrs/adr-0027-gateway-call-record-deletion-status.md"
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
   by: "codex/sta-98-settings-delete"
   at: "2026-12-11T08:48:50.337194Z"
   kind: reread
   status: pass
   method: "Read the complete ADR against settings GET/POST, upsert RETURNING, generation BEFORE UPDATE and worker settle/requeue, Zero owner query/publication, live trigger and generation reducer. Handler and hook tests run on a791300674; prior isolated browser/worker test used fake storage, no live GCS."
   details: "Same-generation ties are identical by the database trigger; status rendering has no changed precedence."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T09:22:26.848140Z"
+  kind: reread
+  status: pass
+  method: "Reread the deletion status and revocation passages against provider stamp, useZeroRevocationReset/Gate, fallback, owner query, generation reducer and POST guard. Red regression saw zero GETs; with provider stamp included it saw one fresh GET and released loading after REST success. No live browser or GCS for this review fix."
+  details: "Preserve post-revocation REST read across replica recovery; event-backed fallback and generation ordering remain."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T09:22:26.848140Z"
+  kind: reread
+  status: pass
+  method: "Reread the deletion status and revocation passages against provider stamp, useZeroRevocationReset/Gate, fallback, owner query, generation reducer and POST guard. Red regression saw zero GETs; with provider stamp included it saw one fresh GET and released loading after REST success. No live browser or GCS for this review fix."
+  details: "Preserve post-revocation REST read across replica recovery; event-backed fallback and generation ordering remain."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T09:22:26.848140Z"
+  kind: reread
+  status: pass
+  method: "Reread the deletion status and revocation passages against provider stamp, useZeroRevocationReset/Gate, fallback, owner query, generation reducer and POST guard. Red regression saw zero GETs; with provider stamp included it saw one fresh GET and released loading after REST success. No live browser or GCS for this review fix."
+  details: "Preserve post-revocation REST read across replica recovery; event-backed fallback and generation ordering remain."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T09:27:11.132473Z"
+  kind: reread
+  status: pass
+  method: "Reread the renamed ADR and changed deletion passages against the rebased hook, owner schema and query and migration chain. Kept main harness catalog table registration; inserted only deletion table and rechained to dc9fc99339b8. Existing isolated walk is prior base; new reruns pending."
+  details: "Renumber gateway deletion ADR due main harness ADR-0027; preserve revocation fallback and generation semantics across rebase."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T09:27:11.132473Z"
+  kind: reread
+  status: pass
+  method: "Reread the renamed ADR and changed deletion passages against the rebased hook, owner schema and query and migration chain. Kept main harness catalog table registration; inserted only deletion table and rechained to dc9fc99339b8. Existing isolated walk is prior base; new reruns pending."
+  details: "Renumber gateway deletion ADR due main harness ADR-0027; preserve revocation fallback and generation semantics across rebase."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-98-settings-delete"
+  at: "2026-12-11T09:27:11.132473Z"
+  kind: reread
+  status: pass
+  method: "Reread the renamed ADR and changed deletion passages against the rebased hook, owner schema and query and migration chain. Kept main harness catalog table registration; inserted only deletion table and rechained to dc9fc99339b8. Existing isolated walk is prior base; new reruns pending."
+  details: "Renumber gateway deletion ADR due main harness ADR-0027; preserve revocation fallback and generation semantics across rebase."

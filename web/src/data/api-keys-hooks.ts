@@ -188,6 +188,7 @@ export function useGatewayCallDeletion(userId: string) {
   const client = useQueryClient();
   const key = apiKeyKeys.deletion(userId);
   const zero = useZeroGatewayCallDeletion(userId);
+  const providerRevokedAt = useZeroReadRevokedAt();
   const revokedAt = isZeroRevoked(zero) ? zero.zeroReadRevokedAt : undefined;
   const resetting = useZeroRevocationReset(key, revokedAt);
   const replica = useMemo(/** Convert an authorized complete replica answer into the API status. */ (): GatewayCallDeletionStatus | undefined => {
@@ -198,7 +199,8 @@ export function useGatewayCallDeletion(userId: string) {
     return { requested: true, pending: row.pending, generation: row.generation };
   }, [zero, userId]);
   const refused = isQueryAccessRefused(client.getQueryCache().find({ queryKey: key, exact: true }));
-  const fallback = !!userId && (refused || (replica === undefined && zero !== ZERO_PENDING));
+  // The provider keeps its revocation boundary after the replica reconnects.
+  const fallback = !!userId && (refused || providerRevokedAt !== undefined || (replica === undefined && zero !== ZERO_PENDING));
   useLiveSubjects([fallback && liveSubject.gatewayCallDeletion(userId)], key);
   const rest = useQuery({
     queryKey: key,

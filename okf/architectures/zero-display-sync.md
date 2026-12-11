@@ -146,7 +146,10 @@ write clears its override. `gatewayCallDeletions.own` (STA-98) reads the caller'
 `generation` are published; a complete empty list means the owner has no request. The page
 keeps the greatest committed generation across REST and replica answers, so a delayed POST
 cannot replace a worker's newer settlement. The event-backed REST fallback subscribes to
-`gateway_call_deletion:<user_id>` only when it needs REST. An open Keys list removes each key at its `expires_at` with
+`gateway_call_deletion:<user_id>` when Zero cannot answer or its provider revocation stamp
+remains set. That stamp keeps REST enabled across replica recovery, so a fresh read can
+release the shared revocation gate without exposing cached status during the reset. An open
+Keys list removes each key at its `expires_at` with
 one one-shot wait at the nearest future deadline, re-armed when the rows change
 (2026-12-02, STA-214). Since 2026-12-02 (STA-218) Organizations reads the same
 way: `organizations.named` and `organizations.github` return the viewer's orgs with their named members and

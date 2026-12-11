@@ -156,3 +156,26 @@ it("masks the held status after revocation and does not restore it from a late P
   await waitFor(() => expect(hook.result.current.write.isSuccess).toBe(true));
   expect(hook.result.current.read.data).toBeUndefined();
 });
+
+it("confirms REST access when the replica recovers before the revocation reset completes", async () => {
+  let release!: (value: Response) => void;
+  const fetchMock = vi.fn(() => new Promise<Response>(resolve => { release = resolve; }));
+  vi.stubGlobal("fetch", fetchMock);
+  replica.rows = row(5, true);
+  const hook = renderHook(() => useDeletion(), { wrapper: wrapper() });
+  expect(hook.result.current.read.data).toEqual(status(5, true));
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  replica.revokedAt = Date.now();
+  replica.rows = row(6, false);
+  hook.rerender();
+  expect(hook.result.current.read.data).toBeUndefined();
+  expect(hook.result.current.read.isLoading).toBe(true);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+  expect(hook.result.current.read.data).toBeUndefined();
+
+  await act(async () => release(Response.json(status(6))));
+  await waitFor(() => expect(hook.result.current.read.data).toEqual(status(6)));
+  expect(hook.result.current.read.isLoading).toBe(false);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

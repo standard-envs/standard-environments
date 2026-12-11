@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0027: Gateway Call Record Deletion Status"
+title: "ADR-0032: Gateway Call Record Deletion Status"
 description: "Settings follows the caller's durable deletion request in committed generation order."
 resource: "web/src/data/api-keys-hooks.ts"
 tags: [adr, gateway, settings, live-events]
@@ -20,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-98"
 ---
 
-# ADR-0027: Gateway Call Record Deletion Status
+# ADR-0032: Gateway Call Record Deletion Status
 
 ## Status
 
@@ -38,7 +38,9 @@ GET and POST expose the durable row's generation, null before the first request.
 uses the generation returned by its upsert. Settings selects the greatest generation from
 its authorized REST and Zero answers; an older pending or settled answer cannot replace it.
 Zero publishes only the owner ID, generation and pending flag. A commit-triggered self
-subject wakes the existing REST fallback for deployments and sessions without Zero.
+subject wakes the existing REST fallback when Zero cannot answer. After provider revocation,
+the shared gate requires a fresh REST read even if the replica recovers; the provider stamp
+keeps REST enabled for that session.
 
 ## Alternatives considered
 
