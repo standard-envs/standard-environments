@@ -463,6 +463,13 @@ def main() -> int:
         agent2 = client.create(
             image=args.image, cpu=1.0, memory_mb=512, network=agent_policy
         )
+        if args.backend == "ge-docker":
+            for sb in (agent1, agent2):
+                hub_volumes.extend(
+                    _hub_secret_volume_names(
+                        str(sb.session_state().data["container_id"])
+                    )
+                )
 
         # Start listener on agent-2 + positive control inside agent-2
         _start_http_in_sandbox(agent2, 9001, "AGENT2_LISTENER_OK")
@@ -749,7 +756,7 @@ def main() -> int:
             CheckResult(
                 "cleanup:zero_leaked_volumes",
                 "SKIPPED",
-                f"backend={args.backend} creates no ge-docker hub secret volume",
+                f"backend={args.backend} creates no ge-docker secret volume",
             )
         )
     elif not hub_volumes:
@@ -757,7 +764,7 @@ def main() -> int:
             CheckResult(
                 "cleanup:zero_leaked_volumes",
                 "FAIL",
-                "no hub secret volume recorded before teardown",
+                "no ge-docker secret volume recorded before teardown",
             )
         )
     else:

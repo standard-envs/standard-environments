@@ -439,7 +439,11 @@ def test_hub_and_restricted_agent_topology_and_teardown(
     )
     assert "privileged" not in agent._container.kwargs
     assert "cap_add" not in agent._container.kwargs
-    assert "volumes" not in agent._container.kwargs
+    assert agent._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
+    assert (
+        "/var/run/docker.sock:/var/run/docker.sock"
+        not in (agent._container.kwargs["volumes"])
+    )
     assert "devices" not in agent._container.kwargs
     assert "security_opt" not in agent._container.kwargs
     assert agent._container.kwargs["network_mode"] == f"container:{agent._owner.id}"
@@ -998,13 +1002,15 @@ def test_wait_sidecar_ready_eof_does_not_call_blocking_reload(
 def test_hub_secret_dir_gets_anonymous_volume_removed_on_destroy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Hub mounts `/run/multi-agent-harness` volume removed with `v=True`."""
+    """Every `ge-docker` box mounts `/run/multi-agent-harness` removed with `v=True`."""
     client, _fake_docker, types_mod, backend_mod = _make_client(monkeypatch)
     NetworkPolicy = types_mod.NetworkPolicy
     SandboxConfig = types_mod.SandboxConfig
 
     hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
     hub.expose_port(8080)
+    # Second hub created while first hub is still registered also gets the volume.
+    second_hub = client.create(SandboxConfig(network=NetworkPolicy("public")))
     agent = client.create(
         SandboxConfig(
             network=NetworkPolicy("allowlist", domains=(hub._hub_hostname,)),
@@ -1013,11 +1019,14 @@ def test_hub_secret_dir_gets_anonymous_volume_removed_on_destroy(
     )
 
     assert hub._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
-    assert "volumes" not in agent._container.kwargs
+    assert second_hub._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
+    assert agent._container.kwargs["volumes"] == ["/run/multi-agent-harness"]
 
     hub_ctr = hub._container
+    second_hub_ctr = second_hub._container
     agent_ctr = agent._container
     agent.destroy()
+    second_hub.destroy()
 
     # Transient remove failure keeps `_container` so a retry deletes container + volume.
     orig_remove = hub_ctr.remove
@@ -1041,6 +1050,8 @@ def test_hub_secret_dir_gets_anonymous_volume_removed_on_destroy(
     assert hub._container is None
     assert hub_ctr.removed is True
     assert hub_ctr.removed_volumes is True
+    assert second_hub_ctr.removed is True
+    assert second_hub_ctr.removed_volumes is True
     assert agent_ctr.removed_volumes is True
 
     # Already-gone (`NotFound`) clears `_container` cleanly on destroy.
@@ -1083,7 +1094,8 @@ def test_hub_secret_dir_gets_anonymous_volume_removed_on_destroy(
     unstarted = [
         c
         for c in _fake_docker.created_containers.values()
-        if c.name.startswith("ge-team-box-") and c is not hub_ctr and c is not agent_ctr
+        if c.name.startswith("ge-team-box-")
+        and c not in (hub_ctr, second_hub_ctr, agent_ctr)
     ]
     assert len(unstarted) >= 1
     assert unstarted[-1].removed is True

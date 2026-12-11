@@ -552,9 +552,8 @@ class GeDockerClient(DockerClient):
                 for key, value in config.backend_options.items():
                     if key in _ALLOWED_BACKEND_OPTIONS:
                         create_kwargs[key] = value
-            if hub_link is None:
-                # Separate mount excludes hub secrets from Harbor state/files.
-                create_kwargs["volumes"] = [_HUB_SECRET_DIR]
+            # Separate volume excludes /run/multi-agent-harness from Harbor state/files.
+            create_kwargs["volumes"] = [_HUB_SECRET_DIR]
 
             box_name = create_kwargs["name"]
             container = docker_client.containers.run(**create_kwargs)
