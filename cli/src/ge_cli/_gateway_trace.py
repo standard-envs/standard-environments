@@ -315,11 +315,14 @@ def _read(
         for name, data in iter_sse_events(response.iter_lines()):
             if name == "ready" and _names(data, subject):
                 ready = True
-                reset()
                 if window.watermark is None:
                     yield from _snapshot(login, client, filters, window)
+                    if window.watermark is None:
+                        window.watermark = datetime.now(UTC)
                 else:
                     yield from _wake(login, client, filters, window)
+                if window.watermark is not None:
+                    reset()
             elif ready and (
                 name == "resync" or (name == "message" and _names(data, subject))
             ):
@@ -342,7 +345,6 @@ def _wake(
 ) -> Iterator[dict]:
     """Records indexed since ten seconds behind the newest one already shown."""
     after = window.watermark - _OVERLAP if window.watermark else None
-    window.watermark = window.watermark or datetime.now(UTC)
     cursor = None
     while True:
         extra = {"order": "asc"}

@@ -245,6 +245,30 @@ def test_an_empty_ready_waits_for_the_subject(login, monkeypatch) -> None:  # no
     assert waits == [2.0]
 
 
+def test_an_empty_snapshot_anchors_the_watermark(login, monkeypatch) -> None:  # noqa: F811
+    """No rows still sets a watermark, so the next ready does not reread everything."""
+    later = _record("c2", "2026-12-11T00:01:30Z")
+    monkeypatch.setattr(_gateway_trace.time, "sleep", lambda _wait: None)
+    script = _Script(
+        [
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(),
+            _sse(f'event: ready\ndata: ["gateway_calls:{USER}"]\n\n'),
+            _page(later),
+            httpx.Response(401),
+        ]
+    )
+    mock_platform(monkeypatch, script)
+
+    found = _gateway_trace.follow(login, _gateway_trace.Filters())
+    lines = [next(found)]
+    with pytest.raises(_gateway_trace.TraceRefused):
+        next(found)
+
+    assert [line["call_id"] for line in lines] == ["c2"]
+    assert "created_after" in script.seen[3].url.params
+
+
 def test_stream_subscribes_before_snapshot(login, monkeypatch) -> None:  # noqa: F811
     """The live stream opens and reaches `ready` before the first records read."""
     order: list[str] = []
