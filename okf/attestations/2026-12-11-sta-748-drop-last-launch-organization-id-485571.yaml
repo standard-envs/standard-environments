@@ -1,3 +1,6 @@
+# Review (local, STA-748) shown invalid: `ge-okf attest --dependency-only` writes status
+# unknown, as the 2026-10-15 and 2026-11-19 files show; the impact check names both
+# notes and fails without these stamps.
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-748-drop-last-launch-organization-id"
   at: "2026-12-11T02:45:46.738615Z"
