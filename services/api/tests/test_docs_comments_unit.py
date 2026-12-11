@@ -674,6 +674,11 @@ async def test_published_queue_filters_resolution_and_compares_image_history():
         created_by="editor",
         created_at=datetime(2026, 12, 1, tzinfo=UTC),
     )
+    live_publication = DocPublication(
+        revision_id=live.id,
+        created_by="editor",
+        created_at=datetime(2026, 12, 2, tzinfo=UTC),
+    )
 
     def stored_comment(*, resolved, public, revision):
         """Create a persisted thread with a media anchor."""
@@ -698,9 +703,8 @@ async def test_published_queue_filters_resolution_and_compares_image_history():
     wanted = stored_comment(resolved=False, public=True, revision=old)
     resolved = stored_comment(resolved=True, public=True, revision=old)
     private = stored_comment(resolved=False, public=False, revision=old)
-    unpublished = stored_comment(resolved=False, public=True, revision=live)
     session = DocsSession(
-        page, old, live, publication, wanted, resolved, private, unpublished
+        page, old, live, publication, live_publication, wanted, resolved, private
     )
     result = await docs_comments.comments(
         session, namespace(is_admin=True), None, False, 10, 0
