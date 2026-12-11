@@ -40,3 +40,17 @@
   status: pass
   method: "Read the resolved status and Trusted Publishing section against the merged STA-789 ADR, workflow, and Hatchling lock. Compared the rebase conflict against main to preserve its trace and Harbor text. This attests the release decision and conflict resolution."
   details: "Reconciles the CLI publishing decision with STA-789 and the trace and Harbor material on main."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T13:59:06.193330Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery paragraph against the PyPA action skip-existing default, PyPI filename and yanking documentation, and the two workspace versions and exact core pin. Checked that uv.lock records both package versions. No index action was exercised."
+  details: "Documents recovery from a partial CLI upload with a new matching patch release."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T14:10:41.352863Z"
+  kind: reread
+  status: pass
+  method: "Read the release setup and install steps against GitHub tag ruleset documentation and the workflow. Exercised the documented local ancestry command with merged STA-789 and the unmerged PR head. No GitHub settings, release tags or index state changed."
+  details: "Documents the maintainer-only CLI release tag ruleset and verifies the run commit before TestPyPI installation."

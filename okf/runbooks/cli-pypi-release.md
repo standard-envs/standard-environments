@@ -37,10 +37,15 @@ build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
    make the repo public, or use GitHub Enterprise before registering the PyPI
    publishers or pushing the first CLI tag.
    [GitHub environment protection rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#required-reviewers)
-2. Create `testpypi` and `pypi`. Under **Deployment branches and tags**, select
+2. Before creating the publishing environments, use **Settings → Rules → Rulesets**
+   to create an active tag ruleset for `cli-v*`. Enable **Restrict creations**,
+   **Restrict updates** and **Restrict deletions**, and grant bypass only to
+   release maintainers.
+   [GitHub ruleset setup](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository#creating-a-branch-or-tag-ruleset)
+3. Create `testpypi` and `pypi`. Under **Deployment branches and tags**, select
    **Selected branches and tags**, then add a tag rule for `cli-v*` in each.
    Enable **Required reviewers** on `pypi` and select the release approver.
-3. On [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
+4. On [TestPyPI](https://test.pypi.org/manage/account/publishing/) and
    [PyPI](https://pypi.org/manage/account/publishing/), create a pending publisher
    for each of `ge-cli-core` and `ge-cli`. For each record, enter owner
    `davidbzyk`, repository `general-environments`, and workflow filename
@@ -62,11 +67,14 @@ build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
    git push origin refs/tags/cli-v0.1.0
    ```
 
-2. Open **Publish CLI distributions** in GitHub Actions for that tag. After
-   `publish-testpypi` succeeds, confirm both wheels and source distributions
-   are present on TestPyPI at the tagged version. Copy each wheel's download
-   URL from its release page. Install the two wheels directly so uv uses PyPI
-   for dependencies. Replace the placeholders with the copied URLs.
+2. Open **Publish CLI distributions** in GitHub Actions for that tag and copy
+   the run's commit SHA. Before installing either wheel, fetch `origin/main`
+   and use the copied SHA in `git merge-base --is-ancestor <run-commit-sha> origin/main`.
+   Continue when it exits 0. After `publish-testpypi` succeeds, confirm both
+   wheels and source distributions are present on TestPyPI at the tagged version.
+   Copy each wheel's download URL from its release page. Install the two wheels
+   directly so uv uses PyPI for dependencies. Replace the placeholders with the
+   copied URLs.
 
    ```bash
    uv tool run --isolated --default-index https://pypi.org/simple/ \
@@ -83,3 +91,10 @@ build dependencies from `images/batch-runner/build-backends/hatchling.txt`.
 
 Use the repository checkout instructions in the CLI guide until the first
 release is available on PyPI.
+
+## Recover a partial upload
+
+If an upload fails after TestPyPI or PyPI accepts files, publish both packages at a new patch version.
+Uploaded filenames stay reserved. The workflow keeps `skip-existing` off so collisions fail visibly.
+Bump both versions and the CLI's exact `ge-cli-core` pin, run `uv lock`, then merge to `main`.
+Push the new `cli-v<version>` tag and yank the incomplete release on the affected index if needed.
