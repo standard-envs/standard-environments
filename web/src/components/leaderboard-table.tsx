@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
 import { RowLink } from "@/components/ui/row-link";
 import { effortLabel } from "@/lib/effort-label";
 import { taskPageHref } from "@/lib/task-links";
@@ -13,15 +14,18 @@ import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { fetchModelGroupPage, type ModelGroupAudience, type ModelGroupLeaderboardRow } from "@/data/leaderboard-model-groups";
 import { LEADERBOARD_SORT_COLUMNS, nextLeaderboardSort } from "@/lib/leaderboard-sort";
 
-type Column = { id: string | null; label: string };
+const GROUP_COLUMN = { id: null, label: "Group" } as const;
+const DETAILS_COLUMN = { id: null, label: "Details" } as const;
+type ColumnLabel = (typeof LEADERBOARD_SORT_COLUMNS)[number]["label"] | typeof GROUP_COLUMN.label | typeof DETAILS_COLUMN.label | `pass@${string}`;
+type Column = { id: string | null; label: ColumnLabel };
 type LeaderboardTableRow = BenchmarkLeaderboardRow & Partial<Pick<ModelGroupLeaderboardRow, "model_group_id" | "model_group_name">>;
 
 /** Each column's heading and the sort id the API knows it by; Details has none. */
 function leaderboardColumns(ks: readonly string[]): Column[] {
   return [
     ...LEADERBOARD_SORT_COLUMNS,
-    ...ks.map(/** Label each pass-at-k column. */ (k) => ({ id: `pass@${k}`, label: `pass@${k}` })),
-    { id: null, label: "Details" },
+    ...ks.map(/** Label each pass-at-k column. */ (k) => ({ id: `pass@${k}`, label: `pass@${k}` as const })),
+    DETAILS_COLUMN,
   ];
 }
 
@@ -196,6 +200,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
   audience?: ModelGroupAudience; offset?: number;
   sort: readonly string[]; setSort: (next: readonly string[]) => void;
 }) {
+  const { hidden, toggle } = useLeaderboardColumns<ColumnLabel>();
   const displayedRanks = new Map<string, Set<number | null>>();
   for (const row of rows) {
     // Only ranked rows can tie: an unfinished row's mean so far holds no rank to tell apart.
@@ -208,39 +213,42 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
   const ks = [...new Set(rows.flatMap(/** Collect the pass-at-k columns present in these rows. */ (row) => Object.keys(row.pass_at_k)))]
     .sort(/** Order pass-at-k columns by increasing k. */ (a, b) => Number(a) - Number(b));
   const columns = leaderboardColumns(ks);
-  if (modelGroups) columns.splice(1, 0, { id: null, label: "Group" });
+  if (modelGroups) columns.splice(1, 0, GROUP_COLUMN);
 
   return (
-        <div className="space-y-2 overflow-x-auto">
+        <div className="space-y-2">
+          <LeaderboardColumns labels={columns.map((column) => column.label)} hidden={hidden} toggle={toggle} />
           <SortBar sort={sort} columns={columns} setSort={setSort} />
-          <table aria-label="Ranked configurations" className="w-full text-left font-mono text-xs">
-            <thead><tr>{columns.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
+          <div className="overflow-x-auto">
+          <table aria-label="Ranked configurations" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left font-mono text-xs">
+            <thead className="bg-[color:color-mix(in_oklab,var(--panel),gray_20%)]"><tr>{columns.filter((column) => !hidden.has(column.label)).map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}</tr></thead>
             <tbody>
               {rows.map(/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => { const usage = leaderboardRoundUsageCells(row, row.usage); return (
                 <tr key={row.model_group_id ?? row.configuration_id} className={`border-t border-border-soft align-top${row.unfinished ? " text-muted" : ""}`}>
-                  <td className="p-2">{row.rank ?? "—"}</td>
-                  {modelGroups && <td className="p-2">{row.model_group_name}</td>}
-                  <td className="p-2">{modelLabel(row.configuration)}</td>
-                  <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>
-                  <td className="p-2">{effortLabel(row.configuration)}</td>
-                  <td className="p-2" title={row.mean_score?.toFixed(12)}>
+                  {!hidden.has("Rank") && <td className="p-2">{row.rank ?? "—"}</td>}
+                  {modelGroups && !hidden.has("Group") && <td className="p-2">{row.model_group_name}</td>}
+                  {!hidden.has("Model") && <td className="p-2">{modelLabel(row.configuration)}</td>}
+                  {!hidden.has("Harness / version") && <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>}
+                  {!hidden.has("Reasoning") && <td className="p-2">{effortLabel(row.configuration)}</td>}
+                  {!hidden.has("Mean score") && <td className="p-2" title={row.mean_score?.toFixed(12)}>
                     {row.mean_score?.toFixed((displayedRanks.get(row.mean_score.toFixed(4))?.size ?? 0) > 1 ? 12 : 4)}
-                  </td>
-                  <td className="p-2">{row.completed_rounds}</td>
-                  <td className="p-2">{row.covered_tasks}/{row.task_count}</td>
-                  <td className="p-2" title={usage.title}>{usage.tokens}</td>
-                  <td className="p-2" title={usage.title}>{usage.duration}</td>
-                  <td className="p-2" title={usage.title}>{usage.cost}</td>
-                  {ks.map(/** Render the configuration pass-at-k estimate. */ (k) => (
+                  </td>}
+                  {!hidden.has("Rounds") && <td className="p-2">{row.completed_rounds}</td>}
+                  {!hidden.has("Tasks") && <td className="p-2">{row.covered_tasks}/{row.task_count}</td>}
+                  {!hidden.has("Tokens / round") && <td className="p-2" title={usage.title}>{usage.tokens}</td>}
+                  {!hidden.has("Completion time / round") && <td className="p-2" title={usage.title}>{usage.duration}</td>}
+                  {!hidden.has("Cost / round") && <td className="p-2" title={usage.title}>{usage.cost}</td>}
+                  {ks.filter((k) => !hidden.has(`pass@${k}`)).map(/** Render the configuration pass-at-k estimate. */ (k) => (
                     <td className="p-2" key={k}>
                       {row.pass_at_k[k] === undefined ? "—" : `${(100 * row.pass_at_k[k]).toFixed(2)}%`}
                     </td>
                   ))}
-                  <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} offset={offset} sort={sort} /></td>
+                  {!hidden.has("Details") && <td className="p-2"><Evidence row={row} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} offset={offset} sort={sort} /></td>}
                 </tr>
               ); })}
             </tbody>
           </table>
+          </div>
         </div>
   );
 }

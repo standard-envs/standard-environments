@@ -1,23 +1,25 @@
 "use client";
 
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
 import { effortLabel } from "@/lib/effort-label";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure } from "@/lib/benchmark-query";
 
-import { configurationModelLabel } from "@/lib/self-hosted";
+import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { AnalyzeButton } from "@/components/analyze-control";
-import { IncompleteRoundProgress, contributorsText, heldRound, progressActionKey } from "@/components/round-completion";
-import { type DatasetLeaderboardProgress } from "@/data/dataset-client";
+import { IncompleteRoundProgress, heldRound, progressActionKey } from "@/components/round-completion";
+import { type DatasetLeaderboardProgress, type RoundJudge } from "@/data/dataset-client";
 import { useDatasetLeaderboard } from "@/data/hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
@@ -46,9 +48,37 @@ interface ShownRound {
   readonly total: number;
 }
 
+const COLUMNS = ["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"] as const;
+
+/** Show full judge details without changing the table's row heights. */
+function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
+  const [position, setPosition] = useState<DOMRect | null>(null);
+  useEffect(() => {
+    if (!position) return;
+    /** Dismiss the overlay when its anchor moves. */
+    const dismiss = () => setPosition(null);
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("resize", dismiss);
+    return () => { window.removeEventListener("scroll", dismiss, true); window.removeEventListener("resize", dismiss); };
+  }, [position]);
+  const full = judgesText(judges);
+  return <>
+    <span className="inline-block" tabIndex={0} aria-label={full}
+      onFocus={(event) => setPosition(event.currentTarget.getBoundingClientRect())}
+      onMouseEnter={(event) => setPosition(event.currentTarget.getBoundingClientRect())}
+      onBlur={(event) => { if (!event.currentTarget.matches(":hover")) setPosition(null); }}
+      onMouseLeave={(event) => { if (document.activeElement !== event.currentTarget) setPosition(null); }}>
+      <span className="block max-w-44 truncate">{judges.map((judge) => displayModelName(judge.model)).join(", ") || "—"}</span>
+    </span>
+    {position && createPortal(<span role="tooltip" className="pointer-events-none fixed z-50 whitespace-normal break-words rounded border border-border bg-panel p-2 text-text shadow-lg"
+      style={{ maxWidth: Math.min(320, window.innerWidth), left: Math.max(0, Math.min(position.left, window.innerWidth - Math.min(320, window.innerWidth))), ...(position.bottom < window.innerHeight / 2 ? { top: position.bottom } : { bottom: window.innerHeight - position.top }) }}>{full}</span>, document.body)}
+  </>;
+}
+
 /** A Library benchmark's completed rounds and its incomplete-round card, which keeps a held round wherever a re-read puts it. */
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
+  const { hidden, toggle } = useLeaderboardColumns<(typeof COLUMNS)[number]>();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
   const [missingOffset, setMissingOffset] = useState(0);
@@ -142,11 +172,12 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               Showing the top {shown.toLocaleString()} of {page.total.toLocaleString()} completed rounds inline.
             </p>
           ) : null}
+          <LeaderboardColumns labels={COLUMNS} hidden={hidden} toggle={toggle} />
           <FourRowScroll label="Benchmark leaderboard rounds">
-          <table aria-label="Benchmark leaderboard" className="w-full text-left">
-            <thead className="sticky top-0 z-10 bg-panel text-faint">
+          <table aria-label="Benchmark leaderboard" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left">
+            <thead className="sticky top-0 z-10 bg-[color:color-mix(in_oklab,var(--panel),gray_20%)] text-muted">
               <tr>
-                {["Mean score", "Model", "Harness", "Reasoning", "Judge", "Options", "Round", "Contributors", "Attempts", "Evidence", "Cost", "Runtime", "Completed", "Analysis"].map((heading) => (
+                {COLUMNS.filter((heading) => !hidden.has(heading)).map((heading) => (
                   <th key={heading} className="px-2 py-1 font-normal">{heading}</th>
                 ))}
               </tr>
@@ -163,33 +194,33 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 const noAnalysis = canAnalyze && row.roundId ? null : "—";
                 return (
                   <tr key={row.roundId ?? `${row.configuration.digest}-${row.roundNumber}-${index}`} className="border-t border-border-soft" title={row.configuration.digest}>
-                    <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>
-                    <td className="px-2 py-2">
+                    {!hidden.has("Mean score") && <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>}
+                    {!hidden.has("Model") && <td className="px-2 py-2">
                       {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
                       {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
                       {frozenSuffix(row.configuration)}
-                    </td>
-                    <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
-                    <td className="px-2 py-2">{effortLabel(row.configuration)}</td>
-                    <td className="px-2 py-2">
-                      {judgesText(row.configuration.judges)}
-                    </td>
-                    <td className="px-2 py-2">{options}</td>
-                    <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>
-                    <td className="px-2 py-2">{contributorsText(row.contributors)}</td>
-                    <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>
-                    <td className="px-2 py-2">
+                    </td>}
+                    {!hidden.has("Harness") && <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>}
+                    {!hidden.has("Reasoning") && <td className="px-2 py-2">{effortLabel(row.configuration)}</td>}
+                    {!hidden.has("Judge") && <td className="px-2 py-2">
+                      <JudgeLabel judges={row.configuration.judges} />
+                    </td>}
+                    {!hidden.has("Options") && <td className="px-2 py-2">{options}</td>}
+                    {!hidden.has("Round") && <td className="px-2 py-2" title="Recomputed from currently eligible trials">#{row.roundNumber}</td>}
+                    {!hidden.has("Contributors") && <td className="px-2 py-2">{row.contributors.map((contributor) => contributor.name).join(", ") || "—"}</td>}
+                    {!hidden.has("Attempts") && <td className="px-2 py-2">{extraAttempts > 0 ? `${row.attemptCount} (${extraAttempts} extra attempts)` : row.attemptCount}</td>}
+                    {!hidden.has("Evidence") && <td className="px-2 py-2">
                       {row.importedTaskCount === 0 ? "attested" : `${row.importedTaskCount}/${row.taskCount} imported`}
                       {row.olderVersionTaskCount > 0 ? ` · ${row.olderVersionTaskCount}/${row.taskCount} on an older task version` : ""}
-                    </td>
-                    <td className="px-2 py-2" title={row.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
+                    </td>}
+                    {!hidden.has("Cost") && <td className="px-2 py-2" title={row.retainedMetrics?.pricing_basis ?? `${costCoverage} tasks reported cost`}>
                       {leaderboardRetainedCostLabel(row.costUsd, row.retainedMetrics)} · {costCoverage}
-                    </td>
-                    <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
+                    </td>}
+                    {!hidden.has("Runtime") && <td className="px-2 py-2" title={`${runtimeCoverage} tasks reported runtime`}>
                       {formatSeconds(row.runtimeSeconds)} · {runtimeCoverage}
-                    </td>
-                    <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>
-                    <td className="whitespace-nowrap px-2 py-2">
+                    </td>}
+                    {!hidden.has("Completed") && <td className="whitespace-nowrap px-2 py-2">{formatViewerDate(row.completedAt)}</td>}
+                    {!hidden.has("Analysis") && <td className="whitespace-nowrap px-2 py-2">
                       {row.latestAnalysisId ? (
                         <Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${row.latestAnalysisId}`}>
                           View analysis
@@ -199,7 +230,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {canAnalyze && row.roundId ? (
                         <AnalyzeButton target={{ kind: "round", roundId: row.roundId }} />
                       ) : null}
-                    </td>
+                    </td>}
                   </tr>
                 );
               })}

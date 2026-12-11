@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-335"
+  at: "2026-12-09T05:04:01.731457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for column visibility, Columns menu, judgesText, contributorsText and leaderboard-columns; no affected claims found. Remaining note bodies were not read."
+  details: "Leaderboard presentation and column controls only."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-335"
+  at: "2026-12-09T05:04:01.731457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for column visibility, Columns menu, judgesText, contributorsText and leaderboard-columns; no affected claims found. Remaining note bodies were not read."
+  details: "Leaderboard presentation and column controls only."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-335"
+  at: "2026-12-09T05:04:01.731457Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for column visibility, Columns menu, judgesText, contributorsText and leaderboard-columns; no affected claims found. Remaining note bodies were not read."
+  details: "Leaderboard presentation and column controls only."
+- note: "okf/adrs/adr-0026-leaderboard-column-visibility.md"
+  by: "codex/sta-335"
+  at: "2026-12-11T02:41:18.903175Z"
+  kind: reread
+  status: pass
+  method: "Read the entire ADR against leaderboard-columns.tsx, benchmark-leaderboard.tsx and leaderboard-table.tsx, and checked both table controls in a mocked worktree browser."
+  details: "ADR describes mounted column visibility, compact judge and contributor cells, and neutral leaderboard surfaces."
