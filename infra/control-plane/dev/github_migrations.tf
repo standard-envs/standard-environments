@@ -24,6 +24,10 @@ resource "google_iam_workload_identity_pool_provider" "github_migrations" {
     "assertion.repository_id == '${var.github_repository_id}'",
     "assertion.repository_owner_id == '${var.github_repository_owner_id}'",
     "assertion.event_name in ['workflow_dispatch', 'workflow_run', 'schedule']",
+    # A tick has no user who asked it to ship, and a schedule's actor is whoever last
+    # edited the cron line, so an actor clause would break it. The conditions below still
+    # pin the repository and owner, refs/heads/main, the migration environment and
+    # migrate-database.yml@main; only a run of main's file can present the token.
     "(assertion.actor_id == '${var.github_migration_approver_id}' || assertion.event_name == 'schedule')",
     "assertion.ref == 'refs/heads/main'",
     "assertion.sub == '${var.github_oidc_subject_prefix}:environment:${var.github_migration_environment}'",
