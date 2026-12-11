@@ -82,7 +82,12 @@ Its command table includes the MCP and trace commands; its options explain that
 list the run, grading and trust-judge options. Its Live gateway tracing section
 (STA-784) explains `se trace live`, `ls`, `sessions`, `recording` and `delete`:
 calls print after they are indexed, sessions group on `Session-Id`, `Thread-Id` or
-`X-Claude-Code-Session-Id`, and recording and deletion use the stored key.
+`X-Claude-Code-Session-Id`, and recording and deletion use the stored key. The same
+section (STA-785) adds `se trace env`, `exec` and `trial`: `env` and `exec` route a tool
+through a saved key with an optional model and reasoning level, `env` prints a
+placeholder instead of the key unless `--reveal-key` is given, `exec` sets the key in
+the child's environment only, and `trial` follows a hosted trial's steps and exits 1
+unless it completes. The command table lists all three.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or

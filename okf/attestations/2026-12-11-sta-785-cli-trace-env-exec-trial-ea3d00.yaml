@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-785-cli-trace-env-exec-trial"
+  at: "2026-12-11T06:17:50.053261Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0030 'Live gateway tracing' bullet and the docs-authoring CLI-guide paragraph that STA-785 edited against cli/src/ge_cli/_gateway_trace.py, main.py, cli/tests/test_gateway_trace_exec.py and cli.json; the rest of each note was not re-read."
+  details: "STA-785 adds se trace env, exec and trial; the notes now name them, the copied constants and their pinning tests."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-785-cli-trace-env-exec-trial"
+  at: "2026-12-11T06:17:50.053261Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0030 'Live gateway tracing' bullet and the docs-authoring CLI-guide paragraph that STA-785 edited against cli/src/ge_cli/_gateway_trace.py, main.py, cli/tests/test_gateway_trace_exec.py and cli.json; the rest of each note was not re-read."
+  details: "STA-785 adds se trace env, exec and trial; the notes now name them, the copied constants and their pinning tests."
