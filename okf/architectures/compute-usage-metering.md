@@ -454,7 +454,7 @@ the `organizations` table had when the month was last rewritten. The names are c
 viewer only the organizations they belong to.
 A separate
 owner-keyed row holds each markup and its effective date. Numbers are stored before markup is
-applied, so a read prices every month, closed ones included, at the markup in effect on the day
+applied, so a read prices every month, closed ones included, at the markup in effect on the Pacific bill day
 of the read. The Settings page reads them over
 Zero (`zero-display-sync.md`, Compute usage) and applies the markup in the browser with the same
 half-up rounding. A first global ask backfills the views;

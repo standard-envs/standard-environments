@@ -19,7 +19,7 @@ export interface UsageClock {
 const UsageClockContext = createContext<UsageClock | null>(null);
 
 // A REST-only page has no future markup rows: the bill-month boundary is the only known one,
-// and a UTC-midnight refetch would be a schedule, so a mid-month markup needs Zero's list.
+// and a daily refetch would be a schedule, so a mid-month markup needs Zero's list.
 
 /** One clock with one timer at the next bill-month or known markup boundary. */
 function useLocalUsageClock(markups: readonly StoredMarkup[] | undefined, enabled: boolean): UsageClock {

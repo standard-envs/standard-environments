@@ -6,7 +6,8 @@ import { afterEach, beforeAll, expect, it, type MockInstance, vi } from "vitest"
 import * as api from "./compute-usage-client";
 import { useCloudRunDays, useUsageAccuracy, useUsageMonth, useUsageMonths, useUsageUsers } from "./compute-usage-hooks";
 // Captured from a seeded `ge_test*` database after the worker stored its views: the rows Zero
-// sends, and the five REST answers either side of the bill day's month change and a markup's start.
+// sends, and REST answers either side of the bill month's change and a markup's start;
+// markup snapshot keys were shifted to Pacific midnight when the billing day changed.
 import fixture from "./__fixtures__/compute-usage-parity.json";
 
 vi.mock("@/lib/zero-reads", async () => {
@@ -22,6 +23,7 @@ vi.mock("@/lib/zero-reads", async () => {
 });
 
 type Books = { month: api.UsageMonth; users: api.UsageUser[]; accuracy: api.UsageAccuracy[]; days: api.CloudRunDay[] };
+
 const restMonths = new Map<string, api.UsageMonths>();
 const restBooks = new Map<string, Books>();
 
@@ -92,7 +94,7 @@ it.each(Object.keys(fixture.rest.months))("at %s the stored index reads as GET /
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("ends a month at the bill day's midnight and starts a markup at UTC midnight, with no read", () => {
+it("ends a month and starts a markup at Pacific midnight, with no read", () => {
   vi.useFakeTimers({ now: new Date("2026-12-01T07:59:59.000Z") });
   const fetch = vi.spyOn(globalThis, "fetch");
   const months = renderHook(() => useUsageMonths().data, { wrapper: wrapper() });
@@ -101,13 +103,13 @@ it("ends a month at the bill day's midnight and starts a markup at UTC midnight,
   expect(months.result.current).toEqual(restMonths.get("2026-12-01T08:00:00.000Z"));
   months.unmount();
 
-  vi.setSystemTime(new Date("2026-12-03T23:59:59.999Z"));
+  vi.setSystemTime(new Date("2026-12-04T07:59:59.999Z"));
   const books = renderBooks("2026-11");
   const index = renderHook(() => useUsageMonths().data, { wrapper: wrapper() });
   expect(books.result.current).toEqual(restBooks.get("2026-12-01T07:59:59.000Z 2026-11"));
-  expect(index.result.current).toEqual(restMonths.get("2026-12-03T23:59:59.999Z"));
+  expect(index.result.current).toEqual(restMonths.get("2026-12-04T07:59:59.999Z"));
   act(() => vi.advanceTimersByTime(1));
-  expect(books.result.current).toEqual(restBooks.get("2026-12-04T00:00:00.000Z 2026-11"));
-  expect(index.result.current).toEqual(restMonths.get("2026-12-04T00:00:00.000Z"));
+  expect(books.result.current).toEqual(restBooks.get("2026-12-04T08:00:00.000Z 2026-11"));
+  expect(index.result.current).toEqual(restMonths.get("2026-12-04T08:00:00.000Z"));
   expect(fetch).not.toHaveBeenCalled();
 });

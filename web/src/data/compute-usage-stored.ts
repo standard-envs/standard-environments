@@ -107,14 +107,9 @@ export function priceAtMarkup(cents: number, multiplier: string): number {
   return Number(away ? quotient + sign : quotient);
 }
 
-/** The UTC day of *now*, the day `current_markup` is asked about. */
-function utcDay(now: number): string {
-  return new Date(now).toISOString().slice(0, 10);
-}
-
-/** The markup in effect on *now*'s UTC day: the latest one starting by then. */
+/** The markup in effect on *now*'s bill day: the latest one starting by then. */
 export function currentMarkup(rows: readonly StoredMarkup[], now: number): StoredMarkup | null {
-  const today = utcDay(now);
+  const today = billDay(now);
   let found: StoredMarkup | null = null;
   for (const row of rows) {
     if (row.effectiveFrom <= today && (found === null || row.effectiveFrom > found.effectiveFrom)) found = row;
@@ -125,50 +120,50 @@ export function currentMarkup(rows: readonly StoredMarkup[], now: number): Store
 /** `ge_core.metering.usage.BILL_DAY`'s zone, held to it by `test_compute_usage_bill_day_web.py`. */
 export const BILL_TIME_ZONE = "America/Los_Angeles";
 
-const BILL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: BILL_TIME_ZONE, year: "numeric", month: "2-digit" });
+const BILL_DAY = new Intl.DateTimeFormat("en-US", { timeZone: BILL_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
 
-/** The `YYYY-MM` month *at* falls in on the bill day's calendar, as `month_of` reads it. */
-function billMonth(at: number): string {
+/** The `YYYY-MM-DD` day *at* falls in on the bill day's calendar. */
+function billDay(at: number): string {
   const parts = BILL_DAY.formatToParts(at);
   /** The value of the formatted part named *type*. */
   const part = (type: string) => parts.find((each) => each.type === type)?.value;
-  return `${part("year")}-${part("month")}`;
+  return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
-/** The start of *month* in *year* on the bill day's calendar, as 07:00 or 08:00 UTC. */
-function billMonthStart(year: number, month: number): number {
-  const key = `${year}-${String(month).padStart(2, "0")}`;
-  const pdt = Date.UTC(year, month - 1, 1, 7);
-  return billMonth(pdt) === key ? pdt : Date.UTC(year, month - 1, 1, 8);
+/** The start of *day* on the bill day's calendar, as 07:00 or 08:00 UTC. */
+function billDayStart(day: string): number {
+  const [year, month, date] = day.split("-").map(Number);
+  const pdt = Date.UTC(year, month - 1, date, 7);
+  return billDay(pdt) === day ? pdt : Date.UTC(year, month - 1, date, 8);
 }
 
 /** When the bill day's next month starts after *now*. */
 function nextBillMonth(now: number): number {
-  const [year, month] = billMonth(now).split("-").map(Number);
-  return month === 12 ? billMonthStart(year + 1, 1) : billMonthStart(year, month + 1);
+  const [year, month] = billDay(now).split("-").map(Number);
+  const next = month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, "0")}`;
+  return billDayStart(`${next}-01`);
 }
 
 /** The next instant the stored books read differently: a month ends or a markup starts. */
 export function nextUsageBoundary(rows: readonly StoredMarkup[], now: number): number {
-  const today = utcDay(now);
+  const today = billDay(now);
   let next = nextBillMonth(now);
   for (const row of rows) {
-    if (row.effectiveFrom > today) next = Math.min(next, Date.parse(`${row.effectiveFrom}T00:00:00Z`));
+    if (row.effectiveFrom > today) next = Math.min(next, billDayStart(row.effectiveFrom));
   }
   return next;
 }
 
 /** When the bill day's current month started. */
 function lastBillMonth(now: number): number {
-  const [year, month] = billMonth(now).split("-").map(Number);
-  return billMonthStart(year, month);
+  return billDayStart(`${billDay(now).slice(0, 7)}-01`);
 }
 
 /** The latest instant the stored books changed: this bill month's start or the current markup's start. */
 export function lastUsageBoundary(rows: readonly StoredMarkup[], now: number): number {
   const markup = currentMarkup(rows, now);
   const bill = lastBillMonth(now);
-  return markup ? Math.max(bill, Date.parse(`${markup.effectiveFrom}T00:00:00Z`)) : bill;
+  return markup ? Math.max(bill, billDayStart(markup.effectiveFrom)) : bill;
 }
 
 /** The markup row as the REST routes send it. */
@@ -190,7 +185,7 @@ function pricedTotals(totals: StoredTotals, markup: StoredMarkup | null): Totals
 
 /** The `GET /months` body from the stored index at *now*. */
 export function storedMonthsWire(index: readonly StoredMonthIndexEntry[], markups: readonly StoredMarkup[], now: number): MonthsWire {
-  const current = billMonth(now);
+  const current = billDay(now).slice(0, 7);
   return {
     months: index.map((entry) => ({ ...entry, ended: entry.month < current })),
     markup: markupWire(currentMarkup(markups, now)),

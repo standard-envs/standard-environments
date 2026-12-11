@@ -342,8 +342,8 @@ it("forwards billed and outcome sorts to Zero and renders hand-priced platform a
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 
-it("re-prices features and attempts at UTC midnight when a new markup takes effect, with no GET", () => {
-  vi.useFakeTimers({ now: new Date("2026-12-03T23:59:59.999Z") });
+it("re-prices features and attempts at Pacific midnight when a new markup takes effect, with no GET", () => {
+  vi.useFakeTimers({ now: new Date("2026-12-04T07:59:59.999Z") });
   const fetchSpy = vi.spyOn(globalThis, "fetch");
   replica.returned = platformRows;
   const hook = renderHook(() => ({

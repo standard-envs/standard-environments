@@ -58,6 +58,7 @@ from ge_api.services.compute_usage import (
 )
 from ge_api.services.compute_usage_projection import attempt_document
 from ge_core.adapters.billing_export import BillingExport, BillingExportError
+from ge_core.metering.usage import BILL_DAY
 
 router = APIRouter(prefix="/admin/compute-usage", tags=["admin"])
 
@@ -131,7 +132,7 @@ def _number(number: Number, markup: Markup | None) -> ComputeNumberRead:
 
 async def _markup(session: DbSession) -> Markup | None:
     """The markup in effect today."""
-    return await current_markup(session, datetime.now(UTC).date())
+    return await current_markup(session, datetime.now(UTC).astimezone(BILL_DAY).date())
 
 
 @router.get("/months", response_model=ComputeMonthsRead)

@@ -3,7 +3,9 @@ import { usageAttempts, usageFeature } from "./compute-usage-client";
 
 import {
   attemptsTotal,
+  currentMarkup,
   emptyUsageMonth,
+  lastUsageBoundary,
   nextUsageBoundary,
   priceAtMarkup,
   storedAttemptsWire,
@@ -27,13 +29,30 @@ it("ends a month at the bill day's midnight in daylight time and in standard tim
   expect(new Date(nextUsageBoundary([], Date.parse("2026-12-31T23:00:00Z"))).toISOString()).toBe("2027-01-01T08:00:00.000Z");
 });
 
-it("starts a future markup at UTC midnight and ignores ones already in effect", () => {
+it("starts a future markup at Pacific midnight and ignores ones already in effect", () => {
   const markups = [
     { markupId: "a", multiplier: "2.0", effectiveFrom: "2026-08-01" },
     { markupId: "b", multiplier: "1.5", effectiveFrom: "2026-11-14" },
   ];
-  expect(new Date(nextUsageBoundary(markups, Date.parse("2026-11-13T23:00:00Z"))).toISOString()).toBe("2026-11-14T00:00:00.000Z");
-  expect(new Date(nextUsageBoundary(markups, Date.parse("2026-11-14T00:00:00Z"))).toISOString()).toBe("2026-12-01T08:00:00.000Z");
+  expect(new Date(nextUsageBoundary(markups, Date.parse("2026-11-14T01:00:00Z"))).toISOString()).toBe("2026-11-14T08:00:00.000Z");
+  expect(currentMarkup(markups, Date.parse("2026-11-14T07:59:59Z"))?.markupId).toBe("a");
+  expect(currentMarkup(markups, Date.parse("2026-11-14T08:00:00Z"))?.markupId).toBe("b");
+  expect(new Date(lastUsageBoundary(markups, Date.parse("2026-11-14T08:00:00Z"))).toISOString()).toBe("2026-11-14T08:00:00.000Z");
+  expect(new Date(nextUsageBoundary(markups, Date.parse("2026-11-14T08:00:00Z"))).toISOString()).toBe("2026-12-01T08:00:00.000Z");
+});
+
+it.each([
+  ["2026-03-08", "2026-03-08T08:00:00Z"],
+  ["2026-03-09", "2026-03-09T07:00:00Z"],
+  ["2026-11-01", "2026-11-01T07:00:00Z"],
+  ["2026-11-02", "2026-11-02T08:00:00Z"],
+])("uses Pacific midnight on %s", (day, boundary) => {
+  const markups = [{ markupId: "m", multiplier: "1.5", effectiveFrom: day }];
+  const start = Date.parse(boundary);
+  expect(currentMarkup(markups, start - 1)).toBeNull();
+  expect(currentMarkup(markups, start)?.markupId).toBe("m");
+  expect(nextUsageBoundary(markups, start - 1)).toBe(start);
+  expect(lastUsageBoundary(markups, start)).toBe(start);
 });
 
 it("maps stored user features and total counts with half-up markup or null markup", () => {
