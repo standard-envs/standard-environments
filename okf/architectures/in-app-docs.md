@@ -103,7 +103,8 @@ The lock's own statement text, each write entry point's place in its order and t
 DECLARE, `FETCH FORWARD 8` and CLOSE statements with their digest binds are asserted as text;
 PostgreSQL never executes them here, so the advisory lock's behaviour and the cursor's
 batches stay unproven.
-Stored-row unit tests also check discussion reply anchors and proposal conflicts.
+Stored-row unit tests also check discussion queues and reply anchors, proposal filters,
+slug ownership, parent visibility and proposal conflicts.
 Service defenses against malformed comment input and an unavailable revision use injected
 inputs or reads; request validation and database constraints normally prevent those cases.
 

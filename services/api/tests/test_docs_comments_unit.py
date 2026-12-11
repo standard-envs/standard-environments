@@ -658,3 +658,65 @@ async def test_comment_service_defends_against_invalid_input(problem):
         else "selected text must belong to the anchored block"
     )
     assert session.commits == 0 and not session.added
+
+
+async def test_published_queue_filters_resolution_and_compares_image_history():
+    """The operator queue selects unresolved public threads and checks their images."""
+    from docs_unit_support import DocsSession, image_block, stored_page, stored_revision
+
+    from ge_api.db.tables.docs import DocComment, DocPublication
+
+    old = stored_revision(uuid4(), blocks=[image_block("a" * 64)])
+    live = stored_revision(uuid4(), blocks=[image_block("b" * 64)])
+    page = stored_page(revision=live, published=live)
+    publication = DocPublication(
+        revision_id=old.id,
+        created_by="editor",
+        created_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+    def stored_comment(*, resolved, public, revision):
+        """Create a persisted thread with a media anchor."""
+        return DocComment(
+            id=uuid4(),
+            page_id=page.id,
+            revision_id=revision.id,
+            block_id="img",
+            quote=None,
+            start=None,
+            end=None,
+            original_text="",
+            body="Question",
+            parent_id=None,
+            resolved=resolved,
+            public=public,
+            author_id="reader",
+            author_name="Reader",
+            created_at=datetime(2026, 12, 3, tzinfo=UTC),
+        )
+
+    wanted = stored_comment(resolved=False, public=True, revision=old)
+    resolved = stored_comment(resolved=True, public=True, revision=old)
+    private = stored_comment(resolved=False, public=False, revision=old)
+    unpublished = stored_comment(resolved=False, public=True, revision=live)
+    session = DocsSession(
+        page, old, live, publication, wanted, resolved, private, unpublished
+    )
+    result = await docs_comments.comments(
+        session, namespace(is_admin=True), None, False, 10, 0
+    )
+    assert result["total"] == 1
+    assert [(item["id"], item["anchor_status"]) for item in result["items"]] == [
+        (wanted.id, "earlier")
+    ]
+
+
+async def test_comment_queue_requires_operator():
+    """A reader cannot enumerate the cross-page discussion queue."""
+    from docs_unit_support import DocsSession
+
+    with pytest.raises(HTTPException) as caught:
+        await docs_comments.comments(
+            DocsSession(), namespace(is_admin=False), None, None, 10, 0
+        )
+    assert caught.value.status_code == 403
