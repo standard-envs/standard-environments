@@ -1,6 +1,8 @@
 """Owner deletion must never remove another owner's call record."""
 
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -965,14 +967,42 @@ def test_index_cleanup_uses_one_array_parameter_for_large_histories() -> None:
     assert "ANY" in str(compiled)
 
 
-def test_retention_zero_is_rejected_instead_of_disabling_expiry() -> None:
-    """An explicitly invalid retention length cannot silently become unset."""
-    from pydantic import ValidationError
+def retention_file(monkeypatch: pytest.MonkeyPatch, folder: Path, days: object) -> None:
+    """Point the worker at a file shaped as the shipped one, holding *days*."""
+    from ge_worker import call_record_config
 
+    path = folder / "call_record_retention.json"
+    path.write_text(json.dumps({"days": days}))
+    monkeypatch.setattr(call_record_config, "RETENTION_FILE", path)
+
+
+@pytest.mark.parametrize("days", [0, "30", True], ids=["zero", "text", "boolean"])
+def test_retention_zero_is_rejected_instead_of_disabling_expiry(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, days: object
+) -> None:
+    """An explicitly invalid retention length cannot silently become unset."""
     from ge_worker.settings import WorkerSettings
 
-    with pytest.raises(ValidationError):
-        WorkerSettings(gateway_calls_retention_days=0)
+    retention_file(monkeypatch, tmp_path, days)
+    with pytest.raises(ValueError, match="positive"):
+        WorkerSettings(_env_file=None, gateway_calls_bucket="p-gateway-calls")
+
+
+def test_retention_comes_from_the_file_terraform_reads_not_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The bucket's lifecycle rule and the worker's expiry share one file, so the
+    environment can no longer set a second retention."""
+    from ge_worker.call_record_config import RETENTION_FILE, retention_days
+    from ge_worker.settings import WorkerSettings
+
+    assert RETENTION_FILE.is_file()
+    shipped = retention_days()
+    assert shipped is None or shipped > 0
+    monkeypatch.setenv("GE_WORKER_GATEWAY_CALLS_RETENTION_DAYS", "7")
+    retention_file(monkeypatch, tmp_path, 30)
+    settings = WorkerSettings(_env_file=None, gateway_calls_bucket="p-gateway-calls")
+    assert settings.gateway_calls_retention_days == 30
 
 
 @pytest.mark.parametrize(
@@ -986,7 +1016,10 @@ def test_retention_zero_is_rejected_instead_of_disabling_expiry() -> None:
     ids=["unset", "malformed", "subscription", "bucket"],
 )
 def test_retention_starts_only_with_a_bucket_to_expire_records_in(
-    monkeypatch: pytest.MonkeyPatch, source: dict[str, str], starts: bool
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    source: dict[str, str],
+    starts: bool,
 ) -> None:
     """Expiry work with no bucket could never settle, so retention is refused at start
     unless the subscription or the explicit setting names the bucket."""
@@ -994,16 +1027,16 @@ def test_retention_starts_only_with_a_bucket_to_expire_records_in(
 
     from ge_worker.settings import WorkerSettings
 
-    for name in ("SUBSCRIPTION", "BUCKET", "RETENTION_DAYS"):
+    for name in ("SUBSCRIPTION", "BUCKET"):
         monkeypatch.delenv(f"GE_WORKER_GATEWAY_CALLS_{name}", raising=False)
+    retention_file(monkeypatch, tmp_path, 30)
     if starts:
-        settings = WorkerSettings(
-            _env_file=None, gateway_calls_retention_days=30, **source
-        )
+        settings = WorkerSettings(_env_file=None, **source)
         assert settings.gateway_calls_retention_days == 30
     else:
         with pytest.raises(ValidationError, match="bucket"):
-            WorkerSettings(_env_file=None, gateway_calls_retention_days=30, **source)
+            WorkerSettings(_env_file=None, **source)
+    retention_file(monkeypatch, tmp_path, None)
     assert WorkerSettings(_env_file=None, **source).gateway_calls_retention_days is None
 
 
@@ -1132,21 +1165,26 @@ async def test_each_record_work_ask_closes_its_storage_client(
 
 
 async def test_a_refused_object_still_drops_the_rows_of_deleted_objects() -> None:
-    """The pass removes the rows of the owner's deleted objects before a refused
-    object fails it, and leaves the request pending."""
+    """The pass removes and commits the rows of the owner's deleted objects before a
+    refused object fails it, and leaves the request pending."""
     from unittest.mock import AsyncMock
 
     from ge_worker.call_record_deletion import settle_deletion
 
     unknown = blob(None, NOW - timedelta(seconds=1))
     owned = blob("owner", NOW - timedelta(seconds=1))
+    events: list[str] = []
     session = Mock()
-    session.commit = AsyncMock()
+    session.commit = AsyncMock(side_effect=lambda: events.append("commit"))
     session.get = AsyncMock(
         return_value=Mock(cutoff=NOW, pending=True, account_deleted=False, generation=2)
     )
     session.scalars = AsyncMock(return_value=[owned.name])
-    session.execute = AsyncMock(return_value=Mock(rowcount=1))
+    session.execute = AsyncMock(
+        side_effect=lambda statement: (
+            events.append(str(statement).lower()) or Mock(rowcount=1)
+        )
+    )
     bucket = Mock()
     bucket.list_blobs.side_effect = lambda prefix: (
         [unknown, owned] if prefix == "users/owner/" else []
@@ -1154,9 +1192,12 @@ async def test_a_refused_object_still_drops_the_rows_of_deleted_objects() -> Non
     with pytest.raises(ValueError, match="1 object\\(s\\) refused"):
         await settle_deletion(session, "owner", bucket)
     owned.delete.assert_called_once_with(if_generation_match=7)
-    statements = [str(call.args[0]).lower() for call in session.execute.await_args_list]
-    assert any("delete from gateway_call_records" in s for s in statements)
-    assert not any("update gateway_call_deletions" in s for s in statements)
+    removed = [
+        i for i, e in enumerate(events) if "delete from gateway_call_records" in e
+    ]
+    assert len(removed) == 1
+    # The failed ask's session closes uncommitted: only this commit keeps the removal.
+    assert events[removed[0] + 1 :] == ["commit"]
 
 
 # Review (#3191), shown invalid: "split this module past 1,000 lines". CLAUDE.md sets
@@ -1277,17 +1318,15 @@ async def test_the_reconcile_wake_counts_waiting_record_work() -> None:
 async def test_the_recovery_pass_queues_expiry_only_under_a_retention_policy(
     monkeypatch: pytest.MonkeyPatch, days: int | None, expiries: int
 ) -> None:
-    """Retention is unset by default, and the recovery pass then runs no expiry
-    statement; a 30-day policy makes it run one."""
+    """With retention unset the recovery pass runs no expiry statement; a 30-day
+    policy makes it run one."""
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from ge_worker import call_record_deletion
     from ge_worker.service import JobService
-    from ge_worker.settings import WorkerSettings
 
-    assert WorkerSettings.model_fields["gateway_calls_retention_days"].default is None
     monkeypatch.setattr(
         call_record_deletion, "reconcile_tombstones", AsyncMock(return_value=0)
     )

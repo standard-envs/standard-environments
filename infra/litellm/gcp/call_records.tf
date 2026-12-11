@@ -2,8 +2,12 @@
 # users/<user>/sessions/<session>/, and each deployment's worker indexes it from the bucket's
 # OBJECT_FINALIZE notice. The gateway may only create objects; the worker deletes them through infra/gcpbatch's grant.
 
-# No lifecycle or retention rule (review 2026-11-10): records are kept until deleted, as the
-# plan's rules for users say; the worker applies a configured expiry if one is chosen.
+# The worker's retention file, so the rule and the worker's expiry use one value; null keeps
+# every record until deleted. Deploy's gateway plan refuses a change here: apply it by hand.
+locals {
+  call_record_retention_days = jsondecode(file("${path.module}/../../../services/worker/src/ge_worker/call_record_retention.json")).days
+}
+
 resource "google_storage_bucket" "call_records" {
   name                        = "${var.project_id}-gateway-calls"
   location                    = var.region
@@ -11,6 +15,19 @@ resource "google_storage_bucket" "call_records" {
   public_access_prevention    = "enforced"
   force_destroy               = false
   depends_on                  = [google_project_service.apis]
+
+  # Also expires objects no notice indexed, which the worker's index-only expiry never sees.
+  dynamic "lifecycle_rule" {
+    for_each = local.call_record_retention_days == null ? [] : [local.call_record_retention_days]
+    content {
+      action {
+        type = "Delete"
+      }
+      condition {
+        age = lifecycle_rule.value
+      }
+    }
+  }
 }
 
 resource "google_storage_bucket_iam_member" "gateway_creates_call_records" {

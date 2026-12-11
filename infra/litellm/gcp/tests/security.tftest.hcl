@@ -306,10 +306,20 @@ run "call_records_bucket_is_private_and_the_gateway_only_adds_to_it" {
     condition = (
       google_storage_bucket.call_records.uniform_bucket_level_access &&
       google_storage_bucket.call_records.public_access_prevention == "enforced" &&
-      length(google_storage_bucket.call_records.lifecycle_rule) == 0 &&
       !google_storage_bucket.call_records.force_destroy
     )
-    error_message = "The call-records bucket must be private, keep records with no lifecycle rule, and refuse a forced destroy."
+    error_message = "The call-records bucket must be private and refuse a forced destroy."
+  }
+
+  assert {
+    condition = (
+      length(google_storage_bucket.call_records.lifecycle_rule) == (local.call_record_retention_days == null ? 0 : 1) &&
+      alltrue([
+        for rule in google_storage_bucket.call_records.lifecycle_rule :
+        one(rule.action).type == "Delete" && one(rule.condition).age == local.call_record_retention_days
+      ])
+    )
+    error_message = "The bucket must delete records at the worker's retention (ge_worker/call_record_retention.json) and keep them when it is null."
   }
 
   assert {

@@ -168,8 +168,6 @@ class WorkerSettings(BaseSettings):
     gateway_calls_bucket: str | None = Field(
         default=None, pattern=r"^[a-z0-9-]+-gateway-calls$"
     )
-    #: No automatic call-record expiry until the retention policy is chosen.
-    gateway_calls_retention_days: int | None = Field(default=None, gt=0)
     #: The project whose pull subscriptions this deployment reads for plugin triggers
     #: (`<manifest subscription>-<deployment>`); unset, no trigger is consumed.
     plugin_trigger_project: str | None = None
@@ -195,11 +193,13 @@ class WorkerSettings(BaseSettings):
         """An empty value (compose with no VM metadata) means no subscription."""
         return value or None
 
-    @field_validator("gateway_calls_retention_days", mode="before")
-    @classmethod
-    def _empty_retention_is_unset(cls, value: object) -> object:
-        """An empty setting is unset; zero remains invalid."""
-        return None if value == "" else value
+    @property
+    def gateway_calls_retention_days(self) -> int | None:
+        """Call-record retention from the file the bucket's lifecycle rule reads, so
+        no environment value can set a second one."""
+        from ge_worker.call_record_config import retention_days
+
+        return retention_days()
 
     @model_validator(mode="after")
     def _build_recovery_requires_reconcile(self) -> WorkerSettings:
