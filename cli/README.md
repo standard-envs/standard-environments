@@ -66,8 +66,10 @@ layered version before they can be forked.
 
 The command prints the fork name, version, and UUID once the server creates
 it. If checkout fails, run the printed `se task pull` command to recover that
-version. Choose a new path if the destination exists. If the fork request
-could not be confirmed, check My tasks or `se task ls --scope mine` first.
+version. On Windows or when the checkout path is occupied, it suggests a
+vacant directory named after the fork UUID. If that directory exists, choose
+a new path. If the fork request could not be confirmed, check My tasks or
+`se task ls --scope mine` first.
 
 ## The validity gate
 

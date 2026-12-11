@@ -472,9 +472,7 @@ def task_fork(
         raise typer.Exit(code=2) from exc
 
     typer.echo(f"Checked out to {forked.destination}")
-    typer.echo(
-        f"After editing, run `{COMMAND} push {shlex.quote(str(forked.destination))}`."
-    )
+    typer.echo(f"After editing, run `{COMMAND} push .` from the checkout directory.")
 
 
 def _render_gate(gate: LocalGate, *, skip_run: bool, skip_quality: bool) -> None:

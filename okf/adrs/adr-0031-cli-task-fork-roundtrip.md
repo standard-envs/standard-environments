@@ -42,7 +42,10 @@ destination uses the server's fork name and is checked during checkout.
 ## Consequences
 
 A checkout failure can leave a private server fork. The error supplies
-`se task pull <fork-uuid> <path>` to resume on the same version. An
-unconfirmed write directs the caller to their existing forks before trying
-again, since each POST can allocate another name. The server still refuses
-unrunnable versions and legacy tarball sources.
+`se task pull <fork-uuid> <path>` to resume on the same version. If the
+attempted path is occupied, the CLI suggests a vacant directory named after
+the fork UUID or asks the caller to choose a path. Windows uses that relative
+destination to keep the printed command copyable. An unconfirmed write
+directs the caller to their existing forks before trying again, since each
+POST can allocate another name. The server still refuses unrunnable versions
+and legacy tarball sources.

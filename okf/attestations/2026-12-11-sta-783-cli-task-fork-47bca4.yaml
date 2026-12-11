@@ -33,3 +33,17 @@
   status: pass
   method: "Reread the new ADR and changed guide sections against the rebased CLI, upload hint and existing API routes."
   details: "Verified the fork contract after adopting the merged checkout helpers and exact version hint."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T07:17:12.245956Z"
+  kind: reread
+  status: pass
+  method: "Read the updated README and guide recovery instructions and ADR against the destination checks and CLI output regressions."
+  details: "Recovery avoids occupied paths and uses a relative UUID directory on Windows; push from the checkout directory needs no path quoting."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-783"
+  at: "2026-12-11T07:17:12.245956Z"
+  kind: reread
+  status: pass
+  method: "Read the updated README and guide recovery instructions and ADR against the destination checks and CLI output regressions."
+  details: "Recovery avoids occupied paths and uses a relative UUID directory on Windows; push from the checkout directory needs no path quoting."

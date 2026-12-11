@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from collections.abc import Callable
@@ -308,6 +309,25 @@ def _raise_fork_refusal(response: httpx.Response) -> None:
     )
 
 
+def _fork_recovery(task_id: str, attempted: Path | None) -> str:
+    """Suggest a vacant path without requiring Windows shell quoting."""
+    command = f"se task pull {task_id}"
+    fallback = Path(task_id)
+    candidates = (fallback,) if os.name == "nt" else (attempted, fallback)
+    for path in candidates:
+        if path is None:
+            continue
+        try:
+            _task_archive.resolve_new_destination(path)
+        except (ValueError, OSError):
+            continue
+        return (
+            "Download the existing fork with this command\n"
+            f"{command} {shlex.quote(str(path))}"
+        )
+    return f"Choose a vacant path and pass it to `{command}` as the destination."
+
+
 def fork_task(
     login: _push.Login,
     client: httpx.Client,
@@ -360,11 +380,9 @@ def fork_task(
             login, client, fork.task_id, target, expected_task_name=fork.qualified_name
         )
     except (httpx.HTTPError, ValueError, OSError) as exc:
-        recovery_path = shlex.quote(str(target if target is not None else fork.task_id))
         raise _push.PushRefused(
             f"fork {fork.qualified_name} v{fork.version} ({fork.task_id}) was created, "
             f"but checkout failed: {exc}\n"
-            f"Download the existing fork with this command:\n"
-            f"se task pull {fork.task_id} {recovery_path}"
+            f"{_fork_recovery(fork.task_id, target)}"
         ) from exc
     return ForkResult(fork=fork, destination=published)

@@ -11,13 +11,14 @@ import tarfile
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _push
+from ge_cli import _push, _task_io
 from ge_cli.main import app
 
 runner = CliRunner()
@@ -174,7 +175,7 @@ def test_task_fork_downloads_exact_created_identity(
     assert FORK_QUALIFIED in result.stdout and "v1" in result.stdout
     assert FORK_ID in result.stdout and "private" in result.stdout
     assert str(dest) in result.stdout
-    assert f"se push {shlex.quote(str(dest))}" in result.stdout
+    assert "run `se push .` from the checkout directory" in result.stdout
     with (dest / "task.toml").open("rb") as stream:
         assert tomllib.load(stream)["task"]["name"] == "contributor/demo-fork-2"
     if os.name != "nt":
@@ -211,18 +212,22 @@ def test_task_fork_uuid_with_version_is_refused(platform) -> None:
     assert requests == []
 
 
-@pytest.mark.parametrize("failure", ["download", "unpack", "existing-default"])
+@pytest.mark.parametrize(
+    "failure", ["download", "unpack", "existing-default", "existing-recovery"]
+)
 def test_task_fork_checkout_failure_reports_already_created_fork(
     platform, tmp_path: Path, failure: str
 ) -> None:
     """Once the write succeeds, recover the existing fork instead of forking again."""
     dest = tmp_path / "my edits"
     args = ["task", "fork", SOURCE_ID, str(dest)]
-    if failure == "existing-default":
+    if failure in {"existing-default", "existing-recovery"}:
         args.pop()
         dest = tmp_path / FORK_NAME
         dest.mkdir()
         (dest / "keep.txt").write_text("keep")
+    if failure == "existing-recovery":
+        (tmp_path / FORK_ID).mkdir()
 
     def handler(request: httpx.Request) -> httpx.Response:
         """Create the fork and return either unavailable or broken archive bytes."""
@@ -239,18 +244,56 @@ def test_task_fork_checkout_failure_reports_already_created_fork(
     assert result.exit_code == 2, result.output
     assert FORK_QUALIFIED in result.stdout and "v1" in result.stdout
     assert FORK_ID in result.stdout
-    command_line = next(
-        line for line in result.stderr.splitlines() if "task pull" in line
-    )
-    assert shlex.split(command_line) == ["se", "task", "pull", FORK_ID, str(dest)]
     expected = [("POST", "/api/ge/forks")]
-    if failure == "existing-default":
+    if failure in {"existing-default", "existing-recovery"}:
         assert "choose a new path" in result.stderr
         assert (dest / "keep.txt").read_text() == "keep"
     else:
         expected.append(("GET", f"/api/ge/tasks/{FORK_ID}/archive"))
         assert not dest.exists()
+    command = f"se task pull {FORK_ID}"
+    if failure == "existing-recovery":
+        assert f"pass it to `{command}` as the destination" in result.stderr
+        assert not any(line.startswith(command) for line in result.stderr.splitlines())
+    else:
+        command_line = next(
+            line for line in result.stderr.splitlines() if line.startswith(command)
+        )
+        recovery_dest = (
+            FORK_ID if failure == "existing-default" or os.name == "nt" else str(dest)
+        )
+        assert shlex.split(command_line) == [
+            "se",
+            "task",
+            "pull",
+            FORK_ID,
+            recovery_dest,
+        ]
+        assert not Path(recovery_dest).exists()
     assert requests == expected
+
+
+def test_task_fork_windows_recovery_uses_shell_neutral_path(
+    platform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows recovery uses a simple relative path a caller can copy into any shell."""
+    monkeypatch.setattr(_task_io, "os", SimpleNamespace(name="nt"), raising=False)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Create a fork whose archive is temporarily unavailable."""
+        if request.method == "POST":
+            return _created()
+        return httpx.Response(503, json={"detail": "storage unavailable"})
+
+    requests = platform(handler)
+    result = runner.invoke(app, ["task", "fork", SOURCE_ID, "my edit & test"])
+
+    assert result.exit_code == 2, result.output
+    assert f"se task pull {FORK_ID} {FORK_ID}" in result.stderr.splitlines()
+    assert requests == [
+        ("POST", "/api/ge/forks"),
+        ("GET", f"/api/ge/tasks/{FORK_ID}/archive"),
+    ]
 
 
 @pytest.mark.parametrize("status", [None, 502, 201])
