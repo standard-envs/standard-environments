@@ -64,8 +64,8 @@ them. Each score rebuild that covers the trial reads its calls again (`_metric_v
 `score_projection.py:471`). A rebuild covers a trial when a job in its lineage changes, or when a
 change names no job and the whole family is rebuilt (`project_changes`, `score_projection.py:905`).
 The records go when their owner asks for deletion (`call_record_deletion.py:107`, rows deleted at
-:144), or when they expire (`settle_expiry`, `call_record_deletion.py:265`). Expiry is 30 days once
-STA-98-RET (#3888) sets `call_record_retention.json`, which holds `"days": null` on main. A rebuild
+:144), or when they expire (`settle_expiry`, `call_record_deletion.py:265`) 30 days after the
+record was stored (`object_created_at`, `call_record_retention.json`, #3888). A rebuild
 after that computes no TTFT for the trial, and `project_family` deletes every stored metric value
 the rebuild did not compute (`score_projection.py:764-775`). The trial then shows no
 `ttft_p50_ms` or `ttft_p90_ms`; a trial no rebuild covers keeps its rows.
