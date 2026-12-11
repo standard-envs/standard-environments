@@ -5,3 +5,17 @@
   status: pass
   method: "Checked triggers, artifact paths, job permissions and environments against the workflow. Ran its tag checks and both builds using uv 0.13.5, then installed both wheels with the runbook command using local wheel paths. Compared account setup and reviewer support with PyPI and GitHub docs. No hosted publish or approval was exercised."
   details: "Adds the CLI Trusted Publishing release and operator approval procedure."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T12:21:32.271266Z"
+  kind: reread
+  status: pass
+  method: "Read the release paragraphs against pypi-publish.yml, GitHub concurrency documentation and the pinned setup-uv action metadata. The config tests failed on the previous workflow and passed after the changes. Hosted concurrency, publishing and approval were not exercised."
+  details: "Same-ref runs share a concurrency group and the release build disables the hosted runner shared uv cache."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-790-pypi-trusted-publishing"
+  at: "2026-12-11T12:21:32.271266Z"
+  kind: reread
+  status: pass
+  method: "Read the release paragraphs against pypi-publish.yml, GitHub concurrency documentation and the pinned setup-uv action metadata. The config tests failed on the previous workflow and passed after the changes. Hosted concurrency, publishing and approval were not exercised."
+  details: "Same-ref runs share a concurrency group and the release build disables the hosted runner shared uv cache."

@@ -206,8 +206,10 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   Harbor 0.28.0 was published on 2026-12-03 and reaches the 14-day cutoff on 2026-12-17.
 - **Trusted Publishing (STA-790).** A `cli-v<version>` tag must match both
   package versions. The workflow uses `uv build --no-sources` to build both
-  packages once. TestPyPI receives the artifact first, and the `pypi` environment
-  approval releases that same artifact to PyPI. Manual dispatch builds only.
+  packages once with a fresh uv cache. GitHub serializes workflow runs for the
+  same ref and lets the active run finish. TestPyPI receives the artifact first.
+  Approval in the `pypi` environment releases that same artifact to PyPI.
+  Manual dispatch builds only.
   Before registering the PyPI publishers or pushing the first CLI tag, the
   repository owner must confirm the plan supports required reviewers on `pypi`,
   make the repo public, or use GitHub Enterprise. The

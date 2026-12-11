@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: pypi-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+# Review (PR 3885): Code rule 12 requires a dated incident for a custom job timeout.
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,6 +20,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Review (PR 3885): test_published_metadata.py holds the exact core pin.
+      # Code rule 14 requires principal approval for a separate release check.
       - name: Check the tag against both package versions
         if: github.event_name == 'push'
         run: |
@@ -33,6 +40,8 @@ jobs:
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           version: "0.13.5"
+          # Trusted Publishing builds use a fresh uv cache on each runner.
+          enable-cache: false
       - name: Build both distributions
         run: |
           uv build --no-sources --package ge-cli-core --out-dir dist
