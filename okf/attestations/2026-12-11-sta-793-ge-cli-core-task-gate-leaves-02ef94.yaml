@@ -187,3 +187,10 @@
   status: unknown
   method: "Dependency-only: named because images/verifier/README.md changed the module it cites for DEFAULT_VERIFIER_IMAGE from ge_core.harbor.scaffold to ge_cli_core.harbor.scaffold; the tag (ge-verifier:0.4.7) did not change. Searched each body for DEFAULT_VERIFIER_IMAGE and harbor.scaffold: they appear only in earlier stamps. The bodies were not otherwise re-read."
   details: "Attestation only: no note text changes."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-793-ge-cli-core-task-gate-leaves"
+  at: "2026-12-11T06:51:40.191593Z"
+  kind: reread
+  status: pass
+  method: "Re-read the STA-793 task_path bullet after the rebase onto 08e517ef3 (#3867), against packages/ge-cli-core/src/ge_cli_core/task_path.py (FileTooLarge moved verbatim beside TaskPath), ge_core/task_tree.py (FileTooLarge as FileTooLarge and TaskPath as TaskPath re-exports) and ge_cli_core/harbor/safe_read.py (read_confined_bytes raises FileTooLarge past max_bytes, imported from ge_cli_core.task_path). The rest of the ADR was re-read at the earlier stamp."
+  details: "ge-cli-core (STA-793): FileTooLarge moves with TaskPath, because #3867 made safe_read raise it."

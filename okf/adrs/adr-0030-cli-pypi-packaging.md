@@ -100,7 +100,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
     The Temporal sandbox passes `ge_cli_core` through, as it does `ge_core`. Images built from
     `uv export` get it as a `ge-core` dependency.
 - **`ge-cli-core`, second slice (STA-793).** Two leaves, with five modules that need them.
-  - `ge_cli_core.task_path` holds `TaskPath`, and `ge_core.task_tree` re-exports it.
+  - `ge_cli_core.task_path` holds `TaskPath` and `FileTooLarge`, the error `safe_read` raises
+    for a file over its cap, and `ge_core.task_tree` re-exports both.
     `task_tree` stays in `ge-core`, because `ManifestPath` uses Python 3.13's `PurePath.full_match`.
   - `ge_cli_core.gate` holds the gate vocabulary, moved unchanged from `ge_core.models.task`:
     `GateRung`, `GateCredentialPolicy`, `RUNG_TARGETS`, `GateError`, `GateOutcome`,
