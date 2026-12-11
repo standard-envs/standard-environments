@@ -43,8 +43,8 @@ def _unavailable(
     """Why *view* of *item* has no source here, as the tree route says; else None."""
     try:
         item_location(item, view)
-    # A Harbor agent whose optional import fails stays listed, as in `catalog_pins`.
-    except (LookupError, ImportError) as exc:
+    # A Harbor agent whose class fails to load raises LookupError too and stays listed.
+    except LookupError as exc:
         return str(exc)
     return None
 
@@ -98,6 +98,10 @@ async def publish_harness_catalog(sessions: async_sessionmaker[AsyncSession]) ->
         await session.execute(sa.text("LOCK TABLE harness_catalog IN EXCLUSIVE MODE"))
         if catalog is None:
             # With no rows the pages read REST until a confirmed discovery's start.
+            # Review finding (an empty table shows an empty catalog) does not hold:
+            # the Zero read sets no `emptyIsAnswer`, so `useZeroRows` answers no rows
+            # or a revocation, and `useAgentCatalog` asks REST for either
+            # (`zero-reads.test.tsx`, `agent-catalog-hooks.test.tsx`).
             await session.execute(sa.delete(HarnessCatalogRow))
             logger.warning("harness catalog: Harbor discovery degraded, rows removed")
             return

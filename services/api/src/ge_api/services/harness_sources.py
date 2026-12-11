@@ -12,6 +12,7 @@ import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.adapters.harbor_roster import class_load_failure
 from ge_api.services import harness_upstream
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.harness_workers import source_thread
@@ -120,11 +121,15 @@ def item_location(item, view: Literal["original", "adapter"]) -> SourceLocation:
             )
         from importlib import import_module
 
-        from harbor.agents.factory import AgentFactory
-        from harbor.models.agent.name import AgentName
+        try:
+            from harbor.agents.factory import AgentFactory
+            from harbor.models.agent.name import AgentName
 
-        module, class_name = AgentFactory._AGENT_MAP[AgentName(name)].split(":")
-        implementation = getattr(import_module(module), class_name).__module__
+            module, class_name = AgentFactory._AGENT_MAP[AgentName(name)].split(":")
+            implementation = getattr(import_module(module), class_name).__module__
+        # Discovery lists an agent whose class raises on load; it has no source here.
+        except Exception as exc:
+            raise LookupError(class_load_failure(exc)) from exc
         path = "src/" + implementation.replace(".", "/")
         return SourceLocation(
             kind="harbor",

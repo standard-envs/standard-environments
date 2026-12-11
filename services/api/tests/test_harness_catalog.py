@@ -3,6 +3,7 @@ writes only the rows whose digest moved, against a mocked session."""
 
 from __future__ import annotations
 
+import importlib
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 from ge_api.services import harness_catalog as catalog
+from ge_api.services.harness_sources import item_location
 from ge_core.agent_catalog import AgentCatalog, AgentCatalogItem
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 
@@ -126,20 +128,29 @@ def test_each_view_records_why_it_has_no_source_here(
     )
 
 
-def test_an_agent_whose_import_fails_records_the_failure(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "error", [ImportError("No module named 'litellm'"), RuntimeError("no config")]
+)
+def test_an_agent_whose_module_fails_to_load_records_the_failure(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    """A Harbor agent whose optional import fails stays listed with the failure as its
-    reason, rather than failing the whole catalog."""
+    """A Harbor agent whose module raises anything on import stays listed with the
+    roster's failure as its reason, and the tree route refuses it as a 404."""
+    real = importlib.import_module
 
-    def refuse(item: AgentCatalogItem, view: str) -> None:
-        """Fail as a missing optional dependency does."""
-        raise ImportError("No module named 'optional_dependency'")
+    def load(name: str, *args: Any) -> Any:
+        """Fail the oracle agent's module as its import would."""
+        if name == "harbor.agents.oracle":
+            raise error
+        return real(name, *args)
 
-    monkeypatch.setattr(catalog, "item_location", refuse)
-    assert catalog._unavailable(_item("x"), "adapter") == (
-        "No module named 'optional_dependency'"
-    )
+    monkeypatch.setattr(importlib, "import_module", load)
+    oracle = _item("oracle", origin="harbor_native")
+    _build(monkeypatch, [oracle])
+    reason = f"{type(error).__name__} while loading the pinned Harbor agent class"
+    assert catalog.harness_catalog().items[0].adapter_unavailable == reason
+    with pytest.raises(LookupError, match=reason):
+        item_location(oracle, "adapter")
 
 
 async def test_an_unchanged_catalog_writes_nothing(

@@ -110,3 +110,17 @@
   status: pass
   method: "Read the whole ADR against the code at the branch head: Decision 1 against publish_harness_catalog, _confirmed_catalog and catalog_row (services/harness_catalog.py) and the migration; 2 against _unavailable and the /agents/catalog response model; 3 against useAgentCatalog and useZeroRowsHeld; 4 against source.tsx (defaultView, unavailable, sourceReady); the counts against the stored rows on the local stack (74 rows: 18 Harbor and 2 benchmark originals unbrowsable, 14 adapters unbrowsable)."
   details: "STA-470: new ADR; its Context now separates the 18 Harbor 404s from the two Hugging Face notices."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T03:47:20.803645Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored-catalog paragraph's reason sentence against harness_sources.item_location (the try around the Harbor class load), harness_catalog._unavailable, harbor_roster.class_load_failure and the tree route's LookupError-to-404 in routers/harnesses.py; the rest of the note was not re-read in this round."
+  details: "PR #3822 review round: a Harbor agent whose module raises any exception on load is now a LookupError in item_location with the roster's wording, so the catalog lists it with that reason and the tree route answers 404 instead of 500."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/sta-470-harness-catalog-zero"
+  at: "2026-12-11T03:47:22.987402Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because harbor_roster.py is in its sources: searched the note for 'while loading', 'ImportError', 'error', 'degraded' and 'discovery'; it states nothing about the class-load failure text, whose wording did not change (only lifted into class_load_failure). Not re-read."
+  details: "harbor_roster.py: discovery's class-load failure message moved into class_load_failure, same text."
