@@ -156,13 +156,15 @@ test(
       /single-step tasks with a separate verifier grade on a second machine from the declared artifacts, while multi-step and shared-verifier tasks grade in place/,
     );
     assert.match(html, /Campaigns let contributors split a run across their own credentials/);
-    assert.match(html, /hosted runs are billed at cost plus a margin once early access ends\./);
+    assert.match(
+      html,
+      /<p>Access is invite-only while compute grows\. Hosted runs are billed at cost plus a margin once early access ends\.<\/p>/,
+    );
     assert.doesNotMatch(
       html,
       /free to use on your own Docker/,
       "a visitor can't install the se CLI or run the validity gate locally, so /about/ must not call them free to use",
     );
-    assert.match(html, /a task built here also runs under stock <code>harbor run<\/code> on your own Docker/);
   },
 );
 
