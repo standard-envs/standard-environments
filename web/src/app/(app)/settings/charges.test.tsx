@@ -4,9 +4,9 @@ import type { BillingOrganization } from "@/data/organizations-client";
 import type { ChargeRun, ChargeRunRequest } from "@/data/charges-client";
 import { Charges } from "./charges";
 
-const data = vi.hoisted(() => ({ organizations: [] as BillingOrganization[] }));
+const data = vi.hoisted(() => ({ organizations: [] as BillingOrganization[], list: "loaded" as "loaded" | "pending" | "failed" }));
 vi.mock("@/lib/identity", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/identity")>()), useIdentity: () => ({ identity: { userId: "me", email: "me@example.test" } }) }));
-vi.mock("@/data/organizations-hooks", () => ({ useBillingOrganizations: () => ({ data: { organizations: data.organizations, invitations: [] } }) }));
+vi.mock("@/data/organizations-hooks", () => ({ useBillingOrganizations: () => ({ data: data.list === "pending" ? undefined : { organizations: data.organizations, invitations: [] }, error: data.list === "failed" ? new Error("organizations unavailable") : null }) }));
 vi.mock("@/data/person-names-hooks", () => ({ usePersonNames: () => ({ data: new Map([["bob", { name: "Bob", role: "contributor" }]]), isSuccess: true }) }));
 const own = [
   { month: "2027-01", organizationId: "platform", userId: "me", feature: "harbor_run", chargeCents: 17, runs: 1, running: 1 },
@@ -67,4 +67,19 @@ it("offers only shared organizations the account owns and withdraws their charge
   rerender(<Charges />);
   expect(screen.queryByText("$10.00")).toBeNull();
   expect(screen.queryByRole("table", { name: "People" })).toBeNull();
+});
+
+it("keeps the chosen organization while the organizations read is pending or failed, and restores it when the read returns", () => {
+  data.organizations = [{ organizationId: "org", kind: "shared", role: "owner", name: "Team" }];
+  const { rerender } = render(<Charges />);
+  fireEvent.change(screen.getByLabelText("Scope"), { target: { value: "org" } });
+  for (const list of ["pending", "failed"] as const) {
+    data.list = list;
+    rerender(<Charges />);
+    expect(screen.queryByRole("table", { name: "People" })).toBeNull();
+    data.list = "loaded";
+    rerender(<Charges />);
+    expect(screen.getByLabelText("Scope")).toHaveValue("org");
+    expect(screen.getByRole("table", { name: "People" })).toBeInTheDocument();
+  }
 });

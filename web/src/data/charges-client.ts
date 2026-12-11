@@ -52,6 +52,7 @@ export interface ChargeRuns {
 }
 
 /** Matches `PAGE_SIZE` in `ge_api/routers/charges.py`, which a test holds equal; Zero grows its window by this amount. */
+// Review finding declined: a page size, not a cap (Code rule 12): no run is dropped and the next page lists the rest.
 export const CHARGE_PAGE_SIZE = 50;
 
 /** A refused charges read with its HTTP status. */

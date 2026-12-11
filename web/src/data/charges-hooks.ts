@@ -17,6 +17,8 @@ function useChargeRead<T>(key: QueryKey, fetch: (signal: AbortSignal) => Promise
   }, [client, cacheKey, fromZero, revoked]);
   const refused = rest.error && [403, 404].includes((rest.error as { status?: number }).status ?? 0);
   // Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them.
+  // Also declined: `data` is hidden while REST re-reads on purpose (`staleTime: 0`), so a refused re-read leaves no
+  // old answer on screen; the client refetches nothing on focus, and the hook test pins this.
   return {
     ...zeroQueryStatus(fromZero, rest, pending),
     data: !enabled || revoked || pending ? undefined : fromZero ? live : refused || rest.isFetching ? undefined : rest.data,

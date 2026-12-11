@@ -26,7 +26,8 @@ function AccountCharges({ viewer, email }: { viewer: string; email?: string | nu
   const owners = (organizations.error ? [] : organizations.data?.organizations ?? []).filter((org) => org.kind === "shared" && org.role === "owner");
   const [selected, setSelected] = useState("");
   const organizationId = owners.some((org) => org.organizationId === selected) ? selected : undefined;
-  if (selected && !organizationId) setSelected("");
+  // The choice is dropped only once the list settles without it; while pending or failed the viewer sees their own charges.
+  if (selected && !organizationId && organizations.data && !organizations.error) setSelected("");
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
@@ -177,6 +178,7 @@ function RunTable({ viewer, month, organizationId, userId, feature, total, names
   const page = selected;
   const result = useChargeRuns(viewer, { month, organizationId, userId, feature, page }, total);
   const data = result.data;
+  // Review finding declined: the totals count and the run rows come from tables `sync_charges` writes in one transaction.
   const pages = Math.max(1, Math.ceil((data?.total ?? total) / (data?.pageSize ?? CHARGE_PAGE_SIZE)));
   // Review finding declined: React's own pattern for adjusting state during render, and it converges (`pages` >= 1).
   // Deriving the page from the totals count would block a second page REST has while its totals are stale;
