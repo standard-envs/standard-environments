@@ -107,8 +107,8 @@ the reason. `--model` and `--effort` (`none`, `minimal`, `low`, `medium`,
 `high`, `xhigh` or `max`) pin a model and a reasoning level in the route, ahead
 of any `/v1`. `env` prints `export` lines with `<your SE key>` in place of the
 key; `--reveal-key` prints the stored key instead. `exec` sets the key in the
-child's environment only, warns on stderr when recording is off, and exits with
-the child's status. `--session <id>` prints the `Session-Id` header a custom tool
+child's environment only, warns on stderr when recording is off, leaves Ctrl-C to
+the child, and exits with the child's status. `--session <id>` prints the `Session-Id` header a custom tool
 must send, because an environment variable cannot set a header.
 
 `se trace trial <trial_id>` follows a hosted trial's steps from its live stream

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import signal
 import subprocess
 from pathlib import Path
 
@@ -403,6 +404,42 @@ def test_exec_refuses_an_empty_command_before_asking_the_platform(monkeypatch) -
     assert result.exit_code == 2
     assert "command" in result.stderr
     assert script.seen == []
+
+
+def test_exec_leaves_ctrl_c_to_the_child_and_restores_it() -> None:
+    """The parent must outlive the child's own Ctrl-C handling, and a handler is used
+    because an ignored signal would stay ignored in the child."""
+    before = signal.getsignal(signal.SIGINT)
+    during: list = []
+
+    def fake(command, env=None, **_extra):
+        """Note the parent's SIGINT disposition while the child runs."""
+        during.append(signal.getsignal(signal.SIGINT))
+        return subprocess.CompletedProcess(command, 0)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_gateway_trace.subprocess, "run", fake)
+        _gateway_trace.run_child(["tool"], {})
+
+    assert callable(during[0])
+    assert during[0] not in (signal.SIG_DFL, signal.SIG_IGN, signal.default_int_handler)
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_exec_restores_ctrl_c_when_the_command_is_missing() -> None:
+    """A refused launch must not leave the parent deaf to Ctrl-C."""
+    before = signal.getsignal(signal.SIGINT)
+
+    def missing(command, **_extra):
+        """Fail the way the OS does for an unknown executable."""
+        raise FileNotFoundError(command[0])
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(_gateway_trace.subprocess, "run", missing)
+        with pytest.raises(_gateway_trace.TraceRefused):
+            _gateway_trace.run_child(["no-such-tool"], {})
+
+    assert signal.getsignal(signal.SIGINT) is before
 
 
 def test_exec_names_a_command_that_is_not_installed(monkeypatch) -> None:

@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import time
 from collections.abc import Callable, Iterator
@@ -363,12 +364,16 @@ def exec_env(
 
 def run_child(command: list[str], env: dict[str, str]) -> int:
     """Run *command* with *env* added to this process's, and return its exit status."""
+    # Ctrl-C reaches this process too; a handler, not SIG_IGN, which the child inherits.
+    previous = signal.signal(signal.SIGINT, lambda *_: None)
     try:
         code = subprocess.run(
             command, env={**os.environ, **env}, check=False
         ).returncode
     except OSError as exc:
         raise TraceRefused(f"{command[0]}: {exc.strerror}") from exc
+    finally:
+        signal.signal(signal.SIGINT, previous)
     return code if code >= 0 else 128 - code
 
 
