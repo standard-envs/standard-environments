@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from datetime import date, datetime
 from decimal import Decimal
@@ -5094,6 +5095,7 @@ def _settle_tree_clocks(
     def settled_index(
         context: admission_module._ValidationContext, wanted: frozenset[str]
     ) -> admission_module._TaskTreeManifestIndex:
+        """Return the real sidecar index with its timestamp moved past the tree."""
         index = original_index(context, wanted)
         index.sidecar_ts_ns = settled_sidecar_ns
         return index
@@ -5209,6 +5211,7 @@ def test_full_validation_refuses_a_same_tick_edit_before_final_walk(
     def edit_in_same_tick(
         root_fd: int, logical: PurePosixPath
     ) -> dict[str, os.stat_result] | None:
+        """Rewrite task.toml before the final walk while keeping its initial stat."""
         calls["n"] += 1
         if calls["n"] == 2:
             target = task_root / "task.toml"
@@ -5260,6 +5263,7 @@ def test_full_validation_skips_hashing_settled_unsampled_files(
     def track_digest(
         root_fd: int, logical: PurePosixPath, max_bytes: int
     ) -> str | None:
+        """Record each hashed path before delegating to the real streaming hash."""
         hashed_paths.append(logical.as_posix())
         return original_digest(root_fd, logical, max_bytes)
 
@@ -5380,14 +5384,50 @@ def test_calibration_mode_blocks_same_tick_rewrite_preventing_promotion(
 def test_fs_clock_helpers_report_positive_ns_and_resolution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Shared fs_clock helpers return positive readings and fall back cleanly."""
-    assert fs_clock.fs_clock_now_ns() > 0
-    assert fs_clock.fs_clock_resolution_ns() >= 1
+    """Shared fs_clock helpers select the platform clock, scale ns, and fall back."""
+    seen_now: list[int] = []
+    seen_res: list[int] = []
+
+    def fake_gettime_ns(clock_id: int) -> int:
+        """Record clock_id and return a deterministic nanosecond timestamp."""
+        seen_now.append(clock_id)
+        return 1_700_000_000_000_000_000 + clock_id
+
+    def fake_getres(clock_id: int) -> float:
+        """Record clock_id and return a fractional millisecond resolution."""
+        seen_res.append(clock_id)
+        return 0.004 if clock_id == 5 else 0.0000015
+
+    monkeypatch.setattr(time, "clock_gettime_ns", fake_gettime_ns)
+    monkeypatch.setattr(time, "clock_getres", fake_getres)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert fs_clock.fs_clock_now_ns() == 1_700_000_000_000_000_005
+    assert fs_clock.fs_clock_resolution_ns() == 4_000_000
+    assert seen_now == [5]
+    assert seen_res == [5]
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert fs_clock.fs_clock_now_ns() == 1_700_000_000_000_000_000 + time.CLOCK_REALTIME
+    assert fs_clock.fs_clock_resolution_ns() == 1_500
+    assert seen_now[-1] == time.CLOCK_REALTIME
+    assert seen_res[-1] == time.CLOCK_REALTIME
+
+    def coarse_fails_res(clock_id: int) -> float:
+        """Fail coarse clock resolution while keeping CLOCK_REALTIME available."""
+        if clock_id == 5:
+            raise OSError("coarse unsupported")
+        return 1e-10
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(time, "clock_getres", coarse_fails_res)
+    assert fs_clock.fs_clock_resolution_ns() == 1
 
     def fail_clock_id(_clock_id: int) -> int:
+        """Simulate a platform where clock_gettime_ns and clock_getres fail."""
         raise OSError("unsupported clock")
 
     monkeypatch.setattr(time, "clock_gettime_ns", fail_clock_id)
     monkeypatch.setattr(time, "clock_getres", fail_clock_id)
-    assert fs_clock.fs_clock_now_ns() > 0
+    monkeypatch.setattr(time, "time_ns", lambda: 42_000_000)
+    assert fs_clock.fs_clock_now_ns() == 42_000_000
     assert fs_clock.fs_clock_resolution_ns() == 1

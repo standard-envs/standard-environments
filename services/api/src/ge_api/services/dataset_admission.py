@@ -2293,11 +2293,12 @@ def _task_tree_resources(
     # Every file must still be the exact inode/size/timestamps it was when it was
     # checked: an edit after a file's own check, before this walk, is refused.
     for path, final_stat in final_index.items():
-        during_validation = _conversion_finding(
-            f"task tree file changed during validation: {path}", evidence_path
-        )
         if _stat_identity(final_stat) != checked.get(path):
-            return [during_validation], None
+            return [
+                _conversion_finding(
+                    f"task tree file changed during validation: {path}", evidence_path
+                )
+            ], None
         final_ts_ns = max(final_stat.st_mtime_ns, final_stat.st_ctime_ns)
         if final_ts_ns + tick_ns >= validation_start_ns:
             declared = declared_by_path[path]
@@ -2305,7 +2306,12 @@ def _task_tree_resources(
                 context.root_fd, task_logical / declared.path, max_file_bytes
             )
             if actual != declared.digest:
-                return [during_validation], None
+                return [
+                    _conversion_finding(
+                        f"task tree file changed during validation: {path}",
+                        evidence_path,
+                    )
+                ], None
     task_bytes = sum(f.size for f in row.files)
     largest = max((f.size for f in row.files), default=0)
     return [], (task_bytes, largest)
