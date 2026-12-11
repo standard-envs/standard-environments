@@ -1230,7 +1230,7 @@ def trace_env(
         for line in _gateway_trace.export_lines(env, session):
             typer.echo(line)
 
-    _traced(login, run)
+    _traced(run)
 
 
 @trace_app.command("exec")
@@ -1263,7 +1263,7 @@ def trace_exec(
             )
         )
 
-    _traced(login, run)
+    _traced(run)
     try:
         status = _gateway_trace.run_child(command, env)
     except _gateway_trace.TraceRefused as exc:
@@ -1294,7 +1294,7 @@ def trace_trial(
             ),
         )
 
-    _traced(login, run)
+    _traced(run)
     raise typer.Exit(code=status)
 
 
